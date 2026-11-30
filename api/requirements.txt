@@ -3,11 +3,11 @@
 starlette==1.10.0
 fastapi==0.165.0
 uvicorn[standard]==0.54.0
-httpx==0.28.1
-pydantic==2.14.3
+httpx==0.29.0
+pydantic==2.14.4
 python-multipart==0.0.34
-PyMuPDF==2.1
-reportlab==5.1.0
+PyMuPDF==2.2
+reportlab==5.1.2
 # OCR pour les CV scannés (nécessite les paquets système tesseract-ocr* du Dockerfile)
 pytesseract==0.3.13
 Pillow==13.0.0
