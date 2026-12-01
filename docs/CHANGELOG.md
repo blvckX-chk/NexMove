@@ -2,6 +2,11 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## Marque et rédaction — 1er décembre 2026 (sans changement de version applicative)
+- **Affiches moins monotones** : trois fonds en alternance (nuit, crème, ambre pour la prévention), la vraie conversation affichée dans un téléphone (POST_04), et **POST_06 « Teste-le en 3 étapes »** : `/testeur`, `/mission`, puis dire ce qui coince avec ses mots — le bot capte déjà ces phrases (« ça marche pas », « j'ai pas compris ») et elles arrivent dans le rapport de la semaine.
+- **Photos de profil et couvertures** (3 versions chacune), `brand/exports/profil/`.
+- **Relecture des textes** : skill `humanizer` (blader/humanizer, MIT, version épinglée dans `SOURCE`) et son complément français `humaniser-fr` (tics d'IA en français, typographie, règles de la marque), dans `.claude/skills/`.
+
 ## v4.23 — Rapport hebdomadaire uniquement
 **Décision du Propriétaire du 1er décembre 2026** : au volume actuel, un rapport par jour ne contient presque rien, et ce qui ne dit rien finit par ne plus être ouvert. Le rapport terrain passe à la semaine.
 

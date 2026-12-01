@@ -44,7 +44,11 @@ Produit dans `brand/out/` : `HERO_v2.png` (1080×1080), `og.png` (1200×630) et 
 (1080×1350, format 4:5). Avec le logo présent, met aussi à jour la vitrine : `web/og.png`, `favicon.svg/.png/.ico`,
 `apple-touch-icon.png` et `logo-nexmove.png`.
 
-Nouveau post : ajouter une ligne `post …` dans `tools/render.sh`
+Nouveau post : ajouter une ligne `post …` dans `tools/render.sh`. Trois fonds à alterner (`th=creme`, `th=ambre` réservé à la prévention, nuit par défaut), une capture de conversation dans un téléphone (`img=…&iy=…&iz=…`, captures dans `assets/scenes/`), et des étapes numérotées (lignes séparées par `¶`). Un fil où tout est nuit se confond.
+
+Avant publication, relire chaque texte avec le skill `.claude/skills/humaniser-fr`.
+
+Ancienne consigne :
 (`*mot*` = accent ambre, `|` = saut de ligne dans le titre).
 
 ## Profil et couvertures (page Facebook, bannière LinkedIn)
