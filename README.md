@@ -61,7 +61,7 @@ Le test d'orientation se fait aussi **sans ouvrir le bot**, sur
 | `/gencodes testeur 60 10` | créer des accès testeur |
 | `/stats` · `/ia` · `/retours` | traction · cascade IA · retours reçus |
 
-Les tâches automatiques (rapport du soir, relance des testeurs) se posent en crontab :
+Les tâches automatiques (rapport de la semaine, relance des testeurs) se posent en crontab :
 voir l'en-tête de `scripts/nex-cron.sh`.
 
 ## Développement

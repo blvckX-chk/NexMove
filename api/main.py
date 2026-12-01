@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.22.0"
+VERSION         = "4.23.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -767,7 +767,7 @@ _RETOUR_EXCLU_RE = re.compile(
     r"c'?est\s+quoi|qu'?est[- ]ce\s+que|peux[- ]tu\s+me)\b", re.I)
 
 
-def _rapport_testeurs(jours: int = 1) -> str:
+def _rapport_testeurs(jours: int = 7) -> str:
     """Rapport Markdown de tout ce que le terrain a appris, prêt à être corrigé.
 
     Pourquoi le bot l'écrit lui-même : les données vivent dans SA base, sur le VPS. Personne
@@ -7198,9 +7198,15 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             msg = _refus_admin(session)
             _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
             return msg, session
+        # Hebdomadaire par défaut (01/12/2026) : au volume actuel, une journée ne dit rien.
+        # `/rapport jour` ou `/rapport 1` reste possible pour vérifier un correctif précis.
         _arg = low.split()[1:2]
-        jours = 7 if _arg and _arg[0] in ("semaine", "hebdo", "7") else (
-            int(re.sub(r"\D", "", _arg[0]) or 1) if _arg and _arg[0].isdigit() else 1)
+        if _arg and _arg[0] in ("jour", "1"):
+            jours = 1
+        elif _arg and _arg[0].isdigit():
+            jours = int(_arg[0])
+        else:
+            jours = 7
         jours = max(1, min(90, jours))
         try:
             texte = _rapport_testeurs(jours)
@@ -7210,7 +7216,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             msg = (f"📋 *Rapport envoyé* ({jours} jour(s)).\n"
                    "Transmets-le tel quel à qui corrige : les messages sans route y sont déjà au "
                    "format du jeu d'évaluation.\n\n"
-                   "`/rapport semaine` pour sept jours · `/rapport 30` pour un mois.")
+                   "`/rapport` sept jours (par défaut) · `/rapport 30` un mois · `/rapport jour` la journée.")
         except Exception as e:
             msg = _err("la génération du rapport", e)
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -7304,9 +7310,9 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                    "`/qualite` qualité des réponses\n"
                    "`/ia` quel fournisseur répond, latence, bascules\n\n"
                    "*Programme testeurs*\n"
-                   "`/rapport` rapport terrain du jour (fichier .md) · `/rapport semaine`\n"
+                   "`/rapport` rapport terrain de la semaine (fichier .md) · `/rapport 30` un mois\n"
                    "`/gencodes testeur 60 10` créer 10 accès testeur de 60 jours\n"
-                   "_Le bot envoie le rapport seul chaque soir si le cron est posé (voir `scripts/nex-cron.sh`)._\n\n"
+                   "_Le bot envoie le rapport seul chaque dimanche si le cron est posé (voir `scripts/nex-cron.sh`)._\n\n"
                    "*Codes*\n"
                    "`/codes` tous · `/codes valides` libres · `/codes utilises` consommés\n"
                    "`/gencodes <premium|pro|vip|testeur> <jours> <nombre>` en créer\n"
@@ -13074,12 +13080,13 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
 
 
 @app.post("/api/rapport")
-async def rapport_terrain(jours: int = 1, _auth: bool = Depends(verify_api_key)):
+async def rapport_terrain(jours: int = 7, _auth: bool = Depends(verify_api_key)):
     """Envoie le rapport terrain à l'admin, en fichier Markdown.
 
-    Appelé par cron : `nex-cron.sh rapport` chaque soir, `rapport-hebdo` le dimanche.
+    Appelé par cron : `nex-cron.sh rapport`, le dimanche — hebdomadaire uniquement depuis le
+    01/12/2026, le volume ne justifie pas un rapport quotidien.
     Le bot l'écrit lui-même parce que les données sont dans SA base — personne d'autre
-    ne peut les lire. Silencieux s'il n'y a rien à dire : un rapport vide chaque soir
+    ne peut les lire. Silencieux s'il n'y a rien à dire : un rapport vide
     finit par ne plus être ouvert.
     """
     jours = max(1, min(90, int(jours)))
