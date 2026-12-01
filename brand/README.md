@@ -46,6 +46,13 @@ Produit dans `brand/out/` : `HERO_v2.png` (1080×1080), `og.png` (1200×630) et 
 
 Nouveau post : ajouter une ligne `post …` dans `tools/render.sh`. Trois fonds à alterner (`th=creme`, `th=ambre` réservé à la prévention, nuit par défaut), une capture de conversation dans un téléphone (`img=…&iy=…&iz=…`, captures dans `assets/scenes/`), et des étapes numérotées (lignes séparées par `¶`). Un fil où tout est nuit se confond.
 
+**Composition (refonte du 1er décembre 2026).** L'affiche est une suite de bandes : en-tête, **bandeau kente**
+(bleu · ambre · orange, le même que la vitrine), bloc de titre, texte, **bande de losanges adinkra**, pied en
+libellés. Le motif n'est plus un voile uniforme à 6 % : c'est une bande dense qui occupe le bas, pour qu'aucune
+zone ne reste en aplat vide. Le téléphone est au format réel 9:19,5 et déborde du bas de page.
+Choisir la capture dont le contenu remplit l'écran (`scene-3` fait la bonne hauteur) : un écran à moitié blanc
+se voit tout de suite.
+
 Avant publication, relire chaque texte avec le skill `.claude/skills/humaniser-fr`.
 
 Ancienne consigne :

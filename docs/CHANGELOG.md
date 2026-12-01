@@ -3,6 +3,7 @@
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
 ## Marque et rédaction — 1er décembre 2026 (sans changement de version applicative)
+- **Refonte de la composition des affiches** (retour du Propriétaire : « espacements trop grands, zones vides, téléphone disproportionné »). L'affiche est une suite de bandes au lieu d'éléments posés sur un aplat : en-tête, bandeau kente, titre, texte, bande de losanges, pied en libellés. **Les motifs viennent de la vitrine** (losanges adinkra, kente tissé bleu · ambre · orange) : même signature sur le site et sur les affiches. Le téléphone passe au format réel 9:19,5 et déborde du bas.
 - **Affiches moins monotones** : trois fonds en alternance (nuit, crème, ambre pour la prévention), la vraie conversation affichée dans un téléphone (POST_04), et **POST_06 « Teste-le en 3 étapes »** : `/testeur`, `/mission`, puis dire ce qui coince avec ses mots — le bot capte déjà ces phrases (« ça marche pas », « j'ai pas compris ») et elles arrivent dans le rapport de la semaine.
 - **Photos de profil et couvertures** (3 versions chacune), `brand/exports/profil/`.
 - **Relecture des textes** : skill `humanizer` (blader/humanizer, MIT, version épinglée dans `SOURCE`) et son complément français `humaniser-fr` (tics d'IA en français, typographie, règles de la marque), dans `.claude/skills/`.
