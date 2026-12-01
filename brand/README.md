@@ -47,6 +47,22 @@ Produit dans `brand/out/` : `HERO_v2.png` (1080×1080), `og.png` (1200×630) et 
 Nouveau post : ajouter une ligne `post …` dans `tools/render.sh`
 (`*mot*` = accent ambre, `|` = saut de ligne dans le titre).
 
+## Profil et couvertures (page Facebook, bannière LinkedIn)
+`exports/profil/` — trois versions de chaque, à changer au fil de la campagne :
+
+| Fichier | Format | Quand |
+|---|---|---|
+| `PROFIL_nuit.png` | 1080×1080, tout dans le cercle | référence, toute l'année |
+| `PROFIL_creme.png` | 1080×1080 | variante claire (se détache dans un fil sombre) |
+| `PROFIL_ouvert.png` | 1080×1080, anneau ambre daté | du 8 décembre 2026 au 28 février 2027 |
+| `COUV_FB_avant.png` · `COUV_LI_avant.png` | 1640×624 · 1584×396 | jusqu'au 7 décembre 2026 |
+| `COUV_FB_pendant.png` · `COUV_LI_pendant.png` | idem | du 8 décembre 2026 au 28 février 2027 |
+| `COUV_FB_durable.png` · `COUV_LI_durable.png` | idem | à partir du 1er mars 2027 |
+
+Facebook : le message tient dans la bande centrale (le mobile recadre les côtés). LinkedIn : la
+photo de profil couvre le bas gauche, le message est à droite. **La bannière LinkedIn va sur le
+profil personnel du fondateur, dont la photo reste un vrai portrait** — jamais le logo.
+
 ## Supports imprimés
 | Fichier | Format | Usage |
 |---|---|---|

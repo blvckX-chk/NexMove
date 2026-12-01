@@ -4,13 +4,13 @@
 # L'API écoute sur 127.0.0.1:8000 (pas besoin du tunnel pour les tâches internes).
 #
 # Lignes crontab conseillées (crontab -e) :
-#   30 20 * * *  /root/infra/nexmove-src/scripts/nex-cron.sh rapport          # rapport du soir
-#   30 18 * * 0  /root/infra/nexmove-src/scripts/nex-cron.sh rapport-hebdo    # bilan du dimanche
+#   30 18 * * 0  /root/infra/nexmove-src/scripts/nex-cron.sh rapport          # rapport de la semaine (dimanche)
 #   15 17 * * 2,5 /root/infra/nexmove-src/scripts/nex-cron.sh rappel-testeurs # relance mardi et vendredi
 #   40 6 * * 1,4  /root/infra/nexmove-src/scripts/nex-cron.sh banniere        # file de bannieres (lundi, jeudi)
 #
-# Le rapport ne part QUE s'il a quelque chose à dire : un rapport vide chaque soir
-# finit par ne plus être ouvert.
+# Le rapport est HEBDOMADAIRE uniquement (décision du 01/12/2026) : au volume actuel, un rapport
+# quotidien ne contient presque rien. Il ne part QUE s'il a quelque chose à dire.
+# `rapport-hebdo` reste accepté pour les crontabs déjà posées ; la ligne du soir est à retirer.
 set -uo pipefail
 ENV_FILE="${ENV_FILE:-/root/infra/forge-nex-api/.env}"
 PORT="${API_PORT:-8000}"
@@ -19,8 +19,7 @@ QS=""
 case "$EP" in
   collect|notify|relances|rappel-testeurs) ;;
   banniere)       EP="banniere/refresh" ;;
-  rapport)        QS="?jours=1" ;;
-  rapport-hebdo)  EP="rapport"; QS="?jours=7" ;;
+  rapport|rapport-hebdo) EP="rapport"; QS="?jours=7" ;;
   *) echo "usage: $0 <collect|notify|relances|rapport|rapport-hebdo|rappel-testeurs|banniere>"; exit 2;;
 esac
 KEY="$(grep -E '^FORGE_NEX_API_KEY=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d "\"' ")"

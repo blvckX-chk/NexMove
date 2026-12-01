@@ -1,0 +1,79 @@
+<!doctype html>
+<!-- Couvertures NexMove. Système : voir _base.css.
+     ?f=fb : page Facebook, 1640×624 (affichée 820×312 sur ordinateur ; le mobile recadre les côtés,
+             tout le message tient donc dans la bande centrale de 1100 px).
+     ?f=li : bannière du profil LinkedIn personnel, 1584×396 (la photo de profil couvre le bas
+             gauche : le message est à droite).
+     ?v=avant    : jusqu'au 7 décembre 2026 — annonce la présentation du 8.
+     ?v=pendant  : du 8 décembre 2026 au 28 février 2027 — l'offre testeurs, datée.
+     ?v=durable  : après la campagne, ou à tout moment — la promesse, sans date.
+     Aucune rareté, aucun chiffre, aucune affiliation : règles de brand/README.md. -->
+<html lang="fr"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;700&family=Geist+Mono:wght@400;700&display=block" rel="stylesheet">
+<link rel="stylesheet" href="_base.css">
+<style>
+html,body{margin:0}
+.p{width:var(--w);height:var(--h)}
+.zone{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;z-index:3}
+.kick{font-size:var(--ks);color:var(--ambre);margin-bottom:var(--g1)}
+.titre{font-size:var(--ts)}
+.titre em{font-style:normal;color:var(--ambre)}
+.sous{font-size:var(--ss);color:var(--mut);margin-top:var(--g2);max-width:var(--sw);line-height:1.35}
+.sous b{color:var(--off)}
+.url{font-family:'Geist Mono',monospace;font-weight:700;font-size:var(--us);color:var(--off);letter-spacing:.04em;margin-top:var(--g2)}
+.url span{color:var(--ambre)}
+.wm{position:absolute;font-size:var(--wms);z-index:3}
+.rule{position:absolute;z-index:3}
+.mark{position:absolute;z-index:2;opacity:1}
+/* Facebook 1640×624 : bande utile centrale x 270→1370 */
+.fb{--w:1640px;--h:624px;--ks:21px;--ts:84px;--ss:27px;--us:22px;--g1:16px;--g2:20px;--sw:760px;--wms:38px}
+.fb .zone{left:290px;width:830px;top:150px;bottom:auto;justify-content:flex-start}
+.fb .wm{left:290px;top:52px}
+.fb .rule{left:290px;top:108px;width:110px}
+.fb .mark{right:276px;top:186px;height:250px}
+.fb.v-durable{--ts:74px}
+/* LinkedIn 1584×396 : photo en bas à gauche, message à droite de x=520 */
+.li{--w:1584px;--h:396px;--ks:17px;--ts:64px;--ss:21px;--us:18px;--g1:12px;--g2:14px;--sw:640px;--wms:30px}
+.li .zone{left:560px;width:720px}
+.li .wm{left:72px;top:46px}
+.li .rule{left:560px;top:52px;width:90px}
+.li .mark{right:80px;top:98px;height:200px}
+</style></head><body>
+<div class="p" id="p">
+  <div class="motif"></div>
+  <img class="mark" src="../assets/mark.png" alt="" onerror="this.outerHTML='<div class=&quot;mark-slot&quot;>MARQUE N</div>'">
+  <div class="wm" id="wm">Nex<b>Move</b></div>
+  <div class="rule"></div>
+  <div class="zone">
+    <div class="kick mono" id="k"></div>
+    <div class="titre display" id="t"></div>
+    <div class="sous" id="s"></div>
+    <div class="url" id="u">nexmove.blvckunlimited.space</div>
+  </div>
+</div>
+<script>
+const q=new URLSearchParams(location.search), f=q.get('f')||'fb', v=q.get('v')||'pendant';
+document.getElementById('p').classList.add(f, 'v-'+v);
+const T={
+  avant:{k:'Présentation le mardi 8 décembre 2026',
+         t:'Regarde-le<br><em>travailler.</em>',
+         s:'Un conseiller emploi, études et bourses, <b>dans ta messagerie</b>. Construit à Cotonou.'},
+  pendant:{k:'Programme testeurs · jusqu\'au 1er mars 2027',
+         t:'Tout est ouvert.<br><em>Dis-nous ce qui coince.</em>',
+         s:'CV, lettres, offres notées, bourses, entretiens. <b>Sans quota, sans carte bancaire.</b> Tape /testeur dans le bot.'},
+  durable:{k:'Emploi · Études · Bourses',
+         t:'Postule moins au hasard.<br><em>Décroche plus.</em>',
+         s:'Un conseiller qui lit ton CV, trouve de vraies opportunités et te dit pourquoi chacune te correspond. <b>Telegram et WhatsApp.</b>'}
+}[v];
+// LinkedIn : profil personnel, la marque parle à la première personne du fondateur.
+if(f==='li'){
+  if(v==='avant'){T.k='Je présente NexMove le 8 décembre 2026'; T.s='Un conseiller emploi, études et bourses, <b>dans la messagerie</b>. Construit à Cotonou.';}
+  if(v==='pendant'){T.s='Je cherche des testeurs : <b>tout est ouvert</b>, en échange de vos retours.';}
+  if(v==='durable'){T.k='Je construis NexMove'; T.t='Postuler moins au hasard.<br><em>Décrocher plus.</em>'; T.s='Un conseiller emploi, études et bourses, <b>dans la messagerie</b>. Cotonou, Bénin.';}
+}
+document.getElementById('k').textContent=T.k;
+document.getElementById('t').innerHTML=T.t;
+document.getElementById('s').innerHTML=T.s;
+if(f==='li'){document.getElementById('u').style.display=v==='durable'?'none':'';}
+</script>
+</body></html>

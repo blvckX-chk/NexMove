@@ -235,3 +235,44 @@ def test_le_cron_connait_le_rapport_et_les_rappels():
     for ep in ("rapport", "rapport-hebdo", "rappel-testeurs"):
         assert ep in sh, ep
     assert "crontab" in sh, "les lignes crontab doivent être documentées dans le script"
+
+
+# ── 6. Rapport hebdomadaire uniquement (01/12/2026) ──
+# Au volume actuel, un rapport quotidien ne contient presque rien : il finit par ne plus être
+# ouvert. Le rapport automatique est donc hebdomadaire, et `/rapport` couvre sept jours.
+
+def test_rapport_sans_argument_couvre_la_semaine(monkeypatch):
+    recu = {}
+
+    async def _fichier(sess, nom, data, caption=""):
+        recu["nom"] = nom
+        return True
+    monkeypatch.setattr(main, "deliver_file", _fichier)
+    s = _sess(user_id="admin-99", chat_id="admin-99")
+    _run(main.process_text_message(s, "/rapport"))
+    assert recu["nom"].endswith("-7j.md")
+
+
+def test_rapport_jour_reste_possible_a_la_main(monkeypatch):
+    recu = {}
+
+    async def _fichier(sess, nom, data, caption=""):
+        recu["nom"] = nom
+        return True
+    monkeypatch.setattr(main, "deliver_file", _fichier)
+    s = _sess(user_id="admin-99", chat_id="admin-99")
+    _run(main.process_text_message(s, "/rapport jour"))
+    assert recu["nom"].endswith("-1j.md")
+
+
+def test_le_cron_n_envoie_plus_de_rapport_quotidien():
+    sh = (RACINE / "scripts" / "nex-cron.sh").read_text(encoding="utf-8")
+    assert "jours=1" not in sh
+    assert "rapport du soir" not in sh
+    lignes = [l for l in sh.splitlines() if "nex-cron.sh rapport" in l and l.lstrip("# ").strip()]
+    assert lignes and all(" * * 0 " in l or "* * 0" in l for l in lignes), lignes
+
+
+def test_l_endpoint_rapport_est_hebdomadaire_par_defaut():
+    import inspect
+    assert inspect.signature(main.rapport_terrain).parameters["jours"].default == 7

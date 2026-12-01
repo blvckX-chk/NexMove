@@ -2,6 +2,13 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.23 — Rapport hebdomadaire uniquement
+**Décision du Propriétaire du 1er décembre 2026** : au volume actuel, un rapport par jour ne contient presque rien, et ce qui ne dit rien finit par ne plus être ouvert. Le rapport terrain passe à la semaine.
+
+- `/rapport` couvre **sept jours par défaut** ; `/rapport 30` un mois ; `/rapport jour` reste disponible à la main, pour vérifier un correctif précis.
+- `nex-cron.sh rapport` envoie le rapport de la semaine ; `rapport-hebdo` reste accepté pour les crontabs déjà posées. **Sur le serveur, retirer la ligne `30 20 * * *` du rapport du soir.**
+- `/api/rapport` est hebdomadaire par défaut. Des tests verrouillent les trois.
+
 ## v4.22 — Mesurer la campagne avant de la lancer · affiches de décembre
 **Un manque trouvé en préparant la campagne.** `/start src_…` et `/srcstats` existent depuis longtemps — mais **aucun lien de la vitrine ne portait de code de source**. Après décembre, on n'aurait pas pu dire combien de personnes étaient venues par le site, ni par quel bouton, et donc pas décider de ce qu'il faut refaire en janvier. Mesurer après coup ce qu'on n'a pas marqué avant est impossible.
 
