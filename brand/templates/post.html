@@ -1,84 +1,127 @@
 <!doctype html>
 <!-- Post de campagne 1080×1350 (4:5). Paramètres d'URL :
-     k = kicker (label mono) · t = titre (« | » = saut de ligne, *mot* = accent ambre) · b = texte · n = folio (ex. 01/03)
-     th = nuit (défaut) | creme (fond clair) | ambre (alerte : fond ambre, à réserver aux messages de prévention)
-     img = capture de conversation (ex. ../assets/scenes/scene-1.png) affichée dans un téléphone ; iy = où commence
-           la conversation dans la capture (pixels de l'image source) ; iz = zoom (ex. 1.3)
+     k = kicker (label mono) · t = titre (« | » = saut de ligne, *mot* = accent) · b = texte · n = folio (ex. 01/06)
+     th = nuit (défaut) | creme (fond clair) | ambre (alerte : fond ambre, réservé à la prévention)
+     img = capture de conversation (ex. ../assets/scenes/scene-1.png) dans un téléphone 9:19,5 qui déborde en bas
+           iy = où commence la conversation dans la capture (pixels de l'image source) · iz = zoom (ex. 1.16)
      Texte en étapes : lignes séparées par « ¶ » dans b -> liste numérotée (guide de test).
-     Varier les thèmes d'un post à l'autre : un fil où tout est nuit finit par se confondre.
-     Ex. : post.html?k=Le%20constat&t=Tu%20postules%20partout.|*Personne*%20ne%20répond.&b=...&n=01/03 -->
+
+     SYSTÈME (refonte 01/12/2026, après « espacements trop grands, zones vides, téléphone disproportionné ») :
+     - Composition en bandes : en-tête, bandeau kente, bloc de titre, texte, bande de motif, pied.
+       La page est un flex vertical : aucune zone ne reste vide, le titre et le texte occupent ce qui reste.
+     - Le bandeau kente (bleu · ambre · orange) et les losanges adinkra viennent de la vitrine : c'est la
+       même signature sur le site et sur les affiches.
+     - Le motif n'est plus un voile uniforme à 6 % : c'est une BANDE dense qui remplit le bas de page.
+     - Marges 72 px, titre 104 px max, interlignage 0,88 : le texte porte la page, pas le vide. -->
 <html lang="fr"><head><meta charset="utf-8">
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;700&family=Geist+Mono:wght@400;700&display=block" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;600;700&family=Geist+Mono:wght@400;700&display=block" rel="stylesheet">
 <link rel="stylesheet" href="_base.css">
 <style>
 html,body{width:1080px;height:1350px}
-.p{width:1080px;height:1350px}
-.head{position:absolute;left:84px;top:84px;right:84px;display:flex;align-items:baseline;justify-content:space-between;z-index:3}
-.head .wm{font-size:52px}
+.p{width:1080px;height:1350px;display:flex;flex-direction:column;padding:68px 72px 60px}
+.p>*{position:relative;z-index:3}
+.motif{display:none}
+
+/* 1. En-tête : marque + folio, puis bandeau kente pleine largeur */
+.head{display:flex;align-items:baseline;justify-content:space-between;flex:none}
+.head .wm{font-size:54px}
 .folio{font-size:20px;color:var(--mut)}
-.rule{position:absolute;left:84px;top:164px;width:150px}
-.kick{position:absolute;left:86px;top:430px;font-size:24px;color:var(--ambre)}
-.title{position:absolute;left:82px;top:478px;width:900px;font-size:118px;text-wrap:balance}
+.kente{flex:none;height:14px;margin:22px -72px 0;background-repeat:repeat-x;background-size:96px 14px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='14'%3E%3Cpath d='M0 14 16 0 32 14Z' fill='%231B52B0'/%3E%3Cpath d='M32 14 48 0 64 14Z' fill='%23E0A020'/%3E%3Cpath d='M64 14 80 0 96 14Z' fill='%23C2410C'/%3E%3C/svg%3E")}
+
+/* 2. Bloc central : kicker, titre, texte. Occupe tout l'espace restant. */
+.mid{flex:1;display:flex;flex-direction:column;justify-content:safe center;gap:26px;padding:40px 0 34px;min-height:0}
+.kick{font-size:24px;color:var(--ambre);flex:none}
+.title{font-size:104px;width:100%;text-wrap:balance;flex:none}
 .title em{font-style:normal;color:var(--ambre)}
-.body{position:absolute;left:86px;width:780px;font-size:34px;line-height:1.38;color:#C9D1E6;text-wrap:pretty}
-.foot{position:absolute;left:84px;right:84px;bottom:72px;display:flex;align-items:flex-end;justify-content:space-between}
-.foot .url{font-family:'Geist Mono',monospace;font-size:24px;color:var(--vert)}
-.foot .ch{font-family:'Geist Mono',monospace;font-size:20px;color:var(--mut);letter-spacing:.06em;margin-top:8px}
-.mark,.mark-slot{height:132px;width:132px}
+.body{font-size:34px;line-height:1.36;color:#C9D1E6;max-width:880px;text-wrap:pretty;flex:none}
+
+/* 3. Bande de motif : remplit le bas au lieu d'un aplat vide (losanges de la vitrine, denses) */
+.bande{flex:none;height:330px;margin:0 -72px;opacity:.5;background-size:72px 72px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cg fill='none' stroke-width='1.6'%3E%3Cpath d='M36 4 68 36 36 68 4 36Z' stroke='%231B52B0'/%3E%3Cpath d='M36 17 55 36 36 55 17 36Z' stroke='%23E0A020'/%3E%3C/g%3E%3C/svg%3E")}
+
+/* 4. Pied : coordonnées en libellés (pas de carte, pas d'émoji) + marque */
+.foot{flex:none;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding-top:28px;
+  border-top:2px solid var(--line)}
+.foot .co{display:flex;gap:56px}
+.foot .lab{font-family:'Geist Mono',monospace;font-weight:700;font-size:16px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--mut);margin-bottom:7px}
+.foot .val{font-family:'Geist Mono',monospace;font-weight:700;font-size:25px;color:var(--vert)}
+.foot .val.sec{color:var(--off);font-size:23px}
+.mark,.mark-slot{height:108px;width:108px;flex:none}
 .mark{width:auto}
 .mark-slot{position:static;font-size:12px}
-svg.mk{height:132px;width:auto;display:block}
+svg.mk{height:108px;width:auto;display:block}
+
 /* Thème crème */
 .th-creme{background:#F4F1EA;color:#0B1326}
 .th-creme .wm{color:#0B1326}.th-creme .wm b{color:#1B52B0}
 .th-creme .title{color:#0B1326}.th-creme .title em{color:#B57A00}
 .th-creme .kick{color:#B57A00}.th-creme .body{color:#33405e}.th-creme .folio{color:#5b6684}
-.th-creme .foot .url{color:#1B52B0}.th-creme .foot .ch{color:#5b6684}
-.th-creme .rule{background:#B57A00}.th-creme .motif{opacity:.09}
-/* Thème ambre : alerte */
+.th-creme .foot{border-top-color:#d8d2c4}.th-creme .lab{color:#6b7487}
+.th-creme .val{color:#1B52B0}.th-creme .val.sec{color:#0B1326}
+.th-creme .bande{opacity:.42}
+
+/* Thème ambre : alerte, réservé à la prévention */
 .th-ambre{background:#E0A020;color:#0B1326}
-.th-ambre .motif{display:none}
-.th-ambre .wm,.th-ambre .title,.th-ambre .kick{color:#0B1326}.th-ambre .wm b{color:#0B1326}
+.th-ambre .wm,.th-ambre .wm b,.th-ambre .title,.th-ambre .kick{color:#0B1326}
 .th-ambre .title em{color:#E0A020;background:#0B1326;padding:0 .12em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-.th-ambre .body{color:#1d2535}.th-ambre .folio,.th-ambre .foot .ch{color:#3d3420}
-.th-ambre .foot .url{color:#0B1326}.th-ambre .rule{background:#0B1326}
-/* Mise en page téléphone */
-.ph .kick{top:250px}.ph .title{top:296px;width:540px;font-size:92px}.ph .body{width:480px;font-size:29px}
-.phone{position:absolute;right:66px;top:250px;width:420px;height:1000px;border-radius:58px;background:#17223c;padding:14px;box-shadow:0 0 0 2px #2a375c;z-index:2}
-.th-creme .phone{background:#0B1326}
-.phone .scr{position:relative;width:100%;height:100%;border-radius:46px;overflow:hidden;background:#fff}
+.th-ambre .body{color:#1d2535}.th-ambre .folio,.th-ambre .lab{color:#5a4a1e}
+.th-ambre .foot{border-top-color:#0B1326}.th-ambre .val,.th-ambre .val.sec{color:#0B1326}
+.th-ambre .bande{opacity:.5;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cg fill='none' stroke-width='2'%3E%3Cpath d='M36 4 68 36 36 68 4 36Z' stroke='%230B1326'/%3E%3Cpath d='M36 17 55 36 36 55 17 36Z' stroke='%23C2410C'/%3E%3C/g%3E%3C/svg%3E")}
+
+/* Mise en page « téléphone » : colonne de texte à gauche, appareil 9:19,5 qui déborde en bas */
+.ph .mid{width:466px;padding-right:0}
+.ph .title{font-size:86px}
+.ph .body{font-size:30px;max-width:466px}
+.ph .bande{margin-right:0;width:466px;height:200px}
+.ph .foot{width:466px}
+.ph .foot .co{flex-direction:column;gap:14px}
+.ph .foot .val{font-size:22px}
+.ph .mark,.ph svg.mk,.ph .mark-slot{display:none}
+.phone{position:absolute;right:56px;top:252px;width:454px;height:984px;border-radius:52px;background:#0f1930;
+  padding:13px;box-shadow:0 0 0 2px #2b3a60,0 40px 90px rgba(0,0,0,.45);z-index:2}
+.th-creme .phone{background:#0B1326;box-shadow:0 0 0 2px #c9c2b2,0 40px 90px rgba(11,19,38,.2)}
+.phone .scr{position:relative;width:100%;height:100%;border-radius:40px;overflow:hidden;background:#fff}
 .phone .scr img{position:absolute;left:0;width:100%}
-.phone .notch{position:absolute;top:26px;left:50%;width:110px;height:26px;margin-left:-55px;border-radius:14px;background:#0B1326;z-index:3}
-.ph .foot{left:84px;right:auto;width:480px}
-.ph .foot .mark,.ph .foot svg.mk,.ph .foot .mark-slot{display:none}
-/* Étapes */
-ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:30px}
-ol.steps li{display:grid;grid-template-columns:76px 1fr;gap:18px;align-items:start}
-ol.steps li b{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:76px;line-height:.8;color:var(--ambre)}
+.phone .notch{position:absolute;top:24px;left:50%;width:132px;height:30px;margin-left:-66px;border-radius:16px;
+  background:#0B1326;z-index:3}
+
+/* Étapes numérotées */
+ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:26px}
+ol.steps li{display:grid;grid-template-columns:72px 1fr;gap:20px;align-items:start}
+ol.steps li b{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:72px;line-height:.78;color:var(--ambre)}
 .th-creme ol.steps li b{color:#B57A00}
-ol.steps li code{font-family:'Geist Mono',monospace;font-weight:700;font-size:.92em;background:rgba(224,160,32,.18);padding:0 .25em;border-radius:6px}
+ol.steps li code{font-family:'Geist Mono',monospace;font-weight:700;font-size:.9em;
+  background:rgba(224,160,32,.2);padding:.04em .28em;border-radius:6px}
+.th-creme ol.steps li code{background:rgba(181,122,0,.16)}
 </style></head><body>
 <div class="p">
-  <div class="motif"></div>
   <div class="head"><div class="wm">Nex<b>Move</b></div><div class="folio mono" id="n"></div></div>
-  <div class="rule"></div>
-  <div class="kick mono" id="k"></div>
-  <div class="title display" id="t"></div>
-  <div class="body" id="b"></div>
+  <div class="kente"></div>
+  <div class="mid">
+    <div class="kick mono" id="k"></div>
+    <div class="title display" id="t"></div>
+    <div class="body" id="b"></div>
+  </div>
+  <div class="bande"></div>
   <div class="foot">
-    <div><div class="url">nexmove.blvckunlimited.space</div><div class="ch">Telegram · WhatsApp · Conseiller IA</div></div>
+    <div class="co">
+      <div><div class="lab">Le site</div><div class="val">nexmove.blvckunlimited.space</div></div>
+      <div><div class="lab">Le bot</div><div class="val sec">Telegram · WhatsApp</div></div>
+    </div>
     <img class="mark" src="../assets/mark.png" alt="" onerror="this.outerHTML='<div class=&quot;mark-slot&quot;>MARQUE N</div>'">
   </div>
 </div>
 <script>
 const q = new URLSearchParams(location.search);
 const esc = s => (s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-document.getElementById('k').textContent = q.get('k') || '';
-document.getElementById('n').textContent = q.get('n') || '';
-document.getElementById('t').innerHTML = esc(q.get('t')).split('|').join('<br>').replace(/\*(.+?)\*/g, '<em>$1</em>');
 const th = q.get('th') || 'nuit', img = q.get('img');
 const P = document.querySelector('.p');
 P.classList.add('th-' + th);
+document.getElementById('k').textContent = q.get('k') || '';
+document.getElementById('n').textContent = q.get('n') || '';
+document.getElementById('t').innerHTML = esc(q.get('t')).split('|').join('<br>').replace(/\*(.+?)\*/g, '<em>$1</em>');
 const B = document.getElementById('b'), raw = q.get('b') || '';
 if (raw.includes('¶')) {
   // Étapes : `mot` -> commande en police mono
@@ -93,7 +136,7 @@ if (img) {
   // iz = zoom (1 = capture entière en largeur) : on recentre sur la colonne de conversation.
   const im = ph.querySelector('img'), iy = +(q.get('iy') || 0), iz = +(q.get('iz') || 1);
   im.style.width = (iz * 100) + '%'; im.style.left = (-(iz - 1) / 2 * 100) + '%';
-  im.onload = () => { im.style.top = (-iy * im.clientWidth / im.naturalWidth + 40) + 'px'; };
+  im.onload = () => { im.style.top = (-iy * im.clientWidth / im.naturalWidth + 78) + 'px'; };
   im.src = img;
 }
 if (th !== 'nuit') {
@@ -108,10 +151,11 @@ if (th !== 'nuit') {
     m.replaceWith(sv);
   });
 }
-// Le texte se place sous le titre, quelle que soit sa hauteur.
+// Le titre ne doit jamais pousser le texte hors de la page : on réduit par paliers si besoin.
 document.fonts.ready.then(() => {
-  const t = document.getElementById('t');
-  document.getElementById('b').style.top = (t.offsetTop + t.offsetHeight + (raw.includes('¶') ? 56 : 40)) + 'px';
+  const mid = document.querySelector('.mid'), t = document.getElementById('t');
+  let size = parseFloat(getComputedStyle(t).fontSize);
+  while (mid.scrollHeight > mid.clientHeight && size > 54) { size -= 4; t.style.fontSize = size + 'px'; }
 });
 </script>
 </body></html>
