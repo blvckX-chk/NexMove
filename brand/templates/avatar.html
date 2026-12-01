@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Photo de profil de la PAGE NexMove (Facebook, LinkedIn page, WhatsApp Business, Telegram).
+     1080×1080, tout le contenu dans le cercle de recadrage (les réseaux affichent un rond).
+     ?v=nuit    : marque sur fond nuit — version de référence, avant et après campagne.
+     ?v=creme   : marque en encre nuit sur crème — se détache dans un fil sombre (WhatsApp, Telegram).
+     ?v=ouvert  : version de campagne — anneau ambre « OUVERT JUSQU'AU 1ER MARS 2027 ».
+     La marque est le fichier officiel (assets/mark.svg) ; la version crème ne change que sa couleur. -->
+<html lang="fr"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@700&display=block" rel="stylesheet">
+<style>
+:root{--nuit:#0B1326;--ambre:#E0A020;--off:#F4F1EA;--ambreF:#B57A00}
+html,body{margin:0;width:1080px;height:1080px;background:var(--nuit)}
+.a{position:relative;width:1080px;height:1080px;display:grid;place-items:center;overflow:hidden}
+.a.creme{background:var(--off)}
+.a.nuit,.a.ouvert{background:var(--nuit)}
+.mk{width:600px;height:auto;display:block}
+.a.ouvert .mk{width:520px;margin-top:-30px}
+svg.ring{position:absolute;inset:0}
+</style></head><body>
+<div class="a" id="a"><div id="m"></div></div>
+<script>
+const v=new URLSearchParams(location.search).get('v')||'nuit';
+const a=document.getElementById('a'); a.classList.add(v);
+fetch('../assets/mark.svg').then(r=>r.text()).then(t=>{
+  if(v==='creme'){ t=t.replace(/#FFFFFF/gi,'#0B1326').replace(/#E0A020/gi,'#B57A00'); }
+  const m=document.getElementById('m'); m.innerHTML=t;
+  const s=m.querySelector('svg'); s.removeAttribute('width'); s.removeAttribute('height'); s.classList.add('mk');
+  if(v==='ouvert'){
+    // Anneau : filet ambre sur 360°, texte en arc dans la moitié basse, lisible à l'endroit.
+    const NS='http://www.w3.org/2000/svg';
+    a.insertAdjacentHTML('beforeend',
+      `<svg class="ring" viewBox="0 0 1080 1080">
+        <defs><path id="arc" d="M 94 540 A 446 446 0 0 0 986 540"/></defs>
+        <circle cx="540" cy="540" r="428" fill="none" stroke="#E0A020" stroke-width="12"/>
+        <path d="M 112 540 A 428 428 0 0 0 968 540" fill="none" stroke="#E0A020" stroke-width="96" stroke-linecap="butt"/>
+        <text font-family="Geist Mono" font-weight="700" font-size="50" letter-spacing="6" fill="#0B1326">
+          <textPath href="#arc" startOffset="50%" text-anchor="middle" dy="0">OUVERT JUSQU'AU 1ER MARS 2027</textPath>
+        </text>
+      </svg>`);
+  }
+  document.title='ok';
+});
+</script>
+</body></html>

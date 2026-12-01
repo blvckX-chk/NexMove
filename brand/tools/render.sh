@@ -46,6 +46,13 @@ postpdf POST_02_testeurs "Programme testeurs · ouvert à tous" "Tout est ouvert
 postpdf POST_03_score    "Comment ça marche" "Ton CV, noté|*offre par offre*." "Pour chaque offre : un score expliqué, tes points forts et ce qu'il reste à renforcer. Puis la lettre et le CV adaptés, prêts à envoyer." "03 / 05"
 postpdf POST_04_regarde  "Avant de te lancer" "Regarde-le|*travailler*." "Trois vraies conversations, de bout en bout : quand tu ne sais pas par où commencer, quand tu envoies ton CV, quand on te demande de l'argent. Puis décide. Tout est sur le site, page « Comment ça marche »." "04 / 05"
 postpdf POST_05_visa     "À faire circuler" "Un visa|ne s'achète *pas*." "Un vrai employeur, une vraie école, une vraie ambassade ne te demandent jamais d'argent pour un emploi, un visa ou une admission. Les seuls frais se paient au guichet officiel, avec un reçu à ton nom." "05 / 05"
+# Photo de profil et couvertures de la page (3 versions chacune : avant / pendant / après campagne)
+mkdir -p out/profil
+for v in nuit creme ouvert; do DSF=1 node tools/shot.js "$B/avatar.html?v=$v" "out/profil/PROFIL_$v.png" 1080 1080; done
+for v in avant pendant durable; do
+  DSF=1 node tools/shot.js "$B/cover.html?f=fb&v=$v" "out/profil/COUV_FB_$v.png" 1640 624
+  DSF=1 node tools/shot.js "$B/cover.html?f=li&v=$v" "out/profil/COUV_LI_$v.png" 1584 396
+done
 # Supports imprimés (PDF prêt à imprimer + aperçus 300 DPI)
 node tools/print.js "$B/affiche-a4.html" out/affiche-a4 216 303
 node tools/print.js "$B/carte-visite.html" out/carte-visite 91 61 .card
