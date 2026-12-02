@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.23.0"
+VERSION         = "4.24.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -6996,7 +6996,10 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
         elif sous in ("rafraichir", "rafraîchir", "chercher", "refresh"):
             # Lance maintenant ce que fait le cron, et montre le résultat. Sans ça, une
             # file vide ne disait pas si le cron avait tourné, échoué ou rien trouvé.
-            r = await _banniere_rafraichir()
+            # `/banniere rafraichir Canada, Luxembourg` cherche ces pays-là ; sans argument,
+            # c'est le balayage du cron.
+            demandes = [p for p in re.split(r"[,;]| et ", parts[2]) if p.strip()] if len(parts) > 2 else None
+            r = await _banniere_rafraichir(demandes)
             if r.get("note") == "file pleine":
                 msg = f"🎏 File pleine ({r['file']}). Rien cherché : retire ou laisse expirer."
             elif r["ajoutees"]:
@@ -7006,10 +7009,13 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                        + ("\n\n_Pas encore publiés : vérifie chaque date sur la page de "
                           "l'organisme, puis `/banniere valider <id>`._" if r.get("a_valider") else ""))
             else:
+                suiv = ", ".join(r.get("suivants") or []) or "d'autres pays"
                 msg = (f"🎏 Recherche faite sur *{', '.join(r['cherches']) or 'aucun pays'}* : "
                        "rien de vérifiable trouvé.\n\n"
                        "C'est un résultat normal en fin d'année : beaucoup d'appels 2027 ne sont "
-                       "pas encore publiés. Le prochain passage cherchera d'autres pays.")
+                       f"pas encore publiés. Prochain passage : *{suiv}*.\n\n"
+                       "Pour chercher ailleurs tout de suite : "
+                       "`/banniere rafraichir Canada, Luxembourg, Brésil`.")
         elif sous in ("ajouter", "ajout") and len(parts) > 2:
             # Saisie manuelle : pays | titre | url | date limite [| date d'ouverture].
             # Le Propriétaire vérifie une source mieux qu'un cron : ce qu'il ajoute est
@@ -7049,7 +7055,8 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                        "La vitrine affiche alors seulement son relevé officiel intégré "
                        "(Campus France, Parcoursup). C'est correct : mieux vaut peu qu'une "
                        "échéance périmée.\n\n"
-                       "`/banniere rafraichir` lance une recherche maintenant.\n"
+                       "`/banniere rafraichir` lance une recherche maintenant · "
+                       "`/banniere rafraichir Canada, Brésil` cherche ces pays-là.\n"
                        "`/banniere ajouter …` pour en mettre une à la main.")
             else:
                 lignes = []
@@ -7074,7 +7081,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                          "d'abord, échéance la plus proche en tête, puis ceux annoncés ; les "
                          "pays alternent. Chacun sort seul à sa date limite.\n\n"
                          "`/banniere valider <id>` · `/banniere retirer <id>`\n"
-                         "`/banniere rafraichir` · `/banniere ajouter …`")
+                         "`/banniere rafraichir [pays, pays]` · `/banniere ajouter …`")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
 
@@ -12687,10 +12694,18 @@ async def osint_mobilite(request: MobilityRequest, _auth: bool = Depends(verify_
 #    garantissent qu'une date vient d'une vraie page — pas que cette page dit vrai. La
 #    recherche reste automatique ; la publication demande un geste : `/banniere valider`.
 #    Désactivable (BANNIERE_VALIDATION=0), mais ce serait parier sur les agrégateurs.
+# Pays balayés par le cron. Liste élargie le 02/12/2026 : le Propriétaire a demandé
+# « pourquoi pas le Canada, le Luxembourg, le Brésil ? » — les deux derniers manquaient.
+# Les pays voisins comptent autant que l'Europe : beaucoup de bourses se jouent dans la
+# sous-région, et un départ court est plus atteignable qu'un départ lointain.
 _BANNIERE_PAYS = (
     "France", "Canada", "Allemagne", "Belgique", "Maroc", "Tunisie", "Turquie",
     "Chine", "Maurice", "Rwanda", "Hongrie", "Japon", "Corée du Sud", "Inde",
     "Égypte", "Italie", "Espagne", "Algérie", "Sénégal", "Afrique du Sud",
+    "Luxembourg", "Brésil", "Portugal", "Pays-Bas", "Suisse", "Royaume-Uni",
+    "Irlande", "Pologne", "Russie", "Arabie saoudite", "Émirats arabes unis",
+    "Qatar", "Côte d'Ivoire", "Ghana", "Nigeria", "Togo", "Bénin", "Kenya",
+    "Australie", "Nouvelle-Zélande",
 )
 BANNIERE_FILE_MAX = int(os.getenv("BANNIERE_FILE_MAX", "8"))
 BANNIERE_MARGE_JOURS = int(os.getenv("BANNIERE_MARGE_JOURS", "10"))
@@ -12798,7 +12813,7 @@ async def _banniere_decouvrir(pays: str, today: date) -> list:
     return sortie
 
 
-async def _banniere_rafraichir() -> dict:
+async def _banniere_rafraichir(pays_demandes: list | None = None) -> dict:
     """Complète la file avec des programmes de pays ABSENTS de la file.
 
     Partagé par le cron (`POST /api/banniere/refresh`) et par `/banniere rafraichir` en
@@ -12820,7 +12835,15 @@ async def _banniere_rafraichir() -> dict:
     if candidats:
         k = today.timetuple().tm_yday % len(candidats)
         candidats = candidats[k:] + candidats[:k]
-    cherches = candidats[:3]                 # 3 pays par passage : on étale la dépense
+    if pays_demandes:
+        # Pays nommés par le Propriétaire : on cherche CEUX-LÀ, même s'ils ne sont pas dans
+        # la liste du cron. Sans ça, relancer la commande rendait le même résultat et il n'y
+        # avait aucun moyen de dire « cherche le Canada ».
+        cherches = [p.strip() for p in pays_demandes if p.strip()][:4]
+        suivants = candidats[:3]
+    else:
+        cherches = candidats[:3]             # 3 pays par passage : on étale la dépense
+        suivants = candidats[3:6]
     statut = "a_valider" if BANNIERE_VALIDATION else "publiee"
     ajoutees, details = 0, []
     for pays in cherches:
@@ -12853,8 +12876,8 @@ async def _banniere_rafraichir() -> dict:
     logger.info(f"[banniere] file={len(file_actuelle)} cherches={cherches} "
                 f"ajoutees={ajoutees} purgees={purgees}")
     return {"ok": True, "file": len(file_actuelle) + ajoutees, "ajoutees": ajoutees,
-            "purgees": purgees, "cherches": cherches, "details": details,
-            "a_valider": statut == "a_valider"}
+            "purgees": purgees, "cherches": cherches, "suivants": suivants,
+            "details": details, "a_valider": statut == "a_valider"}
 
 
 @app.get("/api/banniere")

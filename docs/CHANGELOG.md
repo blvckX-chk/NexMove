@@ -2,6 +2,13 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.24 — Chercher une bannière dans un pays nommé
+**Constat du Propriétaire, 2 décembre 2026** : deux `/banniere rafraichir` le même jour renvoient les mêmes trois pays (Espagne, Algérie, Sénégal — la rotation est journalière, c'est voulu), et il n'y avait aucun moyen de dire « cherche le Canada ».
+
+- **`/banniere rafraichir Canada, Luxembourg, Brésil`** cherche ces pays-là, même hors de la liste du cron.
+- **La liste du cron passe de 20 à 40 pays** : Luxembourg et Brésil manquaient ; s'ajoutent le Portugal, les Pays-Bas, la Suisse, le Royaume-Uni, l'Irlande, la Pologne, la Russie, le Golfe, l'Australie, la Nouvelle-Zélande, et **les pays voisins** (Côte d'Ivoire, Ghana, Nigeria, Togo, Bénin, Kenya) : un départ court est plus atteignable qu'un départ lointain.
+- Quand rien n'est trouvé, le bot **annonce les pays du passage suivant** au lieu de dire « d'autres pays ».
+
 ## Marque et rédaction — 1er décembre 2026 (sans changement de version applicative)
 - **Refonte de la composition des affiches** (retour du Propriétaire : « espacements trop grands, zones vides, téléphone disproportionné »). L'affiche est une suite de bandes au lieu d'éléments posés sur un aplat : en-tête, bandeau kente, titre, texte, bande de losanges, pied en libellés. **Les motifs viennent de la vitrine** (losanges adinkra, kente tissé bleu · ambre · orange) : même signature sur le site et sur les affiches. Le téléphone passe au format réel 9:19,5 et déborde du bas.
 - **Affiches moins monotones** : trois fonds en alternance (nuit, crème, ambre pour la prévention), la vraie conversation affichée dans un téléphone (POST_04), et **POST_06 « Teste-le en 3 étapes »** : `/testeur`, `/mission`, puis dire ce qui coince avec ses mots — le bot capte déjà ces phrases (« ça marche pas », « j'ai pas compris ») et elles arrivent dans le rapport de la semaine.
