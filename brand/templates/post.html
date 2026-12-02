@@ -30,14 +30,14 @@ html,body{width:1080px;height:1350px}
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='14'%3E%3Cpath d='M0 14 16 0 32 14Z' fill='%231B52B0'/%3E%3Cpath d='M32 14 48 0 64 14Z' fill='%23E0A020'/%3E%3Cpath d='M64 14 80 0 96 14Z' fill='%23C2410C'/%3E%3C/svg%3E")}
 
 /* 2. Bloc central : kicker, titre, texte. Occupe tout l'espace restant. */
-.mid{flex:1;display:flex;flex-direction:column;justify-content:safe center;gap:26px;padding:40px 0 34px;min-height:0}
+.mid{flex:none;display:flex;flex-direction:column;gap:26px;padding:38px 0 30px}
 .kick{font-size:24px;color:var(--ambre);flex:none}
 .title{font-size:104px;width:100%;text-wrap:balance;flex:none}
 .title em{font-style:normal;color:var(--ambre)}
 .body{font-size:34px;line-height:1.36;color:#C9D1E6;max-width:880px;text-wrap:pretty;flex:none}
 
 /* 3. Bande de motif : remplit le bas au lieu d'un aplat vide (losanges de la vitrine, denses) */
-.bande{flex:none;height:330px;margin:0 -72px;opacity:.5;background-size:72px 72px;
+.bande{flex:1;min-height:150px;margin:0 -72px;opacity:.5;background-size:72px 72px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cg fill='none' stroke-width='1.6'%3E%3Cpath d='M36 4 68 36 36 68 4 36Z' stroke='%231B52B0'/%3E%3Cpath d='M36 17 55 36 36 55 17 36Z' stroke='%23E0A020'/%3E%3C/g%3E%3C/svg%3E")}
 
 /* 4. Pied : coordonnées en libellés (pas de carte, pas d'émoji) + marque */
@@ -74,7 +74,7 @@ svg.mk{height:108px;width:auto;display:block}
 .ph .mid{width:466px;padding-right:0}
 .ph .title{font-size:86px}
 .ph .body{font-size:30px;max-width:466px}
-.ph .bande{margin-right:0;width:466px;height:200px}
+.ph .bande{margin-right:0;width:466px;min-height:120px}
 .ph .foot{width:466px}
 .ph .foot .co{flex-direction:column;gap:14px}
 .ph .foot .val{font-size:22px}

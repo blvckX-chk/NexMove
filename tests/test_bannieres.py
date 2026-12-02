@@ -448,3 +448,44 @@ def test_la_rotation_des_pays_est_deterministe():
 
     assert rotation(100) == rotation(100)
     assert rotation(100) != rotation(101)
+
+
+# ── Chercher dans un pays nommé (02/12/2026) ──
+# Le Propriétaire a lancé deux fois `/banniere rafraichir` le même jour, obtenu deux fois
+# « Espagne, Algérie, Sénégal », et demandé pourquoi pas le Canada. La rotation par jour est
+# volontaire (deux passages le même jour ne coûtent pas double), mais il manquait le moyen de
+# dire « cherche ici ».
+
+def test_la_liste_couvre_les_pays_demandes():
+    for pays in ("Canada", "Luxembourg", "Brésil"):
+        assert pays in main._BANNIERE_PAYS, pays
+
+
+def test_la_liste_ne_contient_pas_de_doublon():
+    assert len(main._BANNIERE_PAYS) == len(set(main._BANNIERE_PAYS))
+
+
+def test_rafraichir_cherche_les_pays_nommes(monkeypatch):
+    vus = []
+
+    async def _faux(pays, today):
+        vus.append(pays)
+        return []
+    monkeypatch.setattr(main, "_banniere_decouvrir", _faux)
+    r = _run(main._banniere_rafraichir(["Canada", " Luxembourg ", "Brésil"]))
+    assert vus == ["Canada", "Luxembourg", "Brésil"]
+    assert r["cherches"] == ["Canada", "Luxembourg", "Brésil"]
+
+
+def test_sans_argument_on_garde_le_balayage_du_cron(monkeypatch):
+    vus = []
+
+    async def _faux(pays, today):
+        vus.append(pays)
+        return []
+    monkeypatch.setattr(main, "_banniere_decouvrir", _faux)
+    r = _run(main._banniere_rafraichir())
+    assert len(vus) == 3
+    assert r["cherches"] == vus
+    # On annonce aussi les pays du passage suivant : une file vide doit dire ce qui vient.
+    assert r["suivants"] and not set(r["suivants"]) & set(r["cherches"])
