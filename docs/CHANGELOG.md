@@ -2,6 +2,14 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## Affiches — motif de fond et mises en page différenciées (2 décembre 2026)
+**Retour du Propriétaire** : « des zones vides en bas ; le motif en bande ne compte pas ; mets-les partout en arrière-plan. Diffère le type des affiches, mais avec lien. »
+
+- Le **motif de losanges de la vitrine couvre toute l'affiche**. Plus d'aplat, donc plus de zone vide.
+- **Quatre mises en page** au lieu d'une : `edito`, `geant`, `demo`, `etapes`. Le fond alterne nuit, crème et ambre. Deux affiches voisines dans un fil ne se ressemblent plus.
+- **Le lien entre elles** reste : fond à losanges, bandeau kente, marque, folio, pied en libellés.
+- Dans la mise en page `edito`, le texte descend en bas de page sous un filet : la respiration texturée est **encadrée par du contenu des deux côtés**, au lieu de traîner en fin d'affiche.
+
 ## v4.24 — Chercher une bannière dans un pays nommé
 **Constat du Propriétaire, 2 décembre 2026** : deux `/banniere rafraichir` le même jour renvoient les mêmes trois pays (Espagne, Algérie, Sénégal — la rotation est journalière, c'est voulu), et il n'y avait aucun moyen de dire « cherche le Canada ».
 

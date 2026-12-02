@@ -2,45 +2,61 @@
 <!-- Post de campagne 1080×1350 (4:5). Paramètres d'URL :
      k = kicker (label mono) · t = titre (« | » = saut de ligne, *mot* = accent) · b = texte · n = folio (ex. 01/06)
      th = nuit (défaut) | creme (fond clair) | ambre (alerte : fond ambre, réservé à la prévention)
-     img = capture de conversation (ex. ../assets/scenes/scene-1.png) dans un téléphone 9:19,5 qui déborde en bas
-           iy = où commence la conversation dans la capture (pixels de l'image source) · iz = zoom (ex. 1.16)
-     Texte en étapes : lignes séparées par « ¶ » dans b -> liste numérotée (guide de test).
+     l  = mise en page : edito (défaut) | geant (titre pleine page, texte en bas) | etapes (auto si « ¶ »)
+                         demo (auto si img)
+     img = capture dans un téléphone 9:19,5 qui déborde en bas · iy = début de la conversation dans la capture
+           (pixels source) · iz = zoom (ex. 1.16)
 
-     SYSTÈME (refonte 01/12/2026, après « espacements trop grands, zones vides, téléphone disproportionné ») :
-     - Composition en bandes : en-tête, bandeau kente, bloc de titre, texte, bande de motif, pied.
-       La page est un flex vertical : aucune zone ne reste vide, le titre et le texte occupent ce qui reste.
-     - Le bandeau kente (bleu · ambre · orange) et les losanges adinkra viennent de la vitrine : c'est la
-       même signature sur le site et sur les affiches.
-     - Le motif n'est plus un voile uniforme à 6 % : c'est une BANDE dense qui remplit le bas de page.
-     - Marges 72 px, titre 104 px max, interlignage 0,88 : le texte porte la page, pas le vide. -->
+     SYSTÈME (02/12/2026, après « des zones vides en bas, le motif en bande ne compte pas ») :
+     - Le motif de losanges adinkra de la vitrine couvre TOUTE l'affiche, comme sur le site : il n'y a
+       plus d'aplat, donc plus de zone vide — seulement des zones de respiration texturées.
+     - Ce qui relie les affiches entre elles : fond à losanges, bandeau kente (bleu · ambre · orange),
+       marque en haut à gauche, folio en haut à droite, pied en libellés. Une affiche isolée se
+       reconnaît ; quatre affiches à la suite ne se ressemblent pas.
+     - Ce qui les différencie : la mise en page (l=) et le fond (th=). On alterne les deux. -->
 <html lang="fr"><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;600;700&family=Geist+Mono:wght@400;700&display=block" rel="stylesheet">
 <link rel="stylesheet" href="_base.css">
 <style>
 html,body{width:1080px;height:1350px}
-.p{width:1080px;height:1350px;display:flex;flex-direction:column;padding:68px 72px 60px}
+.p{width:1080px;height:1350px;display:flex;flex-direction:column;padding:68px 72px 60px;overflow:hidden}
 .p>*{position:relative;z-index:3}
+
+/* Fond : les losanges de la vitrine, sur toute la surface */
+.fond{position:absolute;inset:0;z-index:0;opacity:.26;background-size:78px 78px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='78' height='78'%3E%3Cg fill='none' stroke-width='1.5'%3E%3Cpath d='M39 5 73 39 39 73 5 39Z' stroke='%231B52B0'/%3E%3Cpath d='M39 19 59 39 39 59 19 39Z' stroke='%23E0A020'/%3E%3C/g%3E%3C/svg%3E")}
 .motif{display:none}
 
-/* 1. En-tête : marque + folio, puis bandeau kente pleine largeur */
+/* En-tête + bandeau kente */
 .head{display:flex;align-items:baseline;justify-content:space-between;flex:none}
 .head .wm{font-size:54px}
 .folio{font-size:20px;color:var(--mut)}
 .kente{flex:none;height:14px;margin:22px -72px 0;background-repeat:repeat-x;background-size:96px 14px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='14'%3E%3Cpath d='M0 14 16 0 32 14Z' fill='%231B52B0'/%3E%3Cpath d='M32 14 48 0 64 14Z' fill='%23E0A020'/%3E%3Cpath d='M64 14 80 0 96 14Z' fill='%23C2410C'/%3E%3C/svg%3E")}
 
-/* 2. Bloc central : kicker, titre, texte. Occupe tout l'espace restant. */
-.mid{flex:none;display:flex;flex-direction:column;gap:26px;padding:38px 0 30px}
+/* Bloc central */
+.mid{flex:1;display:flex;flex-direction:column;gap:26px;padding:38px 0 30px;min-height:0}
 .kick{font-size:24px;color:var(--ambre);flex:none}
 .title{font-size:104px;width:100%;text-wrap:balance;flex:none}
 .title em{font-style:normal;color:var(--ambre)}
 .body{font-size:34px;line-height:1.36;color:#C9D1E6;max-width:880px;text-wrap:pretty;flex:none}
 
-/* 3. Bande de motif : remplit le bas au lieu d'un aplat vide (losanges de la vitrine, denses) */
-.bande{flex:1;min-height:150px;margin:0 -72px;opacity:.5;background-size:72px 72px;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cg fill='none' stroke-width='1.6'%3E%3Cpath d='M36 4 68 36 36 68 4 36Z' stroke='%231B52B0'/%3E%3Cpath d='M36 17 55 36 36 55 17 36Z' stroke='%23E0A020'/%3E%3C/g%3E%3C/svg%3E")}
+/* l=geant : le titre tient la page, le texte se pose en bas sous un filet */
+.l-geant .mid{justify-content:space-between;gap:0}
+.l-geant .kick{margin-bottom:22px}
+.l-geant .title{font-size:148px;line-height:.86}
+.l-geant .body{margin-top:auto;padding-top:26px;border-top:2px solid var(--line);max-width:100%;font-size:32px}
 
-/* 4. Pied : coordonnées en libellés (pas de carte, pas d'émoji) + marque */
+/* l=etapes : la liste occupe le centre */
+.l-etapes .mid{justify-content:center}
+
+/* l=edito : titre en haut, texte en bas, respiration texturée ENTRE les deux (encadrée par du
+   contenu des deux côtés : une zone de texture en fin de page se lit comme un oubli). */
+.l-edito .mid{justify-content:space-between;gap:0}
+.l-edito .kick{margin-bottom:20px}
+.l-edito .body{margin-top:auto;padding-top:26px;border-top:2px solid var(--line);max-width:100%}
+
+/* Pied */
 .foot{flex:none;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding-top:28px;
   border-top:2px solid var(--line)}
 .foot .co{display:flex;gap:56px}
@@ -55,30 +71,31 @@ svg.mk{height:108px;width:auto;display:block}
 
 /* Thème crème */
 .th-creme{background:#F4F1EA;color:#0B1326}
+.th-creme .fond{opacity:.3}
 .th-creme .wm{color:#0B1326}.th-creme .wm b{color:#1B52B0}
 .th-creme .title{color:#0B1326}.th-creme .title em{color:#B57A00}
 .th-creme .kick{color:#B57A00}.th-creme .body{color:#33405e}.th-creme .folio{color:#5b6684}
-.th-creme .foot{border-top-color:#d8d2c4}.th-creme .lab{color:#6b7487}
+.th-creme .foot,.th-creme .l-geant .body,.th-creme .l-edito .body{border-top-color:#d8d2c4}
+.th-creme .lab{color:#6b7487}
 .th-creme .val{color:#1B52B0}.th-creme .val.sec{color:#0B1326}
-.th-creme .bande{opacity:.42}
 
 /* Thème ambre : alerte, réservé à la prévention */
 .th-ambre{background:#E0A020;color:#0B1326}
+.th-ambre .fond{opacity:.42;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='78' height='78'%3E%3Cg fill='none' stroke-width='1.8'%3E%3Cpath d='M39 5 73 39 39 73 5 39Z' stroke='%230B1326'/%3E%3Cpath d='M39 19 59 39 39 59 19 39Z' stroke='%23C2410C'/%3E%3C/g%3E%3C/svg%3E")}
 .th-ambre .wm,.th-ambre .wm b,.th-ambre .title,.th-ambre .kick{color:#0B1326}
 .th-ambre .title em{color:#E0A020;background:#0B1326;padding:0 .12em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .th-ambre .body{color:#1d2535}.th-ambre .folio,.th-ambre .lab{color:#5a4a1e}
-.th-ambre .foot{border-top-color:#0B1326}.th-ambre .val,.th-ambre .val.sec{color:#0B1326}
-.th-ambre .bande{opacity:.5;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cg fill='none' stroke-width='2'%3E%3Cpath d='M36 4 68 36 36 68 4 36Z' stroke='%230B1326'/%3E%3Cpath d='M36 17 55 36 36 55 17 36Z' stroke='%23C2410C'/%3E%3C/g%3E%3C/svg%3E")}
+.th-ambre .foot,.th-ambre .l-geant .body,.th-ambre .l-edito .body{border-top-color:#0B1326}
+.th-ambre .val,.th-ambre .val.sec{color:#0B1326}
 
-/* Mise en page « téléphone » : colonne de texte à gauche, appareil 9:19,5 qui déborde en bas */
-.ph .mid{width:466px;padding-right:0}
-.ph .title{font-size:86px}
-.ph .body{font-size:30px;max-width:466px}
-.ph .bande{margin-right:0;width:466px;min-height:120px}
-.ph .foot{width:466px}
-.ph .foot .co{flex-direction:column;gap:14px}
-.ph .foot .val{font-size:22px}
-.ph .mark,.ph svg.mk,.ph .mark-slot{display:none}
+/* l=demo : colonne de texte à gauche, appareil 9:19,5 qui déborde en bas */
+.l-demo .mid{width:466px;justify-content:flex-start}
+.l-demo .title{font-size:86px}
+.l-demo .body{font-size:30px;max-width:466px}
+.l-demo .foot{width:466px}
+.l-demo .foot .co{flex-direction:column;gap:14px}
+.l-demo .foot .val{font-size:22px}
+.l-demo .mark,.l-demo svg.mk,.l-demo .mark-slot{display:none}
 .phone{position:absolute;right:56px;top:252px;width:454px;height:984px;border-radius:52px;background:#0f1930;
   padding:13px;box-shadow:0 0 0 2px #2b3a60,0 40px 90px rgba(0,0,0,.45);z-index:2}
 .th-creme .phone{background:#0B1326;box-shadow:0 0 0 2px #c9c2b2,0 40px 90px rgba(11,19,38,.2)}
@@ -88,15 +105,16 @@ svg.mk{height:108px;width:auto;display:block}
   background:#0B1326;z-index:3}
 
 /* Étapes numérotées */
-ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:26px}
-ol.steps li{display:grid;grid-template-columns:72px 1fr;gap:20px;align-items:start}
-ol.steps li b{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:72px;line-height:.78;color:var(--ambre)}
+ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:30px}
+ol.steps li{display:grid;grid-template-columns:76px 1fr;gap:20px;align-items:start}
+ol.steps li b{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:76px;line-height:.78;color:var(--ambre)}
 .th-creme ol.steps li b{color:#B57A00}
 ol.steps li code{font-family:'Geist Mono',monospace;font-weight:700;font-size:.9em;
   background:rgba(224,160,32,.2);padding:.04em .28em;border-radius:6px}
 .th-creme ol.steps li code{background:rgba(181,122,0,.16)}
 </style></head><body>
 <div class="p">
+  <div class="fond"></div>
   <div class="head"><div class="wm">Nex<b>Move</b></div><div class="folio mono" id="n"></div></div>
   <div class="kente"></div>
   <div class="mid">
@@ -104,7 +122,6 @@ ol.steps li code{font-family:'Geist Mono',monospace;font-weight:700;font-size:.9
     <div class="title display" id="t"></div>
     <div class="body" id="b"></div>
   </div>
-  <div class="bande"></div>
   <div class="foot">
     <div class="co">
       <div><div class="lab">Le site</div><div class="val">nexmove.blvckunlimited.space</div></div>
@@ -116,20 +133,20 @@ ol.steps li code{font-family:'Geist Mono',monospace;font-weight:700;font-size:.9
 <script>
 const q = new URLSearchParams(location.search);
 const esc = s => (s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-const th = q.get('th') || 'nuit', img = q.get('img');
+const th = q.get('th') || 'nuit', img = q.get('img'), raw = q.get('b') || '';
+const lay = img ? 'demo' : raw.includes('¶') ? 'etapes' : (q.get('l') || 'edito');
 const P = document.querySelector('.p');
-P.classList.add('th-' + th);
+P.classList.add('th-' + th, 'l-' + lay);
 document.getElementById('k').textContent = q.get('k') || '';
 document.getElementById('n').textContent = q.get('n') || '';
 document.getElementById('t').innerHTML = esc(q.get('t')).split('|').join('<br>').replace(/\*(.+?)\*/g, '<em>$1</em>');
-const B = document.getElementById('b'), raw = q.get('b') || '';
-if (raw.includes('¶')) {
+const B = document.getElementById('b');
+if (lay === 'etapes') {
   // Étapes : `mot` -> commande en police mono
   B.innerHTML = '<ol class="steps">' + raw.split('¶').map((l, i) =>
     `<li><b>${i + 1}</b><span>${esc(l.trim()).replace(/`(.+?)`/g, '<code>$1</code>')}</span></li>`).join('') + '</ol>';
 } else B.textContent = raw;
 if (img) {
-  P.classList.add('ph');
   const ph = document.createElement('div'); ph.className = 'phone';
   ph.innerHTML = '<div class="notch"></div><div class="scr"><img alt=""></div>';
   P.appendChild(ph);
