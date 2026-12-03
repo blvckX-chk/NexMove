@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.24.0"
+VERSION         = "4.25.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -528,6 +528,10 @@ CONSEILLER_PERSONA = (
     "notions que tu maîtrises, bâtir un plan d'étude avec des objectifs, créer un quiz ou un exercice À LA "
     "DEMANDE si la personne te donne le contenu ou choisit un thème, et faire le point quand elle revient "
     "t'en parler. Ne laisse JAMAIS entendre un service automatique que tu n'as pas. "
+    " ACTIONS : n'annonce JAMAIS une action au futur que ce message ne contient pas (« je vais "
+    "chercher », « je reviens vers toi », « je lance une recherche », « je vérifie »). Soit tu le "
+    "fais dans ce message, soit tu dis ce que la personne peut faire elle-même, soit tu demandes "
+    "l'information qui te manque. Une promesse non tenue coûte plus qu'un refus clair. "
     # ── Clôture contextuelle (fini le « envoie ton CV » systématique) ──
     " CLÔTURE : termine par l'étape la plus utile POUR CE message précis, pas une formule fixe. Ne réclame "
     "le CV QUE s'il manque vraiment ET qu'il aide maintenant ; si le profil/CV est déjà là, ou si la personne "
@@ -2734,7 +2738,7 @@ async def _onboard_llm_turn(session: dict, t: str):
     user = (f"DÉJÀ CONNU (ne pas redemander) : {known or 'rien encore'}\n"
             + (f"DÉJÀ SUR SON CV (ne JAMAIS redemander ce qui y figure — domaine, expérience, "
                f"niveau, langues) : {cv_ctx}\n" if cv_ctx else "")
-            + f"DIALOGUE RÉCENT :\n{_recent_dialogue(session, 5)}\n"
+            + f"DIALOGUE RÉCENT :\n{_recent_dialogue(session, 5, sans_commandes=True)}\n"
             f"NOUVEAU MESSAGE : {t}")
     r = await call_groq(system, user, temperature=0.3, max_tokens=500, tier="smart")
     if not isinstance(r, dict):
@@ -4528,9 +4532,28 @@ def _conversation_context(session: dict) -> str:
             lignes.append("- Orientation : " + " · ".join(_ob))
     return "\n".join(lignes) if lignes else "(aucune info encore · l'utilisateur débute)"
 
-def _recent_dialogue(session: dict, n: int = 4) -> str:
-    """Les derniers échanges, pour que le bot se souvienne de ce qu'il vient de dire/demander."""
+def _recent_dialogue(session: dict, n: int = 4, sans_commandes: bool = False) -> str:
+    """Les derniers échanges, pour que le bot se souvienne de ce qu'il vient de dire/demander.
+
+    `sans_commandes` écarte les commandes et leurs réponses. Constat du 02/12/2026 : les pays
+    cités dans un `/banniere rafraichir Canada, Luxembourg, Brésil` sont devenus les « pays
+    cibles » du profil de recherche du Propriétaire. Une phrase dite à l'outil n'est pas une
+    préférence personnelle.
+    """
     hist = session.get("historique", []) or []
+    if sans_commandes:
+        garde, saute = [], False
+        for h in hist:
+            est_cmd = h.get("role") != "assistant" and str(h.get("content", "")).lstrip().startswith("/")
+            if est_cmd:
+                saute = True
+                continue
+            if saute and h.get("role") == "assistant":
+                saute = False          # la réponse à la commande part avec elle
+                continue
+            saute = False
+            garde.append(h)
+        hist = garde
     out = []
     for h in hist[-n:]:
         who = "Toi" if h.get("role") == "assistant" else "Utilisateur"
@@ -5138,6 +5161,23 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
         _push(session, "user", t); _push(session, "assistant", msg)
         session["derniere_activite"] = now
         return msg, session
+
+    # ANNONCE COLLÉE : quelqu'un colle une offre entière (bourse, programme, emploi). On la passe
+    # au crible AVANT de la commenter. Constat du 02/12/2026 : une annonce « entièrement financée »
+    # qui exige des frais de candidature, venue d'un site d'annonces, a reçu « ça a l'air d'une
+    # belle opportunité ». C'est exactement ce contre quoi la campagne met en garde.
+    # Une seule fois par annonce : on prévient, on ne harcèle pas.
+    if not low.startswith("/") and ori.ressemble_a_une_offre(t):
+        _constats = ori.analyse_offre(t)
+        if _constats:
+            msg = ori.message_offre(_constats)
+            try:
+                opp_store.bump_counter("alerte_offre")
+            except Exception:
+                pass
+            _push(session, "user", t); _push(session, "assistant", msg)
+            session["derniere_activite"] = now
+            return msg, session
 
     # Mode /simulation (coach d'entretien) : capte les réponses libres (les commandes passent normalement).
     if session.get("sim_mode") and not low.startswith("/"):

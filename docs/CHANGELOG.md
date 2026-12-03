@@ -10,6 +10,15 @@ Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'
 - **Le lien entre elles** reste : fond à losanges, bandeau kente, marque, folio, pied en libellés.
 - Dans la mise en page `edito`, le texte descend en bas de page sous un filet : la respiration texturée est **encadrée par du contenu des deux côtés**, au lieu de traîner en fin d'affiche.
 
+## v4.25 — Une annonce collée passe au crible avant d'être commentée
+**Test du Propriétaire, 2 décembre 2026.** Il colle dans le bot une annonce de certification présentée comme **entièrement financée**, qui exige des **frais de candidature**, relayée par un site d'annonces. Le bot répond : « Ça a l'air d'une belle opportunité. » C'est le pire endroit où se tromper, puisque la campagne de décembre promet « un visa ne s'achète pas ».
+
+- **`ressemble_a_une_offre` + `analyse_offre`** (déterministes, jamais confiés à l'IA) : quand un message est une annonce entière, on relève ce qui mérite vérification — frais exigés sur un programme dit entièrement financé, promesse de résultat, pression au temps, paiement par Mobile Money, lien d'agrégateur au lieu de la source. `detecte_arnaque` ne pouvait pas le voir : elle écoute un **récit** (« on me demande de l'argent »), pas une **annonce**.
+- On ne condamne pas l'offre : on dit ce qu'il faut vérifier, et par où. Une phrase courte (« je cherche une bourse ») ne déclenche rien — une mise en garde répétée n'est plus lue.
+- **Le contexte ne déborde plus** : les pays d'un `/banniere rafraichir Canada, Luxembourg, Brésil` devenaient les « pays cibles » du profil de recherche. L'extraction des préférences lit désormais un dialogue sans les commandes ni leurs réponses.
+- **Plus de promesse non tenue** : le conseiller ne peut plus annoncer une action au futur (« je vais chercher », « je reviens vers toi ») que le message ne contient pas. Il fait, ou il dit quoi faire, ou il demande ce qui manque.
+- 12 tests ; 1108 au total.
+
 ## v4.24 — Chercher une bannière dans un pays nommé
 **Constat du Propriétaire, 2 décembre 2026** : deux `/banniere rafraichir` le même jour renvoient les mêmes trois pays (Espagne, Algérie, Sénégal — la rotation est journalière, c'est voulu), et il n'y avait aucun moyen de dire « cherche le Canada ».
 
