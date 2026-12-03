@@ -396,3 +396,97 @@ MESSAGE_DETRESSE = (
     "Et je reste là. Quand tu veux reprendre sur tes études ou ton métier, on continue — "
     "sans pression, à ton rythme."
 )
+
+
+# ── Une offre collée dans la conversation ────────────────────────────────────────────────
+# Constat du 02/12/2026 : le Propriétaire colle une annonce de bourse « entièrement financée »
+# qui exige des frais de candidature, venue d'un site d'annonces. Le bot répond « ça a l'air
+# d'une belle opportunité ». `detecte_arnaque` ne pouvait pas le voir : elle écoute un RÉCIT
+# (« on me demande de l'argent »), pas une ANNONCE.
+#
+# Ici on ne juge pas l'offre et on n'accuse personne : on nomme ce qui, dans le texte, mérite
+# une vérification, et on dit par où vérifier. Déterministe, jamais confié à l'IA.
+
+_OFFRE_MOTS = re.compile(
+    r"\b(bourse|scholarship|fully\s*funded|entierement\s+financ\w*|programme|certification|"
+    r"candidature|application|postuler|apply|admission|deadline|date\s+limite|frais\s+de|"
+    r"universite|university|master|stage|internship|formation)\b")
+
+# Domaines qui SONT la source : officiels d'un État, d'une université ou d'un organisme connu.
+_SOURCE_OFFICIELLE = re.compile(
+    r"\.(gov|gouv\.[a-z]{2}|edu|ac\.[a-z]{2}|int)\b|\b("
+    r"campusfrance\.org|daad\.de|chevening\.org|erasmus-plus\.ec\.europa\.eu|ec\.europa\.eu|"
+    r"turkiyeburslari\.gov\.tr|studyinjapan\.go\.jp|mastersportal\.com|educanada\.ca|"
+    r"commonwealthscholarships\.gov\.uk|auf\.org|wascal\.org|unesco\.org|un\.org)\b")
+
+_URL_RE = re.compile(r"https?://([^\s/]+)", re.I)
+
+_FRAIS_RE = re.compile(
+    r"\b(frais\s+de\s+(?:candidature|dossier|participation|inscription)|application\s+fee|"
+    r"registration\s+fee|frais\s+sont\s+exiges?|des\s+frais\s+(?:sont|seront)\s+(?:exiges?|demandes?))\b")
+_FINANCE_RE = re.compile(r"\b(fully\s*funded|entierement\s+financ\w*|100\s*%\s*financ\w*|tous\s+frais\s+payes)\b")
+_GARANTIE_RE = re.compile(r"\b(admission\s+directe|place\s+garantie|garanti\w*|sans\s+selection|"
+                          r"sans\s+entretien|acceptation\s+assuree|100\s*%\s*(?:accepte|admission))\b")
+_URGENCE_RE = re.compile(r"\b(places?\s+limitees?|derniers?\s+jours?|depechez|hurry|limited\s+(?:seats|slots)|"
+                         r"inscription\s+urgente|avant\s+la\s+fin\s+de\s+la\s+semaine)\b")
+_PAIEMENT_RE = re.compile(r"\b(mobile\s*money|western\s*union|moneygram|momo|orange\s*money|"
+                          r"wave|virement\s+a\s+un\s+particulier|compte\s+personnel)\b")
+
+
+def ressemble_a_une_offre(text: str) -> bool:
+    """Le message est-il une annonce collée, plutôt qu'une phrase de conversation ?
+
+    Deux conditions : assez long pour être une annonce, et au moins deux mots du vocabulaire
+    des offres. Un message court (« je cherche une bourse ») n'en est pas une.
+    """
+    low = _fold(text)
+    if len(low) < 220:
+        return False
+    return len(set(m.group(0) for m in _OFFRE_MOTS.finditer(low))) >= 2
+
+
+def analyse_offre(text: str) -> list[str]:
+    """Ce qui, dans une annonce collée, mérite d'être vérifié avant d'y répondre.
+
+    Retourne des constats factuels, pas des accusations : une université peut légitimement
+    faire payer des frais de dossier. Ce qui doit alerter, c'est la COMBINAISON de frais avec
+    une promesse de financement total, ou un organisateur qu'on ne peut pas vérifier.
+    """
+    low = _fold(text)
+    out: list[str] = []
+    if _FRAIS_RE.search(low) and _FINANCE_RE.search(low):
+        out.append("L'annonce dit *entièrement financé* ET demande des frais pour candidater. "
+                   "Une université peut facturer des frais de dossier ; un programme présenté "
+                   "comme entièrement financé, non. Demande à quoi ces frais correspondent, à "
+                   "qui tu paies, et contre quel reçu.")
+    elif _FRAIS_RE.search(low):
+        out.append("Des frais sont demandés pour candidater. Vérifie sur le site de "
+                   "l'organisateur à quoi ils correspondent et à qui ils sont versés.")
+    if _GARANTIE_RE.search(low):
+        out.append("L'annonce promet un résultat (admission directe, place garantie). Personne "
+                   "ne peut garantir une admission ou un visa.")
+    if _URGENCE_RE.search(low):
+        out.append("L'annonce te presse (places limitées, derniers jours). La pression au temps "
+                   "sert à empêcher de vérifier.")
+    if _PAIEMENT_RE.search(low):
+        out.append("Un paiement par Mobile Money, Western Union ou vers un compte personnel "
+                   "n'est jamais le canal d'un organisme officiel.")
+    liens = _URL_RE.findall(text or "")
+    if liens and not any(_SOURCE_OFFICIELLE.search(_fold(d)) for d in liens):
+        hote = liens[0].lower().lstrip("www.")
+        out.append(f"Le lien pointe vers *{hote}*, qui relaie des annonces. Ce n'est pas la "
+                   "source : cherche la page de l'organisateur lui-même avant d'envoyer quoi "
+                   "que ce soit.")
+    return out
+
+
+def message_offre(constats: list[str]) -> str:
+    """Le message envoyé quand une annonce collée demande vérification."""
+    return ("🔎 *Avant d'aller plus loin, trois choses dans cette annonce.*\n\n"
+            + "\n\n".join(f"• {c}" for c in constats)
+            + "\n\n🔒 *La règle* : un vrai employeur, une vraie école, une vraie ambassade ne "
+              "te demandent jamais d'argent pour t'obtenir un emploi, un visa ou une admission. "
+              "Les seuls frais réels se paient au guichet officiel, avec un reçu à ton nom.\n\n"
+              "Ça ne veut pas dire que l'offre est fausse. Ça veut dire qu'on vérifie d'abord.\n\n"
+              "👉 Donne-moi le nom exact du programme et de l'organisateur, et je regarde ce "
+              "qu'on trouve de vérifiable.")
