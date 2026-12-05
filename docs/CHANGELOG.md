@@ -10,6 +10,13 @@ Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'
 - **Le lien entre elles** reste : fond à losanges, bandeau kente, marque, folio, pied en libellés.
 - Dans la mise en page `edito`, le texte descend en bas de page sous un filet : la respiration texturée est **encadrée par du contenu des deux côtés**, au lieu de traîner en fin d'affiche.
 
+## v4.26 — Plus de boucle de confirmation, plus de post Facebook en bannière
+**Comportement constaté le 5 décembre 2026, trois jours avant le lancement.**
+
+- **La confirmation de profil tournait en rond.** Le Propriétaire envoie deux liens différents, et reçoit deux fois, mot pour mot, le même « Récapitulatif de ton profil de recherche ». Un lien fait désormais **sortir de la confirmation** avant d'être analysé, et au **troisième passage** sans réponse claire le bot arrête de redemander : il garde le profil et avance. Répéter le même pavé donne l'impression d'un outil cassé, et personne ne le relit.
+- **Un réseau social n'est pas une source de bannière.** Le cron a proposé une « bourse d'études en Algérie » dont le lien était un **post Facebook**. Facebook, Instagram, X, TikTok, LinkedIn, Telegram, YouTube, Reddit et les plateformes de blog sont écartés avant la validation humaine, et le modèle reçoit la consigne. Un lien de post sur la vitrine, à côté d'une campagne qui dit « vérifie la source officielle », se retournerait contre nous.
+- 12 tests ; 1120 au total.
+
 ## v4.25 — Une annonce collée passe au crible avant d'être commentée
 **Test du Propriétaire, 2 décembre 2026.** Il colle dans le bot une annonce de certification présentée comme **entièrement financée**, qui exige des **frais de candidature**, relayée par un site d'annonces. Le bot répond : « Ça a l'air d'une belle opportunité. » C'est le pire endroit où se tromper, puisque la campagne de décembre promet « un visa ne s'achète pas ».
 

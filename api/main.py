@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.25.0"
+VERSION         = "4.26.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -5448,6 +5448,13 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
             and not session.get("recruit_step")):
         _murl = _URL_RE.search(t)
         if _murl and _should_audit_link(_murl.group(0)):
+            # Un lien n'est pas une réponse à « Oui / Non » : on quitte la confirmation de
+            # profil, sinon le message SUIVANT retombe sur le même récapitulatif.
+            # Constat du 05/12/2026 : deux liens différents, deux fois le même pavé.
+            if session.get("etape") == "CONFIRMATION":
+                session["etape"] = "ACTIF"
+                session["onboarding_complete"] = True
+                session.pop("_confirm_vus", None)
             return await audit_opportunity_link(session, _murl.group(0))
 
     # Suite d'un lien analysé : « je veux candidater / mes chances » -> on réutilise la cible du lien.
@@ -8344,6 +8351,22 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
         return resume, session
 
     if etape == "CONFIRMATION":
+        # Garde anti-boucle : au 3e passage sans réponse claire, on arrête de réafficher le même
+        # pavé. Répéter à l'identique donne l'impression d'un bot cassé, et personne ne relit.
+        # (Un lien a déjà fait sortir de la confirmation, plus haut.)
+        if not _is_clear_affirmation(t) and not _is_explicit_negative(t) \
+                and session.get("_confirm_vus", 0) >= 2:
+            session["etape"] = "ACTIF"
+            session["onboarding_complete"] = True
+            session.pop("_confirm_vus", None)
+            _push(session, "user", t)
+            msg = ("D'accord, je garde ton profil tel quel et on avance : tu n'as pas à répondre "
+                   "à cette question pour utiliser NexMove.\n\n"
+                   "Dis-moi simplement ce que tu cherches, ou tape /veille pour des offres, "
+                   "/profil pour voir et corriger ce que j'ai retenu.")
+            _push(session, "assistant", msg); session["derniere_activite"] = now
+            return msg, session
+    if etape == "CONFIRMATION" and session.get("etape") == "CONFIRMATION":
         _push(session, "user", t)
         if _is_clear_affirmation(t):
             session["etape"] = "ACTIF"; session["onboarding_complete"] = True
@@ -8458,6 +8481,7 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
                     hint = (f"\n\n_Si tu voulais préciser un pays, écris par ex. « pays : {_md_clean(t.strip()[:30])} »._")
                 msg = ("👍 Je garde ton profil. Réponds *Oui* pour lancer, *Non* pour tout refaire, "
                        "ou dis-moi simplement ce qui change (ex. « plutôt des bourses, en anglais »)." + hint + "\n\n" + _resume_prefs(prefs))
+            session["_confirm_vus"] = int(session.get("_confirm_vus", 0)) + 1
             session["_kb_options"] = _CONFIRM_KB
         _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
@@ -12747,6 +12771,30 @@ _BANNIERE_PAYS = (
     "Qatar", "Côte d'Ivoire", "Ghana", "Nigeria", "Togo", "Bénin", "Kenya",
     "Australie", "Nouvelle-Zélande",
 )
+# Un réseau social n'est pas une source. Constat du 05/12/2026 : le cron a proposé une
+# « bourse d'études en Algérie » dont le lien était un POST FACEBOOK. Le lien finit sur la
+# vitrine, à côté d'une campagne qui dit « vérifie toujours la source officielle ».
+# Les plateformes de publication de masse sont écartées avant même la validation humaine.
+_BANNIERE_HOTES_REFUSES = (
+    "facebook.com", "fb.com", "fb.me", "m.facebook.com", "instagram.com", "x.com",
+    "twitter.com", "tiktok.com", "t.me", "telegram.me", "whatsapp.com", "chat.whatsapp.com",
+    "linkedin.com", "pinterest.com", "medium.com", "blogspot.com", "wordpress.com",
+    "youtube.com", "youtu.be", "reddit.com", "quora.com",
+)
+
+
+def _banniere_hote_refuse(url: str) -> str:
+    """Le nom d'hôte si l'URL vient d'une plateforme sociale, sinon une chaîne vide."""
+    m = re.match(r"https?://([^/\s]+)", str(url or "").strip(), re.I)
+    if not m:
+        return ""
+    hote = m.group(1).lower().split(":")[0].lstrip("www.")
+    for refuse in _BANNIERE_HOTES_REFUSES:
+        if hote == refuse or hote.endswith("." + refuse):
+            return hote
+    return ""
+
+
 BANNIERE_FILE_MAX = int(os.getenv("BANNIERE_FILE_MAX", "8"))
 BANNIERE_MARGE_JOURS = int(os.getenv("BANNIERE_MARGE_JOURS", "10"))
 BANNIERE_VALIDATION = _env_bool("BANNIERE_VALIDATION", True)
@@ -12815,6 +12863,8 @@ async def _banniere_decouvrir(pays: str, today: date) -> list:
         "- Préfère la page de l'organisme lui-même (ministère, université, ambassade) à un "
         "site qui recense des bourses.\n"
         "- Écarte toute annonce qui demande des frais pour obtenir une bourse ou un emploi.\n"
+        "- Écarte toute URL de réseau social (Facebook, Instagram, X, TikTok, LinkedIn, Telegram, "
+        "YouTube, blog) : un post n'est pas la source, même s'il dit vrai.\n"
         "- Mieux vaut une liste vide qu'un programme approximatif.")
     try:
         r = await call_groq(system, f"PAYS VISÉ : {pays}\nDATE DU JOUR : {today.isoformat()}\n"
@@ -12831,6 +12881,10 @@ async def _banniere_decouvrir(pays: str, today: date) -> list:
         titre = str(p.get("titre") or "").strip()
         if url not in urls_vues:
             logger.info(f"[banniere] {pays}: URL hors résultats, rejetée ({url[:60]})")
+            continue
+        _hote = _banniere_hote_refuse(url)
+        if _hote:
+            logger.info(f"[banniere] {pays}: source sociale refusée ({_hote})")
             continue
         try:
             d_fin = date.fromisoformat(fin)
