@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.26.0"
+VERSION         = "4.27.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -528,6 +528,12 @@ CONSEILLER_PERSONA = (
     "notions que tu maîtrises, bâtir un plan d'étude avec des objectifs, créer un quiz ou un exercice À LA "
     "DEMANDE si la personne te donne le contenu ou choisit un thème, et faire le point quand elle revient "
     "t'en parler. Ne laisse JAMAIS entendre un service automatique que tu n'as pas. "
+    " LIENS : ne dis JAMAIS que tu ne peux pas ouvrir, lire ou accéder à un lien externe : NexMove "
+    "lit les pages qu'on lui envoie. Si une page n'a pas pu être lue, dis que la lecture a échoué "
+    "pour CETTE page et propose d'en coller le texte. Ne renvoie pas la personne vers autre chose. "
+    " SOURCES : n'attribue jamais à une page, un organisme ou un site un contenu que tu n'y as pas "
+    "lu. Si tu listes des formations, des offres ou des programmes, ils viennent des sources que tu "
+    "as sous les yeux, et tu nommes l'organisme réel de chacun. Mieux vaut une liste vide. "
     " ACTIONS : n'annonce JAMAIS une action au futur que ce message ne contient pas (« je vais "
     "chercher », « je reviens vers toi », « je lance une recherche », « je vérifie »). Soit tu le "
     "fais dans ce message, soit tu dis ce que la personne peut faire elle-même, soit tu demandes "
@@ -2025,6 +2031,12 @@ _NOUVEAU_SUJET_RE = re.compile(
     r"plut[ôo]t|sinon|au\s+lieu|change|nouvelle\s+recherche)\b", re.I)
 
 
+_DOUTE_RE = re.compile(
+    r"\b(s[uû]re?\s+que|t[ue]s?\s+s[uû]re?|vraiment|c'?est\s+(vrai|s[uû]r|exact|fiable)|"
+    r"tu\s+es\s+s[uû]r|es[- ]tu\s+s[uû]r|v[ée]rifi\w*|d'?o[uù]\s+(ça|ca|cela)\s+vient|"
+    r"c'?est\s+bien\s+(ça|ca)|confirme)\b", re.I)
+
+
 def _suite_implicite(low: str, t: str, session: dict) -> bool:
     """Question posée JUSTE APRÈS une liste, sans mot qui désigne la liste.
 
@@ -2040,6 +2052,11 @@ def _suite_implicite(low: str, t: str, session: dict) -> bool:
         return False
     if len((t or "").split()) > 14:          # une phrase longue réintroduit son propre sujet
         return False
+    # Un doute (« sûr que… ? », « c'est vrai ? ») juste après une liste porte TOUJOURS sur elle.
+    # Sans ça, « Sure que ce sont des formations gratuites de l'AUF ? » relançait une recherche
+    # au lieu de répondre à la question — et le bot ne se corrigeait jamais.
+    if _DOUTE_RE.search(low or ""):
+        return True
     return not _NOUVEAU_SUJET_RE.search(low or "")
 
 
@@ -2178,6 +2195,14 @@ def _outil_depuis_probleme(low: str) -> str:
 
 def _free_text_to_command(low: str, t: str) -> str:
     """Route un message libre (utilisateur actif) vers la bonne commande selon l'intention."""
+    # Un LIEN n'est jamais une requête de recherche. Constat du 06/12/2026 :
+    # « https://formations.auf.org/catalogue/2 » contient le mot « formation », partait donc en
+    # `/formations <URL>`, et le bot affichait cinq MOOC (Harvard, Google, Cisco, IBM, AWS) sous
+    # un titre portant cette URL — des formations qui ne sont PAS sur cette page. Inventer un
+    # contenu et l'attribuer à une source est la faute la plus grave que puisse commettre l'outil.
+    # Un lien part à l'analyse de lien, qui lit vraiment la page.
+    if _URL_RE.search(t or ""):
+        return ""
     if any(k in low for k in ("comment postuler", "comment candidater", "comment je postule",
                               "comment envoyer ma candidature", "comment faire la candidature", "comment déposer ma candidature")):
         cible = re.sub(r".*?(comment\s+(postuler|candidater|je\s+postule|envoyer\s+ma\s+candidature|faire\s+la\s+candidature|déposer\s+ma\s+candidature))\s*(à|a|au|aux|pour|chez|sur|en)?\s*",
@@ -6784,6 +6809,17 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         profil = session.get("profil", {}) or {}
         prefs = profil.get("preferences", {}) or {}
         parts = t.split(maxsplit=1)
+        _arg = parts[1].strip() if len(parts) > 1 else ""
+        # Une URL n'est pas un domaine de recherche : on lit la page au lieu d'inventer une liste.
+        _murl_f = _URL_RE.search(_arg)
+        if _murl_f:
+            return await audit_opportunity_link(session, _murl_f.group(0))
+        # Un domaine doit rester un SUJET. Une phrase entière (« Sure que ce sont des formations
+        # gratuites de l'auf ? ») partait en requête et s'affichait comme titre de la liste.
+        if _arg and (len(_arg) > 60 or "?" in _arg):
+            _liste_prec = session.get("last_liste") or {}
+            _arg = str(_liste_prec.get("sujet") or "").strip()
+        parts = [parts[0], _arg] if _arg else parts[:1]
         domaine = parts[1].strip() if len(parts) > 1 else (
             prefs.get("mots_cles") or " ".join((profil.get("competences", {}).get("techniques", []))[:3]) or "informatique")
         try:

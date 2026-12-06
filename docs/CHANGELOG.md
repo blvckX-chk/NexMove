@@ -10,6 +10,17 @@ Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'
 - **Le lien entre elles** reste : fond à losanges, bandeau kente, marque, folio, pied en libellés.
 - Dans la mise en page `edito`, le texte descend en bas de page sous un filet : la respiration texturée est **encadrée par du contenu des deux côtés**, au lieu de traîner en fin d'affiche.
 
+## v4.27 — Un lien n'est jamais une requête de recherche
+**Comportement constaté le 6 décembre 2026, deux jours avant le lancement, et c'est le défaut le plus grave rencontré.**
+
+Le Propriétaire colle `https://formations.auf.org/catalogue/2`. L'URL contient le mot « formations », elle part donc en `/formations <URL>`, et le bot affiche cinq MOOC — Harvard, Google, Cisco, IBM, AWS — sous le titre « Formations pour te distinguer · https://formations.auf.org/catalogue/2 ». **Aucune n'est sur cette page.** Le bot a inventé une liste et l'a attribuée à une source. Toute la campagne de décembre repose sur « vérifie la source officielle » : se tromper là ruine le reste.
+
+- **Un message qui contient un lien ne part plus jamais en recherche.** Il va à l'analyse de lien, qui lit réellement la page.
+- **`/formations` refuse une URL comme domaine** (défense en profondeur) et n'affiche plus une phrase entière en guise de titre de liste.
+- **Un doute posé juste après une liste** (« sûr que ce sont des formations de l'AUF ? », « tu es sûr ? », « d'où ça vient ? ») porte sur cette liste : il ne relance plus une recherche avec la question comme requête.
+- **Deux règles ajoutées au conseiller** : ne jamais dire qu'il ne peut pas ouvrir un lien — c'est faux, et ça renvoie la personne ailleurs (constaté sur `l.auf.org`) ; ne jamais attribuer à une page ou à un organisme un contenu qu'il n'y a pas lu, « mieux vaut une liste vide ».
+- 15 tests ; 1135 au total.
+
 ## v4.26 — Plus de boucle de confirmation, plus de post Facebook en bannière
 **Comportement constaté le 5 décembre 2026, trois jours avant le lancement.**
 
