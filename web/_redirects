@@ -1,0 +1,20 @@
+# Liens courts de campagne (Cloudflare Workers static assets).
+#
+# Pourquoi : un lien `wa.me/22962118761?text=…` affiche le numéro du bot en clair dans chaque
+# post, chaque commentaire et chaque capture d'écran. Ces chemins-là montrent le domaine, rien
+# d'autre, et le code de source continue d'être compté par /srcstats puisqu'il voyage dans
+# l'adresse. Le numéro n'apparaît qu'une fois WhatsApp ouvert, c'est-à-dire au moment où la
+# personne allait de toute façon le voir.
+#
+#   nexmove.blvckunlimited.space/wa/src_dec_wa_1512
+#   nexmove.blvckunlimited.space/tg/src_dec_fb_1512
+#
+# 302 et non 301 : une redirection permanente est mise en cache par le navigateur et par les
+# intermédiaires, on ne pourrait plus changer de numéro ni de bot sans laisser des gens dehors.
+# Un seul astérisque par règle, sa valeur est reprise par :splat (limite de Cloudflare).
+
+/wa/*   https://wa.me/22962118761?text=%2Fstart%20:splat   302
+/wa     https://wa.me/22962118761?text=%2Fstart%20src_site_wa   302
+
+/tg/*   https://t.me/nex_move_bot?start=:splat   302
+/tg     https://t.me/nex_move_bot?start=src_site_tg   302

@@ -26,18 +26,25 @@
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;600;700&family=Geist+Mono:wght@400;700&display=block" rel="stylesheet">
 <link rel="stylesheet" href="_base.css">
 <style>
+/* GRILLE D'ESPACEMENT (08/12/2026) — « les espacements ne respectent pas les règles, c'est
+   toujours disproportionné ». Avant, chaque marge avait sa valeur libre (68, 72, 60, 22, 36,
+   28, 56…) : aucune ne se répondait. Désormais TOUT espacement vient de cette échelle, et
+   rien d'autre. Elle ne bouge pas d'une affiche à l'autre, ni d'un format à l'autre. */
+:root{--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;--s6:48px;--s7:64px;--s8:80px;--s9:96px;
+      --marge:64px}
 html,body{width:1080px;height:1350px}
-.p{width:1080px;height:1350px;display:flex;flex-direction:column;padding:68px 72px 60px;overflow:hidden}
+.p{width:1080px;height:1350px;display:flex;flex-direction:column;padding:var(--marge);overflow:hidden}
 .p>*{position:relative;z-index:3}
 
 /* f=story : 1080×1920 pour les statuts WhatsApp et TikTok. Le 4:5 y est rogné en haut et en
    bas, et le titre saute. Les marges hautes et basses laissent passer l'interface du réseau
-   (photo de profil et heure en haut, champ « Répondre » en bas). */
+   (photo de profil et heure en haut, champ « Répondre » en bas). Ce sont les deux seules
+   valeurs hors échelle, parce qu'elles mesurent l'interface d'un réseau, pas une respiration. */
 html.f-story,html.f-story body,html.f-story .p{height:1920px}
-html.f-story .p{padding:150px 72px 200px}
-html.f-story .mid{padding:56px 0 40px;gap:30px}
-html.f-story .l-demo .mid{padding-top:46px}
-html.f-story .phone{top:430px;height:1180px}
+html.f-story .p{padding:144px var(--marge) 192px}
+html.f-story .mid{padding:var(--s6) 0 var(--s5)}
+html.f-story .l-demo .mid{padding-top:var(--s5)}
+html.f-story .phone{top:432px;height:1184px}
 
 /* Fond : les losanges de la vitrine, sur toute la surface */
 .fond{position:absolute;inset:0;z-index:0;opacity:.26;background-size:78px 78px;
@@ -48,32 +55,32 @@ html.f-story .phone{top:430px;height:1180px}
 .head{display:flex;align-items:baseline;justify-content:space-between;flex:none}
 .head .wm{font-size:54px}
 .folio{font-size:20px;color:var(--mut)}
-.kente{flex:none;height:14px;margin:22px -72px 0;background-repeat:repeat-x;background-size:96px 14px;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='14'%3E%3Cpath d='M0 14 16 0 32 14Z' fill='%231B52B0'/%3E%3Cpath d='M32 14 48 0 64 14Z' fill='%23E0A020'/%3E%3Cpath d='M64 14 80 0 96 14Z' fill='%23C2410C'/%3E%3C/svg%3E")}
+.kente{flex:none;height:var(--s2);margin:var(--s3) calc(-1 * var(--marge)) 0;background-repeat:repeat-x;background-size:96px 16px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='16'%3E%3Cpath d='M0 16 16 0 32 16Z' fill='%231B52B0'/%3E%3Cpath d='M32 16 48 0 64 16Z' fill='%23E0A020'/%3E%3Cpath d='M64 16 80 0 96 16Z' fill='%23C2410C'/%3E%3C/svg%3E")}
 /* Le kente ne se pose pas au même endroit d'une affiche à l'autre : haut (edito), bord gauche
    (geant), bas de page (etapes), absent (demo — le téléphone fait la signature). */
 .l-geant .kente{position:absolute;left:0;top:0;bottom:0;width:16px;height:auto;margin:0;
   background-repeat:repeat-y;background-size:16px 96px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='96'%3E%3Cpath d='M16 0 0 16 16 32Z' fill='%231B52B0'/%3E%3Cpath d='M16 32 0 48 16 64Z' fill='%23E0A020'/%3E%3Cpath d='M16 64 0 80 16 96Z' fill='%23C2410C'/%3E%3C/svg%3E")}
-.p.l-geant{padding-left:96px}
+.p.l-geant{padding-left:var(--s9)}
 .l-etapes .kente{position:absolute;left:0;right:0;bottom:0;margin:0}
 .l-demo .kente{display:none}
 
-/* Bloc central */
-.mid{flex:1;display:flex;flex-direction:column;justify-content:flex-start;gap:24px;padding:36px 0 28px;min-height:0}
+/* Bloc central. Les tailles de texte sont posées par le script (--k), pas ici : seul
+   l'espacement est fixe, pour que deux affiches voisines respirent pareil. */
+.mid{flex:1;display:flex;flex-direction:column;justify-content:flex-start;gap:var(--s4);padding:var(--s4) 0 var(--s3);min-height:0}
 .kick{font-size:24px;color:var(--ambre);flex:none}
-.title{font-size:104px;line-height:.94;width:100%;text-wrap:balance;flex:none}
+/* 1,04 et non 0,94 : au-delà de 150 px, à 0,94 puis à 0,98, la jambe du « p » de la ligne du dessus
+   venait embrasser le haut de la ligne du dessous. */
+.title{line-height:1.04;width:100%;text-wrap:balance;flex:none}
 .title em{font-style:normal;color:var(--ambre)}
-.body{font-size:34px;line-height:1.36;color:#C9D1E6;max-width:880px;text-wrap:pretty;flex:none}
-.l-edito .body,.l-geant .body{padding-top:24px;border-top:2px solid var(--line);max-width:100%}
-
-/* l=geant : peu de texte, donc le titre grandit beaucoup et tient la page */
-.l-geant .title{font-size:132px}
+.body{line-height:1.36;color:#C9D1E6;max-width:880px;text-wrap:pretty;flex:none}
+.l-edito .body,.l-geant .body{padding-top:var(--s3);border-top:2px solid var(--line);max-width:100%}
 
 /* Pied */
-.foot{flex:none;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding-top:28px;
+.foot{flex:none;display:flex;align-items:flex-end;justify-content:space-between;gap:var(--s3);padding-top:var(--s4);
   border-top:2px solid var(--line)}
-.foot .co{display:flex;gap:56px}
+.foot .co{display:flex;gap:var(--s6)}
 .foot .lab{font-family:'Geist Mono',monospace;font-weight:700;font-size:16px;letter-spacing:.18em;
   text-transform:uppercase;color:var(--mut);margin-bottom:7px}
 .foot .val{font-family:'Geist Mono',monospace;font-weight:700;font-size:25px;color:var(--vert)}
@@ -93,26 +100,35 @@ svg.mk{height:108px;width:auto;display:block}
 .th-creme .lab{color:#6b7487}
 .th-creme .val{color:#1B52B0}.th-creme .val.sec{color:#0B1326}
 
-/* Thème ambre : alerte, réservé à la prévention */
-.th-ambre{background:#E0A020;color:#0B1326}
-.th-ambre .fond{opacity:.42;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='78' height='78'%3E%3Cg fill='none' stroke-width='1.8'%3E%3Cpath d='M39 5 73 39 39 73 5 39Z' stroke='%230B1326'/%3E%3Cpath d='M39 19 59 39 39 59 19 39Z' stroke='%23C2410C'/%3E%3C/g%3E%3C/svg%3E")}
-.th-ambre .wm,.th-ambre .wm b,.th-ambre .title,.th-ambre .kick{color:#0B1326}
-.th-ambre .title{line-height:1.12}
-.th-ambre .title em{color:#E0A020;background:#0B1326;padding:.02em .12em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-.th-ambre .body{color:#1d2535}.th-ambre .folio,.th-ambre .lab{color:#5a4a1e}
-.th-ambre .foot,.th-ambre .l-geant .body,.th-ambre .l-edito .body{border-top-color:#0B1326}
-.th-ambre .val,.th-ambre .val.sec{color:#0B1326}
+/* Thème alerte, réservé à la prévention (ex-« ambre »).
+   Le fond jaune plein était fatigant à lire : du texte sombre sur un aplat très clair et très
+   saturé, sur 1350 px de haut, éblouit au lieu d'alerter. On garde l'idée d'alerte avec la
+   terre cuite de la marque (#C2410C) et du texte crème : même signal, contraste franc, et
+   l'ambre redevient ce qu'il est, un accent. Le nom de l'option reste `th=ambre`. */
+.th-ambre{background:#9A3412;color:#F8EFE6}
+.th-ambre .fond{opacity:.32;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='78' height='78'%3E%3Cg fill='none' stroke-width='1.8'%3E%3Cpath d='M39 5 73 39 39 73 5 39Z' stroke='%23F4F1EA'/%3E%3Cpath d='M39 19 59 39 39 59 19 39Z' stroke='%23E0A020'/%3E%3C/g%3E%3C/svg%3E")}
+.th-ambre .wm{color:#F8EFE6}.th-ambre .wm b{color:#F2B544}
+/* Interlignage desserré sur ce thème uniquement : à 0,94, le surlignage du mot accentué
+   (un bloc de fond, pas une couleur de texte) remonte dans la ligne précédente et lui mange
+   le bas. Une mesure de boîtes ne le voit pas, c'est à l'intérieur du même élément. */
+.th-ambre .title{color:#FFF7EE;line-height:1.14}
+.th-ambre .title em{color:#0B1326;background:#E0A020;padding:.02em .12em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.th-ambre .kick{color:#F2B544}
+.th-ambre .body{color:#F3E2D4}.th-ambre .folio,.th-ambre .lab{color:#E0B79C}
+.th-ambre .foot,.th-ambre .l-geant .body,.th-ambre .l-edito .body{border-top-color:#C97B50}
+.th-ambre .val{color:#F2B544}.th-ambre .val.sec{color:#F8EFE6}
+.th-ambre ol.steps li b{color:#F2B544}
+.th-ambre ol.steps li code{background:rgba(11,19,38,.3);color:#FFF7EE}
 
 /* l=demo : colonne de texte à gauche, appareil 9:19,5 qui déborde en bas */
-.l-demo .mid{width:466px;padding-top:30px}
-.l-demo .title{font-size:86px}
-.l-demo .body{font-size:30px;max-width:466px}
-.l-demo .foot{width:466px}
-.l-demo .foot .co{flex-direction:column;gap:14px}
+.l-demo .mid{width:464px;padding-top:var(--s4)}
+.l-demo .body{max-width:464px}
+.l-demo .foot{width:464px}
+.l-demo .foot .co{flex-direction:column;gap:var(--s2)}
 .l-demo .foot .val{font-size:22px}
 .l-demo .mark,.l-demo svg.mk,.l-demo .mark-slot{display:none}
-.phone{position:absolute;right:56px;top:252px;width:454px;height:984px;border-radius:52px;background:#0f1930;
-  padding:13px;box-shadow:0 0 0 2px #2b3a60,0 40px 90px rgba(0,0,0,.45);z-index:2}
+.phone{position:absolute;right:var(--s6);top:256px;width:456px;height:984px;border-radius:52px;background:#0f1930;
+  padding:var(--s1);box-shadow:0 0 0 2px #2b3a60,0 40px 90px rgba(0,0,0,.45);z-index:2}
 .th-creme .phone{background:#0B1326;box-shadow:0 0 0 2px #c9c2b2,0 40px 90px rgba(11,19,38,.2)}
 .phone .scr{position:relative;width:100%;height:100%;border-radius:40px;overflow:hidden;background:#fff}
 .phone .scr img{position:absolute;left:0;width:100%}
@@ -178,34 +194,59 @@ if (img) {
 if (th !== 'nuit') {
   // Marque officielle, couleur adaptée au fond (même tracé, seule la couleur change).
   fetch('../assets/mark.svg').then(r => r.text()).then(t => {
-    t = t.replace(/#FFFFFF/gi, '#0B1326');
-    if (th === 'creme') t = t.replace(/#E0A020/gi, '#B57A00');
-    if (th === 'ambre') t = t.replace(/#E0A020/gi, '#F4F1EA');
+    // Sur crème, la marque passe en encre nuit. Sur le thème alerte, le fond est sombre :
+    // elle reste claire, et c'est son accent ambre qui devient crème.
+    if (th === 'creme') t = t.replace(/#FFFFFF/gi, '#0B1326').replace(/#E0A020/gi, '#B57A00');
+    if (th === 'ambre') t = t.replace(/#E0A020/gi, '#F8EFE6');
     const m = document.querySelector('.foot .mark'); if (!m) return;
     const d = document.createElement('div'); d.innerHTML = t;
     const sv = d.querySelector('svg'); sv.removeAttribute('width'); sv.removeAttribute('height'); sv.classList.add('mk');
     m.replaceWith(sv);
   });
 }
-// Le bloc de texte doit toucher le pied : un espace vide avant le pied veut dire que la
-// typographie est trop petite. On fait grandir le titre et le corps jusqu'au remplissage,
-// puis on réduit d'un cran si ça déborde. Le texte ne descend pas : il grossit.
+// AJUSTEMENT (08/12/2026, 3e passe — « les espacements ne respectent pas les règles, c'est
+// toujours disproportionné »).
+//
+// Avant, le titre et le corps grandissaient CHACUN de leur côté, chacun avec son plafond. Le
+// rapport entre les deux changeait donc d'une affiche à l'autre : 104/34 ici (3,1), 180/46
+// là (3,9). D'où l'impression de disproportion, alors que chaque affiche prise seule semblait
+// correcte. Maintenant une seule valeur grandit, le coefficient k, et les deux tailles en
+// découlent. Le rapport titre/corps est identique sur les neuf affiches, dans les deux formats.
+//
+// Les espacements, eux, ne bougent pas : ils viennent de la grille, pas de k. C'est ce qui fait
+// qu'une affiche très remplie et une affiche très vide respirent pareil.
+const BASE = {                 // taille de référence, à k = 1
+  edito:  { t: 100, b: 33 },
+  geant:  { t: 132, b: 33 },
+  demo:   { t: 80,  b: 28 },
+  etapes: { t: 96,  b: 31 },
+}[lay] || { t: 100, b: 33 };
 document.fonts.ready.then(() => {
   const mid = document.querySelector('.mid'), t = document.getElementById('t'), b = document.getElementById('b');
-  // En 9:16 la page est plus haute : les plafonds du 4:5 laissaient une bande vide sous le texte.
-  // La colonne de la mise en page « demo » reste étroite (le téléphone occupe la droite) :
-  // elle ne gagne presque rien en 9:16, sinon le titre passe par-dessus l'appareil.
-  const maxT = (lay === 'demo' ? 96 + (story ? 10 : 0) : (lay === 'geant' ? 196 : 152) + (story ? 84 : 0));
-  const maxB = (lay === 'demo' ? 42 + (story ? 4 : 0) : 46 + (story ? 18 : 0));
-  let ts = parseFloat(getComputedStyle(t).fontSize), bs = parseFloat(getComputedStyle(b).fontSize);
-  const pose = () => { t.style.fontSize = ts + 'px'; b.style.fontSize = bs + 'px'; };
-  const plein = () => mid.scrollHeight > mid.clientHeight;
-  for (let i = 0; i < 120 && !plein() && (ts < maxT || bs < maxB); i++) {
-    if (ts < maxT) ts += 2;
-    if (bs < maxB) bs += 0.6;
-    pose();
-  }
-  while (plein() && ts > 46) { ts -= 2; if (bs > 26) bs -= 0.6; pose(); }
+  // La colonne de « demo » reste étroite (le téléphone occupe la droite) : elle ne gagne
+  // presque rien en 9:16, sinon le titre passerait par-dessus l'appareil.
+  const kMax = lay === 'demo' ? (story ? 1.45 : 1.30) : 2.20;
+  const pose = k => {
+    t.style.fontSize = (BASE.t * k).toFixed(2) + 'px';
+    b.style.fontSize = (BASE.b * k).toFixed(2) + 'px';
+  };
+  // Déborder, c'est dépasser en hauteur OU en largeur. Le second cas manquait : un mot long
+  // (« travailler », « obtiendra ») sortait de sa colonne et passait par-dessus le téléphone
+  // sans que la mesure de hauteur n'y voie rien.
+  const deborde = () => mid.scrollHeight > mid.clientHeight
+    || t.scrollWidth > t.clientWidth + 1 || b.scrollWidth > b.clientWidth + 1;
+  // Part maximale du bloc que le titre peut occuper. Sans cette borne, une affiche au texte
+  // court faisait grossir son titre jusqu'à remplir la page : plus de bande vide, mais un titre
+  // écrasant au-dessus de trois lignes de texte. C'est l'autre visage de la disproportion.
+  // La part dépend de la mise en page : « geant » est faite pour un titre qui tient la page,
+  // « etapes » porte une liste qui doit rester lisible.
+  const PART = { geant: 0.78, edito: 0.62, etapes: 0.55, demo: 0.62 }[lay] || 0.62;
+  const tropGros = () => t.getBoundingClientRect().height > PART * mid.clientHeight;
+  let k = 0.80;
+  pose(k);
+  while (k < kMax && !deborde() && !tropGros()) { k += 0.01; pose(k); }
+  while (k > 0.60 && deborde()) { k -= 0.01; pose(k); }    // puis un cran en arrière
+  document.documentElement.dataset.k = k.toFixed(2);       // relu par la vérification
 });
 </script>
 </body></html>
