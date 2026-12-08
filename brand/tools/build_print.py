@@ -13,10 +13,17 @@ c = json.loads((B / "contact.json").read_text(encoding="utf-8"))
 
 wa = c["whatsapp"]
 wa_aff = "+{} {}".format(wa[:3], " ".join(wa[3 + i:5 + i] for i in range(0, len(wa) - 3, 2)))
+# Les QR passent par les liens courts du site (web/_redirects), pas par wa.me ni t.me :
+#   - le code de source voyage dans l'adresse, donc un scan est compté par /srcstats ;
+#   - le numéro du bot n'est plus gravé dans le QR, il peut changer sans réimprimer ;
+#   - un QR illisible ou un lien mort se répare côté site, pas côté papier.
+# Le numéro reste écrit EN CLAIR sur l'affiche et la carte : sur un support imprimé, on veut
+# pouvoir l'enregistrer dans ses contacts. C'est en ligne qu'on évite de l'afficher.
+court = f"https://{c['site']}"
 links = {
-    "telegram": f"https://t.me/{c['telegram']}",
-    "whatsapp": f"https://wa.me/{wa}",
-    "site": f"https://{c['site']}",
+    "telegram": f"{court}/tg/src_print_tg",
+    "whatsapp": f"{court}/wa/src_print_wa",
+    "site": court,
 }
 
 
