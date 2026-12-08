@@ -1,4 +1,4 @@
-import os, io, json, base64, logging, secrets, time, asyncio, sqlite3, hashlib, hmac, re, math, shutil
+import os, io, json, base64, logging, secrets, time, asyncio, sqlite3, hashlib, hmac, re, math, shutil, unicodedata
 import html as _htmlmod
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.27.0"
+VERSION         = "4.28.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -5204,6 +5204,26 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
             session["derniere_activite"] = now
             return msg, session
 
+    # LIEN COLLÉ -> on lit la page. Ce bloc est volontairement TRÈS HAUT dans la chaîne.
+    # Constat du 07-08/12/2026 : le bot venait de demander « quel pays ? ». Le lien envoyé en
+    # réponse a été avalé par cette question en attente, jamais ouvert, et le conseiller a
+    # répondu « je ne peux pas consulter directement ce lien » — ce qui est faux. Un lien n'est
+    # la réponse à aucune question : c'est une page à lire. Seuls la simulation d'entretien, la
+    # création de CV guidée et le dépôt d'offre gardent la main (on y attend autre chose).
+    if (not low.startswith("/") and not session.get("sim_mode") and not session.get("cvbuild_step")
+            and not session.get("recruit_step")):
+        _murl = _URL_RE.search(t)
+        if _murl and _should_audit_link(_murl.group(0)):
+            # Un lien n'est pas non plus une réponse à « Oui / Non » : on quitte la confirmation
+            # de profil, sinon le message suivant retombe sur le même récapitulatif (05/12/2026).
+            if session.get("etape") == "CONFIRMATION":
+                session["etape"] = "ACTIF"
+                session["onboarding_complete"] = True
+                session.pop("_confirm_vus", None)
+            # On garde le lien : « c'est quoi les dates ? » juste après porte sur CETTE page.
+            session["last_link_url"] = _murl.group(0)
+            return await audit_opportunity_link(session, _murl.group(0))
+
     # Mode /simulation (coach d'entretien) : capte les réponses libres (les commandes passent normalement).
     if session.get("sim_mode") and not low.startswith("/"):
         _push(session, "user", t)
@@ -5465,22 +5485,6 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
             and not session.get("recruit_step") and await _wants_to_post_offer(session, t)):
         _push(session, "user", t)
         return await _recruit_start(session)
-
-    # Lien d'opportunité collé -> audit automatique (compatibilité, admissibilité, comment postuler).
-    # Fonctionne À TOUT MOMENT (même avant d'avoir envoyé un CV), sauf en pleine simulation
-    # ou pendant la création de CV guidée.
-    if (not low.startswith("/") and not session.get("sim_mode") and not session.get("cvbuild_step")
-            and not session.get("recruit_step")):
-        _murl = _URL_RE.search(t)
-        if _murl and _should_audit_link(_murl.group(0)):
-            # Un lien n'est pas une réponse à « Oui / Non » : on quitte la confirmation de
-            # profil, sinon le message SUIVANT retombe sur le même récapitulatif.
-            # Constat du 05/12/2026 : deux liens différents, deux fois le même pavé.
-            if session.get("etape") == "CONFIRMATION":
-                session["etape"] = "ACTIF"
-                session["onboarding_complete"] = True
-                session.pop("_confirm_vus", None)
-            return await audit_opportunity_link(session, _murl.group(0))
 
     # Suite d'un lien analysé : « je veux candidater / mes chances » -> on réutilise la cible du lien.
     if (not low.startswith("/") and not session.get("sim_mode") and not session.get("recruit_step")
@@ -6842,6 +6846,15 @@ Recommande 3 à 5 formations/certifications pour renforcer ce profil et se déma
 JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|diplôme","url":"","duree":"","cout":"gratuit|payant","raison":""}}],"conseil":""}}"""
             r = await call_groq(system, prompt, temperature=0.2, max_tokens=1300)
             forms = r.get("formations", [])
+            # Garde-fou déterministe : on ne garde que ce qui est VRAIMENT dans les sources.
+            # Sinon le modèle invente des cours plausibles et les attribue à un vrai organisme.
+            _src_txt = _fold_txt(" ".join(
+                f"{x.get('title','')} {x.get('content','')} {x.get('url','')}" for x in (grounded or [])))
+            _src_urls = {str(x.get("url") or "").strip() for x in (grounded or []) if x.get("url")}
+            _avant = len(forms)
+            forms = [f for f in forms if _formation_ancree(f, _src_txt, _src_urls)]
+            if _avant and not forms:
+                logger.info(f"[formations] {_avant} proposition(s) non ancrée(s) dans les sources, écartées")
             forms = sorted(forms, key=lambda f: 0 if "gratuit" in str(f.get("cout", "")).lower() else 1)
             # Si la personne a demandé du GRATUIT, on ne lui propose pas du payant.
             # Retour terrain : « une formation gratuite en hacking » renvoyait une certification Cisco payante.
@@ -6878,7 +6891,10 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             if r.get("conseil"):
                 msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n\n"
             if not forms:
-                msg = f"Aucune formation trouvée pour « {_md_clean(domaine)} ». Précise un domaine : /formations data science"
+                msg = (f"Je n'ai rien trouvé de vérifiable pour « {_md_clean(domaine)[:40]} ».\n\n"
+                       "Je préfère ne rien te proposer plutôt que d'inventer un cours qui n'existe pas. "
+                       "Précise le domaine (`/formations cybersécurité`), ou envoie-moi le lien du "
+                       "catalogue qui t'intéresse et je lis la page.")
             else:
                 msg += "🌐 _Vérifie les infos sur les sites officiels._"
                 _boutons_avis(session, "formations")
@@ -12019,6 +12035,18 @@ def _domain(url):
 #   2. domaine connu (sources ou liste officielle)   -> ramenée à la RACINE du domaine,
 #      car le chemin peut être inventé même quand le domaine est réel ;
 #   3. tout le reste                                 -> supprimée (le conseil, lui, est gardé).
+def _fold_txt(x: str) -> str:
+    """Minuscules sans accents, pour comparer un titre à un texte de source."""
+    return "".join(c for c in unicodedata.normalize("NFD", str(x or "").lower())
+                   if unicodedata.category(c) != "Mn")
+
+
+_MOTS_VIDES_FORMATION = frozenset({
+    "mooc", "cours", "formation", "formations", "ligne", "online", "course", "certificat",
+    "certification", "introduction", "fondamentaux", "bases", "niveau", "module", "programme",
+    "gratuit", "free", "pour", "avec", "dans", "sur", "les", "des", "une", "aux",
+})
+
 _DOMAINES_OFFICIELS = frozenset({
     "campusfrance.org", "monmaster.gouv.fr", "parcoursup.fr", "service-public.fr",
     "france-visas.gouv.fr", "canada.ca", "cic.gc.ca", "quebec.ca", "educanada.ca",
@@ -12031,6 +12059,31 @@ _DOMAINES_OFFICIELS = frozenset({
 def _url_racine(url: str) -> str:
     d = _domain(url)
     return f"https://{d}" if d else ""
+
+def _formation_ancree(f: dict, sources_txt: str, urls_sources: set) -> bool:
+    """La formation est-elle VRAIMENT dans les résultats de recherche ?
+
+    Constat du 07/12/2026 : à « des formations gratuites à l'AUF et de l'ONU », le bot a listé
+    un « MOOC Les fondamentaux du management public — AUF, plateforme FUN-MOOC » et un
+    « MOOC Digital Skills for Public Administrators — AUF, partenariat Coursera ». Le contrôle
+    des liens ne pouvait rien voir : `auf.org` et `fun-mooc.fr` sont des domaines officiels, donc
+    un lien ramené à la racine passait, et le TITRE inventé passait avec lui.
+
+    Ici on vérifie le titre, pas le lien : l'URL exacte doit figurer dans les sources, ou bien
+    assez de mots distinctifs du titre doivent s'y retrouver. Un organisme réel ne suffit pas à
+    rendre un cours réel.
+    """
+    url = str(f.get("url") or "").strip()
+    if url and url in urls_sources:
+        return True
+    titre = _fold_txt(str(f.get("titre") or ""))
+    mots = [m for m in re.findall(r"[a-z0-9]{4,}", titre) if m not in _MOTS_VIDES_FORMATION]
+    if not mots:
+        return False
+    vus = sum(1 for m in mots if m in sources_txt)
+    # Deux mots distinctifs suffisent pour un titre court, sinon la moitié.
+    return vus >= max(2, (len(mots) + 1) // 2)
+
 
 def _domaines_des_sources(grounded) -> set:
     """Domaines réellement rencontrés dans les résultats de recherche."""

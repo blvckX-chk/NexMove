@@ -10,6 +10,14 @@ Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'
 - **Le lien entre elles** reste : fond à losanges, bandeau kente, marque, folio, pied en libellés.
 - Dans la mise en page `edito`, le texte descend en bas de page sous un filet : la respiration texturée est **encadrée par du contenu des deux côtés**, au lieu de traîner en fin d'affiche.
 
+## v4.28 — Un lien est toujours lu, une formation proposée existe vraiment
+**Deux constats des 7 et 8 décembre 2026, le bot tournant en v4.27 en production.**
+
+- **Le lien avalé par une question en attente.** Le bot venait de demander « quel pays ? ». Le Propriétaire répond en collant un lien d'offres en Grèce. Le lien n'est jamais ouvert : il est consommé comme réponse à la question, et le conseiller écrit « Je ne peux pas consulter directement le lien ». C'est faux. L'analyse de lien remonte **tout en haut de la chaîne**, avant chaque état en attente : un lien n'est la réponse à aucune question, c'est une page à lire. Seuls la création de CV guidée, la simulation d'entretien et le dépôt d'offre gardent la main.
+- **Des formations inventées au nom d'un vrai organisme.** À « des formations gratuites à l'AUF et de l'ONU », le bot a listé un « MOOC Les fondamentaux du management public — AUF, plateforme FUN-MOOC » et un « MOOC Digital Skills for Public Administrators — AUF, partenariat Coursera ». Le contrôle des liens de la v4.06 ne pouvait rien voir : `auf.org` et `fun-mooc.fr` sont des domaines officiels, donc le lien ramené à la racine passait, et le titre inventé passait avec lui. **On vérifie maintenant le titre**, pas seulement le lien : l'URL exacte doit figurer dans les sources, ou assez de mots distinctifs du titre doivent s'y retrouver. Un organisme réel ne rend pas un cours réel.
+- Quand rien ne survit au contrôle, le bot le dit : « je préfère ne rien te proposer plutôt que d'inventer un cours qui n'existe pas ».
+- 17 tests ; 1152 au total.
+
 ## v4.27 — Un lien n'est jamais une requête de recherche
 **Comportement constaté le 6 décembre 2026, deux jours avant le lancement, et c'est le défaut le plus grave rencontré.**
 
