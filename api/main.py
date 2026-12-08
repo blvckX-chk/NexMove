@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.28.0"
+VERSION         = "4.29.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -534,6 +534,12 @@ CONSEILLER_PERSONA = (
     " SOURCES : n'attribue jamais à une page, un organisme ou un site un contenu que tu n'y as pas "
     "lu. Si tu listes des formations, des offres ou des programmes, ils viennent des sources que tu "
     "as sous les yeux, et tu nommes l'organisme réel de chacun. Mieux vaut une liste vide. "
+    " FIL : ce que la personne écrit MAINTENANT prime sur ce qu'elle a répondu à l'inscription. "
+    "Si elle cherche du TRAVAIL, ne lui propose ni bourse, ni programme d'études, ni Campus France, "
+    "ni DAAD, ni Erasmus, même si son objectif enregistré dit « étudier » ; et l'inverse vaut aussi. "
+    "Si elle POSE UNE QUESTION sur ce que tu sais faire ou sur une limite (« tu ne peux pas chercher "
+    "sans CV ? », « c'est obligatoire ? »), réponds à cette question-là : n'enchaîne pas sur une "
+    "action qu'elle n'a pas demandée. Et ne redemande pas une information qu'elle vient de donner. "
     " ACTIONS : n'annonce JAMAIS une action au futur que ce message ne contient pas (« je vais "
     "chercher », « je reviens vers toi », « je lance une recherche », « je vérifie »). Soit tu le "
     "fais dans ce message, soit tu dis ce que la personne peut faire elle-même, soit tu demandes "
@@ -2193,6 +2199,21 @@ def _outil_depuis_probleme(low: str) -> str:
     return ""
 
 
+# Tournures par lesquelles quelqu'un INTERROGE une limite du bot au lieu de lui demander d'agir.
+# Uniquement des formes négatives ou interrogatives sur l'obligation : une demande directe
+# (« tu peux me créer un CV ? ») ne doit surtout pas tomber dedans.
+_QUESTION_LIMITE_RE = re.compile(
+    r"\btu\s+(?:ne\s+|n'?)?peux\s+pas\b"
+    r"|\btu\s+n'?es\s+pas\s+capable\b"
+    r"|\btu\s+(?:ne\s+)?sais\s+pas\b"
+    r"|\b(?:ce\s+n'?est|c'?est)\s+pas\s+(?:possible|faisable)\b"
+    r"|\b(?:c'?est|il\s+est)\s+oblig\w+\b"
+    r"|\bobligatoire\b"
+    r"|\bpourquoi\s+tu\b"
+    r"|\bon\s+(?:ne\s+)?peut\s+pas\b",
+    re.IGNORECASE)
+
+
 def _free_text_to_command(low: str, t: str) -> str:
     """Route un message libre (utilisateur actif) vers la bonne commande selon l'intention."""
     # Un LIEN n'est jamais une requête de recherche. Constat du 06/12/2026 :
@@ -2202,6 +2223,13 @@ def _free_text_to_command(low: str, t: str) -> str:
     # contenu et l'attribuer à une source est la faute la plus grave que puisse commettre l'outil.
     # Un lien part à l'analyse de lien, qui lit vraiment la page.
     if _URL_RE.search(t or ""):
+        return ""
+    # Une question qui met en cause une LIMITE n'est pas un ordre. Constat du 07/12/2026 sur
+    # WhatsApp : « tu ne peux pas chercher sans CV ? » contient « sans cv », partait donc en
+    # /creercv, et le bot lançait la création d'un CV au lieu de répondre à la question posée.
+    # On la laisse au conseiller, qui explique. Volontairement limité aux tournures NÉGATIVES :
+    # « tu peux me créer un CV ? » reste une vraie demande d'action.
+    if _QUESTION_LIMITE_RE.search(low or ""):
         return ""
     if any(k in low for k in ("comment postuler", "comment candidater", "comment je postule",
                               "comment envoyer ma candidature", "comment faire la candidature", "comment déposer ma candidature")):
@@ -12472,27 +12500,24 @@ _BOURSE_KW = ("bourse", "scholarship", "étude", "etude", "master", "licence", "
 
 def _requested_type(cible: str, objectif: str) -> str:
     """Déduit le TYPE demandé (emploi / bourse) à partir de la demande et de l'objectif, pour
-    filtrer la sortie. Retourne 'emploi', 'bourse' ou '' (indifférent)."""
-    s = f"{cible or ''} {objectif or ''}".lower()
-    e = any(k in s for k in _EMPLOI_KW)
-    b = any(k in s for k in _BOURSE_KW)
-    if objectif in ("travailler",):
-        e = True
-    if objectif in ("étudier", "etudier", "bourse", "fellowship"):
-        b = True
-    if e and b:
-        # Conflit (ex. objectif « bourse » + un mot emploi dans la demande) : l'OBJECTIF
-        # explicite de la personne tranche, pour ne pas lui sortir des jobs quand elle
-        # a demandé une bourse (retour terrain).
-        if objectif in ("bourse", "étudier", "etudier", "fellowship"):
-            return "bourse"
-        if objectif in ("travailler",):
-            return "emploi"
-        return ""
-    if e:
-        return "emploi"
-    if b:
-        return "bourse"
+    filtrer la sortie. Retourne 'emploi', 'bourse' ou '' (indifférent).
+
+    La DEMANDE DU MOMENT prime sur l'objectif mémorisé (retour terrain du 08/12/2026 : quelqu'un
+    qui avait répondu « étudier » à l'inscription et qui écrivait « je cherche du travail en Grèce
+    dans l'informatique » recevait Campus France, DAAD et Erasmus). Une préférence posée une fois
+    ne doit pas contredire une phrase écrite à l'instant. L'objectif ne tranche que si la demande
+    ne dit rien, ou si elle dit les deux."""
+    dem = (cible or "").lower()
+    obj = (objectif or "").lower()
+    e_dem = any(k in dem for k in _EMPLOI_KW)
+    b_dem = any(k in dem for k in _BOURSE_KW)
+    if e_dem != b_dem:
+        return "emploi" if e_dem else "bourse"
+    # La demande est muette ou ambiguë : l'objectif enregistré tranche.
+    e_obj = obj in ("travailler",) or any(k in obj for k in _EMPLOI_KW)
+    b_obj = obj in ("étudier", "etudier", "bourse", "fellowship") or any(k in obj for k in _BOURSE_KW)
+    if e_obj != b_obj:
+        return "emploi" if e_obj else "bourse"
     return ""
 
 async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_urls=None, alertes=None,

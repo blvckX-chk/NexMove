@@ -10,6 +10,14 @@ Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'
 - **Le lien entre elles** reste : fond à losanges, bandeau kente, marque, folio, pied en libellés.
 - Dans la mise en page `edito`, le texte descend en bas de page sous un filet : la respiration texturée est **encadrée par du contenu des deux côtés**, au lieu de traîner en fin d'affiche.
 
+## v4.29 — Garder le fil : la demande du moment prime sur la fiche
+**Deux constats d'usage réel des 7 et 8 décembre 2026.**
+
+- **Une préférence posée une fois contredisait une phrase écrite à l'instant.** Quelqu'un qui avait répondu « étudier » à l'inscription demande du travail en Grèce dans l'informatique, et reçoit Campus France, DAAD et Erasmus. Le tri du type d'opportunité fusionnait la demande et l'objectif enregistré en une seule chaîne, puis laissait l'objectif trancher. Désormais la demande du moment décide quand elle est claire ; l'objectif ne tranche que si la demande ne dit rien, ou dit les deux.
+- **Une question sur une limite déclenchait une action.** « Tu ne peux pas chercher sans CV ? » contient « sans cv », partait donc en `/creercv`, et le bot lançait la création d'un CV au lieu de répondre. Les tournures négatives (« tu ne peux pas… », « c'est obligatoire ? », « pourquoi tu… », « on ne peut pas… ») restent au conseiller, qui explique. La garde est étroite à dessein : « tu peux me créer un CV ? » route toujours.
+- **Une règle « FIL » ajoutée au conseiller** : ce qui est écrit maintenant prime sur la fiche, une demande d'emploi ne reçoit pas de bourses, une question reçoit une réponse, et rien de ce qui vient d'être donné n'est redemandé.
+- 15 tests ; 1167 au total.
+
 ## v4.28 — Un lien est toujours lu, une formation proposée existe vraiment
 **Deux constats des 7 et 8 décembre 2026, le bot tournant en v4.27 en production.**
 

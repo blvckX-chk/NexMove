@@ -4353,12 +4353,20 @@ def test_result_pays_exclu_filtre_france():
     assert main._result_pays_exclu(autre, {"france"}) is False
 
 
-def test_requested_type_conflit_objectif_prime_v384():
-    # Retour terrain : objectif « bourse » mais un mot emploi dans la demande -> on sort
-    # quand même des bourses, pas des jobs. L'objectif explicite tranche.
-    assert main._requested_type("software engineering, find me jobs", "bourse") == "bourse"
+def test_requested_type_conflit_la_demande_prime_v429():
+    # RENVERSEMENT ASSUMÉ de la règle posée en v3.84.
+    # v3.84 faisait gagner l'OBJECTIF enregistré sur la demande : objectif « bourse » + un mot
+    # emploi dans la phrase renvoyait des bourses. Un retour terrain du 8 décembre 2026 a montré
+    # le coût de cette règle dans l'autre sens : quelqu'un ayant répondu « étudier » à
+    # l'inscription écrit « du travail en Grèce dans l'informatique » et reçoit Campus France,
+    # DAAD et Erasmus. Une case cochée une fois ne peut pas contredire une phrase écrite à
+    # l'instant : c'est désormais la DEMANDE DU MOMENT qui tranche quand elle est claire.
+    assert main._requested_type("software engineering, find me jobs", "bourse") == "emploi"
     assert main._requested_type("je veux un emploi maintenant", "travailler") == "emploi"
+    # L'objectif reste l'arbitre quand la demande ne dit rien, ou dit les deux.
     assert main._requested_type("bourse ou emploi", "tous") == ""   # vraiment indifférent
+    assert main._requested_type("bourse ou emploi", "bourse") == "bourse"
+    assert main._requested_type("Allemagne", "bourse") == "bourse"
 
 
 # --- Feedback PAR offre en une réponse (retour terrain : noter chaque offre) v3.86 ---
