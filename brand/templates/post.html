@@ -30,6 +30,15 @@ html,body{width:1080px;height:1350px}
 .p{width:1080px;height:1350px;display:flex;flex-direction:column;padding:68px 72px 60px;overflow:hidden}
 .p>*{position:relative;z-index:3}
 
+/* f=story : 1080×1920 pour les statuts WhatsApp et TikTok. Le 4:5 y est rogné en haut et en
+   bas, et le titre saute. Les marges hautes et basses laissent passer l'interface du réseau
+   (photo de profil et heure en haut, champ « Répondre » en bas). */
+html.f-story,html.f-story body,html.f-story .p{height:1920px}
+html.f-story .p{padding:150px 72px 200px}
+html.f-story .mid{padding:56px 0 40px;gap:30px}
+html.f-story .l-demo .mid{padding-top:46px}
+html.f-story .phone{top:430px;height:1180px}
+
 /* Fond : les losanges de la vitrine, sur toute la surface */
 .fond{position:absolute;inset:0;z-index:0;opacity:.26;background-size:78px 78px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='78' height='78'%3E%3Cg fill='none' stroke-width='1.5'%3E%3Cpath d='M39 5 73 39 39 73 5 39Z' stroke='%231B52B0'/%3E%3Cpath d='M39 19 59 39 39 59 19 39Z' stroke='%23E0A020'/%3E%3C/g%3E%3C/svg%3E")}
@@ -115,6 +124,8 @@ ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:1em}
 ol.steps li{display:grid;grid-template-columns:2.3em 1fr;gap:.6em;align-items:start}
 ol.steps li b{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:2.3em;line-height:.76;color:var(--ambre)}
 .th-creme ol.steps li b{color:#B57A00}
+.th-ambre ol.steps li b{color:#0B1326}
+.th-ambre ol.steps li code{background:rgba(11,19,38,.14)}
 ol.steps li code{font-family:'Geist Mono',monospace;font-weight:700;font-size:.9em;
   background:rgba(224,160,32,.2);padding:.04em .28em;border-radius:6px}
 .th-creme ol.steps li code{background:rgba(181,122,0,.16)}
@@ -142,6 +153,8 @@ const esc = s => (s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'
 const th = q.get('th') || 'nuit', img = q.get('img'), raw = q.get('b') || '';
 const lay = img ? 'demo' : raw.includes('¶') ? 'etapes' : (q.get('l') || 'edito');
 const P = document.querySelector('.p');
+const story = (q.get('f') || '') === 'story';
+if (story) document.documentElement.classList.add('f-story');
 P.classList.add('th-' + th, 'l-' + lay);
 document.getElementById('k').textContent = q.get('k') || '';
 document.getElementById('n').textContent = q.get('n') || '';
@@ -179,8 +192,11 @@ if (th !== 'nuit') {
 // puis on réduit d'un cran si ça déborde. Le texte ne descend pas : il grossit.
 document.fonts.ready.then(() => {
   const mid = document.querySelector('.mid'), t = document.getElementById('t'), b = document.getElementById('b');
-  const maxT = lay === 'demo' ? 96 : lay === 'geant' ? 196 : 152;
-  const maxB = lay === 'demo' ? 42 : 46;
+  // En 9:16 la page est plus haute : les plafonds du 4:5 laissaient une bande vide sous le texte.
+  // La colonne de la mise en page « demo » reste étroite (le téléphone occupe la droite) :
+  // elle ne gagne presque rien en 9:16, sinon le titre passe par-dessus l'appareil.
+  const maxT = (lay === 'demo' ? 96 + (story ? 10 : 0) : (lay === 'geant' ? 196 : 152) + (story ? 84 : 0));
+  const maxB = (lay === 'demo' ? 42 + (story ? 4 : 0) : 46 + (story ? 18 : 0));
   let ts = parseFloat(getComputedStyle(t).fontSize), bs = parseFloat(getComputedStyle(b).fontSize);
   const pose = () => { t.style.fontSize = ts + 'px'; b.style.fontSize = bs + 'px'; };
   const plein = () => mid.scrollHeight > mid.clientHeight;
