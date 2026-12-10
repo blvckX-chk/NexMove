@@ -1,0 +1,168 @@
+<!doctype html>
+<!-- Vidéo V1 « Un visa ne s'achète pas » — 1080×1920, muette, 26 s.
+     Motion design, aucune caméra, aucune voix : le Propriétaire ne souhaite pas se filmer.
+
+     PRINCIPE. Le temps n'est pas joué, il est POSÉ. `poser(t)` calcule l'état de chaque scène
+     pour l'instant t en secondes, et tools/video.js appelle cette fonction puis photographie
+     la page, image par image. Rien ne dépend donc de la vitesse de la machine : le rendu est
+     identique à chaque fois, et une image ratée se refait toute seule. Une animation CSS
+     jouée en temps réel aurait donné des images sautées sur une machine chargée.
+
+     Ouvert dans un navigateur sans paramètre, le fichier se lit tout seul (?play=1 par
+     défaut) : c'est pratique pour relire le texte avant de lancer le rendu.
+     ?t=12.5 affiche l'instant 12,5 s, figé.
+
+     Les textes sont ceux du post du 15 décembre, à la virgule près. Aucun chiffre, aucune
+     promesse, aucun organisme nommé : la règle vaut pour tout le monde, partout. -->
+<html lang="fr"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;600;700&family=Geist+Mono:wght@700&display=block" rel="stylesheet">
+<style>
+:root{--nuit:#0B1326;--terre:#9A3412;--ambre:#E0A020;--off:#F8EFE6;--creme:#FFF7EE;
+      --s2:16px;--s3:24px;--s4:32px;--s5:40px;--s6:48px;--s7:64px;--s9:96px;--marge:72px}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:var(--terre)}
+.p{position:relative;width:1080px;height:1920px;overflow:hidden;font-family:'Instrument Sans',sans-serif;color:var(--off)}
+
+/* Fond : les losanges de la marque, qui dérivent très lentement pour que l'image ne soit
+   jamais tout à fait fixe. Un fond parfaitement immobile se lit comme une capture d'écran. */
+.fond{position:absolute;inset:-120px;opacity:.3;background-size:78px 78px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='78' height='78'%3E%3Cg fill='none' stroke-width='1.8'%3E%3Cpath d='M39 5 73 39 39 73 5 39Z' stroke='%23F4F1EA'/%3E%3Cpath d='M39 19 59 39 39 59 19 39Z' stroke='%23E0A020'/%3E%3C/g%3E%3C/svg%3E")}
+.voile{position:absolute;inset:0;background:var(--nuit);opacity:0}
+
+/* Bandeau kente, en haut, qui sert aussi de barre de progression */
+.kente{position:absolute;left:0;top:0;height:var(--s2);width:100%;background-repeat:repeat-x;background-size:96px 16px;z-index:5;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='16'%3E%3Cpath d='M0 16 16 0 32 16Z' fill='%231B52B0'/%3E%3Cpath d='M32 16 48 0 64 16Z' fill='%23E0A020'/%3E%3Cpath d='M64 16 80 0 96 16Z' fill='%23C2410C'/%3E%3C/svg%3E")}
+.jauge{position:absolute;left:0;top:0;height:4px;background:var(--creme);width:0;z-index:6;opacity:.9}
+
+.wm{position:absolute;left:var(--marge);top:120px;font-family:'Big Shoulders',sans-serif;font-weight:800;
+  font-size:44px;line-height:1;letter-spacing:-.01em;color:var(--creme);z-index:4}
+.wm b{color:var(--ambre)}
+
+/* Les scènes se superposent ; une seule est visible à la fois. */
+.sc{position:absolute;left:var(--marge);right:var(--marge);top:50%;transform:translateY(-50%);
+  display:flex;flex-direction:column;gap:var(--s5);opacity:0;will-change:opacity,transform}
+.sc .l{opacity:0;will-change:opacity,transform}
+.gros{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:128px;line-height:1.02;letter-spacing:-.01em;color:var(--creme)}
+.moyen{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:96px;line-height:1.06;color:var(--creme)}
+.texte{font-size:52px;line-height:1.34;color:var(--off)}
+.amb{color:var(--ambre)}
+.boite{background:var(--nuit);color:var(--creme);padding:.04em .14em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.puce{display:flex;align-items:flex-start;gap:var(--s3);font-size:50px;line-height:1.3}
+.puce i{flex:none;width:18px;height:18px;margin-top:22px;background:var(--ambre);transform:rotate(45deg)}
+.kick{font-family:'Geist Mono',monospace;font-weight:700;font-size:30px;letter-spacing:.18em;text-transform:uppercase;color:var(--ambre)}
+
+/* Carte de fin, sur le nuit de la marque */
+#s6{gap:var(--s4)}
+#s6 .lien{font-family:'Geist Mono',monospace;font-weight:700;font-size:42px;color:var(--creme);
+  border-left:8px solid var(--ambre);padding:var(--s2) 0 var(--s2) var(--s3);line-height:1.5}
+#s6 .marque{height:150px;width:auto;display:block}
+</style></head><body>
+<div class="p" id="p">
+  <div class="fond" id="fond"></div>
+  <div class="voile" id="voile"></div>
+  <div class="kente"></div>
+  <div class="jauge" id="jauge"></div>
+  <div class="wm" id="wm">Nex<b>Move</b></div>
+
+  <div class="sc" id="s1">
+    <div class="l kick">Ce qu'on entend tous les jours</div>
+    <div class="l gros">« Il connaît<br>quelqu'un<br>à l'ambassade. »</div>
+  </div>
+
+  <div class="sc" id="s2">
+    <div class="l gros">Si ensuite<br>on te parle<br>d'argent :<br><span class="boite">arrête-toi.</span></div>
+  </div>
+
+  <div class="sc" id="s3">
+    <div class="l moyen">Une vraie ambassade,<br>une vraie école,<br>un vrai employeur</div>
+    <div class="l texte">ne demandent <span class="amb">jamais</span> d'argent pour t'obtenir un visa, une admission ou un emploi.</div>
+  </div>
+
+  <div class="sc" id="s4">
+    <div class="l kick">Les signes qui ne trompent pas</div>
+    <div class="l puce"><i></i><span>On te garantit le résultat.</span></div>
+    <div class="l puce"><i></i><span>On te presse.</span></div>
+    <div class="l puce"><i></i><span>On te fait payer avant le moindre document.</span></div>
+    <div class="l puce"><i></i><span>Ton interlocuteur n'a ni adresse ni structure vérifiable.</span></div>
+  </div>
+
+  <div class="sc" id="s5">
+    <div class="l moyen">Les seuls frais<br>qui existent</div>
+    <div class="l texte">se paient au guichet officiel, avec un reçu à ton nom. Jamais à un intermédiaire, jamais par transfert à un particulier.</div>
+  </div>
+
+  <div class="sc" id="s6">
+    <div class="l"><img class="marque" src="../assets/mark.png" alt="" onerror="this.style.display='none'"></div>
+    <div class="l moyen">Pose-lui<br>la question.</div>
+    <div class="l texte">NexMove te répond la même chose, à toute heure. C'est une règle écrite dans le bot.</div>
+    <div class="l lien">nexmove.blvckunlimited.space/wa</div>
+    <div class="l kick">Transfère-le à quelqu'un qui prépare un départ</div>
+  </div>
+</div>
+<script>
+// Découpage. Chaque scène : [début, fin] en secondes. Le décalage entre les lignes d'une même
+// scène est volontairement court (0,18 s) : au-delà, on a le temps de lire la première ligne
+// avant que la suivante n'arrive, et le rythme tombe.
+const SCENES = [
+  { el: 's1', de: 0.0,  a: 3.6  },
+  { el: 's2', de: 3.6,  a: 7.2  },
+  { el: 's3', de: 7.2,  a: 12.8 },
+  { el: 's4', de: 12.8, a: 19.0 },
+  { el: 's5', de: 19.0, a: 22.4 },
+  { el: 's6', de: 22.4, a: 26.0 },
+];
+const DUREE = 26.0;
+const ENTREE = 0.45, DECALAGE = 0.18, SORTIE = 0.35;
+
+// Adoucissement : départ franc, arrivée posée. Une interpolation linéaire se voit, surtout
+// sur un mouvement court.
+const adoucir = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+
+function poser(t) {
+  // Le fond dérive de 78 px (un motif entier) sur toute la durée : le mouvement est perceptible
+  // sans jamais attirer l'œil.
+  document.getElementById('fond').style.transform =
+    `translate(${(-78 * t / DUREE).toFixed(2)}px, ${(-78 * t / DUREE).toFixed(2)}px)`;
+  document.getElementById('jauge').style.width = (100 * Math.min(1, t / DUREE)).toFixed(3) + '%';
+
+  // La dernière scène se joue sur le fond nuit de la marque : le voile se ferme pendant la
+  // transition, pas d'un coup.
+  const s6 = SCENES[SCENES.length - 1];
+  const vo = adoucir((t - (s6.de - 0.6)) / 0.6);
+  document.getElementById('voile').style.opacity = vo.toFixed(3);
+  document.getElementById('wm').style.opacity = (1 - vo).toFixed(3);
+
+  for (const s of SCENES) {
+    const el = document.getElementById(s.el);
+    const lignes = el.querySelectorAll('.l');
+    const dedans = t >= s.de - 0.001 && t < s.a;
+    el.style.opacity = dedans ? 1 : 0;
+    if (!dedans) continue;
+    lignes.forEach((l, i) => {
+      const debut = s.de + i * DECALAGE;
+      const e = adoucir((t - debut) / ENTREE);                 // arrivée
+      const f = 1 - adoucir((t - (s.a - SORTIE)) / SORTIE);    // départ
+      const o = Math.max(0, Math.min(e, f));
+      l.style.opacity = o.toFixed(3);
+      l.style.transform = `translateY(${((1 - e) * 36).toFixed(2)}px)`;
+    });
+  }
+}
+window.poser = poser;
+window.DUREE = DUREE;
+
+const q = new URLSearchParams(location.search);
+if (q.has('t')) {
+  document.fonts.ready.then(() => { poser(parseFloat(q.get('t')) || 0); document.title = 'pose'; });
+} else if (q.get('play') !== '0') {
+  // Lecture simple, pour relire le texte dans un navigateur. Le rendu, lui, passe par poser().
+  document.fonts.ready.then(() => {
+    const t0 = performance.now();
+    const boucle = () => { const t = (performance.now() - t0) / 1000; poser(t % DUREE); requestAnimationFrame(boucle); };
+    boucle();
+  });
+} else {
+  document.fonts.ready.then(() => { poser(0); document.title = 'pose'; });
+}
+</script>
+</body></html>
