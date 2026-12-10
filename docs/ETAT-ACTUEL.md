@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.30.0** · 10 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.31.0** · 10 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,8 +47,8 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1215**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 34, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1246**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 35, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -191,6 +191,17 @@ avant comme après l'inscription (avant la v4.30, seuls les inscrits l'étaient)
 numéros sont masqués à l'écriture ; les noms ne le sont pas, d'où le rappel de relire dans
 `/misses jeu`. Les ratés sont regroupés par famille de mots (emploi, bourse, études, départ,
 documents, prix, orientation, autre) : une liste écrite à la main, qui regroupe sans router.
+
+**Un retour dit en français (v4.31).** Personne ne tape `/avis` ni `/bug`. `routage.retour_dit`
+croise une **cible** du produit (le lien, le test, ton truc, toi) avec une **panne** (ne passe
+pas, bloqué, vide, erreur), et ajoute « réponse à côté », « signalement » et « hors produit » —
+une difficulté de la vie (visa refusé, marché de l'emploi, école fermée) n'est pas un bug.
+Mesure du 10/12/2026 : la liste de tournures exactes qui précédait voyait **9 plaintes sur 50** ;
+les familles en voient 50 sur 50 sur ce lot, **59 %** sur un lot écrit après coup (le seul
+chiffre honnête), et **zéro faux positif** sur les trois lots. Ce qui échappe encore aux
+familles est signalé par le conseiller lui-même, dans le JSON qu'il rend déjà (aucun appel de
+plus), et **pour le journal seulement** : sa réponse visible ne change pas, donc un faux
+positif du modèle coûte une ligne de journal, jamais une demande perdue.
 
 ## Programme testeurs
 Le palier **testeur** n'est ni gratuit ni payant : même confort que le Premium (pas de quota,

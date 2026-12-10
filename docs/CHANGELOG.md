@@ -2,6 +2,19 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.31 — Entendre un retour dit autrement
+**Demande du Propriétaire, 10 décembre 2026** : détecter les mots de même famille, pour repérer une anomalie ou quelqu'un qui veut signaler un bug.
+
+La détection d'un retour était **trois listes de tournures exactes**. Mesurée sur 50 plaintes plausibles du registre d'ici (« ça gâte », « le truc là ne passe pas », « ça ne sort rien », « le bouton ne répond pas »), elle en voyait **9**. Tout le reste partait au conseiller, qui répondait aimablement, et le retour n'entrait ni dans `/retours` ni dans le rapport de la semaine.
+
+- **`routage.retour_dit` raisonne par familles** : une *cible* du produit (le lien, le test, ton truc, toi) croisée avec une *panne* (ne passe pas, bloqué, vide, erreur, illisible, trop lent). Deux listes courtes, et c'est leur croisement qui couvre ce qu'on n'a pas prévu. S'y ajoutent « réponse à côté » (hors sujet, information fausse, question reposée), « signalement » (« je signale un bug », « il faut corriger ») et **« hors produit »** : « le marché du travail est bloqué », « mon visa a été refusé », « mon école est fermée » demandent un conseil, pas un ticket.
+- **Trois lots d'évaluation, et un seul chiffre honnête.** Lot 1 : 100 %, mais il a servi à corriger le détecteur, donc il ne mesure que ma mémoire. Lot 2, écrit ensuite : 87 %. Lot 3, écrit après la dernière correction : **59 %**, et 40 % sur ses plaintes seules. C'est l'ordre de grandeur réel pour une tournure jamais vue.
+- **Zéro faux positif sur les trois lots.** C'est l'erreur chère : répondre « merci de me le dire » à « je cherche une bourse qui ne demande pas de frais » perd la demande, et la personne doit la retaper. Rater une plainte laisse seulement le conseiller répondre.
+- **Le conseiller sert de second filet**, dans le JSON qu'il rend déjà (aucun appel de plus, aucun délai) et **pour le journal seulement** : sa réponse visible ne change pas.
+- **Les états où le bot attend une validation gardent la main** : pendant la confirmation d'un CV lu, « c'est faux » corrige la lecture, ce n'est pas une plainte. Un test de 2026-11 l'a attrapé.
+- Au passage : le nom d'une vraie testeuse retiré de deux commentaires de test et du journal des évolutions (règle §1 de `CLAUDE.md`). **Il reste sur la vitrine** (`web/index.html`) : c'est un témoignage, donc une décision du Propriétaire, pas une réparation.
+- 32 tests ; 1246 au total.
+
 ## v4.30 — Ce que le bot ne comprend pas arrive enfin dans /misses
 **Constat du Propriétaire, 10 décembre 2026, deux jours après le lancement.** `/misses jeu` répond « Aucun raté à exporter », alors que le bot ne comprend pas tout, c'est certain. Le journal n'était alimenté que par le conseiller des personnes **inscrites**. Tout ce qu'écrivait quelqu'un sans profil, presque tout le monde pendant le lancement, partait au modèle, comptait comme « compris », et ne laissait aucune trace. Le journal était vide et le taux de compréhension de `/misses` et `/rapport` gonflé.
 
