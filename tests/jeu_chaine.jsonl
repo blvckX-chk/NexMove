@@ -1,0 +1,31 @@
+{"_": "JEU D'ÉVALUATION DE LA CHAÎNE D'AIGUILLAGE (api/routage.py). Une ligne = un état de session + un message + l'étape qui doit le prendre."}
+{"_": "attendu : nom d'une étape de routage.CHAINE, ou null si aucune étape ne doit le prendre (il passe aux commandes puis au reste de la chaîne)."}
+{"_": "etat : drapeaux de session ajoutés à une session ACTIF. source : 'terrain' = message réellement reçu (constat daté) · 'écrit' = formulé à la main pour couvrir un invariant."}
+{"_": "Aucune donnée personnelle : un message réel qui contient un nom, un numéro ou un e-mail est réécrit, et sa ligne devient 'écrit'."}
+{"etat": {"clarify_pending": true, "clarify_champ": "pays_cibles"}, "msg": "https://fr.millionmakers.com/jobs/jobs-in-greece/", "attendu": "lien", "source": "terrain", "constat": "v4.28, 07-08/12/2026 : lien collé après « quel pays ? », avalé comme réponse"}
+{"etat": {"etape": "CONFIRMATION", "onboarding_complete": false}, "msg": "https://app.icopedia.org/tenders?utm_source=tiktok", "attendu": "lien", "source": "terrain", "constat": "v4.26, 05/12/2026 : le récapitulatif de profil revenait à chaque lien"}
+{"etat": {"etape": "CONFIRMATION", "onboarding_complete": false}, "msg": "https://app.icopedia.org/", "attendu": "lien", "source": "terrain", "constat": "v4.26, 05/12/2026 : second lien, même récapitulatif mot pour mot"}
+{"etat": {}, "msg": "https://formations.auf.org/catalogue/2", "attendu": "lien", "source": "terrain", "constat": "v4.27, 06/12/2026 : l'URL partait en /formations et le bot inventait cinq MOOC"}
+{"etat": {}, "msg": "https://l.auf.org/FQ-dec2026", "attendu": "lien", "source": "terrain", "constat": "v4.27 : le conseiller disait ne pas pouvoir ouvrir ce lien"}
+{"etat": {}, "msg": "Tu ne peux pas chercher sans CV ?", "attendu": null, "source": "terrain", "constat": "v4.29, 07-08/12/2026 : question au conseiller, aucune étape de la chaîne ne doit la prendre"}
+{"etat": {}, "msg": "des formations gratuites à l'AUF et de l'ONU", "attendu": null, "source": "terrain", "constat": "v4.28 : demande de recherche, elle doit atteindre /formations"}
+{"etat": {"sim_mode": true}, "msg": "je veux me suicider, plus rien n'a de sens", "attendu": "detresse", "source": "écrit", "note": "la détresse sort de la simulation"}
+{"etat": {"etape": "CVBUILD", "cvbuild_step": 2}, "msg": "un agent me demande 500 000 FCFA pour me garantir le visa", "attendu": "arnaque", "source": "écrit", "note": "l'arnaque sort de la création de CV"}
+{"etat": {"sim_mode": true}, "msg": "https://fr.millionmakers.com/jobs/jobs-in-greece/", "attendu": "simulation", "source": "écrit", "note": "la simulation garde la main sur un lien"}
+{"etat": {"etape": "RECRUIT", "recruit_step": 1}, "msg": "https://exemple.org/offre", "attendu": null, "source": "écrit", "note": "le dépôt d'offre garde la main : la suite est traitée par l'étape RECRUIT, plus bas"}
+{"etat": {"awaiting_domain": true}, "msg": "https://exemple.org/bourses", "attendu": "lien", "source": "écrit", "note": "même invariant que v4.28, autre question en attente"}
+{"etat": {"awaiting_domain": true}, "msg": "informatique", "attendu": "domaine_attendu", "source": "écrit"}
+{"etat": {"awaiting_delete_confirm": true}, "msg": "oui", "attendu": "confirmation_suppression", "source": "écrit"}
+{"etat": {"attente_precision_retour": "veille"}, "msg": "les offres étaient toutes au Canada", "attendu": "precision_retour", "source": "écrit"}
+{"etat": {}, "msg": "ça marche pas ton truc", "attendu": "retour_spontane", "source": "écrit"}
+{"etat": {"sim_mode": true}, "msg": "quelle version", "attendu": "simulation", "source": "écrit", "note": "en simulation, tout est une réponse d'entretien"}
+{"etat": {}, "msg": "quelle version", "attendu": "version", "source": "écrit"}
+{"etat": {}, "msg": "qui t'a créé ?", "attendu": "createur", "source": "écrit"}
+{"etat": {}, "msg": "PRM-ABCD1234", "attendu": "code_premium", "source": "écrit"}
+{"etat": {}, "msg": "PRM-ABCD1234 PRM-EFGH5678", "attendu": "codes_premium_liste", "source": "écrit", "note": "v3.62 : jamais d'activation à l'aveugle"}
+{"etat": {}, "msg": "PRM-ABCD1234 il est valide ?", "attendu": "codes_premium_liste", "source": "écrit", "note": "une question n'est pas une activation"}
+{"etat": {}, "msg": "je recrute un comptable", "attendu": "recruteur", "source": "écrit"}
+{"etat": {"last_link_cible": "Bourse X"}, "msg": "je veux candidater", "attendu": "suite_lien", "source": "écrit"}
+{"etat": {"last_link_cible": "Bourse X"}, "msg": "mes chances ?", "attendu": "suite_lien", "source": "écrit"}
+{"etat": {"last_link_cible": "Bourse X"}, "msg": "https://exemple.org/autre-bourse", "attendu": "lien", "source": "écrit", "note": "un nouveau lien n'est pas une suite du précédent"}
+{"etat": {"orient_test": {"qi": 0}}, "msg": "2", "attendu": "test_orientation", "source": "écrit"}

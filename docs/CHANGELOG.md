@@ -2,6 +2,16 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## Chaîne de routage extraite et testée — 10 décembre 2026 (sans changement de version applicative)
+**Pourquoi.** Les v4.25 à v4.28 ont chacune déplacé un bloc du début de `process_text_message` : l'annonce collée insérée, le lien remonté avant les questions en attente, la sortie de la confirmation de profil. C'est l'ordre de ces blocs qui décidait, et aucun test ne le regardait : chaque défaut d'ordre a été vu en production.
+
+- **`api/routage.py`**, module pur sur le modèle d'`orientation.py`. Les 22 étapes du texte libre avant les commandes y sont une liste, chacune avec la raison de sa place. `main.py` garde les gestionnaires, qui peuvent décliner (le test d'orientation, le recruteur) : la chaîne reprend alors à l'étape suivante.
+- **Aucun changement de comportement voulu, et vérifié.** 663 scénarios (39 messages × 17 états de session) rejoués dans `process_text_message` avant et après, tous les appels externes neutralisés : sorties, appels récursifs et état de session identiques. Seule différence : une question de version passe par un appel récursif à `/version` au lieu de réécrire le message, pour la même réponse. Écart connu et non couvert : une commande qui contiendrait aussi « qui t'a créé » annule désormais les questions en attente avant de répondre.
+- **`tests/test_chaine_routage.py`** et **`tests/jeu_chaine.jsonl`** (27 cas, dont 7 terrain tirés des constats datés des v4.26 à v4.29). Déplacer l'analyse de lien sous les questions en attente fait échouer 10 tests.
+- **Un défaut mesuré, pas encore corrigé** : 6 messages sur 68 du jeu de routage déclenchent un appel au routeur d'intention à l'étape recruteur avant d'atteindre les mots-clés gratuits, dont « je n'ai pas de cv » et « mes candidatures ». Plafonné à 6 : le chiffre ne peut que baisser.
+- **Pas couvert** : la seconde moitié de la chaîne, après les commandes, reste dans `main.py`.
+- 24 tests ; 1192 au total.
+
 ## Affiches — motif de fond et mises en page différenciées (2 décembre 2026)
 **Retour du Propriétaire** : « des zones vides en bas ; le motif en bande ne compte pas ; mets-les partout en arrière-plan. Diffère le type des affiches, mais avec lien. »
 

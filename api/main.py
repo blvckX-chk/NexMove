@@ -401,6 +401,7 @@ from llm import (call_groq, embed_text, semantic_scores, analyze_cv_image_vision
 
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
+import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
@@ -2682,17 +2683,26 @@ async def _route_intent(session: dict, t: str):
         return None
     return {"intent": intent, "confiance": str(r.get("confiance", "moyenne") or "moyenne").lower()}
 
+def _recruteur_indice(t: str) -> str:
+    """Partie déterministe de _wants_to_post_offer : 'regex' (sûr), 'llm' (il faut demander au
+    routeur d'intention) ou '' (non). Séparée pour que la chaîne d'aiguillage sache, sans appel
+    au modèle, si l'étape recruteur peut prendre le message."""
+    if _is_recruiter_intent(t):
+        return "regex"
+    tl = (t or "").strip().lower()
+    if len(tl) < 6 or len(tl) > 300 or not any(h in tl for h in _ROUTE_HINTS):
+        return ""
+    # Posture candidat explicite -> ce n'est pas un dépôt d'offre.
+    if any(k in tl for k in ("je cherche", "je recherche", "trouver un", "je postule", "pour moi")):
+        return ""
+    return "llm"
+
 async def _wants_to_post_offer(session: dict, t: str) -> bool:
     """Recruteur qui veut déposer une offre. Regex d'abord (gratuit, instantané) ; sinon, si le
     message contient un indice pertinent, on demande au routeur LLM (raisonnement, cas non prévus)."""
-    if _is_recruiter_intent(t):
-        return True
-    tl = (t or "").strip().lower()
-    if len(tl) < 6 or len(tl) > 300 or not any(h in tl for h in _ROUTE_HINTS):
-        return False
-    # Posture candidat explicite -> ce n'est pas un dépôt d'offre.
-    if any(k in tl for k in ("je cherche", "je recherche", "trouver un", "je postule", "pour moi")):
-        return False
+    indice = _recruteur_indice(t)
+    if indice != "llm":
+        return indice == "regex"
     res = await _route_intent(session, t)
     # Confiance HAUTE requise : mieux vaut rater un recruteur (il peut taper /publier) que
     # piéger un candidat dans le flux de dépôt d'offre sur une erreur du modèle gratuit.
@@ -5169,6 +5179,345 @@ def _orient_followup(session: dict, low: str, t: str) -> bool:
     return base == "/orientation"
 
 
+# ── Gestionnaires de la chaîne d'aiguillage (ordre : api/routage.py) ──────────────────────────
+# Chacun rend (message, session) s'il prend le message, None s'il décline.
+
+async def _ai_detresse(session: dict, t: str, low: str, now: str, valeur):
+    _leave_flow(session)
+    session.pop("orient_test", None)
+    session["sim_mode"] = False
+    msg = ori.MESSAGE_DETRESSE
+    _push(session, "user", t); _push(session, "assistant", msg)
+    session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_arnaque(session: dict, t: str, low: str, now: str, valeur):
+    _leave_flow(session)
+    session.pop("orient_test", None)
+    session["sim_mode"] = False
+    msg = ori.MESSAGE_ARNAQUE
+    try:
+        opp_store.bump_counter("alerte_arnaque")
+    except Exception:
+        pass
+    _push(session, "user", t); _push(session, "assistant", msg)
+    session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_offre_collee(session: dict, t: str, low: str, now: str, valeur):
+    _constats = valeur
+    msg = ori.message_offre(_constats)
+    try:
+        opp_store.bump_counter("alerte_offre")
+    except Exception:
+        pass
+    _push(session, "user", t); _push(session, "assistant", msg)
+    session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_lien(session: dict, t: str, low: str, now: str, valeur):
+    _url = valeur
+    # Un lien n'est pas non plus une réponse à « Oui / Non » : on quitte la confirmation
+    # de profil, sinon le message suivant retombe sur le même récapitulatif (05/12/2026).
+    if session.get("etape") == "CONFIRMATION":
+        session["etape"] = "ACTIF"
+        session["onboarding_complete"] = True
+        session.pop("_confirm_vus", None)
+    # On garde le lien : « c'est quoi les dates ? » juste après porte sur CETTE page.
+    session["last_link_url"] = _url
+    return await audit_opportunity_link(session, _url)
+
+async def _ai_simulation(session: dict, t: str, low: str, now: str, valeur):
+    _push(session, "user", t)
+    return await _simulation_turn(session, t)
+
+async def _ai_test_orientation(session: dict, t: str, low: str, now: str, valeur):
+    """None si ce n'est pas une réponse au test : la chaîne continue."""
+    return await _orient_test_answer(session, t, now)
+
+async def _ai_precision_retour(session: dict, t: str, low: str, now: str, valeur):
+    _sujet = session.pop("attente_precision_retour")
+    try:
+        opp_store.add_contact(session.get("user_id"), session.get("username", ""),
+                              f"[RETOUR-NÉGATIF] (👎 sur {_sujet}) {t[:400]}", True)
+    except Exception as e:
+        logger.warning(f"[precision] {e}")
+    if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
+        try:
+            await send_message(ADMIN_CHAT_ID,
+                               f"🔴 *Précision après 👎* ({_sujet}) · @{_md_clean(str(session.get('username') or '?'))}"
+                               f"\n\n« {_md_clean(t)[:400]} »")
+        except Exception as e:
+            logger.warning(f"[precision] transmission : {e}")
+    msg = ("🙏 *C'est exactement ce qu'il fallait.* Transmis.\n\n"
+           "On continue — dis-moi ce que tu cherches.")
+    _push(session, "user", t); _push(session, "assistant", msg)
+    session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_retour_spontane(session: dict, t: str, low: str, now: str, valeur):
+    _ton = valeur
+    _dernier = _derniere_reponse(session)
+    try:
+        opp_store.add_contact(session.get("user_id"), session.get("username", ""),
+                              f"[RETOUR-{_ton.upper()}] {t[:400]}"
+                              + (f"\n↳ juste après : {_dernier[:160]}" if _dernier else ""), True)
+        opp_store.bump_counter("retour_" + _ton)
+    except Exception as e:
+        logger.warning(f"[retour] {e}")
+    if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
+        _ic = "🔴" if _ton == "négatif" else "🟢"
+        try:
+            await send_message(ADMIN_CHAT_ID,
+                               f"{_ic} *Retour spontané* ({_ton}) · @{_md_clean(str(session.get('username') or '?'))} "
+                               f"`{session.get('user_id')}` · {session.get('channel', '?')}"
+                               + (" · *testeur*" if _est_testeur(session) else "")
+                               + f"\n\n« {_md_clean(t)[:400]} »"
+                               + (f"\n\n_Juste après :_ {_md_clean(_dernier)[:200]}" if _dernier else ""))
+        except Exception as e:
+            logger.warning(f"[retour] transmission : {e}")
+    if _ton == "négatif":
+        # On ne se défend pas, on ne noie pas : on demande la seule chose qui manque.
+        msg = ("🙏 *Merci de me le dire.* C'est noté et transmis.\n\n"
+               "Pour que ce soit réparable : qu'est-ce que tu attendais à la place ? "
+               "Une phrase suffit. Et si tu as une capture, envoie-la.")
+    else:
+        msg = ("🙏 *Merci, ça fait plaisir et c'est noté.*\n\n"
+               "Si une chose devait être meilleure, ce serait quoi ? C'est ce genre de "
+               "remarque qui fait avancer le plus.")
+    _push(session, "user", t); _push(session, "assistant", msg)
+    session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_admin_codes(session: dict, t: str, low: str, now: str, valeur):
+    _cf = valeur
+    _codes = session["last_codes"]
+    st = premium_store.statuses(_codes)
+    want = "unused" if _cf == "valides" else "used"
+    sub = [c for c in _codes if st.get(c) == want]
+    if sub:
+        titre = "✅ *Valides (libres)*" if _cf == "valides" else "🔴 *Déjà utilisés*"
+        msg = (f"{titre} parmi tes {len(_codes)} codes ({len(sub)}) :\n"
+               + "\n".join(f"`{c}`" for c in sub[:40]))
+    else:
+        msg = f"Aucun code *{_cf}* dans ta liste de {len(_codes)} codes."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_admin_nl(session: dict, t: str, low: str, now: str, valeur):
+    _push(session, "user", t)
+    return await process_text_message(session, valeur)
+
+async def _ai_version(session: dict, t: str, low: str, now: str, valeur):
+    """Fait produit : on répond comme à /version, jamais par le modèle."""
+    return await process_text_message(session, "/version")
+
+async def _ai_createur(session: dict, t: str, low: str, now: str, valeur):
+    msg = _creator_reply()
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_confirmation_suppression(session: dict, t: str, low: str, now: str, valeur):
+    session["awaiting_delete_confirm"] = False
+    if detecter_reponse_positive(t):
+        return await process_text_message(session, "/supprimer confirmer")
+    msg = "👍 Suppression *annulée* · tes données sont conservées. Que veux-tu faire ?"
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_correction_docs(session: dict, t: str, low: str, now: str, valeur):
+    session["doc_correct_pending"] = False
+    dp = session.get("_docpack") or {}
+    cible = dp.get("cible")
+    if not cible:
+        msg = "Je n'ai plus de documents récents. Refais /postuler <cible>."
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    session["_doc_correction"] = t.strip()[:300]
+    _push(session, "user", t)
+    return await process_text_message(session, "/postuler " + cible)
+
+async def _ai_reconversion(session: dict, t: str, low: str, now: str, valeur):
+    session["reconv_pending"] = False
+    session["reconv_ack"] = True
+    profil = session.setdefault("profil", {})
+    pp = profil.setdefault("profil_plus", {})
+    pp["reconversion"] = t.strip()[:200]   # ce que la personne dit de ses bases (profil profond)
+    pp["reconversion_active"] = True        # cible = nouveau domaine -> ne pas resservir l'ancien
+    a_base = _reconv_has_base(t)
+    prefs = profil.setdefault("preferences", {})
+    cible = str(prefs.get("mots_cles") or "ce domaine")[:40]
+    # Conseiller : part de zéro -> on oriente d'abord FORMATION ; a des bases -> on vise débutant/junior.
+    if a_base is False:
+        prefs["niveau"] = "débutant"
+        # Zéro base -> on montre d'ABORD des FORMATIONS dans le domaine CIBLE (pas des offres
+        # d'emploi de l'ancien métier). C'est le conseil juste : poser une base avant de postuler.
+        cible_dom = str(prefs.get("mots_cles") or "").strip()
+        if cible_dom:
+            session["reconv_resume"] = f"/formations {cible_dom}"
+        lead = (f"💡 Partir de zéro, c'est tout à fait faisable — et c'est plus malin de poser une *base crédible* "
+                f"avant de postuler. Pour *{_md_clean(cible)}*, le mieux est de commencer par une "
+                f"*formation/certification* (souvent en ligne et abordable). Voici des pistes de formation 👇")
+    elif a_base is True:
+        prefs["niveau"] = prefs.get("niveau") or "débutant"
+        lead = (f"👍 Super, tu as déjà des bases en *{_md_clean(cible)}* — on valorise ça en visant des postes "
+                "*débutant/junior* et des *alternances* 👇")
+    else:
+        lead = f"🧭 Ok, on explore *{_md_clean(cible)}* ensemble 👇"
+    profil["preferences"] = prefs; session["profil"] = profil
+    session["clarify_done"] = True   # on vient déjà de clarifier -> pas de 2e question d'affilée
+    resume = session.pop("reconv_resume", "") or "/veille"
+    _push(session, "user", t)
+    res_msg, session = await process_text_message(session, resume)
+    return (lead + "\n\n" + (res_msg or "")).strip(), session
+
+async def _ai_objectif_clarif(session: dict, t: str, low: str, now: str, valeur):
+    session["objectif_clarify_pending"] = False
+    prefs = session.setdefault("profil", {}).setdefault("preferences", {})
+    if any(k in low for k in ("bourse", "scholarship", "financement")):
+        prefs["objectif"] = "bourse"
+    elif any(k in low for k in ("étud", "etud", "étudier", "formation", "master", "licence", "diplôme", "diplome", "école", "ecole", "université", "universite")):
+        prefs["objectif"] = "étudier"
+    elif any(k in low for k in ("emploi", "travail", "travailler", "job", "poste", "boulot", "bosser", "métier", "metier", "salaire")):
+        prefs["objectif"] = "travailler"
+    else:
+        # réponse peu claire -> on garde l'ambiguïté levée mais on ne force pas un mauvais objectif
+        prefs["objectif"] = prefs.get("objectif") or "tous"
+    session["profil"]["preferences"] = prefs
+    session.pop("objectif_ambigu", None)
+    resume = session.pop("objectif_clarify_resume", "") or "/veille"
+    _push(session, "user", t)
+    _ack = f"👍 Noté : *{ {'travailler': 'emploi', 'étudier': 'études', 'bourse': 'bourse'}.get(prefs['objectif'], prefs['objectif']) }*.\n\n"
+    _msg, session = await process_text_message(session, resume)
+    return (_ack + (_msg or "")).strip(), session
+
+async def _ai_clarif(session: dict, t: str, low: str, now: str, valeur):
+    session["clarify_pending"] = False
+    champ = str(session.pop("clarify_champ", "") or "")
+    profil = session.setdefault("profil", {})
+    prefs = profil.setdefault("preferences", {})
+    if champ in _CLARIFY_FIELDS and not str(prefs.get(champ) or "").strip():
+        prefs[champ] = t.strip()[:120]
+    else:
+        profil.setdefault("profil_plus", {})["precision"] = t.strip()[:200]
+    profil["preferences"] = prefs; session["profil"] = profil
+    resume = session.pop("clarify_resume", "") or "/veille"
+    _push(session, "user", t)
+    return await process_text_message(session, resume)
+
+async def _ai_domaine_attendu(session: dict, t: str, low: str, now: str, valeur):
+    session["awaiting_domain"] = False
+    dom = t.strip()[:80]
+    prefs = session.setdefault("profil", {}).setdefault("preferences", {})
+    if not str(prefs.get("mots_cles") or "").strip():
+        prefs["mots_cles"] = dom
+    _push(session, "user", t)
+    return await process_text_message(session, "/mobilite " + dom)
+
+async def _ai_codes_premium_liste(session: dict, t: str, low: str, now: str, valeur):
+    _codes = valeur
+    if _is_admin(session):
+        # Cross-check de la liste collée : on dit pour CHAQUE code s'il est libre / utilisé / inconnu.
+        st = premium_store.statuses(_codes)
+        libres = [c for c in _codes if st.get(c) == "unused"]
+        used = [c for c in _codes if st.get(c) == "used"]
+        inconnus = [c for c in _codes if st.get(c) == "unknown"]
+        lignes = [f"🔎 *Vérif de {len(_codes)} code(s)* · {len(libres)} libres · {len(used)} utilisés · {len(inconnus)} inconnus\n"]
+        if libres:
+            lignes.append("✅ *Valides (libres) :*\n" + "\n".join(f"`{c}`" for c in libres[:30]))
+        if used:
+            lignes.append("🔴 *Déjà utilisés :*\n" + "\n".join(f"`{c}`" for c in used[:15]))
+        if inconnus:
+            lignes.append("❔ *Inconnus (hors base · peut-être d'un ancien déploiement) :*\n" + "\n".join(f"`{c}`" for c in inconnus[:15]))
+        msg = "\n\n".join(lignes) + "\n\n_Dis « renvoie les valides » ou « ceux utilisés » pour la sous-liste._"
+        session["last_codes"] = _codes   # mémorisé : les suivis porteront sur CETTE liste
+    else:
+        msg = ("🔑 J'ai repéré plusieurs codes (ou une question). Pour activer ton abonnement, envoie "
+               "*UN SEUL* code au format `PRM-XXXXXXXX`, ou tape `/premium TON-CODE`.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+async def _ai_code_premium(session: dict, t: str, low: str, now: str, valeur):
+    return await process_text_message(session, "/premium " + valeur[0])
+
+async def _ai_recruteur(session: dict, t: str, low: str, now: str, valeur):
+    """valeur : 'regex' ou 'llm' (voir _recruteur_indice). Décline si ce n'est pas un recruteur."""
+    if not await _wants_to_post_offer(session, t):   # valeur == "llm" : seul cas où le modèle est appelé
+        return None
+    _push(session, "user", t)
+    return await _recruit_start(session)
+
+async def _ai_suite_lien(session: dict, t: str, low: str, now: str, valeur):
+    return await process_text_message(session, "/" + valeur + " " + session.get("last_link_cible"))
+
+_AIGUILLAGES = {
+    "detresse": _ai_detresse,
+    "arnaque": _ai_arnaque,
+    "offre_collee": _ai_offre_collee,
+    "lien": _ai_lien,
+    "simulation": _ai_simulation,
+    "test_orientation": _ai_test_orientation,
+    "precision_retour": _ai_precision_retour,
+    "retour_spontane": _ai_retour_spontane,
+    "admin_codes": _ai_admin_codes,
+    "admin_nl": _ai_admin_nl,
+    "version": _ai_version,
+    "createur": _ai_createur,
+    "confirmation_suppression": _ai_confirmation_suppression,
+    "correction_docs": _ai_correction_docs,
+    "reconversion": _ai_reconversion,
+    "objectif_clarif": _ai_objectif_clarif,
+    "clarif": _ai_clarif,
+    "domaine_attendu": _ai_domaine_attendu,
+    "codes_premium_liste": _ai_codes_premium_liste,
+    "code_premium": _ai_code_premium,
+    "recruteur": _ai_recruteur,
+    "suite_lien": _ai_suite_lien,
+}
+
+def _sonde_routage(session: dict, t: str, low: str):
+    """Détecteurs consultés par routage.aiguiller, un par nom, chacun calculé une seule fois.
+
+    La chaîne ne les appelle que si la garde d'état de l'étape passe : un détecteur n'est
+    donc jamais évalué pour un message déjà pris plus haut.
+    """
+    cache: dict = {}
+
+    def _codes():
+        if "codes" not in cache:
+            cache["codes"] = rt.codes_premium([c.upper() for c in _PRM_CODE_RE.findall(t)], t)
+        return cache["codes"]
+
+    def _lien():
+        m = _URL_RE.search(t)
+        return m.group(0) if m and _should_audit_link(m.group(0)) else ""
+
+    def _offre():
+        return ori.analyse_offre(t) if ori.ressemble_a_une_offre(t) else []
+
+    calculs = {
+        "detresse": lambda: ori.detecte_detresse(t),
+        "arnaque": lambda: ori.detecte_arnaque(t),
+        "offre": _offre,
+        "lien": _lien,
+        "retour_spontane": lambda: _retour_spontane(t),
+        "admin_codes_suivi": lambda: _codes_followup(low),
+        "admin_commande": lambda: _admin_nl_route(low, t),
+        "version": lambda: _is_version_query(low),
+        "createur": lambda: _is_creator_query(low),
+        "codes_premium_liste": lambda: _codes()[0] if _codes()[1] == "liste" else [],
+        "code_premium": lambda: _codes()[0] if _codes()[1] == "un" else [],
+        "recruteur": lambda: _recruteur_indice(t),
+        "suite_lien": lambda: rt.suite_de_lien(low, bool(_URL_RE.search(t))),
+    }
+
+    def sonde(nom: str):
+        if nom not in cache:
+            cache[nom] = calculs[nom]()
+        return cache[nom]
+    return sonde
+
+
 async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     t = (text or "").strip()
     low = t.lower()
@@ -5186,184 +5535,9 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     # (évite qu'un CV envoyé ensuite parte par erreur comme capture de bug).
     if session.get("bug_mode") and not low.startswith(("/bug", "/probleme", "/problème", "/signaler")):
         session["bug_mode"] = False; session.pop("bug_text", None)
-
-    # Détresse (v4.05) : AVANT tout flux guidé. Une personne qui va mal ne doit pas se voir
-    # répondre « réponds 1, 2, 3 ou 4 ». Déterministe : on ne confie pas ça au LLM, et on sort
-    # des questionnaires en cours. Les commandes explicites (/...) passent normalement.
-    if not low.startswith("/") and ori.detecte_detresse(t):
-        _leave_flow(session)
+    # Une commande fait sortir du test d'orientation (sauf la sienne).
+    if session.get("orient_test") and low.startswith("/") and not low.startswith("/testorientation"):
         session.pop("orient_test", None)
-        session["sim_mode"] = False
-        msg = ori.MESSAGE_DETRESSE
-        _push(session, "user", t); _push(session, "assistant", msg)
-        session["derniere_activite"] = now
-        return msg, session
-
-    # ARNAQUE : quelqu'un décrit qu'on lui demande de l'argent contre un visa ou un emploi,
-    # ou envisage une voie illégale. C'est le moment où un conseiller sert le plus — et le
-    # seul où se taire peut coûter cher. Déterministe, prioritaire, jamais confié à l'IA.
-    if not low.startswith("/") and ori.detecte_arnaque(t):
-        _leave_flow(session)
-        session.pop("orient_test", None)
-        session["sim_mode"] = False
-        msg = ori.MESSAGE_ARNAQUE
-        try:
-            opp_store.bump_counter("alerte_arnaque")
-        except Exception:
-            pass
-        _push(session, "user", t); _push(session, "assistant", msg)
-        session["derniere_activite"] = now
-        return msg, session
-
-    # ANNONCE COLLÉE : quelqu'un colle une offre entière (bourse, programme, emploi). On la passe
-    # au crible AVANT de la commenter. Constat du 02/12/2026 : une annonce « entièrement financée »
-    # qui exige des frais de candidature, venue d'un site d'annonces, a reçu « ça a l'air d'une
-    # belle opportunité ». C'est exactement ce contre quoi la campagne met en garde.
-    # Une seule fois par annonce : on prévient, on ne harcèle pas.
-    if not low.startswith("/") and ori.ressemble_a_une_offre(t):
-        _constats = ori.analyse_offre(t)
-        if _constats:
-            msg = ori.message_offre(_constats)
-            try:
-                opp_store.bump_counter("alerte_offre")
-            except Exception:
-                pass
-            _push(session, "user", t); _push(session, "assistant", msg)
-            session["derniere_activite"] = now
-            return msg, session
-
-    # LIEN COLLÉ -> on lit la page. Ce bloc est volontairement TRÈS HAUT dans la chaîne.
-    # Constat du 07-08/12/2026 : le bot venait de demander « quel pays ? ». Le lien envoyé en
-    # réponse a été avalé par cette question en attente, jamais ouvert, et le conseiller a
-    # répondu « je ne peux pas consulter directement ce lien » — ce qui est faux. Un lien n'est
-    # la réponse à aucune question : c'est une page à lire. Seuls la simulation d'entretien, la
-    # création de CV guidée et le dépôt d'offre gardent la main (on y attend autre chose).
-    if (not low.startswith("/") and not session.get("sim_mode") and not session.get("cvbuild_step")
-            and not session.get("recruit_step")):
-        _murl = _URL_RE.search(t)
-        if _murl and _should_audit_link(_murl.group(0)):
-            # Un lien n'est pas non plus une réponse à « Oui / Non » : on quitte la confirmation
-            # de profil, sinon le message suivant retombe sur le même récapitulatif (05/12/2026).
-            if session.get("etape") == "CONFIRMATION":
-                session["etape"] = "ACTIF"
-                session["onboarding_complete"] = True
-                session.pop("_confirm_vus", None)
-            # On garde le lien : « c'est quoi les dates ? » juste après porte sur CETTE page.
-            session["last_link_url"] = _murl.group(0)
-            return await audit_opportunity_link(session, _murl.group(0))
-
-    # Mode /simulation (coach d'entretien) : capte les réponses libres (les commandes passent normalement).
-    if session.get("sim_mode") and not low.startswith("/"):
-        _push(session, "user", t)
-        return await _simulation_turn(session, t)
-
-    # Test d'orientation en cours : capte « 1..4 » / le libellé ; toute autre demande fait sortir du test.
-    if session.get("orient_test") and not low.startswith("/"):
-        _r = await _orient_test_answer(session, t, now)
-        if _r:
-            return _r
-    elif session.get("orient_test") and low.startswith("/") and not low.startswith("/testorientation"):
-        session.pop("orient_test", None)
-
-    # Précision attendue après un 👎 : la phrase suivante EST le retour, quelle qu'elle soit.
-    # Sans ça, le pouce vers le bas dit qu'il y a un problème sans jamais dire lequel.
-    if session.get("attente_precision_retour") and not low.startswith("/") and len(t) > 3:
-        _sujet = session.pop("attente_precision_retour")
-        try:
-            opp_store.add_contact(session.get("user_id"), session.get("username", ""),
-                                  f"[RETOUR-NÉGATIF] (👎 sur {_sujet}) {t[:400]}", True)
-        except Exception as e:
-            logger.warning(f"[precision] {e}")
-        if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
-            try:
-                await send_message(ADMIN_CHAT_ID,
-                                   f"🔴 *Précision après 👎* ({_sujet}) · @{_md_clean(str(session.get('username') or '?'))}"
-                                   f"\n\n« {_md_clean(t)[:400]} »")
-            except Exception as e:
-                logger.warning(f"[precision] transmission : {e}")
-        msg = ("🙏 *C'est exactement ce qu'il fallait.* Transmis.\n\n"
-               "On continue — dis-moi ce que tu cherches.")
-        _push(session, "user", t); _push(session, "assistant", msg)
-        session["derniere_activite"] = now
-        return msg, session
-
-    # RETOUR DIT EN FRANÇAIS, sans commande. Avant le routage : « ça marche pas » n'est pas une
-    # demande à router, c'est une information sur le produit. Personne ne tape /avis ; tout le
-    # monde dit « ça marche pas ». Hors flux guidés, pour ne pas intercepter une réponse attendue.
-    if (not low.startswith("/") and not _is_admin(session)
-            and not session.get("sim_mode") and not session.get("cvbuild_step")
-            and not session.get("recruit_step") and not session.get("orient_test")
-            and not session.get("bug_mode")):
-        _ton = _retour_spontane(t)
-        if _ton:
-            _dernier = _derniere_reponse(session)
-            try:
-                opp_store.add_contact(session.get("user_id"), session.get("username", ""),
-                                      f"[RETOUR-{_ton.upper()}] {t[:400]}"
-                                      + (f"\n↳ juste après : {_dernier[:160]}" if _dernier else ""), True)
-                opp_store.bump_counter("retour_" + _ton)
-            except Exception as e:
-                logger.warning(f"[retour] {e}")
-            if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
-                _ic = "🔴" if _ton == "négatif" else "🟢"
-                try:
-                    await send_message(ADMIN_CHAT_ID,
-                                       f"{_ic} *Retour spontané* ({_ton}) · @{_md_clean(str(session.get('username') or '?'))} "
-                                       f"`{session.get('user_id')}` · {session.get('channel', '?')}"
-                                       + (" · *testeur*" if _est_testeur(session) else "")
-                                       + f"\n\n« {_md_clean(t)[:400]} »"
-                                       + (f"\n\n_Juste après :_ {_md_clean(_dernier)[:200]}" if _dernier else ""))
-                except Exception as e:
-                    logger.warning(f"[retour] transmission : {e}")
-            if _ton == "négatif":
-                # On ne se défend pas, on ne noie pas : on demande la seule chose qui manque.
-                msg = ("🙏 *Merci de me le dire.* C'est noté et transmis.\n\n"
-                       "Pour que ce soit réparable : qu'est-ce que tu attendais à la place ? "
-                       "Une phrase suffit. Et si tu as une capture, envoie-la.")
-            else:
-                msg = ("🙏 *Merci, ça fait plaisir et c'est noté.*\n\n"
-                       "Si une chose devait être meilleure, ce serait quoi ? C'est ce genre de "
-                       "remarque qui fait avancer le plus.")
-            _push(session, "user", t); _push(session, "assistant", msg)
-            session["derniere_activite"] = now
-            return msg, session
-
-    # ADMIN en langage naturel : « stats », « les annonces », « valide 3 », « diffuser … » -> commande.
-    # Réservé au compte admin, hors flux guidés (pour qu'il puisse aussi tester les parcours candidats).
-    if (_is_admin(session) and not low.startswith("/") and not session.get("sim_mode")
-            and not session.get("cvbuild_step") and not session.get("recruit_step")):
-        # Suivi DÉTERMINISTE sur la dernière liste de codes vérifiée (« renvoie les valides »,
-        # « ceux utilisés »…) : on filtre CETTE liste via la base — JAMAIS le LLM (qui inventerait).
-        _cf = _codes_followup(low)
-        if _cf and session.get("last_codes"):
-            _codes = session["last_codes"]
-            st = premium_store.statuses(_codes)
-            want = "unused" if _cf == "valides" else "used"
-            sub = [c for c in _codes if st.get(c) == want]
-            if sub:
-                titre = "✅ *Valides (libres)*" if _cf == "valides" else "🔴 *Déjà utilisés*"
-                msg = (f"{titre} parmi tes {len(_codes)} codes ({len(sub)}) :\n"
-                       + "\n".join(f"`{c}`" for c in sub[:40]))
-            else:
-                msg = f"Aucun code *{_cf}* dans ta liste de {len(_codes)} codes."
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        _acmd = _admin_nl_route(low, t)
-        if _acmd:
-            _push(session, "user", t)
-            return await process_text_message(session, _acmd)
-
-    # Question « version » (fait produit) -> réponse DÉTERMINISTE (jamais le LLM, qui l'inventerait).
-    # Vaut dans N'IMPORTE QUEL état (onboarding, pré-onboarding, actif).
-    if not session.get("sim_mode") and _is_version_query(low):
-        t = "/version"; low = "/version"
-    # Question « qui t'a créé ? » -> réponse FIXE (l'IA inventait). Tout état, hors questionnaires.
-    if (not session.get("sim_mode") and _is_creator_query(low)
-            and session.get("etape") not in ("CVBUILD", "RECRUIT")):
-        msg = _creator_reply()
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
     # Garde-fou anti-flag coincé : si l'utilisateur lance une COMMANDE au lieu de répondre à une
     # question en attente (confirmation de suppression, reconversion, clarification, domaine), il a
     # changé d'avis -> on annule proprement l'attente (sauf la poursuite directe /supprimer confirmer).
@@ -5372,157 +5546,17 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
             if session.get(_flag):
                 session[_flag] = False
 
-    # On attendait la CONFIRMATION d'une suppression de données -> on capte OUI / NON.
-    if session.get("awaiting_delete_confirm") and not low.startswith("/"):
-        session["awaiting_delete_confirm"] = False
-        if detecter_reponse_positive(t):
-            return await process_text_message(session, "/supprimer confirmer")
-        msg = "👍 Suppression *annulée* · tes données sont conservées. Que veux-tu faire ?"
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    # On attendait une CORRECTION des documents générés -> on régénère en appliquant le changement.
-    if session.get("doc_correct_pending") and not low.startswith("/") and len(t.strip()) >= 2:
-        session["doc_correct_pending"] = False
-        dp = session.get("_docpack") or {}
-        cible = dp.get("cible")
-        if not cible:
-            msg = "Je n'ai plus de documents récents. Refais /postuler <cible>."
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        session["_doc_correction"] = t.strip()[:300]
-        _push(session, "user", t)
-        return await process_text_message(session, "/postuler " + cible)
-
-    # On attendait la réponse « reconversion ? » -> conseil adapté + relance de la recherche.
-    if session.get("reconv_pending") and not low.startswith("/") and len(t.strip()) >= 2:
-        session["reconv_pending"] = False
-        session["reconv_ack"] = True
-        profil = session.setdefault("profil", {})
-        pp = profil.setdefault("profil_plus", {})
-        pp["reconversion"] = t.strip()[:200]   # ce que la personne dit de ses bases (profil profond)
-        pp["reconversion_active"] = True        # cible = nouveau domaine -> ne pas resservir l'ancien
-        a_base = _reconv_has_base(t)
-        prefs = profil.setdefault("preferences", {})
-        cible = str(prefs.get("mots_cles") or "ce domaine")[:40]
-        # Conseiller : part de zéro -> on oriente d'abord FORMATION ; a des bases -> on vise débutant/junior.
-        if a_base is False:
-            prefs["niveau"] = "débutant"
-            # Zéro base -> on montre d'ABORD des FORMATIONS dans le domaine CIBLE (pas des offres
-            # d'emploi de l'ancien métier). C'est le conseil juste : poser une base avant de postuler.
-            cible_dom = str(prefs.get("mots_cles") or "").strip()
-            if cible_dom:
-                session["reconv_resume"] = f"/formations {cible_dom}"
-            lead = (f"💡 Partir de zéro, c'est tout à fait faisable — et c'est plus malin de poser une *base crédible* "
-                    f"avant de postuler. Pour *{_md_clean(cible)}*, le mieux est de commencer par une "
-                    f"*formation/certification* (souvent en ligne et abordable). Voici des pistes de formation 👇")
-        elif a_base is True:
-            prefs["niveau"] = prefs.get("niveau") or "débutant"
-            lead = (f"👍 Super, tu as déjà des bases en *{_md_clean(cible)}* — on valorise ça en visant des postes "
-                    "*débutant/junior* et des *alternances* 👇")
-        else:
-            lead = f"🧭 Ok, on explore *{_md_clean(cible)}* ensemble 👇"
-        profil["preferences"] = prefs; session["profil"] = profil
-        session["clarify_done"] = True   # on vient déjà de clarifier -> pas de 2e question d'affilée
-        resume = session.pop("reconv_resume", "") or "/veille"
-        _push(session, "user", t)
-        res_msg, session = await process_text_message(session, resume)
-        return (lead + "\n\n" + (res_msg or "")).strip(), session
-
-    # On attendait une réponse à une question de CLARIFICATION -> on la mémorise et on relance la recherche.
-    # #8 — réponse à la clarification d'objectif (emploi / études / bourse), en langage libre.
-    if session.get("objectif_clarify_pending") and not low.startswith("/") and len(t.strip()) >= 2:
-        session["objectif_clarify_pending"] = False
-        prefs = session.setdefault("profil", {}).setdefault("preferences", {})
-        if any(k in low for k in ("bourse", "scholarship", "financement")):
-            prefs["objectif"] = "bourse"
-        elif any(k in low for k in ("étud", "etud", "étudier", "formation", "master", "licence", "diplôme", "diplome", "école", "ecole", "université", "universite")):
-            prefs["objectif"] = "étudier"
-        elif any(k in low for k in ("emploi", "travail", "travailler", "job", "poste", "boulot", "bosser", "métier", "metier", "salaire")):
-            prefs["objectif"] = "travailler"
-        else:
-            # réponse peu claire -> on garde l'ambiguïté levée mais on ne force pas un mauvais objectif
-            prefs["objectif"] = prefs.get("objectif") or "tous"
-        session["profil"]["preferences"] = prefs
-        session.pop("objectif_ambigu", None)
-        resume = session.pop("objectif_clarify_resume", "") or "/veille"
-        _push(session, "user", t)
-        _ack = f"👍 Noté : *{ {'travailler': 'emploi', 'étudier': 'études', 'bourse': 'bourse'}.get(prefs['objectif'], prefs['objectif']) }*.\n\n"
-        _msg, session = await process_text_message(session, resume)
-        return (_ack + (_msg or "")).strip(), session
-
-    if session.get("clarify_pending") and not low.startswith("/") and len(t.strip()) >= 2:
-        session["clarify_pending"] = False
-        champ = str(session.pop("clarify_champ", "") or "")
-        profil = session.setdefault("profil", {})
-        prefs = profil.setdefault("preferences", {})
-        if champ in _CLARIFY_FIELDS and not str(prefs.get(champ) or "").strip():
-            prefs[champ] = t.strip()[:120]
-        else:
-            profil.setdefault("profil_plus", {})["precision"] = t.strip()[:200]
-        profil["preferences"] = prefs; session["profil"] = profil
-        resume = session.pop("clarify_resume", "") or "/veille"
-        _push(session, "user", t)
-        return await process_text_message(session, resume)
-
-    # On attendait le DOMAINE pour lancer une recherche ciblée : on le capte puis on cherche.
-    if session.get("awaiting_domain") and not low.startswith("/") and len(t.strip()) >= 2 and not session.get("sim_mode"):
-        session["awaiting_domain"] = False
-        dom = t.strip()[:80]
-        prefs = session.setdefault("profil", {}).setdefault("preferences", {})
-        if not str(prefs.get("mots_cles") or "").strip():
-            prefs["mots_cles"] = dom
-        _push(session, "user", t)
-        return await process_text_message(session, "/mobilite " + dom)
-
-    # Code premium collé tel quel (sans /premium) -> activation directe (UX client sur Chariow).
-    # GARDE-FOUS (v3.62) : ne JAMAIS activer à l'aveugle si le message contient PLUSIEURS codes
-    # (ex. l'admin colle sa liste et demande « lesquels restent valides ? ») ni si c'est une QUESTION.
-    if not low.startswith("/") and not session.get("sim_mode"):
-        _codes = [c.upper() for c in _PRM_CODE_RE.findall(t)]
-        _is_question = ("?" in t) or any(w in low for w in (
-            "quel", "lequel", "lesquel", "valide", "reste", "encore bon", "vérifi", "verifi",
-            "check", "statut", "liste", "regarde", "teste", "test "))
-        if len(_codes) >= 2 or (_codes and _is_question):
-            if _is_admin(session):
-                # Cross-check de la liste collée : on dit pour CHAQUE code s'il est libre / utilisé / inconnu.
-                st = premium_store.statuses(_codes)
-                libres = [c for c in _codes if st.get(c) == "unused"]
-                used = [c for c in _codes if st.get(c) == "used"]
-                inconnus = [c for c in _codes if st.get(c) == "unknown"]
-                lignes = [f"🔎 *Vérif de {len(_codes)} code(s)* · {len(libres)} libres · {len(used)} utilisés · {len(inconnus)} inconnus\n"]
-                if libres:
-                    lignes.append("✅ *Valides (libres) :*\n" + "\n".join(f"`{c}`" for c in libres[:30]))
-                if used:
-                    lignes.append("🔴 *Déjà utilisés :*\n" + "\n".join(f"`{c}`" for c in used[:15]))
-                if inconnus:
-                    lignes.append("❔ *Inconnus (hors base · peut-être d'un ancien déploiement) :*\n" + "\n".join(f"`{c}`" for c in inconnus[:15]))
-                msg = "\n\n".join(lignes) + "\n\n_Dis « renvoie les valides » ou « ceux utilisés » pour la sous-liste._"
-                session["last_codes"] = _codes   # mémorisé : les suivis porteront sur CETTE liste
-            else:
-                msg = ("🔑 J'ai repéré plusieurs codes (ou une question). Pour activer ton abonnement, envoie "
-                       "*UN SEUL* code au format `PRM-XXXXXXXX`, ou tape `/premium TON-CODE`.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        if len(_codes) == 1:
-            return await process_text_message(session, "/premium " + _codes[0])
-
-    # Un RECRUTEUR écrit directement pour déposer une offre -> on lance le dépôt guidé (payant, validé admin).
-    # Détection = regex rapide, puis routeur d'intention LLM pour les formulations non prévues.
-    if (not low.startswith("/") and not session.get("sim_mode") and not session.get("cvbuild_step")
-            and not session.get("recruit_step") and await _wants_to_post_offer(session, t)):
-        _push(session, "user", t)
-        return await _recruit_start(session)
-
-    # Suite d'un lien analysé : « je veux candidater / mes chances » -> on réutilise la cible du lien.
-    if (not low.startswith("/") and not session.get("sim_mode") and not session.get("recruit_step")
-            and session.get("last_link_cible")
-            and not _URL_RE.search(t)):
-        _cible = session.get("last_link_cible")
-        if any(k in low for k in ("candidater", "postuler", "je veux candidat", "déposer ma candidature", "comment faire pour postuler")):
-            return await process_text_message(session, "/commentpostuler " + _cible)
-        if any(k in low for k in ("mes chances", "mon score", "éligib", "admissib", "suis-je éligible", "ai-je mes chances")):
-            return await process_text_message(session, "/chances " + _cible)
+    # Aiguillage du texte libre : l'ORDRE est dans api/routage.py, qui dit pourquoi chaque étape
+    # est à sa place. Ici on exécute. Un gestionnaire qui rend None décline : on reprend à
+    # l'étape suivante, avec l'état relu (le gestionnaire a pu le changer).
+    _sonde = _sonde_routage(session, t, low)
+    _ai = rt.aiguiller(rt.Etat.depuis_session(session, t, _is_admin(session)), _sonde)
+    while _ai:
+        _r = await _AIGUILLAGES[_ai.nom](session, t, low, now, _ai.valeur)
+        if _r is not None:
+            return _r
+        _ai = rt.aiguiller(rt.Etat.depuis_session(session, t, _is_admin(session)), _sonde,
+                           depuis=_ai.index + 1)
 
     if low.startswith("/start"):
         session["etape"] = "ATTENTE_CV"; session["profil"] = {}; session["historique"] = []

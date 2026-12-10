@@ -39,16 +39,16 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 6 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py` |
-| Taille | ~14 000 lignes au total, dont **~11 700 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 7 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py` |
+| Taille | ~16 900 lignes au total, dont **~13 800 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
 | Fournisseurs IA | Cerebras → Groq → Gemini → OpenRouter → Tchavi, **en cascade** : si l'un tombe, le suivant prend le relais |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **1152**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 27, par domaine (unités, scénarios, orientation, test web, admin, routage, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1192**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 33, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -173,6 +173,18 @@ guidés — un questionnaire en cours ne retient jamais quelqu'un dans l'une de 
 Les frais légitimes (Campus France, TLS/VFS/Capago, scolarité, loyer, caution) ne déclenchent
 rien : crier au loup les rendrait suspects.
 
+## Chaîne d'aiguillage du texte libre
+Avant les commandes, un message libre traverse une chaîne de 22 étapes : détresse, arnaque,
+annonce collée, lien, parcours guidés, retours, faits produit, questions en attente, codes,
+recruteur. **L'ordre est dans `api/routage.py`** (module pur), avec pour chaque étape la raison
+de sa place ; `main.py` n'exécute que les gestionnaires. Les v4.25 à v4.28 avaient chacune
+déplacé un bloc de cette chaîne sans qu'aucun test ne regarde l'ordre.
+
+`tests/test_chaine_routage.py` verrouille les invariants payés par un incident (un lien passe
+avant toute question en attente, l'annonce collée avant le lien…) et rejoue
+`tests/jeu_chaine.jsonl` : un état de session, un message, l'étape attendue. Comme pour le jeu
+de routage, seules les lignes `"source": "terrain"` mesurent quelque chose.
+
 ## Programme testeurs
 Le palier **testeur** n'est ni gratuit ni payant : même confort que le Premium (pas de quota,
 pas de filigrane), mais surtout **le bot sait qu'il parle à un testeur** et peut lui demander
@@ -222,8 +234,15 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~11 700 lignes : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~13 800 lignes : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
+- **La seconde moitié de la chaîne de routage est encore dans `main.py`** : après les commandes,
+  la réparation, les questionnaires par étape, le pré-onboarding, les suites de liste,
+  `_free_text_to_command` puis le conseiller. Son ordre n'est vérifié par aucun test d'ensemble.
+- **Six messages du jeu de routage sur 68 paient un appel au modèle** avant d'atteindre les
+  mots-clés gratuits (« je n'ai pas de cv », « mes candidatures »…) : l'étape recruteur demande
+  au routeur d'intention dès qu'un mot comme « candidat » ou « offre » apparaît. Mesuré, plafonné
+  dans `tests/test_chaine_routage.py`, pas encore corrigé.
 - Quotas et verrous par utilisateur vivent **en mémoire de chaque worker** (il y en a 2) : la
   limite réelle est donc le double de l'annoncée. Sans volume, c'est théorique.
 - La politique de confidentialité ne connaît pas les **durées de conservation** chez les
