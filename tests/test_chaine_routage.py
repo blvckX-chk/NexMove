@@ -198,4 +198,4 @@ def test_la_chaine_laisse_passer_les_messages_du_jeu_de_routage(capsys):
     assert not voles, voles
     assert len(appels_llm) <= PLAFOND_APPELS_RECRUTEUR, (
         f"{len(appels_llm)} messages paient un appel au modèle avant les mots-clés : {appels_llm}. "
-        "Resserre _recruteur_indice — ne relève pas le plafond.")
+        "Resserre _recruteur_indice, ne relève pas le plafond.")
