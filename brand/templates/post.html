@@ -240,7 +240,7 @@ document.fonts.ready.then(() => {
   // écrasant au-dessus de trois lignes de texte. C'est l'autre visage de la disproportion.
   // La part dépend de la mise en page : « geant » est faite pour un titre qui tient la page,
   // « etapes » porte une liste qui doit rester lisible.
-  const PART = { geant: 0.78, edito: 0.62, etapes: 0.55, demo: 0.62 }[lay] || 0.62;
+  const PART = { geant: 0.66, edito: 0.62, etapes: 0.55, demo: 0.62 }[lay] || 0.62;
   const tropGros = () => t.getBoundingClientRect().height > PART * mid.clientHeight;
   let k = 0.80;
   pose(k);

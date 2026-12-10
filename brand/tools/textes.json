@@ -6,8 +6,8 @@
  },
  "02": {
   "k": "Programme testeurs · ouvert à tous",
-  "t": "Tout est ouvert|jusqu'au *1er mars*.",
-  "b": "CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange : dis-nous quand ça ne marche pas. Tape /testeur."
+  "t": "Tout est ouvert|jusqu'au|*1er mars*.",
+  "b": "CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange, tu nous dis quand ça ne marche pas. Tape /testeur."
  },
  "03": {
   "k": "Comment ça marche",
