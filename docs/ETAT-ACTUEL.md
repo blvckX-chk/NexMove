@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.29.0** · 8 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.31.0** · 10 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,16 +39,16 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 6 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py` |
-| Taille | ~14 000 lignes au total, dont **~11 700 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 7 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py` |
+| Taille | ~16 900 lignes au total, dont **~13 800 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
 | Fournisseurs IA | Cerebras → Groq → Gemini → OpenRouter → Tchavi, **en cascade** : si l'un tombe, le suivant prend le relais |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **1152**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 27, par domaine (unités, scénarios, orientation, test web, admin, routage, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1259**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 35, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -173,6 +173,44 @@ guidés — un questionnaire en cours ne retient jamais quelqu'un dans l'une de 
 Les frais légitimes (Campus France, TLS/VFS/Capago, scolarité, loyer, caution) ne déclenchent
 rien : crier au loup les rendrait suspects.
 
+## Chaîne d'aiguillage du texte libre
+Avant les commandes, un message libre traverse une chaîne de 22 étapes : détresse, arnaque,
+annonce collée, lien, parcours guidés, retours, faits produit, questions en attente, codes,
+recruteur. **L'ordre est dans `api/routage.py`** (module pur), avec pour chaque étape la raison
+de sa place ; `main.py` n'exécute que les gestionnaires. Les v4.25 à v4.28 avaient chacune
+déplacé un bloc de cette chaîne sans qu'aucun test ne regarde l'ordre.
+
+`tests/test_chaine_routage.py` verrouille les invariants payés par un incident (un lien passe
+avant toute question en attente, l'annonce collée avant le lien…) et rejoue
+`tests/jeu_chaine.jsonl` : un état de session, un message, l'étape attendue. Comme pour le jeu
+de routage, seules les lignes `"source": "terrain"` mesurent quelque chose.
+
+**La seconde moitié aussi (v4.31).** Après les commandes viennent 15 étapes : réparation de
+conversation, suivi d'un document déjà analysé, questionnaires par étape, pré-onboarding,
+captures de profil, édition de profil, changement de cible, suites de ce qui vient d'être
+montré (documents, lien, offres, orientation), mots-clés, commande inconnue, puis le
+conseiller, toujours en dernier : c'est ce qui garantit qu'un message reçoit toujours une réponse.
+646 scénarios (37 messages × 17 états) rejoués avant et après l'extraction : sorties, appels
+récursifs, profil et état de session identiques.
+
+**Journal des ratés (`/misses`, `/rapport`).** Chaque fois que le modèle improvise une réponse
+sans qu'aucune route ait pris le message, le message est compté « sans route » et journalisé,
+avant comme après l'inscription (avant la v4.30, seuls les inscrits l'étaient). E-mails et
+numéros sont masqués à l'écriture ; les noms ne le sont pas, d'où le rappel de relire dans
+`/misses jeu`. Les ratés sont regroupés par famille de mots (emploi, bourse, études, départ,
+documents, prix, orientation, autre) : une liste écrite à la main, qui regroupe sans router.
+
+**Un retour dit en français (v4.31).** Personne ne tape `/avis` ni `/bug`. `routage.retour_dit`
+croise une **cible** du produit (le lien, le test, ton truc, toi) avec une **panne** (ne passe
+pas, bloqué, vide, erreur), et ajoute « réponse à côté », « signalement » et « hors produit » —
+une difficulté de la vie (visa refusé, marché de l'emploi, école fermée) n'est pas un bug.
+Mesure du 10/12/2026 : la liste de tournures exactes qui précédait voyait **9 plaintes sur 50** ;
+les familles en voient 50 sur 50 sur ce lot, **59 %** sur un lot écrit après coup (le seul
+chiffre honnête), et **zéro faux positif** sur les trois lots. Ce qui échappe encore aux
+familles est signalé par le conseiller lui-même, dans le JSON qu'il rend déjà (aucun appel de
+plus), et **pour le journal seulement** : sa réponse visible ne change pas, donc un faux
+positif du modèle coûte une ligne de journal, jamais une demande perdue.
+
 ## Programme testeurs
 Le palier **testeur** n'est ni gratuit ni payant : même confort que le Premium (pas de quota,
 pas de filigrane), mais surtout **le bot sait qu'il parle à un testeur** et peut lui demander
@@ -222,8 +260,15 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~11 700 lignes : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~13 800 lignes : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
+- **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
+  plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne
+  sait pas combien, faute de terrain.
+- **Six messages du jeu de routage sur 68 paient un appel au modèle** avant d'atteindre les
+  mots-clés gratuits (« je n'ai pas de cv », « mes candidatures »…) : l'étape recruteur demande
+  au routeur d'intention dès qu'un mot comme « candidat » ou « offre » apparaît. Mesuré, plafonné
+  dans `tests/test_chaine_routage.py`, pas encore corrigé.
 - Quotas et verrous par utilisateur vivent **en mémoire de chaque worker** (il y en a 2) : la
   limite réelle est donc le double de l'annoncée. Sans volume, c'est théorique.
 - La politique de confidentialité ne connaît pas les **durées de conservation** chez les

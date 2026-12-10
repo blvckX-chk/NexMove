@@ -1,0 +1,525 @@
+"""Chaîne d'aiguillage du texte libre, avant les commandes.
+
+Module PUR (aucun réseau, aucun LLM, aucune écriture de session) : il décide QUI prend un
+message, main.py exécute. Même découpage que orientation.py.
+
+Pourquoi ce module existe. Dans process_text_message, une vingtaine de blocs « si … alors
+return » se suivaient, et c'est leur ORDRE qui décidait. Chaque correctif de comportement
+des v4.25 à v4.28 a déplacé un bloc (annonce collée insérée, lien remonté tout en haut,
+sortie de la confirmation de profil). Rien ne testait l'ordre lui-même : un bloc ajouté au
+mauvais endroit ne cassait aucun test et partait en production. Ici l'ordre est une liste,
+lisible d'un coup d'œil, et tests/test_chaine_routage.py en vérifie les invariants.
+
+Le module porte aussi le journal des ratés (en bas) : masquage des coordonnées et
+regroupement par famille de mots, pour /misses et /rapport.
+
+Ce que ce module NE couvre PAS encore : la seconde moitié de la chaîne, après les commandes
+(réparation, questionnaires par étape, pré-onboarding, suites de liste, _free_text_to_command,
+puis le conseiller). Elle reste dans main.py.
+
+Contrat :
+  - `Etat` : instantané des drapeaux de session dont dépend l'ordre. Lu, jamais écrit.
+  - `sonde(nom)` : fournie par main.py, rend la valeur d'un détecteur (détresse, lien…).
+    Elle n'est appelée QUE si la garde d'état de l'étape passe, dans l'ordre de la liste :
+    un détecteur coûteux n'est donc jamais évalué pour un message déjà pris plus haut.
+  - `aiguiller` rend la première étape qui prend le message, ou None (→ commandes, puis
+    reste de la chaîne). Un gestionnaire peut décliner : main.py reprend alors à l'étape
+    suivante (`depuis=index + 1`), avec un Etat relu, puisque le gestionnaire a pu le changer.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Optional
+
+ETAPES_GUIDEES = ("CVBUILD", "RECRUIT")
+# Étapes d'onboarding qui ont leur propre gestion du « non » : la réparation de conversation
+# (« non je voulais… ») n'y intervient pas, elle casserait leur questionnaire.
+ETAPES_VALIDATION = ("CV_RECU", "CONFIRMATION", "PREFERENCES", "PREF_TYPE_EMPLOI")
+# Le bot vient de montrer ce qu'il a lu du CV et demande si c'est juste. « C'est faux » y
+# corrige la lecture : ce n'est pas une plainte sur le produit, et le handler de cette étape
+# sait traiter un refus comme une correction de champ. Les autres étapes gardent le
+# comportement d'avant la v4.31 : un « ça marche pas » pendant la confirmation de profil reste
+# un retour, parce que répéter le récapitulatif était justement l'incident de la v4.26.
+ETAPES_LECTURE_CV = ("CV_RECU",)
+
+
+@dataclass(frozen=True)
+class Etat:
+    commande: bool                 # le message commence par « / »
+    admin: bool
+    etape: str
+    sim: bool                      # simulation d'entretien en cours
+    cvbuild: bool                  # création de CV guidée en cours
+    recruit: bool                  # dépôt d'offre guidé en cours
+    orient_test: bool
+    bug_mode: bool
+    precision_retour: bool         # on attend la phrase qui suit un 👎
+    suppression: bool              # on attend OUI / NON pour supprimer les données
+    correction_docs: bool
+    reconversion: bool
+    objectif_clarif: bool
+    clarif: bool
+    domaine: bool                  # on attend un domaine pour lancer /mobilite
+    cible_lien: bool               # un lien analysé a laissé une cible en session
+    codes_admin: bool              # l'admin a une liste de codes vérifiée en session
+    onboarding_complete: bool
+    docpack: bool                  # un pack de documents récent attend une suite
+    offres: bool                   # des offres viennent d'être listées
+    longueur: int                  # len(t), brut
+    longueur_utile: int            # len(t.strip())
+
+    @classmethod
+    def depuis_session(cls, session: Mapping[str, Any], t: str, admin: bool) -> "Etat":
+        s = session
+        t = t or ""
+        return cls(
+            commande=t.strip().lower().startswith("/"),
+            admin=bool(admin),
+            etape=str(s.get("etape") or "WELCOME"),
+            sim=bool(s.get("sim_mode")),
+            cvbuild=bool(s.get("cvbuild_step")),
+            recruit=bool(s.get("recruit_step")),
+            orient_test=bool(s.get("orient_test")),
+            bug_mode=bool(s.get("bug_mode")),
+            precision_retour=bool(s.get("attente_precision_retour")),
+            suppression=bool(s.get("awaiting_delete_confirm")),
+            correction_docs=bool(s.get("doc_correct_pending")),
+            reconversion=bool(s.get("reconv_pending")),
+            objectif_clarif=bool(s.get("objectif_clarify_pending")),
+            clarif=bool(s.get("clarify_pending")),
+            domaine=bool(s.get("awaiting_domain")),
+            cible_lien=bool(s.get("last_link_cible")),
+            codes_admin=bool(s.get("last_codes")),
+            onboarding_complete=bool(s.get("onboarding_complete")),
+            docpack=bool(s.get("_docpack")),
+            offres=bool(s.get("last_offers")),
+            longueur=len(t),
+            longueur_utile=len(t.strip()),
+        )
+
+    @property
+    def attend_validation(self) -> bool:
+        """Étape d'onboarding qui gère elle-même le « non »."""
+        return self.etape in ETAPES_VALIDATION
+
+    @property
+    def relit_le_cv(self) -> bool:
+        """Le bot vient de montrer sa lecture du CV et attend un oui / non / une correction."""
+        return self.etape in ETAPES_LECTURE_CV
+
+    @property
+    def guide_exclusif(self) -> bool:
+        """Les trois parcours où l'on attend autre chose qu'une phrase libre."""
+        return self.sim or self.cvbuild or self.recruit
+
+
+@dataclass(frozen=True)
+class Etape:
+    nom: str
+    garde: Callable[[Etat], bool]
+    sonde: Optional[str] = None    # détecteur consulté si la garde passe ; None = garde seule
+
+
+@dataclass(frozen=True)
+class Aiguillage:
+    nom: str
+    index: int
+    valeur: Any = True             # ce qu'a rendu la sonde (URL, liste de codes, …)
+
+
+def _libre(e: Etat) -> bool:
+    return not e.commande
+
+
+# ── L'ORDRE ─────────────────────────────────────────────────────────────────────────────────────
+# Une ligne par étape. Le commentaire dit pourquoi elle est à cette place, pas ce qu'elle fait.
+CHAINE: tuple[Etape, ...] = (
+    # v4.05 : une personne qui va mal ne doit pas recevoir « réponds 1, 2, 3 ou 4 ». Avant tout
+    # questionnaire, et jamais confié au modèle.
+    Etape("detresse", _libre, "detresse"),
+    # L'arnaque à l'avance de frais : le seul moment où se taire coûte cher. Prioritaire sur tous
+    # les flux guidés, simulation comprise.
+    Etape("arnaque", _libre, "arnaque"),
+    # v4.25 (02/12/2026) : une annonce « entièrement financée » avec frais de candidature a reçu
+    # « ça a l'air d'une belle opportunité ». Elle passe au crible avant d'être commentée,
+    # et AVANT le lien : une annonce collée contient souvent l'URL d'un agrégateur.
+    Etape("offre_collee", _libre, "offre"),
+    # v4.28 (07-08/12/2026) : un lien collé après « quel pays ? » a été avalé comme réponse et
+    # jamais ouvert. Un lien n'est la réponse à aucune question, il passe donc avant TOUS les
+    # états en attente. Seuls les trois parcours guidés gardent la main.
+    Etape("lien", lambda e: _libre(e) and not e.guide_exclusif, "lien"),
+    Etape("simulation", lambda e: e.sim and _libre(e)),
+    # Peut décliner : une réponse longue ou un changement de sujet fait sortir du test.
+    Etape("test_orientation", lambda e: e.orient_test and _libre(e)),
+    # Après un 👎, la phrase suivante EST le retour, quelle qu'elle soit.
+    Etape("precision_retour", lambda e: e.precision_retour and _libre(e) and e.longueur > 3),
+    # « ça marche pas » est une information sur le produit, pas une demande à router. Hors
+    # parcours guidés et hors test, pour ne pas intercepter une réponse attendue.
+    Etape("retour_spontane",
+          lambda e: (_libre(e) and not e.admin and not e.guide_exclusif
+                     and not e.orient_test and not e.bug_mode and not e.relit_le_cv),
+          "retour_spontane"),
+    # Suivi d'une liste de codes déjà vérifiée : filtrée en base, jamais par le modèle.
+    Etape("admin_codes",
+          lambda e: e.admin and _libre(e) and not e.guide_exclusif and e.codes_admin,
+          "admin_codes_suivi"),
+    Etape("admin_nl", lambda e: e.admin and _libre(e) and not e.guide_exclusif, "admin_commande"),
+    # Faits produit : réponse déterministe, dans n'importe quel état sauf la simulation.
+    # La version vaut aussi pour une commande (« /aide quelle version » → /version).
+    Etape("version", lambda e: not e.sim, "version"),
+    Etape("createur", lambda e: not e.sim and e.etape not in ETAPES_GUIDEES, "createur"),
+    # Questions en attente. Elles viennent APRÈS le lien et le retour spontané : voir plus haut.
+    Etape("confirmation_suppression", lambda e: e.suppression and _libre(e)),
+    Etape("correction_docs", lambda e: e.correction_docs and _libre(e) and e.longueur_utile >= 2),
+    Etape("reconversion", lambda e: e.reconversion and _libre(e) and e.longueur_utile >= 2),
+    Etape("objectif_clarif", lambda e: e.objectif_clarif and _libre(e) and e.longueur_utile >= 2),
+    Etape("clarif", lambda e: e.clarif and _libre(e) and e.longueur_utile >= 2),
+    Etape("domaine_attendu",
+          lambda e: e.domaine and _libre(e) and e.longueur_utile >= 2 and not e.sim),
+    # v3.62 : jamais d'activation à l'aveugle quand plusieurs codes sont collés ou qu'on pose
+    # une question à leur sujet. La liste passe donc avant l'activation directe.
+    Etape("codes_premium_liste", lambda e: _libre(e) and not e.sim, "codes_premium_liste"),
+    Etape("code_premium", lambda e: _libre(e) and not e.sim, "code_premium"),
+    # La sonde rend 'regex' (sûr), 'llm' (le gestionnaire demandera au routeur d'intention, et
+    # déclinera si ce n'est pas un recruteur) ou ''. Placée bas pour ne payer cet appel au
+    # modèle qu'en dernier recours.
+    Etape("recruteur", lambda e: _libre(e) and not e.guide_exclusif, "recruteur"),
+    Etape("suite_lien", lambda e: _libre(e) and not e.sim and not e.recruit and e.cible_lien,
+          "suite_lien"),
+)
+
+# ── L'ORDRE, APRÈS LES COMMANDES ────────────────────────────────────────────────────────────────
+# Le message n'est ni une commande connue ni rien de ce que la première chaîne attrape. Restent
+# les questionnaires en cours, le pré-onboarding, les suites de ce qui vient d'être montré, les
+# mots-clés, puis le conseiller. Même règle : le commentaire dit pourquoi l'étape est ICI.
+CHAINE_APRES: tuple[Etape, ...] = (
+    # v3.91 : « non je voulais des conseils, pas créer un CV » doit sortir du questionnaire avant
+    # que le questionnaire ne consomme la phrase. Les étapes de validation ont leur propre
+    # gestion du « non » (« c'est faux » y corrige la lecture du CV).
+    Etape("reparation",
+          lambda e: _libre(e) and not e.sim and not e.attend_validation, "reparation"),
+    # v3.91 : « des conseils pour améliorer le CV » parlait d'un document déjà analysé, et partait
+    # en création de CV. Avant les questionnaires, donc, et avant les mots-clés.
+    Etape("suivi_document", lambda e: _libre(e) and not e.sim),
+    # Questionnaires par étape (CVBUILD, RECRUIT, CV_RECU, PREFERENCES, CONFIRMATION). Ils
+    # déclinent quand l'étape courante ne reconnaît pas le message, et la chaîne continue.
+    Etape("questionnaires", lambda e: True),
+    Etape("pre_onboarding", lambda e: not e.onboarding_complete),
+    # Effets de bord seuls (préférences de forme, urgence, humeur, contraintes). Après le
+    # pré-onboarding : on ne profile pas quelqu'un dont on n'a pas encore le profil.
+    Etape("captures_profil", lambda e: True),
+    # « pays: canada » est une correction de profil, pas l'intention /canada : avant tout routage.
+    Etape("edition_profil", lambda e: True),
+    # « je veux aller en finance » recentre la recherche : avant les mots-clés, qui lanceraient
+    # une recherche sur l'ancienne cible.
+    Etape("changement_cible", lambda e: _libre(e)),
+    # v3.58, mécanisme général « ils ne cliquent pas les boutons » : après /postuler, « la version
+    # word » est tapé au lieu d'être cliqué. Vaut tant qu'un pack de documents est en session.
+    Etape("suite_docpack", lambda e: e.docpack),
+    Etape("suite_lien_action", lambda e: True, "link_followup"),
+    # Avis par offre (« 1 oui, 2 non ») avant l'avis global : plus précis, et « 2 non » contient
+    # un « non » que l'avis global prendrait pour un rejet de toute la liste.
+    Etape("avis_par_offre", lambda e: e.offres, "avis_multi"),
+    Etape("avis_offres", lambda e: e.offres, "avis_offres"),
+    # v3.96 : « et pour le dessin ? » après une conversation d'orientation reste de l'orientation.
+    Etape("suite_orientation", lambda e: True, "orient_followup"),
+    Etape("mots_cles", lambda e: True),
+    # Arrivé ici, aucun gestionnaire n'a reconnu le message : s'il commence par « / », la commande
+    # n'existe pas. C'est vrai par construction, sans liste à tenir à jour.
+    Etape("commande_inconnue", lambda e: e.commande),
+    # Le conseiller prend tout le reste. Dernière étape, toujours.
+    Etape("conseiller", lambda e: True),
+)
+
+NOMS = tuple(e.nom for e in CHAINE)
+NOMS_APRES = tuple(e.nom for e in CHAINE_APRES)
+
+
+def aiguiller(etat: Etat, sonde: Callable[[str], Any], depuis: int = 0,
+              chaine: tuple = CHAINE) -> Optional[Aiguillage]:
+    """Première étape, à partir de `depuis`, dont la garde passe et dont la sonde répond."""
+    for i in range(max(0, depuis), len(chaine)):
+        et = chaine[i]
+        if not et.garde(etat):
+            continue
+        if et.sonde is None:
+            return Aiguillage(et.nom, i)
+        v = sonde(et.sonde)
+        if v:
+            return Aiguillage(et.nom, i, v)
+    return None
+
+
+# ── Détecteurs purs qui vivaient au milieu de la chaîne ─────────────────────────────────────────
+
+_MOTS_QUESTION_CODES = ("quel", "lequel", "lesquel", "valide", "reste", "encore bon", "vérifi",
+                        "verifi", "check", "statut", "liste", "regarde", "teste", "test ")
+
+
+def question_sur_codes(t: str) -> bool:
+    """« PRM-… il est valide ? » est une question, pas une demande d'activation."""
+    low = (t or "").lower()
+    return "?" in low or any(w in low for w in _MOTS_QUESTION_CODES)
+
+
+def codes_premium(codes: list, t: str) -> tuple[list, str]:
+    """Partage les codes trouvés : ('liste', codes) à vérifier, ('un', [code]) à activer, ou rien."""
+    if len(codes) >= 2 or (codes and question_sur_codes(t)):
+        return codes, "liste"
+    if len(codes) == 1:
+        return codes, "un"
+    return [], ""
+
+
+_SUITE_POSTULER = ("candidater", "postuler", "je veux candidat", "déposer ma candidature",
+                   "comment faire pour postuler")
+_SUITE_CHANCES = ("mes chances", "mon score", "éligib", "admissib", "suis-je éligible",
+                  "ai-je mes chances")
+
+
+def suite_de_lien(low: str, contient_url: bool) -> str:
+    """Après l'analyse d'un lien : « je veux candidater » / « mes chances » portent sur sa cible.
+    Rend 'commentpostuler', 'chances' ou ''. Un nouveau lien n'est pas une suite."""
+    if contient_url:
+        return ""
+    low = low or ""
+    if any(k in low for k in _SUITE_POSTULER):
+        return "commentpostuler"
+    if any(k in low for k in _SUITE_CHANCES):
+        return "chances"
+    return ""
+
+
+# ── Journal des ratés ─────────────────────────────────────────────────────────────────────────
+# Ce que le bot n'a pas su router alimente /misses, /rapport et le jeu d'évaluation. Deux
+# besoins, tous deux déterministes : ne jamais garder de coordonnées dans ce journal (il finit
+# collé dans un dépôt public), et pouvoir lire 40 ratés d'un coup d'œil, regroupés par sujet.
+
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# Huit chiffres ou plus, séparés au plus par des espaces ou des points : un numéro béninois
+# (01 97 12 34 56), international (+229…), ou une pièce d'identité. Un montant comme
+# « 500 000 » n'en a que six. Une date à points y passe aussi : la perdre ne coûte rien.
+_NUMERO_RE = re.compile(r"\+?\d(?:[ .]?\d){7,}")
+
+
+def masque(texte: str) -> str:
+    """Retire e-mails et numéros avant que le message n'entre dans le journal."""
+    t = _EMAIL_RE.sub("[e-mail]", texte or "")
+    return _NUMERO_RE.sub("[numéro]", t)
+
+
+def _plie(s: str) -> str:
+    s = (s or "").lower().replace("’", "'")
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+
+
+# Familles de mots, par racine (début de mot, sans accent). Elles ne routent rien : elles
+# regroupent les ratés pour qu'on voie d'un coup d'œil quel sujet le routeur rate le plus.
+# Liste écrite à la main, donc incomplète par nature : un raté classé « autre » qui revient
+# souvent est le signe qu'une racine manque ici, ou qu'une route manque dans le bot.
+FAMILLES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("emploi", ("travail", "boulot", "job", "taf", "emploi", "poste", "stage", "embauch",
+                "recrut", "salaire", "cdi", "cdd", "alternan", "bosser", "metier")),
+    # Avant « études » : à égalité (« une bourse pour étudier »), la bourse est le sujet précis.
+    ("bourse", ("bourse", "financ", "scholarship")),
+    ("études", ("etud", "ecole", "universit", "fac", "master", "licence", "bts", "campus",
+                "concours", "formation", "diplom", "bac", "cours")),
+    ("départ", ("visa", "voyag", "partir", "etranger", "immigr", "ambassade", "passeport",
+                "sortir du pays")),
+    ("documents", ("cv", "lettre", "pdf", "document", "dossier", "scan", "photo", "fichier")),
+    ("prix", ("prix", "payer", "paie", "gratuit", "combien", "abonne", "premium", "credit",
+              "tarif", "argent", "fcfa")),
+    ("orientation", ("filiere", "orient", "choisir", "avenir", "reconver", "hesit")),
+)
+
+
+def famille(texte: str) -> str:
+    """La famille qui compte le plus de mots du message, ou « autre »."""
+    mots = re.findall(r"[a-z0-9']+", _plie(texte))
+    plie = " ".join(mots)
+    meilleur, score = "autre", 0
+    for nom, racines in FAMILLES:
+        n = sum(1 for r in racines
+                if (" " in r and r in plie) or any(m == r or (len(r) > 2 and m.startswith(r))
+                                                     for m in mots))
+        if n > score:
+            meilleur, score = nom, n
+    return meilleur
+
+
+def par_famille(textes: list) -> list[tuple[str, int]]:
+    """Comptes par famille, du plus fréquent au moins fréquent (« autre » toujours en dernier)."""
+    compte: dict = {}
+    for t in textes:
+        f = famille(t)
+        compte[f] = compte.get(f, 0) + 1
+    return sorted(compte.items(), key=lambda kv: (kv[0] == "autre", -kv[1], kv[0]))
+
+
+# ── Retour dit en français : anomalie, panne, bug ─────────────────────────────────────────────
+# Personne ne tape /bug ni /avis. Tout le monde écrit « ça marche pas », ou, ici, « ça gâte »,
+# « le truc là ne passe pas », « ça ne sort rien ». La détection d'avant la v4.31 était une liste
+# de tournures exactes : mesurée sur 50 plaintes plausibles, elle en voyait 9.
+#
+# D'où les familles. Un signalement, c'est presque toujours deux choses ensemble : une CIBLE du
+# produit (le lien, le test, le bouton, ton truc, toi) et une PANNE (ne passe pas, bloqué, vide,
+# erreur). Les deux listes sont courtes et lisibles ; c'est leur croisement qui couvre les
+# formulations qu'on n'a pas prévues. Un verbe de SIGNALEMENT (« je signale », « il faut
+# corriger ») suffit à lui seul.
+#
+# LES DEUX ERREURS NE COÛTENT PAS PAREIL. Prendre une vraie demande pour une plainte répond
+# « merci de me le dire » : la demande est perdue et la personne doit la retaper. Rater une
+# plainte laisse seulement l'orchestrateur répondre, et le retour n'est pas enregistré. On
+# penche donc vers le silence : un mot de demande (« cherche », « trouve », « comment ça
+# marche ») annule tout, et une panne seule ne suffit que dans une phrase courte.
+
+_CIBLES = (
+    r"[cç]a|cela|ça|ce\s+truc|le\s+truc|ton\s+truc|ce\s+machin|le\s+machin|le\s+bot|nexmove|"
+    r"tu|t'|toi|le\s+lien|ton\s+lien|le\s+site|la\s+page|le\s+bouton|le\s+menu|la\s+commande|"
+    r"le\s+test|la\s+recherche|le\s+r[ée]sultat|les\s+r[ée]sultats|les\s+offres|le\s+fichier|"
+    r"mon\s+fichier|le\s+pdf|mon\s+pdf|mon\s+cv|la\s+photo|le\s+vocal|l'?audio|le\s+message|"
+    r"l'?application|l'?appli|le\s+robot|il|le\s+document|mon\s+document|le\s+quota|"
+    r"ce\s+que\s+j'?ai\s+test[ée]|ton\s+explication|ta\s+r[ée]ponse|tes\s+r[ée]ponses|"
+    r"le\s+conseil|tes\s+conseils|ton\s+lien|tes\s+liens|ce\s+test|ton\s+test"
+)
+
+# Panne : l'état cassé. Les variantes avec « pas » sont écrites telles quelles, parce que la
+# négation française s'insère au milieu du verbe (« ne passe pas », « ne s'ouvre pas »).
+_PANNES = (
+    r"(ne\s+|n'\s*)?((s'?)?(ouvre|affiche|lance)|marche|fonctionne|passe|r[ée]pond|d[ée]marre|"
+    r"charge|sort|donne|vient|arrive|va|lit|lis|voit|prend|accepte|re[çc]oit|trouve|"
+    r"r[ée]agit|bouge|sert|servent)\s+(rien|pas)|"
+    r"n'?(est|a)\s+pas\s+(pass[ée]|march[ée]|fonctionn[ée]|ouvert|arriv[ée]|envoy[ée]|re[çc]u|lu|"
+    r"charg[ée]|affich[ée]|enregistr[ée])|"
+    r"(marche|fonctionne|passe|r[ée]pond|s'?ouvre|s'?affiche|d[ée]marre|avance)\s+plus|"
+    r"rame|lague|g[âa]te|gat[ée]|bloqu[ée]\w*|coinc[ée]\w*|fig[ée]\w*|coup[ée]\w*|arr[êe]t[ée]\w*|"
+    r"(est|c'?est)\s+mort|inaccessible|indisponible|vide|"
+    r"illisible|flou|trop\s+lent|très\s+lent|lent\b|page\s+blanche|"
+    r"(n'?ai\s+pas|j'?ai\s+pas|j'?)\s*compris|comprends\s+pas"
+)
+
+# Panne qui se passe de cible : ces mots ne servent à rien d'autre qu'à dire que ça casse, ou
+# qu'on attend une réponse qui ne vient pas. « Toujours rien » est un signalement complet.
+_PANNE_FORTE = (
+    r"bug\w*|beug\w*|plant[ée]?\b|plante|erreur|[ée]chec|introuvable|"
+    r"tourne\s+en\s+rond|en\s+boucle|charge\s+(et\s+)?(puis\s+)?rien|"
+    r"rien\s+ne\s+(vient|s'?affiche|se\s+passe|arrive|sort|change)|"
+    r"rien\s+(n'?est|ne\s+s'?est)\s+(pass[ée]|affich[ée])|et\s+(toujours\s+)?rien\b|"
+    r"toujours\s+rien|rien\s+du\s+tout|(aucun|aucune|pas\s+de)\s+(r[ée]ponse|r[ée]action|"
+    r"r[ée]sultat|retour|suite)|impossible\s+d[e']|(n'?arrive|arrive)\s+pas\s+[àa]\s+\w+"
+)
+
+# Mauvaise réponse : rien n'est en panne, la réponse est à côté. C'est l'anomalie la plus
+# fréquente d'un conseiller IA, et la plus utile à enregistrer.
+_A_COTE = (
+    r"hors\s+sujet|rien\s+[àa]\s+voir|(ne\s+)?correspond\w*\s+(pas|plus)|"
+    r"pourquoi\s+(tu|est[- ]ce\s+que\s+tu)\s+(me\s+)?(dis|donnes|r[ée]ponds|envoies|proposes)\s+[cç]a|"
+    r"alors\s+que\s+(non|si|c'?est\s+(pas|faux)|j'?ai)|"
+    r"pas\s+ce\s+que\s+j\S*\s+(ai\s+)?(demand\w+|dit|voulu|cherch\w+)|c'?est\s+pas\s+[cç]a|"
+    r"(tu\s+)?t'?es\s+tromp[ée]|tu\s+te\s+trompes|(tu\s+as|t'?as)\s+invent[ée]|"
+    r"n'?existe\s+pas|existe\s+pas|faux|fausse|"
+    r"(la\s+)?m[êe]me\s+(chose|question|r[ée]ponse)\s+(deux\s+fois|[àa]\s+chaque\s+fois|encore)|"
+    r"tu\s+(me\s+|m'?)?(r[ée]p[èe]tes|redemandes|reposes|redis)|"
+    r"tu\s+(ne\s+)?(comprends|captes|m'?[ée]coutes)\s+pas|rien\s+compris|"
+    r"je\s+(ne\s+)?comprends\s+pas\s+(ta|ton|ce\s+que\s+tu|pourquoi\s+tu|la\s+r[ée]ponse)|"
+    r"pas\s+clair|bizarre|incoh[ée]rent|n'?importe\s+quoi|[àa]\s+c[ôo]t[ée]\s+de\s+la\s+plaque|"
+    r"il\s+manque|tu\s+as\s+oubli[ée]|t'?as\s+oubli[ée]|tu\s+oublies|"
+    r"(deux|trois|quatre|plusieurs|\d+)\s+fois\s+que\s+(je|j')|je\s+t'?ai\s+"
+    r"(d[ée]j[àa]\s+)?(dit|pos[ée]|demand[ée]|[ée]crit)\s+\w*\s*(deux|trois|plusieurs|\d+)\s+fois|"
+    r"est\s+(termin[ée]|fini|clos|expir[ée]|p[ée]rim[ée])|date\s+(est\s+)?pass[ée]e"
+)
+
+# Signalement explicite : suffit seul, sans cible.
+_SIGNALEMENT = (
+    r"(je\s+)?(signale|signaler|remonte|remonter)\s+(un|le|ce|des)?\s*(bug|probl[èe]me|souci|"
+    r"anomalie|erreur|d[ée]faut|dysfonctionnement)|"
+    r"(il\s+)?(y\s+)?a\s+un\s+(bug|probl[èe]me|souci|erreur)|"
+    r"y'?a\s+un\s+(bug|probl[èe]me|souci|erreur)|"
+    r"probl[èe]me\s+(avec|sur|quand|de)|souci\s+(avec|sur|quand|de)|"
+    r"(il\s+)?faut\s+corriger|[àa]\s+corriger|devrait\s+(pas|plus)\s+"
+)
+
+# La panne porte sur la vie de la personne, pas sur l'outil : « le marché du travail est bloqué »,
+# « la recherche d'emploi ne donne rien », « mon visa a été refusé ». Se taire est la seule bonne
+# réponse : ces phrases demandent un conseil, et les enregistrer comme bugs noierait le journal.
+_HORS_PRODUIT = (
+    r"\b(march[ée]\s+du\s+travail|le\s+march[ée]|l'?[ée]conomie|le\s+pays|au\s+pays|"
+    r"recherche\s+d'?emploi|mon\s+visa|le\s+visa|mon\s+dossier|ma\s+candidature|"
+    r"le\s+concours|l'?ambassade|le\s+consulat|la\s+fac|l'?administration|les\s+d[ée]marches|"
+    r"mes\s+parents|ma\s+famille|le\s+bac|ma\s+licence|mon\s+master)\b"
+)
+
+# Compliment qui se passe de sujet nommé.
+_BIEN = (
+    r"c'?est\s+(super|g[ée]nial|top|parfait|excellent|rapide|fluide|clair|utile|pratique|"
+    r"bien\s+fait|impressionnant|propre|tr[èe]s\s+\w+)|"
+    r"(tr[èe]s|vraiment|franchement|hyper)\s+(bien|utile|pratique|int[ée]ressant|rapide|clair)|"
+    r"j'?(adore|aime)\b|bravo|f[ée]licitations?|chapeau|"
+    r"m'?a\s+(beaucoup\s+)?(aid[ée]|servi|sauv[ée])|"
+    r"[cç]a\s+(facilite|aide|sert|change)\s+(vraiment\s+)?(tout|beaucoup|la\s+vie|[ée]norm[ée]ment)|"
+    r"content\s+(de|du)|satisfait|exactement\s+ce\s+qu\S*\s+(il\s+)?me\s+(fallait|faut)|"
+    r"gagner\s+du\s+temps|respect\s+pour|bonne\s+id[ée]e"
+)
+
+# Compliment qui a besoin d'un sujet : « ça marche bien » est un retour, « une formation qui
+# marche bien » est une demande.
+_BIEN_FAIBLE = (
+    r"(marche|fonctionne|tourne|va)\s+(bien|nickel|parfaitement|super|impec\w*)|"
+    r"[cç]a\s+marche\b(?!\s+pas)|[ée]tait\s+(clair|claire|utile|parfait\w*)"
+)
+
+# Mots d'une DEMANDE. Ils annulent la détection : « trouve une formation qui marche bien » n'est
+# pas un compliment, « comment ça marche » n'est pas une plainte.
+_DEMANDE = (
+    r"\b((je|tu|on|peux[- ]tu)\s+(re)?cherch\w+|(re)?cherche[- ]moi|trouve[- ]?(moi|nous|un|une|des)|"
+    r"trouver\s+(un|une|des|du)|donne[- ]moi|envoie[- ]moi|propose[- ]moi|postul\w*|"
+    r"comment\s+(je|faire|on|[cç]a\s+marche|tu\s+marches|choisir|avoir|obtenir|postuler|"
+    r"s'?inscrire|aller|partir|trouver|devenir|pr[ée]parer)|c'?est\s+quoi|qu'?est[- ]ce\s+que|"
+    r"est[- ]ce\s+que\s+[cç]a\s+(marche|fonctionne|vaut)|"
+    r"peux[- ]tu\s+me|il\s+me\s+demande|on\s+me\s+demande|est[- ]ce\s+que\s+(je|j')|"
+    r"je\s+(veux|voudrais|souhaite|aimerais)\s+(un|une|des|partir|[ée]tudier|travailler)|"
+    r"quels?|quelles?|combien|lesquels?|laquelle)\b"
+)
+
+_RE_CIBLE = re.compile(rf"\b({_CIBLES})\b", re.I)
+_RE_PANNE = re.compile(rf"\b({_PANNES})", re.I)
+_RE_PANNE_FORTE = re.compile(rf"\b({_PANNE_FORTE})", re.I)
+_RE_A_COTE = re.compile(rf"\b({_A_COTE})", re.I)
+_RE_SIGNALEMENT = re.compile(rf"\b({_SIGNALEMENT})", re.I)
+_RE_BIEN = re.compile(rf"\b({_BIEN})", re.I)
+_RE_BIEN_FAIBLE = re.compile(rf"\b({_BIEN_FAIBLE})", re.I)
+_RE_HORS_PRODUIT = re.compile(_HORS_PRODUIT, re.I)
+_RE_DEMANDE = re.compile(_DEMANDE, re.I)
+# Une plainte sans cible nommée reste crédible si la phrase est courte : « page introuvable »,
+# « toujours rien ». Au-delà, le mot de panne est probablement dans un récit (« le concours est
+# bloqué pour les étrangers »), et on se tait.
+PANNE_SEULE_MOTS = 6
+
+
+def retour_dit(texte: str) -> str:
+    """« négatif », « positif » ou « » : un retour dit en français, sans commande.
+
+    Déterministe et pur. Le tri négatif / positif ne sert qu'à choisir la réponse ; ce qui
+    compte est qu'un retour ne reste pas dans la conversation sans être enregistré.
+    """
+    t = (texte or "").strip()
+    if not t or len(t) > 300 or t.startswith("/"):
+        return ""
+    if _RE_DEMANDE.search(t):
+        return ""
+    cible = bool(_RE_CIBLE.search(t))
+    hors = bool(_RE_HORS_PRODUIT.search(t))
+    if not hors:
+        if _RE_SIGNALEMENT.search(t) or _RE_A_COTE.search(t) or _RE_PANNE_FORTE.search(t):
+            return "négatif"
+        if _RE_PANNE.search(t) and (cible or len(re.findall(r"[\w']+", t)) <= PANNE_SEULE_MOTS):
+            return "négatif"
+    if _RE_BIEN.search(t):
+        return "positif"
+    # Un compliment est rarement une question : « est-ce que ça marche pour les Béninois ? »
+    # demande une information, et la prendre pour un avis fait perdre la question.
+    if _RE_BIEN_FAIBLE.search(t) and cible and "?" not in t:
+        return "positif"
+    return ""

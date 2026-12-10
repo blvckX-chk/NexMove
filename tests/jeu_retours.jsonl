@@ -1,0 +1,166 @@
+{"_": "JEU D'ÉVALUATION DES RETOURS DITS EN FRANÇAIS (routage.retour_dit). Une ligne = un message + ce que le bot doit en faire."}
+{"_": "attendu : 'négatif' (quelque chose ne va pas chez NexMove) · 'positif' (ça lui a servi) · '' (ni l'un ni l'autre : une demande, ou une difficulté de sa vie)."}
+{"_": "lot : 1 = écrit avant le détecteur, puis corrigé contre lui (surappris, ne mesure plus rien) · 2 et 3 = écrits APRÈS, sans relire les expressions."}
+{"_": "source : tout est 'écrit'. AUCUN cas terrain : au 10/12/2026 le journal des ratés était vide (corrigé en v4.30). Les premières lignes 'terrain' remplaceront celles-ci."}
+{"_": "Le faux positif est l'erreur CHÈRE : il répond « merci de me le dire » à la place d'une demande, et la demande est perdue. Les lignes attendu '' sont donc les plus importantes."}
+
+{"msg": "ça marche pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça bug", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "j'ai pas compris", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "c'est bizarre", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça n'a rien à voir", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "c'est pas clair", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "pourquoi tu me dis ça", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "il y a un souci avec le lien", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "y a un problème", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça gâte", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "le truc là ne passe pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça ne sort rien", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça affiche rien", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "la recherche ne donne rien", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "rien ne s'affiche", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "c'est bloqué depuis tantôt", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça tourne en rond", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça charge et puis rien", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "le bouton ne répond pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "mon fichier n'est pas passé", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça a coupé au milieu", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "le test ne démarre pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "je n'arrive pas à envoyer mon cv", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "j'arrive pas à ouvrir le lien", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ton lien est mort", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "le lien ne s'ouvre pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "page introuvable", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça me met une erreur", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "il m'a renvoyé une erreur", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça plante quand j'envoie la photo", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "tu m'as donné la même chose deux fois", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "tu répètes la même question", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "tu me redemandes ce que j'ai déjà dit", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ce n'est pas ce que j'ai demandé", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "tu t'es trompé de pays", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "les offres sont hors sujet", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "les résultats ne correspondent pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça ne correspond pas à mon profil", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "tu as inventé ce truc", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "cette bourse n'existe pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "le signalement : la commande ne marche pas", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "je veux signaler un bug", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "je signale un problème", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "il faut corriger ça", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça devrait pas faire ça", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "deux fois que je t'écris et rien", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "j'attends depuis longtemps et rien ne vient", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "le vocal n'a pas marché", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "il ne lit pas mon pdf", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ça me dit quota dépassé alors que non", "attendu": "négatif", "lot": 1, "source": "écrit"}
+{"msg": "ce que j'ai testé marche bien", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "en fait ça facilite vraiment tout !", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "oui oui même très intéressant", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "c'est super", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "waouh c'est rapide dèh", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "ça m'a beaucoup aidé", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "bravo pour le travail", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "c'est vraiment utile ton truc", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "ça marche nickel", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "j'aime bien l'idée", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "franchement c'est bien fait", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "merci ça m'a servi", "attendu": "positif", "lot": 1, "source": "écrit"}
+{"msg": "je cherche un stage", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "comment je fais pour le visa", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "c'est quoi campus france", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "bonjour", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "trouve moi une formation qui marche bien pour l'emploi", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "donne moi des offres qui marchent bien", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "je cherche un emploi où ça bouge", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "une bourse qui marche pour les béninois", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "comment ça marche ton truc", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "je veux comprendre comment ça marche", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "mon pdf est trop lourd", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "je n'ai pas de cv", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "mes chances pour l'ENA", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "il me demande de l'argent pour le visa", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "quelle filière choisir après le bac", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "est-ce que le master vaut le coup", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "je galère depuis 2 ans", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "le concours est bloqué pour les étrangers ?", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "pourquoi tu demandes mon cv", "attendu": "", "lot": 1, "source": "écrit"}
+{"msg": "depuis ce matin impossible d'envoyer mon cv", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "je t'ai posé la question trois fois", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "tu m'as donné des liens qui ne servent à rien", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "ton bouton là il fait quoi en fait, il réagit pas", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "le document que tu m'as envoyé est illisible", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "quand je clique ça me ramène au début", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "pardon mais là tu dis des choses fausses", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "le programme que tu as cité est terminé depuis 2024", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "ça fait deux jours que j'essaie, pareil", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "tu me parles du Canada alors que j'ai dit la France", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "j'ai envoyé la photo, aucune réaction", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "c'est trop lent chez moi", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "la réponse est coupée au milieu", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "ton test s'arrête à la question 3", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "l'audio n'est pas pris en compte", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "il manque la moitié de la réponse", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "tu as oublié ce que je t'ai dit plus haut", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "ça m'a mis hors quota alors que je viens de commencer", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "le lien renvoie vers une page blanche", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "je reçois rien du tout de ta part", "attendu": "négatif", "lot": 2, "source": "écrit"}
+{"msg": "sincèrement tu m'as fait gagner du temps", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "c'est exactement ce qu'il me fallait", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "ton explication était claire", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "respect pour le boulot", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "ça tourne bien chez moi", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "je suis content du résultat", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "très bonne idée ce test", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "dèh c'est propre", "attendu": "positif", "lot": 2, "source": "écrit"}
+{"msg": "je veux une bourse pour le Canada", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "la recherche d'emploi ne donne rien ici au pays", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "le marché du travail est bloqué pour les jeunes", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "mon dossier a été refusé à l'ambassade", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "mon visa a été rejeté deux fois", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "le concours est fermé aux étrangers", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "l'économie ne marche pas dans ce pays", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "mes parents ne comprennent pas mon choix", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "je ne comprends pas comment choisir ma filière", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "comment ça marche ton abonnement", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "est-ce que ça marche pour les Béninois", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "j'ai raté le bac deux fois", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "ça fait un an que je cherche sans rien trouver", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "le site de campus france demande des frais", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "une formation qui marche bien pour l'emploi", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "quel est le prix", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "tu peux m'aider à préparer l'entretien", "attendu": "", "lot": 2, "source": "écrit"}
+{"msg": "ton machin me sort toujours les mêmes offres", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "franchement là tu racontes des choses qui n'ont pas de sens", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "j'ai cliqué partout, rien ne se passe", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "tu me renvoies vers une page qui demande de payer", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "la liste est vide chez moi", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "pourquoi tu me proposes la Belgique, j'ai jamais parlé de ça", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "la version word n'est pas arrivée", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "il me redemande mon diplôme alors que je l'ai mis", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "mon vocal, tu n'as rien compris", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "je t'envoie le lien et tu me réponds autre chose", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "ça s'est arrêté net", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "ton conseil ne tient pas debout", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "il y a une anomalie dans le calcul de mes chances", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "le score affiché est faux", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "tu confonds les deux pays", "attendu": "négatif", "lot": 3, "source": "écrit"}
+{"msg": "ton truc m'a vraiment débloqué", "attendu": "positif", "lot": 3, "source": "écrit"}
+{"msg": "merci, c'était clair et rapide", "attendu": "positif", "lot": 3, "source": "écrit"}
+{"msg": "je recommande à mes amis", "attendu": "positif", "lot": 3, "source": "écrit"}
+{"msg": "bonne surprise honnêtement", "attendu": "positif", "lot": 3, "source": "écrit"}
+{"msg": "ça fonctionne bien de mon côté", "attendu": "positif", "lot": 3, "source": "écrit"}
+{"msg": "top le test d'orientation", "attendu": "positif", "lot": 3, "source": "écrit"}
+{"msg": "je veux travailler en Allemagne", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "ma demande de visa a été bloquée", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "au pays rien ne bouge pour les jeunes diplômés", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "le dossier campus france est lourd à monter", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "mon école est fermée depuis la grève", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "je n'ai pas compris le cours de maths", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "est-ce que le test est fiable", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "ça coûte combien ton abonnement", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "quelles écoles marchent bien pour l'informatique", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "je cherche une bourse qui ne demande pas de frais", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "tu peux me trouver un stage", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "combien de temps ça prend normalement", "attendu": "", "lot": 3, "source": "écrit"}
+{"msg": "il manque quels documents pour le dossier", "attendu": "", "lot": 3, "source": "écrit"}

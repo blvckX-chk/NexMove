@@ -2,6 +2,47 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## Seconde moitié de la chaîne extraite — 10 décembre 2026
+Même geste que pour la première moitié, et même raison : après les commandes, quinze blocs se suivaient et c'était leur ordre qui décidait, sans qu'aucun test ne le regarde.
+
+- **`routage.CHAINE_APRES`** : réparation, suivi d'un document, questionnaires par étape, pré-onboarding, captures de profil, édition de profil, changement de cible, suites (documents, lien, avis par offre, avis global, orientation), mots-clés, commande inconnue, conseiller. Chaque étape porte la raison de sa place.
+- **Le conseiller est la dernière étape**, et un test le verrouille : c'est ce qui garantit qu'un message reçoit toujours une réponse.
+- **Aucun changement de comportement voulu, et vérifié** : 646 scénarios (37 messages × 17 états de session) rejoués avant et après, tous les appels externes neutralisés. Sorties, appels récursifs, profil et état de session identiques.
+- Un test vérifie que les étapes qui peuvent décliner rendent bien `None` : une étape qui oublie de le faire rend inatteignable tout ce qui la suit.
+- 13 tests ; 1259 au total.
+
+## v4.31 — Entendre un retour dit autrement
+**Demande du Propriétaire, 10 décembre 2026** : détecter les mots de même famille, pour repérer une anomalie ou quelqu'un qui veut signaler un bug.
+
+La détection d'un retour était **trois listes de tournures exactes**. Mesurée sur 50 plaintes plausibles du registre d'ici (« ça gâte », « le truc là ne passe pas », « ça ne sort rien », « le bouton ne répond pas »), elle en voyait **9**. Tout le reste partait au conseiller, qui répondait aimablement, et le retour n'entrait ni dans `/retours` ni dans le rapport de la semaine.
+
+- **`routage.retour_dit` raisonne par familles** : une *cible* du produit (le lien, le test, ton truc, toi) croisée avec une *panne* (ne passe pas, bloqué, vide, erreur, illisible, trop lent). Deux listes courtes, et c'est leur croisement qui couvre ce qu'on n'a pas prévu. S'y ajoutent « réponse à côté » (hors sujet, information fausse, question reposée), « signalement » (« je signale un bug », « il faut corriger ») et **« hors produit »** : « le marché du travail est bloqué », « mon visa a été refusé », « mon école est fermée » demandent un conseil, pas un ticket.
+- **Trois lots d'évaluation, et un seul chiffre honnête.** Lot 1 : 100 %, mais il a servi à corriger le détecteur, donc il ne mesure que ma mémoire. Lot 2, écrit ensuite : 87 %. Lot 3, écrit après la dernière correction : **59 %**, et 40 % sur ses plaintes seules. C'est l'ordre de grandeur réel pour une tournure jamais vue.
+- **Zéro faux positif sur les trois lots.** C'est l'erreur chère : répondre « merci de me le dire » à « je cherche une bourse qui ne demande pas de frais » perd la demande, et la personne doit la retaper. Rater une plainte laisse seulement le conseiller répondre.
+- **Le conseiller sert de second filet**, dans le JSON qu'il rend déjà (aucun appel de plus, aucun délai) et **pour le journal seulement** : sa réponse visible ne change pas.
+- **Les états où le bot attend une validation gardent la main** : pendant la confirmation d'un CV lu, « c'est faux » corrige la lecture, ce n'est pas une plainte. Un test de 2026-11 l'a attrapé.
+- Au passage : le nom d'une vraie testeuse retiré de deux commentaires de test et du journal des évolutions (règle §1 de `CLAUDE.md`). **Il reste sur la vitrine** (`web/index.html`) : c'est un témoignage, donc une décision du Propriétaire, pas une réparation.
+- 32 tests ; 1246 au total.
+
+## v4.30 — Ce que le bot ne comprend pas arrive enfin dans /misses
+**Constat du Propriétaire, 10 décembre 2026, deux jours après le lancement.** `/misses jeu` répond « Aucun raté à exporter », alors que le bot ne comprend pas tout, c'est certain. Le journal n'était alimenté que par le conseiller des personnes **inscrites**. Tout ce qu'écrivait quelqu'un sans profil, presque tout le monde pendant le lancement, partait au modèle, comptait comme « compris », et ne laissait aucune trace. Le journal était vide et le taux de compréhension de `/misses` et `/rapport` gonflé.
+
+- **Les ratés d'avant l'inscription sont journalisés**, comme ceux des inscrits. Une intention reconnue et mise de côté pour après l'inscription n'est pas un raté ; un bonjour non plus. **Le taux de compréhension va baisser** : c'est la mesure qui devient juste, pas le bot qui empire.
+- **Le journal ne garde plus d'e-mail ni de numéro de téléphone**, masqués dès l'écriture : il finit collé dans `tests/jeu_routage.jsonl`, qui est public. Les noms ne peuvent pas être détectés de façon fiable : `/misses jeu` rappelle de relire chaque ligne avant de la coller.
+- **Les ratés se lisent par sujet** dans `/misses` et `/rapport` (emploi, bourse, études, départ, documents, prix, orientation, autre), par familles de mots (« taf », « boulot », « travailler » sont la même famille). Le regroupement ne route rien. Une famille « autre » qui grossit signale une racine ou une route qui manque.
+- Chaque ligne dit si la personne était **inscrite ou sans profil** : le même message n'attend pas la même réponse avant et après l'envoi du CV.
+- 23 tests ; 1215 au total.
+
+## Chaîne de routage extraite et testée — 10 décembre 2026 (sans changement de version applicative)
+**Pourquoi.** Les v4.25 à v4.28 ont chacune déplacé un bloc du début de `process_text_message` : l'annonce collée insérée, le lien remonté avant les questions en attente, la sortie de la confirmation de profil. C'est l'ordre de ces blocs qui décidait, et aucun test ne le regardait : chaque défaut d'ordre a été vu en production.
+
+- **`api/routage.py`**, module pur sur le modèle d'`orientation.py`. Les 22 étapes du texte libre avant les commandes y sont une liste, chacune avec la raison de sa place. `main.py` garde les gestionnaires, qui peuvent décliner (le test d'orientation, le recruteur) : la chaîne reprend alors à l'étape suivante.
+- **Aucun changement de comportement voulu, et vérifié.** 663 scénarios (39 messages × 17 états de session) rejoués dans `process_text_message` avant et après, tous les appels externes neutralisés : sorties, appels récursifs et état de session identiques. Seule différence : une question de version passe par un appel récursif à `/version` au lieu de réécrire le message, pour la même réponse. Écart connu et non couvert : une commande qui contiendrait aussi « qui t'a créé » annule désormais les questions en attente avant de répondre.
+- **`tests/test_chaine_routage.py`** et **`tests/jeu_chaine.jsonl`** (27 cas, dont 7 terrain tirés des constats datés des v4.26 à v4.29). Déplacer l'analyse de lien sous les questions en attente fait échouer 10 tests.
+- **Un défaut mesuré, pas encore corrigé** : 6 messages sur 68 du jeu de routage déclenchent un appel au routeur d'intention à l'étape recruteur avant d'atteindre les mots-clés gratuits, dont « je n'ai pas de cv » et « mes candidatures ». Plafonné à 6 : le chiffre ne peut que baisser.
+- **Pas couvert** : la seconde moitié de la chaîne, après les commandes, reste dans `main.py`.
+- 24 tests ; 1192 au total.
+
 ## Affiches — motif de fond et mises en page différenciées (2 décembre 2026)
 **Retour du Propriétaire** : « des zones vides en bas ; le motif en bande ne compte pas ; mets-les partout en arrière-plan. Diffère le type des affiches, mais avec lien. »
 
@@ -240,7 +281,7 @@ Trouvé en testant la v4.10 en production : `/misses jeu` a répondu « Aucun ra
 - **Première mesure : 55 %.** Après corrections : 100 % sur ce lot. **Mais c'est du surapprentissage**, et le fichier le dit. Un second lot, écrit *après* les corrections sans regarder le routeur, est tombé à **70 %** : voilà le vrai niveau de généralisation. Il a servi à corriger une deuxième vague, puis a rejoint le jeu.
 - **Ce que la mesure a trouvé** : la boîte à outils n'avait **aucune** route en langage naturel (« mon pdf est trop lourd », « mets ça en anglais », « lire ce qui est écrit sur la photo » partaient tous au modèle) ; trois collisions de vocabulaire envoyaient vers la mauvaise commande — « joindre deux pdf » demandait un rendez-vous, « mon dossier fait 8 Mo » ouvrait un dossier de candidature, « je suis où dans mon dossier » aussi ; les prix, la version, l'avancement et l'éligibilité n'avaient pas de route ; côté orientation, la pression familiale ne reconnaissait pas « mon papa », et « j'ai fini le lycée et je suis perdu » ne déclenchait rien.
 - **`/misses jeu`** : les ratés du terrain sortent au format du jeu, prêts à coller. C'est le point important — un jeu écrit par celui qui code le routeur mesure sa mémoire, pas la compréhension du bot. Seules les lignes marquées `"source": "terrain"` mesurent quelque chose.
-- Témoignage d'Hermione ajouté sur la vitrine, avec ses mots exacts.
+- Témoignage d'une testeuse ajouté sur la vitrine, avec ses mots exacts et son accord.
 
 ## v4.09 — `/admin` existe, les refus disent pourquoi, les commandes inconnues aussi
 Trois défauts constatés sur une vraie conversation Telegram du compte admin, pas en relisant le code.
