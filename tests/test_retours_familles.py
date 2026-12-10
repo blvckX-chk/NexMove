@@ -160,10 +160,12 @@ def test_un_texte_trop_long_est_laisse_au_conseiller():
 
 # ── Les états où le bot attend une validation gardent la main ────────────────────────────────
 
-@pytest.mark.parametrize("etape", list(rt.ETAPES_VALIDATION))
-def test_une_correction_pendant_une_validation_nest_pas_un_retour(etape):
+@pytest.mark.parametrize("etape", list(rt.ETAPES_LECTURE_CV))
+def test_une_correction_de_la_lecture_du_cv_nest_pas_un_retour(etape):
     """Le bot vient de montrer la lecture du CV et demande si c'est juste. « c'est faux »
-    répond à SA question : l'intercepter comme plainte casserait la correction."""
+    répond à SA question : l'intercepter comme plainte casserait la correction. Les autres
+    étapes gardent le comportement d'avant : pendant la confirmation de profil, « ça marche
+    pas » reste un retour (répéter le récapitulatif était l'incident de la v4.26)."""
     e = rt.Etat.depuis_session({"etape": etape}, "c'est faux", admin=False)
     ai = rt.aiguiller(e, lambda n: "négatif" if n == "retour_spontane" else "")
     assert ai is None or ai.nom != "retour_spontane"

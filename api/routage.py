@@ -34,9 +34,15 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
 ETAPES_GUIDEES = ("CVBUILD", "RECRUIT")
-# Le bot y attend une réponse à SA question : « c'est faux » corrige la lecture du CV, ce n'est
-# pas une plainte sur le produit. Même liste que la réparation de conversation (_REPAIR_RE).
+# Étapes d'onboarding qui ont leur propre gestion du « non » : la réparation de conversation
+# (« non je voulais… ») n'y intervient pas, elle casserait leur questionnaire.
 ETAPES_VALIDATION = ("CV_RECU", "CONFIRMATION", "PREFERENCES", "PREF_TYPE_EMPLOI")
+# Le bot vient de montrer ce qu'il a lu du CV et demande si c'est juste. « C'est faux » y
+# corrige la lecture : ce n'est pas une plainte sur le produit, et le handler de cette étape
+# sait traiter un refus comme une correction de champ. Les autres étapes gardent le
+# comportement d'avant la v4.31 : un « ça marche pas » pendant la confirmation de profil reste
+# un retour, parce que répéter le récapitulatif était justement l'incident de la v4.26.
+ETAPES_LECTURE_CV = ("CV_RECU",)
 
 
 @dataclass(frozen=True)
@@ -58,6 +64,9 @@ class Etat:
     domaine: bool                  # on attend un domaine pour lancer /mobilite
     cible_lien: bool               # un lien analysé a laissé une cible en session
     codes_admin: bool              # l'admin a une liste de codes vérifiée en session
+    onboarding_complete: bool
+    docpack: bool                  # un pack de documents récent attend une suite
+    offres: bool                   # des offres viennent d'être listées
     longueur: int                  # len(t), brut
     longueur_utile: int            # len(t.strip())
 
@@ -83,14 +92,22 @@ class Etat:
             domaine=bool(s.get("awaiting_domain")),
             cible_lien=bool(s.get("last_link_cible")),
             codes_admin=bool(s.get("last_codes")),
+            onboarding_complete=bool(s.get("onboarding_complete")),
+            docpack=bool(s.get("_docpack")),
+            offres=bool(s.get("last_offers")),
             longueur=len(t),
             longueur_utile=len(t.strip()),
         )
 
     @property
     def attend_validation(self) -> bool:
-        """Le bot vient de montrer quelque chose et attend un oui / non / une correction."""
+        """Étape d'onboarding qui gère elle-même le « non »."""
         return self.etape in ETAPES_VALIDATION
+
+    @property
+    def relit_le_cv(self) -> bool:
+        """Le bot vient de montrer sa lecture du CV et attend un oui / non / une correction."""
+        return self.etape in ETAPES_LECTURE_CV
 
     @property
     def guide_exclusif(self) -> bool:
@@ -142,7 +159,7 @@ CHAINE: tuple[Etape, ...] = (
     # parcours guidés et hors test, pour ne pas intercepter une réponse attendue.
     Etape("retour_spontane",
           lambda e: (_libre(e) and not e.admin and not e.guide_exclusif
-                     and not e.orient_test and not e.bug_mode and not e.attend_validation),
+                     and not e.orient_test and not e.bug_mode and not e.relit_le_cv),
           "retour_spontane"),
     # Suivi d'une liste de codes déjà vérifiée : filtrée en base, jamais par le modèle.
     Etape("admin_codes",
@@ -173,13 +190,58 @@ CHAINE: tuple[Etape, ...] = (
           "suite_lien"),
 )
 
+# ── L'ORDRE, APRÈS LES COMMANDES ────────────────────────────────────────────────────────────────
+# Le message n'est ni une commande connue ni rien de ce que la première chaîne attrape. Restent
+# les questionnaires en cours, le pré-onboarding, les suites de ce qui vient d'être montré, les
+# mots-clés, puis le conseiller. Même règle : le commentaire dit pourquoi l'étape est ICI.
+CHAINE_APRES: tuple[Etape, ...] = (
+    # v3.91 : « non je voulais des conseils, pas créer un CV » doit sortir du questionnaire avant
+    # que le questionnaire ne consomme la phrase. Les étapes de validation ont leur propre
+    # gestion du « non » (« c'est faux » y corrige la lecture du CV).
+    Etape("reparation",
+          lambda e: _libre(e) and not e.sim and not e.attend_validation, "reparation"),
+    # v3.91 : « des conseils pour améliorer le CV » parlait d'un document déjà analysé, et partait
+    # en création de CV. Avant les questionnaires, donc, et avant les mots-clés.
+    Etape("suivi_document", lambda e: _libre(e) and not e.sim),
+    # Questionnaires par étape (CVBUILD, RECRUIT, CV_RECU, PREFERENCES, CONFIRMATION). Ils
+    # déclinent quand l'étape courante ne reconnaît pas le message, et la chaîne continue.
+    Etape("questionnaires", lambda e: True),
+    Etape("pre_onboarding", lambda e: not e.onboarding_complete),
+    # Effets de bord seuls (préférences de forme, urgence, humeur, contraintes). Après le
+    # pré-onboarding : on ne profile pas quelqu'un dont on n'a pas encore le profil.
+    Etape("captures_profil", lambda e: True),
+    # « pays: canada » est une correction de profil, pas l'intention /canada : avant tout routage.
+    Etape("edition_profil", lambda e: True),
+    # « je veux aller en finance » recentre la recherche : avant les mots-clés, qui lanceraient
+    # une recherche sur l'ancienne cible.
+    Etape("changement_cible", lambda e: _libre(e)),
+    # v3.58, mécanisme général « ils ne cliquent pas les boutons » : après /postuler, « la version
+    # word » est tapé au lieu d'être cliqué. Vaut tant qu'un pack de documents est en session.
+    Etape("suite_docpack", lambda e: e.docpack),
+    Etape("suite_lien_action", lambda e: True, "link_followup"),
+    # Avis par offre (« 1 oui, 2 non ») avant l'avis global : plus précis, et « 2 non » contient
+    # un « non » que l'avis global prendrait pour un rejet de toute la liste.
+    Etape("avis_par_offre", lambda e: e.offres, "avis_multi"),
+    Etape("avis_offres", lambda e: e.offres, "avis_offres"),
+    # v3.96 : « et pour le dessin ? » après une conversation d'orientation reste de l'orientation.
+    Etape("suite_orientation", lambda e: True, "orient_followup"),
+    Etape("mots_cles", lambda e: True),
+    # Arrivé ici, aucun gestionnaire n'a reconnu le message : s'il commence par « / », la commande
+    # n'existe pas. C'est vrai par construction, sans liste à tenir à jour.
+    Etape("commande_inconnue", lambda e: e.commande),
+    # Le conseiller prend tout le reste. Dernière étape, toujours.
+    Etape("conseiller", lambda e: True),
+)
+
 NOMS = tuple(e.nom for e in CHAINE)
+NOMS_APRES = tuple(e.nom for e in CHAINE_APRES)
 
 
-def aiguiller(etat: Etat, sonde: Callable[[str], Any], depuis: int = 0) -> Optional[Aiguillage]:
+def aiguiller(etat: Etat, sonde: Callable[[str], Any], depuis: int = 0,
+              chaine: tuple = CHAINE) -> Optional[Aiguillage]:
     """Première étape, à partir de `depuis`, dont la garde passe et dont la sonde répond."""
-    for i in range(max(0, depuis), len(CHAINE)):
-        et = CHAINE[i]
+    for i in range(max(0, depuis), len(chaine)):
+        et = chaine[i]
         if not et.garde(etat):
             continue
         if et.sonde is None:
@@ -297,7 +359,7 @@ def par_famille(textes: list) -> list[tuple[str, int]]:
 
 
 # ── Retour dit en français : anomalie, panne, bug ─────────────────────────────────────────────
-# Personne ne tape /bug ni /avis. Tout le monde écrit « ça marche pas » — ou, ici, « ça gâte »,
+# Personne ne tape /bug ni /avis. Tout le monde écrit « ça marche pas », ou, ici, « ça gâte »,
 # « le truc là ne passe pas », « ça ne sort rien ». La détection d'avant la v4.31 était une liste
 # de tournures exactes : mesurée sur 50 plaintes plausibles, elle en voyait 9.
 #

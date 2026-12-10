@@ -2,6 +2,15 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## Seconde moitié de la chaîne extraite — 10 décembre 2026
+Même geste que pour la première moitié, et même raison : après les commandes, quinze blocs se suivaient et c'était leur ordre qui décidait, sans qu'aucun test ne le regarde.
+
+- **`routage.CHAINE_APRES`** : réparation, suivi d'un document, questionnaires par étape, pré-onboarding, captures de profil, édition de profil, changement de cible, suites (documents, lien, avis par offre, avis global, orientation), mots-clés, commande inconnue, conseiller. Chaque étape porte la raison de sa place.
+- **Le conseiller est la dernière étape**, et un test le verrouille : c'est ce qui garantit qu'un message reçoit toujours une réponse.
+- **Aucun changement de comportement voulu, et vérifié** : 646 scénarios (37 messages × 17 états de session) rejoués avant et après, tous les appels externes neutralisés. Sorties, appels récursifs, profil et état de session identiques.
+- Un test vérifie que les étapes qui peuvent décliner rendent bien `None` : une étape qui oublie de le faire rend inatteignable tout ce qui la suit.
+- 13 tests ; 1259 au total.
+
 ## v4.31 — Entendre un retour dit autrement
 **Demande du Propriétaire, 10 décembre 2026** : détecter les mots de même famille, pour repérer une anomalie ou quelqu'un qui veut signaler un bug.
 

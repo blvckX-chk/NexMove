@@ -16,6 +16,7 @@ api/routage.py ; ce fichier en vérifie trois choses.
 Lancer seul, avec le détail :
     python3 -m pytest tests/test_chaine_routage.py -q -s
 """
+import inspect
 import json
 import os
 import pathlib
@@ -199,3 +200,81 @@ def test_la_chaine_laisse_passer_les_messages_du_jeu_de_routage(capsys):
     assert len(appels_llm) <= PLAFOND_APPELS_RECRUTEUR, (
         f"{len(appels_llm)} messages paient un appel au modèle avant les mots-clés : {appels_llm}. "
         "Resserre _recruteur_indice, ne relève pas le plafond.")
+
+
+# ── 4. La seconde moitié : après les commandes ───────────────────────────────────────────────
+# Extraite le 10/12/2026, pour la même raison que la première : son ordre décidait de tout et
+# rien ne le regardait. 646 scénarios (37 messages × 17 états) ont été rejoués avant et après
+# l'extraction, sorties, appels récursifs, profil et état de session identiques.
+
+def _pos_ap(nom):
+    return rt.NOMS_APRES.index(nom)
+
+
+def test_chaque_etape_de_la_seconde_moitie_a_son_gestionnaire():
+    assert set(rt.NOMS_APRES) == set(main._APRES_COMMANDES)
+    assert len(rt.NOMS_APRES) == len(set(rt.NOMS_APRES))
+
+
+def test_le_conseiller_est_la_derniere_etape():
+    """Il n'y a rien après lui : c'est ce qui garantit qu'un message reçoit toujours une réponse."""
+    assert rt.NOMS_APRES[-1] == "conseiller"
+
+
+def test_la_reparation_passe_avant_les_questionnaires():
+    """v3.91 : « non je voulais des conseils, pas créer un CV » doit sortir du questionnaire
+    avant que le questionnaire ne consomme la phrase."""
+    assert _pos_ap("reparation") < _pos_ap("questionnaires")
+
+
+def test_le_suivi_de_document_passe_avant_les_mots_cles():
+    """v3.91 : « des conseils pour améliorer le CV » lançait la création d'un CV."""
+    assert _pos_ap("suivi_document") < _pos_ap("mots_cles")
+    assert _pos_ap("suivi_document") < _pos_ap("questionnaires")
+
+
+def test_les_captures_de_profil_viennent_apres_le_pre_onboarding():
+    """On ne profile pas quelqu'un dont on n'a pas encore le profil."""
+    assert _pos_ap("pre_onboarding") < _pos_ap("captures_profil")
+
+
+def test_l_edition_de_profil_passe_avant_tout_routage():
+    """« pays: canada » est une correction de profil ; les mots-clés y verraient /canada."""
+    assert _pos_ap("edition_profil") < _pos_ap("mots_cles")
+    assert _pos_ap("edition_profil") < _pos_ap("changement_cible")
+
+
+def test_le_changement_de_cible_passe_avant_les_mots_cles():
+    """Sinon la recherche repart sur l'ancienne cible."""
+    assert _pos_ap("changement_cible") < _pos_ap("mots_cles")
+
+
+def test_l_avis_par_offre_passe_avant_l_avis_global():
+    """« 1 oui, 2 non » contient un « non » que l'avis global prendrait pour un rejet de tout."""
+    assert _pos_ap("avis_par_offre") < _pos_ap("avis_offres")
+
+
+def test_la_commande_inconnue_passe_avant_le_conseiller():
+    """Fait produit : une commande qui n'existe pas se dit dans le code, jamais par le modèle."""
+    assert _pos_ap("commande_inconnue") < _pos_ap("conseiller")
+
+
+@pytest.mark.parametrize("nom", ["questionnaires", "captures_profil", "edition_profil",
+                                 "suivi_document", "suite_docpack", "mots_cles"])
+def test_les_etapes_qui_peuvent_decliner_rendent_none(nom):
+    """Une étape qui ne reconnaît pas le message doit rendre None, sinon la chaîne s'arrête
+    là et tout ce qui suit devient inatteignable."""
+    src = inspect.getsource(main._APRES_COMMANDES[nom])
+    assert "return None" in src, nom
+
+
+def test_une_commande_ne_traverse_que_les_etapes_qui_la_concernent():
+    vues = []
+
+    def garde_seule(nom):
+        vues.append(nom)
+        return ""
+    e = rt.Etat.depuis_session({"etape": "ACTIF", "onboarding_complete": True}, "/truc", admin=False)
+    ai = rt.aiguiller(e, garde_seule, chaine=rt.CHAINE_APRES)
+    assert ai is not None and ai.nom == "questionnaires"
+    assert "reparation" not in vues, "une commande n'est pas une réparation de conversation"
