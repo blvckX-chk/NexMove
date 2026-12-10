@@ -31,7 +31,7 @@ DSF=1 node tools/shot.js "$B/og.html" out/og.png 1200 630
 # - Aucun chiffre, aucun témoignage, aucune rareté inventés (règle de brand/README.md).
 K1="Le constat";             T1="Tu postules partout.|*Personne* ne répond."
 B1="NexMove lit ton CV, trouve de vraies opportunités et note chacune selon ton profil. Tu sais où postuler, et pourquoi."
-K2="Programme testeurs · ouvert à tous"; T2="Tout est ouvert|jusqu'au|*1er mars*."
+K2="Programme testeurs · ouvert à tous"; T2="Tout est|ouvert|jusqu'au|*1er mars*."
 B2="CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange, tu nous dis quand ça ne marche pas. Tape /testeur."
 K3="Comment ça marche";      T3="Ton CV, noté|*offre par offre*."
 B3="Pour chaque offre, un score expliqué : ce que tu as déjà, ce qui manque, ce que tu peux faire. Puis la lettre et le CV adaptés."
