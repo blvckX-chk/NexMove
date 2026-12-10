@@ -18,3 +18,5 @@ api/data/
 
 # Rendus de la marque (régénérables : brand/tools/render.sh)
 brand/out/
+# Images intermédiaires du rendu vidéo (tools/video.js les efface déjà en sortie normale)
+brand/out/video/.frames-*/
