@@ -152,11 +152,42 @@ def test_deuxieme_relance_consecutive_bloquee():
 
 
 def test_une_vraie_question_de_cadrage_passe():
-    s = {}
+    """Une question de cadrage posée UNE fois passe toujours.
+
+    Ce test comptait avant trois questions de cadrage d'affilée sur la même session, et les
+    laissait toutes passer : la détection ne reconnaissait que neuf tournures du type
+    « peux-tu préciser », donc « Dans quelle ville… ? » ne comptait pour rien. C'était le
+    défaut, mesuré le 10/12/2026 (0 relance vue sur 20). Depuis, une question de cadrage compte
+    comme un tour sans avancée, et trois d'affilée sont arrêtées : voir le test suivant.
+    """
     for q in ("Dans quelle ville cherches-tu un logement ?",
               "Tu vises plutôt une licence ou un master ?",
               "Quel est ton domaine : informatique, santé, commerce ?"):
+        assert main._relance_en_boucle(q, {}) is False
+
+
+def test_trois_questions_de_cadrage_daffilee_sont_arretees():
+    """Le cas qui fait abandonner : le bot enchaîne les questions sans rien faire.
+
+    Aucune de ces trois ne contient une tournure de la regex d'origine, donc aucune n'était
+    comptée : la personne pouvait recevoir les trois.
+    """
+    s = {}
+    assert main._relance_en_boucle("Dans quelle ville cherches-tu un logement ?", s) is False
+    assert main._relance_en_boucle("Et ton budget, tu as une idée ?", s) is True
+
+
+def test_une_question_qui_propose_une_etape_nest_pas_une_relance():
+    """La clôture contextuelle que l'invite impose ne doit jamais être prise pour une relance :
+    elle fait avancer. Un faux positif ici remplacerait l'étape utile par le message de repli."""
+    s = {}
+    for q in ("J'ai bien reçu ton CV. On le peaufine ou on postule tout de suite ?",
+              "Je t'ai préparé la liste. Tu veux que je t'aide à postuler ?",
+              "Les tarifs sont sur /offres, tu veux y jeter un \u0153il ?",
+              "Je commence par les démarches ou par les écoles ?"):
+        assert main._est_relance(q) is False, q
         assert main._relance_en_boucle(q, s) is False
+    assert s["relance_suite"] == 0
 
 
 def test_le_compteur_repart_quand_on_avance():

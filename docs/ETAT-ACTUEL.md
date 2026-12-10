@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.31.0** · 10 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.32.0** · 10 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,8 +47,8 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1259**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 35, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1285**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 36, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -210,6 +210,27 @@ chiffre honnête), et **zéro faux positif** sur les trois lots. Ce qui échappe
 familles est signalé par le conseiller lui-même, dans le JSON qu'il rend déjà (aucun appel de
 plus), et **pour le journal seulement** : sa réponse visible ne change pas, donc un faux
 positif du modèle coûte une ligne de journal, jamais une demande perdue.
+
+**Deux questions d'affilée sans rien faire avancer (v4.32).** `_relance_en_boucle` arrête la
+deuxième redemande consécutive, la remplace par un message qui nomme les quatre types de
+demandes, et journalise le cas sous `clarif_repetee`. Ce garde-fou ne comptait que ce que
+`_est_relance` reconnaissait, c'est-à-dire neuf tournures du type « peux-tu préciser » :
+mesuré le 10/12/2026 sur `tests/jeu_relances.jsonl`, **0 relance vue sur 20** écrites sans
+reprendre ces tournures. Il ne gardait donc presque rien. Depuis, on ne devine plus la
+formulation : un message qui nomme une commande, ou dont la dernière question propose au bot
+d'agir (« on attaque la lettre ? »), fait avancer ; toute autre question compte comme un tour
+sans avancée. **20 sur 20** sur ce lot, **zéro faux positif** sur 25 clôtures contextuelles.
+Limite : les trois lots sont écrits, aucun ne vient du terrain, et le compteur ne voit que les
+tours du conseiller. Les questions déterministes (domaine, objectif ambigu, reconversion),
+chacune plafonnée à une par session, n'y entrent pas.
+
+**L'étape recruteur ne paie plus pour les candidats (v4.32).** Elle réutilisait les indices du
+routeur d'intention, qui contiennent « cv », « bourse », « emploi », « profil » : des mots que
+candidat et recruteur emploient autant l'un que l'autre. Mesure : **6 des 68 messages** du jeu
+de routage payaient un appel au modèle avant d'atteindre les mots-clés gratuits, tous des
+messages de candidats. L'étape a maintenant ses propres indices, côté employeur seulement, et
+une posture candidat élargie aux possessifs (« mes candidatures », « mon cv »). **0 sur 68**
+après, les sept messages de recruteurs testés étant toujours pris.
 
 ## Programme testeurs
 Le palier **testeur** n'est ni gratuit ni payant : même confort que le Premium (pas de quota,

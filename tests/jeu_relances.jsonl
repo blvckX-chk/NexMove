@@ -1,0 +1,61 @@
+{"_entete": "Messages DU BOT (pas de l'utilisateur) passés à _est_relance. attendu=relance : le bot redemande une précision sans rien faire avancer. attendu=avance : le bot nomme une étape concrète, même s'il finit par une question."}
+{"_entete": "Lot 1 : tournures que la regex _RELANCE_RE connaissait déjà. Score forcément haut, ne mesure rien."}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Peux-tu préciser de quels codes il s'agit ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Pourrais-tu préciser ce que tu cherches exactement ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Tu peux préciser ta demande ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Précise-moi ton objectif, je t'aiderai mieux ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "De quoi s'agit-il au juste ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "De quoi parles-tu exactement ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Qu'entends-tu par là ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Que veux-tu dire par « ça marche pas » ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "S'agit-il d'une recherche d'emploi ou d'études ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Dis-moi plus sur ta situation ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Peux-tu m'en dire un peu plus ?"}
+{"lot": 1, "attendu": "relance", "source": "écrit", "message": "Tu peux préciser le pays que tu vises ?"}
+{"_entete": "Lot 2 : relances écrites APRÈS avoir figé la regex, sans réutiliser ses tournures. C'est le seul chiffre honnête sur ce que le détecteur rate."}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Tu parles de quel pays ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "C'est pour toi ou pour un proche ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Quel est ton niveau d'études aujourd'hui ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Dans quel domaine, au fait ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Je n'ai pas bien saisi ta demande. Tu veux quoi au final ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Hmm, ce n'est pas très clair pour moi. Tu cherches quoi ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Avant de continuer : tu as déjà un diplôme ou pas encore ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Et ton budget, tu as une idée ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Tu vises le court terme ou le long terme ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Juste pour être sûr : tu veux travailler ou étudier ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Il me manque un détail : ta nationalité ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Tu me donnes un peu de contexte ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Quelle ville, en fait ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "C'est quoi ton métier actuel ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Tu as combien d'années d'expérience ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Et tu parles quelles langues ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Désolé, je ne suis pas sûr de suivre. Tu reformules ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Tu veux dire que tu as déjà postulé, ou pas encore ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Quel type de contrat t'intéresse ?"}
+{"lot": 2, "attendu": "relance", "source": "écrit", "message": "Tu es plutôt sur la France, le Canada, ou ailleurs ?"}
+{"_entete": "Lot 3 : messages qui FONT AVANCER. Beaucoup finissent par une question : c'est la clôture contextuelle que l'invite impose. Un faux positif ici remplace une étape utile par un message de repli."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Je lance la recherche sur des sources réelles. Tape /veille pour la relancer quand tu veux."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Tu n'as pas encore de CV ? Fais /creercv : 5 questions courtes et je te le génère."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Envoie-moi ton CV en PDF, Word ou photo, et je personnalise tout."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Pour la version exacte, tape /version."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Les tarifs sont sur /offres, tu veux y jeter un œil ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "J'ai bien reçu ton CV. On le peaufine ou on postule tout de suite ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Voilà trois pistes concrètes pour ton dossier Campus France. On attaque la lettre de motivation ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "/aide liste tout ce que je sais faire."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Je peux te préparer un plan d'étude. Je commence par quoi, la méthode ou le calendrier ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Tape /mobilite et je regarde les possibilités de départ."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Attention, personne de sérieux ne te garantit un visa contre un paiement. Tape /arnaque pour les repères."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Tu peux tout effacer avec /supprimer quand tu veux."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Je t'ai préparé la liste. Tu veux que je t'aide à postuler à la première ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Voici comment se passe la procédure : dossier, entretien, visa. Je détaille une étape ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Bonne nouvelle, ton profil colle à l'alternance. Envoie ton CV et je cible."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Je ne suis pas thérapeute, mais je peux te mettre en lien avec un humain. Tape /humain."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Je garde ta recherche en veille. Je te préviens dès qu'il y a du nouveau."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Compris, je note le graphisme comme domaine. Je lance la recherche."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Ton dossier est presque complet, il manque la lettre. On l'écrit maintenant ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Voilà un modèle de mail de candidature que tu peux reprendre tel quel."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Je t'ai listé les pièces à réunir. Tu veux qu'on les coche une par une ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Pour compresser ton fichier, tape /compresser et envoie-le."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "D'accord, on part sur le Canada. Je commence par les démarches ou par les écoles ?"}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Je te prépare trois questions d'entretien et leurs réponses types."}
+{"lot": 3, "attendu": "avance", "source": "écrit", "message": "Ton test d'orientation est prêt, tape /orientation pour le voir."}
