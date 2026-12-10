@@ -757,31 +757,9 @@ def _tutoie(texte: str) -> str:
 # du propriétaire, jamais dans `/retours`. Personne ne tape `/avis`. Mais tout le monde dit
 # « ça marche pas » au bot — et le bot essayait de router la phrase.
 
-_RETOUR_NEG_RE = re.compile(
-    r"\b(([çc]a|cela|il)\s+(marche|fonctionne|va)\s+pas|ne\s+(marche|fonctionne)\s+pas|"
-    r"[çc]a\s+(bug|beugue|plante|rame|lague)|[çc]'?est\s+(bizarre|cass[ée]|nul|lent|pas\s+clair|"
-    r"bugg?[ée]|mal\s+fait|pas\s+normal|chiant|compliqu[ée])|"
-    r"j'?ai\s+(pas|rien)\s+compris|je\s+comprends\s+pas|j'?comprends\s+pas|"
-    r"[çc]a\s+r[ée]pond\s+(pas|mal)|tu\s+(comprends|r[ée]ponds)\s+(pas|mal)|"
-    r"[çc]a\s+(n'?)?a\s+rien\s+[àa]\s+voir|hors\s+sujet|c'?est\s+pas\s+[çc]a|"
-    r"pourquoi\s+tu\s+(me\s+)?(dis|donnes|r[ée]ponds)\s+[çc]a|"
-    r"[çc]a\s+sert\s+[àa]\s+rien|probl[èe]me\s+avec|erreur\s+(quand|sur|avec)|"
-    r"[çc]a\s+(s'?est\s+)?(coup[ée]|arr[êe]t[ée]|bloqu[ée]))\b", re.I)
-
-_RETOUR_POS_RE = re.compile(
-    # Sujet libre : « ce que j'ai testé marche bien » n'a pas « ça » pour sujet. Le risque de
-    # faux positif est couvert par _RETOUR_EXCLU_RE (« trouve une formation qui marche bien »).
-    r"\b((marche|fonctionne)\s+(bien|nickel|parfaitement|super|impec\w*)|"
-    r"[çc]a\s+(facilite|aide|sert|change)\s+(vraiment\s+)?(tout|beaucoup|la\s+vie)|"
-    r"c'?est\s+(super|g[ée]nial|top|parfait|tr[èe]s\s+(bien|utile|int[ée]ressant)|"
-    r"bien\s+fait|pratique|impressionnant)|"
-    r"j'?adore|bravo|f[ée]licitations?|merci\s+beaucoup\s+[çc]a\s+m'?a\s+(aid[ée]|servi)|"
-    r"[çc]a\s+m'?a\s+(beaucoup\s+)?(aid[ée]|servi)|tr[èe]s\s+int[ée]ressant)\b", re.I)
-
-# Un retour ne doit pas manger une vraie demande qui contient les mêmes mots.
-_RETOUR_EXCLU_RE = re.compile(
-    r"\b(cherche|trouve|donne[- ]moi|envoie|postul\w*|comment\s+(je|faire|on)|"
-    r"c'?est\s+quoi|qu'?est[- ]ce\s+que|peux[- ]tu\s+me)\b", re.I)
+# Les familles de mots qui le détectent sont dans api/routage.py (`retour_dit`), avec la
+# mesure qui a justifié de les écrire : la liste de tournures exactes qui tenait ici en
+# voyait 9 sur 50.
 
 
 def _rapport_testeurs(jours: int = 7) -> str:
@@ -922,21 +900,13 @@ def _derniere_reponse(session: dict) -> str:
 
 
 def _retour_spontane(t: str) -> str:
-    """« négatif », « positif » ou « » — un avis dit en français, sans commande.
+    """« négatif », « positif » ou « » : un avis dit en français, sans commande.
 
     Un retour négatif compte double : il dit quoi corriger. Un « ça marche pas » entendu
-    et enregistré vaut mieux qu'un `/avis` jamais tapé.
+    et enregistré vaut mieux qu'un `/avis` jamais tapé. Les familles de mots sont dans
+    routage.py ; ce nom reste celui qu'emploie le reste de main.py.
     """
-    txt = (t or "").strip()
-    if not txt or len(txt) > 300 or txt.startswith("/"):
-        return ""
-    if _RETOUR_EXCLU_RE.search(txt):
-        return ""
-    if _RETOUR_NEG_RE.search(txt):
-        return "négatif"
-    if _RETOUR_POS_RE.search(txt):
-        return "positif"
-    return ""
+    return rt.retour_dit(t)
 
 
 def _refus_admin(session: dict) -> str:
@@ -5282,27 +5252,36 @@ async def _ai_precision_retour(session: dict, t: str, low: str, now: str, valeur
     session["derniere_activite"] = now
     return msg, session
 
-async def _ai_retour_spontane(session: dict, t: str, low: str, now: str, valeur):
-    _ton = valeur
-    _dernier = _derniere_reponse(session)
+async def _enregistre_retour(session: dict, t: str, ton: str, repere: str = "") -> None:
+    """Enregistre un retour et le transmet à l'admin, avec la réponse qui le précédait.
+
+    Un seul chemin pour les deux détections : les familles de mots (déterministes) et le
+    signal du conseiller (`retour` dans son JSON, sans appel supplémentaire). Sans ça, un
+    retour repéré par le modèle n'aurait ni la même trace ni la même notification.
+    """
+    dernier = _derniere_reponse(session)
     try:
         opp_store.add_contact(session.get("user_id"), session.get("username", ""),
-                              f"[RETOUR-{_ton.upper()}] {t[:400]}"
-                              + (f"\n↳ juste après : {_dernier[:160]}" if _dernier else ""), True)
-        opp_store.bump_counter("retour_" + _ton)
+                              f"[RETOUR-{ton.upper()}{repere}] {t[:400]}"
+                              + (f"\n↳ juste après : {dernier[:160]}" if dernier else ""), True)
+        opp_store.bump_counter("retour_" + ton)
     except Exception as e:
         logger.warning(f"[retour] {e}")
     if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
-        _ic = "🔴" if _ton == "négatif" else "🟢"
+        ic = "🔴" if ton == "négatif" else "🟢"
         try:
             await send_message(ADMIN_CHAT_ID,
-                               f"{_ic} *Retour spontané* ({_ton}) · @{_md_clean(str(session.get('username') or '?'))} "
+                               f"{ic} *Retour spontané* ({ton}{repere}) · @{_md_clean(str(session.get('username') or '?'))} "
                                f"`{session.get('user_id')}` · {session.get('channel', '?')}"
                                + (" · *testeur*" if _est_testeur(session) else "")
                                + f"\n\n« {_md_clean(t)[:400]} »"
-                               + (f"\n\n_Juste après :_ {_md_clean(_dernier)[:200]}" if _dernier else ""))
+                               + (f"\n\n_Juste après :_ {_md_clean(dernier)[:200]}" if dernier else ""))
         except Exception as e:
             logger.warning(f"[retour] transmission : {e}")
+
+async def _ai_retour_spontane(session: dict, t: str, low: str, now: str, valeur):
+    _ton = valeur
+    await _enregistre_retour(session, t, _ton)
     if _ton == "négatif":
         # On ne se défend pas, on ne noie pas : on demande la seule chose qui manque.
         msg = ("🙏 *Merci de me le dire.* C'est noté et transmis.\n\n"
@@ -5527,7 +5506,7 @@ def _sonde_routage(session: dict, t: str, low: str):
         "arnaque": lambda: ori.detecte_arnaque(t),
         "offre": _offre,
         "lien": _lien,
-        "retour_spontane": lambda: _retour_spontane(t),
+        "retour_spontane": lambda: rt.retour_dit(t),
         "admin_codes_suivi": lambda: _codes_followup(low),
         "admin_commande": lambda: _admin_nl_route(low, t),
         "version": lambda: _is_version_query(low),
@@ -8866,7 +8845,8 @@ RÈGLE CLÉ : dès qu'il demande de TROUVER/CHERCHER des opportunités, bourses,
 COMMANDES: orientation <question> (CHOISIR un métier/une filière/des études, reconversion, débouchés, hésitation entre deux voies) · testorientation (test d'intérêts en 6 questions) · veille (offres adaptées) · mobilite <domaine/pays> (offres/bourses/emplois ciblés, LOCAUX ou à l'étranger) · formations <domaine> · ecoles <domaine> · logement <ville> · entretien <type> · campusfrance · canada · procedure <pays> · budget <ville> · eligibilite <cible> · chances <cible> (évaluer ses chances d'admission/visa/bourse/emploi) · compatibilite <poste> (score par compétence) · simulation (entretien blanc) · dossier <cible> · postuler <cible> · commentpostuler <cible> (comment candidater : e-mail/formulaire prêt à copier) · creercv (créer un CV) · mescandidatures (suivi) · outils (boîte à outils PDF/docs) · extraire (texte d'un scan/photo) · compresser · compresserimage · enimages · parrainage · offres · credits · traduire <texte> · status · profil · parcours · aide.
 REGLES du "message": français, TUTOIE (jamais « vous » ni « Bonjour »). INTERDIT de redemander une info déjà dans CE QUE TU SAIS DÉJÀ (ni le CV, ni l'objectif, ni le pays s'ils y figurent). Raisonne comme un conseiller d'orientation : appuie tes conseils sur ses POINTS FORTS, ses AXES à renforcer, son SAVOIR-ÊTRE et ses CONTRAINTES quand ils sont connus (réponse logique et personnalisée). Avance : propose UNE SEULE action concrète suivante — la PROCHAINE ÉTAPE LA PLUS UTILE indiquée dans CE QUE TU SAIS (pas un menu, pas une liste de 4 options ; au bon niveau pour là où il en est). Max 90 mots. Ne PRÉTENDS JAMAIS avoir lu un lien/URL : invite à le coller pour l'analyser. ANTI-INVENTION ABSOLUE : ne cite JAMAIS de bourse, programme, université, entreprise, concours ou URL précis de ta mémoire (les opportunités viennent UNIQUEMENT de la recherche web via mobilite/veille). Pas de noms inventés.
 MULTI-ÉTAPES : si la demande contient DEUX besoins enchaînés (ex. « cherche X ET dis-moi mes chances », « trouve une bourse PUIS prépare mon dossier »), renseigne aussi "then" avec la 2e action (sinon laisse "then" vide). Max 2 actions.
-JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"action":"","argument":""}},"message":"<réponse si pas d'action>"}}"""
+RETOUR SUR LE PRODUIT : si le message dit que QUELQUE CHOSE NE VA PAS chez NexMove (panne, lenteur, réponse à côté, information fausse, question reposée, attente sans réponse) mets "retour":"négatif" ; s'il dit que ça lui a servi ou qu'il est content, "retour":"positif" ; sinon "retour":"". Une difficulté de SA VIE (visa refusé, marché de l'emploi, école fermée, famille) n'est PAS un retour sur le produit : "". Ce champ ne change pas ta réponse : réponds normalement.
+JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"action":"","argument":""}},"message":"<réponse si pas d'action>","retour":"<négatif|positif ou vide>"}}"""
     try:
         r = await call_groq(system, t, temperature=0.3, max_tokens=650)   # marge suffisante : le JSON ne se coupe plus
     except Exception as e:
@@ -8890,6 +8870,17 @@ JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"act
             except Exception as e:
                 logger.warning(f"[agent-chain] {act2}: {e}")
         return msg1, session
+    # Retour repéré par le conseiller, là où les familles de mots n'ont rien vu. Mesuré le
+    # 10/12/2026 : sur des plaintes qu'il n'avait jamais vues, le déterministe en voyait 40 %.
+    # Le modèle sert donc de second filet — pour le JOURNAL seulement. La réponse visible
+    # reste la sienne : un faux positif coûte une ligne de journal, jamais une demande perdue.
+    _ton_llm = str(r.get("retour", "") or "").strip().lower()
+    if _ton_llm in ("négatif", "negatif", "positif") and not _ACQUIT_RE.match(t or ""):
+        _ton_llm = "négatif" if _ton_llm.startswith("n") else "positif"
+        try:
+            await _enregistre_retour(session, t, _ton_llm, repere=" · vu par le conseiller")
+        except Exception as e:
+            logger.warning(f"[retour-llm] {e}")
     _raw_msg = (r.get("message") or "").strip()
     message = _trim_to_sentence(_raw_msg) \
         or "Je suis là pour t'aider · dis-moi ce que tu cherches (offres, école, logement, entretien, dossier…)."

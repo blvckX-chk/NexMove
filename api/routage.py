@@ -34,6 +34,9 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
 ETAPES_GUIDEES = ("CVBUILD", "RECRUIT")
+# Le bot y attend une réponse à SA question : « c'est faux » corrige la lecture du CV, ce n'est
+# pas une plainte sur le produit. Même liste que la réparation de conversation (_REPAIR_RE).
+ETAPES_VALIDATION = ("CV_RECU", "CONFIRMATION", "PREFERENCES", "PREF_TYPE_EMPLOI")
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,11 @@ class Etat:
         )
 
     @property
+    def attend_validation(self) -> bool:
+        """Le bot vient de montrer quelque chose et attend un oui / non / une correction."""
+        return self.etape in ETAPES_VALIDATION
+
+    @property
     def guide_exclusif(self) -> bool:
         """Les trois parcours où l'on attend autre chose qu'une phrase libre."""
         return self.sim or self.cvbuild or self.recruit
@@ -134,7 +142,7 @@ CHAINE: tuple[Etape, ...] = (
     # parcours guidés et hors test, pour ne pas intercepter une réponse attendue.
     Etape("retour_spontane",
           lambda e: (_libre(e) and not e.admin and not e.guide_exclusif
-                     and not e.orient_test and not e.bug_mode),
+                     and not e.orient_test and not e.bug_mode and not e.attend_validation),
           "retour_spontane"),
     # Suivi d'une liste de codes déjà vérifiée : filtrée en base, jamais par le modèle.
     Etape("admin_codes",
@@ -286,3 +294,170 @@ def par_famille(textes: list) -> list[tuple[str, int]]:
         f = famille(t)
         compte[f] = compte.get(f, 0) + 1
     return sorted(compte.items(), key=lambda kv: (kv[0] == "autre", -kv[1], kv[0]))
+
+
+# ── Retour dit en français : anomalie, panne, bug ─────────────────────────────────────────────
+# Personne ne tape /bug ni /avis. Tout le monde écrit « ça marche pas » — ou, ici, « ça gâte »,
+# « le truc là ne passe pas », « ça ne sort rien ». La détection d'avant la v4.31 était une liste
+# de tournures exactes : mesurée sur 50 plaintes plausibles, elle en voyait 9.
+#
+# D'où les familles. Un signalement, c'est presque toujours deux choses ensemble : une CIBLE du
+# produit (le lien, le test, le bouton, ton truc, toi) et une PANNE (ne passe pas, bloqué, vide,
+# erreur). Les deux listes sont courtes et lisibles ; c'est leur croisement qui couvre les
+# formulations qu'on n'a pas prévues. Un verbe de SIGNALEMENT (« je signale », « il faut
+# corriger ») suffit à lui seul.
+#
+# LES DEUX ERREURS NE COÛTENT PAS PAREIL. Prendre une vraie demande pour une plainte répond
+# « merci de me le dire » : la demande est perdue et la personne doit la retaper. Rater une
+# plainte laisse seulement l'orchestrateur répondre, et le retour n'est pas enregistré. On
+# penche donc vers le silence : un mot de demande (« cherche », « trouve », « comment ça
+# marche ») annule tout, et une panne seule ne suffit que dans une phrase courte.
+
+_CIBLES = (
+    r"[cç]a|cela|ça|ce\s+truc|le\s+truc|ton\s+truc|ce\s+machin|le\s+machin|le\s+bot|nexmove|"
+    r"tu|t'|toi|le\s+lien|ton\s+lien|le\s+site|la\s+page|le\s+bouton|le\s+menu|la\s+commande|"
+    r"le\s+test|la\s+recherche|le\s+r[ée]sultat|les\s+r[ée]sultats|les\s+offres|le\s+fichier|"
+    r"mon\s+fichier|le\s+pdf|mon\s+pdf|mon\s+cv|la\s+photo|le\s+vocal|l'?audio|le\s+message|"
+    r"l'?application|l'?appli|le\s+robot|il|le\s+document|mon\s+document|le\s+quota|"
+    r"ce\s+que\s+j'?ai\s+test[ée]|ton\s+explication|ta\s+r[ée]ponse|tes\s+r[ée]ponses|"
+    r"le\s+conseil|tes\s+conseils|ton\s+lien|tes\s+liens|ce\s+test|ton\s+test"
+)
+
+# Panne : l'état cassé. Les variantes avec « pas » sont écrites telles quelles, parce que la
+# négation française s'insère au milieu du verbe (« ne passe pas », « ne s'ouvre pas »).
+_PANNES = (
+    r"(ne\s+|n'\s*)?((s'?)?(ouvre|affiche|lance)|marche|fonctionne|passe|r[ée]pond|d[ée]marre|"
+    r"charge|sort|donne|vient|arrive|va|lit|lis|voit|prend|accepte|re[çc]oit|trouve|"
+    r"r[ée]agit|bouge|sert|servent)\s+(rien|pas)|"
+    r"n'?(est|a)\s+pas\s+(pass[ée]|march[ée]|fonctionn[ée]|ouvert|arriv[ée]|envoy[ée]|re[çc]u|lu|"
+    r"charg[ée]|affich[ée]|enregistr[ée])|"
+    r"(marche|fonctionne|passe|r[ée]pond|s'?ouvre|s'?affiche|d[ée]marre|avance)\s+plus|"
+    r"rame|lague|g[âa]te|gat[ée]|bloqu[ée]\w*|coinc[ée]\w*|fig[ée]\w*|coup[ée]\w*|arr[êe]t[ée]\w*|"
+    r"(est|c'?est)\s+mort|inaccessible|indisponible|vide|"
+    r"illisible|flou|trop\s+lent|très\s+lent|lent\b|page\s+blanche|"
+    r"(n'?ai\s+pas|j'?ai\s+pas|j'?)\s*compris|comprends\s+pas"
+)
+
+# Panne qui se passe de cible : ces mots ne servent à rien d'autre qu'à dire que ça casse, ou
+# qu'on attend une réponse qui ne vient pas. « Toujours rien » est un signalement complet.
+_PANNE_FORTE = (
+    r"bug\w*|beug\w*|plant[ée]?\b|plante|erreur|[ée]chec|introuvable|"
+    r"tourne\s+en\s+rond|en\s+boucle|charge\s+(et\s+)?(puis\s+)?rien|"
+    r"rien\s+ne\s+(vient|s'?affiche|se\s+passe|arrive|sort|change)|"
+    r"rien\s+(n'?est|ne\s+s'?est)\s+(pass[ée]|affich[ée])|et\s+(toujours\s+)?rien\b|"
+    r"toujours\s+rien|rien\s+du\s+tout|(aucun|aucune|pas\s+de)\s+(r[ée]ponse|r[ée]action|"
+    r"r[ée]sultat|retour|suite)|impossible\s+d[e']|(n'?arrive|arrive)\s+pas\s+[àa]\s+\w+"
+)
+
+# Mauvaise réponse : rien n'est en panne, la réponse est à côté. C'est l'anomalie la plus
+# fréquente d'un conseiller IA, et la plus utile à enregistrer.
+_A_COTE = (
+    r"hors\s+sujet|rien\s+[àa]\s+voir|(ne\s+)?correspond\w*\s+(pas|plus)|"
+    r"pourquoi\s+(tu|est[- ]ce\s+que\s+tu)\s+(me\s+)?(dis|donnes|r[ée]ponds|envoies|proposes)\s+[cç]a|"
+    r"alors\s+que\s+(non|si|c'?est\s+(pas|faux)|j'?ai)|"
+    r"pas\s+ce\s+que\s+j\S*\s+(ai\s+)?(demand\w+|dit|voulu|cherch\w+)|c'?est\s+pas\s+[cç]a|"
+    r"(tu\s+)?t'?es\s+tromp[ée]|tu\s+te\s+trompes|(tu\s+as|t'?as)\s+invent[ée]|"
+    r"n'?existe\s+pas|existe\s+pas|faux|fausse|"
+    r"(la\s+)?m[êe]me\s+(chose|question|r[ée]ponse)\s+(deux\s+fois|[àa]\s+chaque\s+fois|encore)|"
+    r"tu\s+(me\s+|m'?)?(r[ée]p[èe]tes|redemandes|reposes|redis)|"
+    r"tu\s+(ne\s+)?(comprends|captes|m'?[ée]coutes)\s+pas|rien\s+compris|"
+    r"je\s+(ne\s+)?comprends\s+pas\s+(ta|ton|ce\s+que\s+tu|pourquoi\s+tu|la\s+r[ée]ponse)|"
+    r"pas\s+clair|bizarre|incoh[ée]rent|n'?importe\s+quoi|[àa]\s+c[ôo]t[ée]\s+de\s+la\s+plaque|"
+    r"il\s+manque|tu\s+as\s+oubli[ée]|t'?as\s+oubli[ée]|tu\s+oublies|"
+    r"(deux|trois|quatre|plusieurs|\d+)\s+fois\s+que\s+(je|j')|je\s+t'?ai\s+"
+    r"(d[ée]j[àa]\s+)?(dit|pos[ée]|demand[ée]|[ée]crit)\s+\w*\s*(deux|trois|plusieurs|\d+)\s+fois|"
+    r"est\s+(termin[ée]|fini|clos|expir[ée]|p[ée]rim[ée])|date\s+(est\s+)?pass[ée]e"
+)
+
+# Signalement explicite : suffit seul, sans cible.
+_SIGNALEMENT = (
+    r"(je\s+)?(signale|signaler|remonte|remonter)\s+(un|le|ce|des)?\s*(bug|probl[èe]me|souci|"
+    r"anomalie|erreur|d[ée]faut|dysfonctionnement)|"
+    r"(il\s+)?(y\s+)?a\s+un\s+(bug|probl[èe]me|souci|erreur)|"
+    r"y'?a\s+un\s+(bug|probl[èe]me|souci|erreur)|"
+    r"probl[èe]me\s+(avec|sur|quand|de)|souci\s+(avec|sur|quand|de)|"
+    r"(il\s+)?faut\s+corriger|[àa]\s+corriger|devrait\s+(pas|plus)\s+"
+)
+
+# La panne porte sur la vie de la personne, pas sur l'outil : « le marché du travail est bloqué »,
+# « la recherche d'emploi ne donne rien », « mon visa a été refusé ». Se taire est la seule bonne
+# réponse : ces phrases demandent un conseil, et les enregistrer comme bugs noierait le journal.
+_HORS_PRODUIT = (
+    r"\b(march[ée]\s+du\s+travail|le\s+march[ée]|l'?[ée]conomie|le\s+pays|au\s+pays|"
+    r"recherche\s+d'?emploi|mon\s+visa|le\s+visa|mon\s+dossier|ma\s+candidature|"
+    r"le\s+concours|l'?ambassade|le\s+consulat|la\s+fac|l'?administration|les\s+d[ée]marches|"
+    r"mes\s+parents|ma\s+famille|le\s+bac|ma\s+licence|mon\s+master)\b"
+)
+
+# Compliment qui se passe de sujet nommé.
+_BIEN = (
+    r"c'?est\s+(super|g[ée]nial|top|parfait|excellent|rapide|fluide|clair|utile|pratique|"
+    r"bien\s+fait|impressionnant|propre|tr[èe]s\s+\w+)|"
+    r"(tr[èe]s|vraiment|franchement|hyper)\s+(bien|utile|pratique|int[ée]ressant|rapide|clair)|"
+    r"j'?(adore|aime)\b|bravo|f[ée]licitations?|chapeau|"
+    r"m'?a\s+(beaucoup\s+)?(aid[ée]|servi|sauv[ée])|"
+    r"[cç]a\s+(facilite|aide|sert|change)\s+(vraiment\s+)?(tout|beaucoup|la\s+vie|[ée]norm[ée]ment)|"
+    r"content\s+(de|du)|satisfait|exactement\s+ce\s+qu\S*\s+(il\s+)?me\s+(fallait|faut)|"
+    r"gagner\s+du\s+temps|respect\s+pour|bonne\s+id[ée]e"
+)
+
+# Compliment qui a besoin d'un sujet : « ça marche bien » est un retour, « une formation qui
+# marche bien » est une demande.
+_BIEN_FAIBLE = (
+    r"(marche|fonctionne|tourne|va)\s+(bien|nickel|parfaitement|super|impec\w*)|"
+    r"[cç]a\s+marche\b(?!\s+pas)|[ée]tait\s+(clair|claire|utile|parfait\w*)"
+)
+
+# Mots d'une DEMANDE. Ils annulent la détection : « trouve une formation qui marche bien » n'est
+# pas un compliment, « comment ça marche » n'est pas une plainte.
+_DEMANDE = (
+    r"\b((je|tu|on|peux[- ]tu)\s+(re)?cherch\w+|(re)?cherche[- ]moi|trouve[- ]?(moi|nous|un|une|des)|"
+    r"trouver\s+(un|une|des|du)|donne[- ]moi|envoie[- ]moi|propose[- ]moi|postul\w*|"
+    r"comment\s+(je|faire|on|[cç]a\s+marche|tu\s+marches|choisir|avoir|obtenir|postuler|"
+    r"s'?inscrire|aller|partir|trouver|devenir|pr[ée]parer)|c'?est\s+quoi|qu'?est[- ]ce\s+que|"
+    r"est[- ]ce\s+que\s+[cç]a\s+(marche|fonctionne|vaut)|"
+    r"peux[- ]tu\s+me|il\s+me\s+demande|on\s+me\s+demande|est[- ]ce\s+que\s+(je|j')|"
+    r"je\s+(veux|voudrais|souhaite|aimerais)\s+(un|une|des|partir|[ée]tudier|travailler)|"
+    r"quels?|quelles?|combien|lesquels?|laquelle)\b"
+)
+
+_RE_CIBLE = re.compile(rf"\b({_CIBLES})\b", re.I)
+_RE_PANNE = re.compile(rf"\b({_PANNES})", re.I)
+_RE_PANNE_FORTE = re.compile(rf"\b({_PANNE_FORTE})", re.I)
+_RE_A_COTE = re.compile(rf"\b({_A_COTE})", re.I)
+_RE_SIGNALEMENT = re.compile(rf"\b({_SIGNALEMENT})", re.I)
+_RE_BIEN = re.compile(rf"\b({_BIEN})", re.I)
+_RE_BIEN_FAIBLE = re.compile(rf"\b({_BIEN_FAIBLE})", re.I)
+_RE_HORS_PRODUIT = re.compile(_HORS_PRODUIT, re.I)
+_RE_DEMANDE = re.compile(_DEMANDE, re.I)
+# Une plainte sans cible nommée reste crédible si la phrase est courte : « page introuvable »,
+# « toujours rien ». Au-delà, le mot de panne est probablement dans un récit (« le concours est
+# bloqué pour les étrangers »), et on se tait.
+PANNE_SEULE_MOTS = 6
+
+
+def retour_dit(texte: str) -> str:
+    """« négatif », « positif » ou « » : un retour dit en français, sans commande.
+
+    Déterministe et pur. Le tri négatif / positif ne sert qu'à choisir la réponse ; ce qui
+    compte est qu'un retour ne reste pas dans la conversation sans être enregistré.
+    """
+    t = (texte or "").strip()
+    if not t or len(t) > 300 or t.startswith("/"):
+        return ""
+    if _RE_DEMANDE.search(t):
+        return ""
+    cible = bool(_RE_CIBLE.search(t))
+    hors = bool(_RE_HORS_PRODUIT.search(t))
+    if not hors:
+        if _RE_SIGNALEMENT.search(t) or _RE_A_COTE.search(t) or _RE_PANNE_FORTE.search(t):
+            return "négatif"
+        if _RE_PANNE.search(t) and (cible or len(re.findall(r"[\w']+", t)) <= PANNE_SEULE_MOTS):
+            return "négatif"
+    if _RE_BIEN.search(t):
+        return "positif"
+    # Un compliment est rarement une question : « est-ce que ça marche pour les Béninois ? »
+    # demande une information, et la prendre pour un avis fait perdre la question.
+    if _RE_BIEN_FAIBLE.search(t) and cible and "?" not in t:
+        return "positif"
+    return ""

@@ -259,7 +259,7 @@ Trouvé en testant la v4.10 en production : `/misses jeu` a répondu « Aucun ra
 - **Première mesure : 55 %.** Après corrections : 100 % sur ce lot. **Mais c'est du surapprentissage**, et le fichier le dit. Un second lot, écrit *après* les corrections sans regarder le routeur, est tombé à **70 %** : voilà le vrai niveau de généralisation. Il a servi à corriger une deuxième vague, puis a rejoint le jeu.
 - **Ce que la mesure a trouvé** : la boîte à outils n'avait **aucune** route en langage naturel (« mon pdf est trop lourd », « mets ça en anglais », « lire ce qui est écrit sur la photo » partaient tous au modèle) ; trois collisions de vocabulaire envoyaient vers la mauvaise commande — « joindre deux pdf » demandait un rendez-vous, « mon dossier fait 8 Mo » ouvrait un dossier de candidature, « je suis où dans mon dossier » aussi ; les prix, la version, l'avancement et l'éligibilité n'avaient pas de route ; côté orientation, la pression familiale ne reconnaissait pas « mon papa », et « j'ai fini le lycée et je suis perdu » ne déclenchait rien.
 - **`/misses jeu`** : les ratés du terrain sortent au format du jeu, prêts à coller. C'est le point important — un jeu écrit par celui qui code le routeur mesure sa mémoire, pas la compréhension du bot. Seules les lignes marquées `"source": "terrain"` mesurent quelque chose.
-- Témoignage d'Hermione ajouté sur la vitrine, avec ses mots exacts.
+- Témoignage d'une testeuse ajouté sur la vitrine, avec ses mots exacts et son accord.
 
 ## v4.09 — `/admin` existe, les refus disent pourquoi, les commandes inconnues aussi
 Trois défauts constatés sur une vraie conversation Telegram du compte admin, pas en relisant le code.

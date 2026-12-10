@@ -95,8 +95,8 @@ def test_les_plaintes_sont_reconnues(phrase):
 
 
 @pytest.mark.parametrize("phrase", [
-    "ce que j'ai testé marche bien",           # la phrase exacte d'Hermione
-    "en fait ça facilite vraiment tout !",     # la phrase exacte d'Hermione
+    "ce que j'ai testé marche bien",           # la phrase exacte d'une testeuse
+    "en fait ça facilite vraiment tout !",     # sa phrase exacte, elle aussi
     "oui oui même très intéressant",
     "c'est super",
 ])
