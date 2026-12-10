@@ -31,8 +31,8 @@ DSF=1 node tools/shot.js "$B/og.html" out/og.png 1200 630
 # - Aucun chiffre, aucun témoignage, aucune rareté inventés (règle de brand/README.md).
 K1="Le constat";             T1="Tu postules partout.|*Personne* ne répond."
 B1="NexMove lit ton CV, trouve de vraies opportunités et note chacune selon ton profil. Tu sais où postuler, et pourquoi."
-K2="Programme testeurs · ouvert à tous"; T2="Tout est ouvert|jusqu'au *1er mars*."
-B2="CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange : dis-nous quand ça ne marche pas. Tape /testeur."
+K2="Programme testeurs · ouvert à tous"; T2="Tout est ouvert|jusqu'au|*1er mars*."
+B2="CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange, tu nous dis quand ça ne marche pas. Tape /testeur."
 K3="Comment ça marche";      T3="Ton CV, noté|*offre par offre*."
 B3="Pour chaque offre, un score expliqué : ce que tu as déjà, ce qui manque, ce que tu peux faire. Puis la lettre et le CV adaptés."
 K4="Avant de te lancer";     T4="Regarde-le|*travailler*."
@@ -54,9 +54,9 @@ B8="Personne ne peut te garantir un visa ou une admission. Qui te le promet te m
 K9="Un retour, mode d'emploi"; T9="Dis-le|*dans* le bot."
 B9="Quelque chose est cassé ? Tape \`/bug\` et décris en une phrase. Une capture suffit.¶Une idée ou un manque ? Tape \`/contact\`.¶Ça t'a servi ? Tape \`/avis\`, une phrase suffit.¶Et si tu ne sais pas quoi taper, écris-le comme tu le dirais : « ça marche pas ». C'est noté, et c'est lu chaque semaine."
 # Alternance voulue : le fond ET la mise en page changent d'une affiche à l'autre.
-#   01 crème · édito   02 nuit · géant   03 crème · édito
+#   01 crème · édito   02 nuit · édito   03 crème · édito
 #   04 nuit · démo     05 ambre · géant  06 crème · étapes
-O1="th=creme"; O2="l=geant"; O3="th=creme"; O4="img=../assets/scenes/scene-3.png&iy=125"
+O1="th=creme"; O2=""; O3="th=creme"; O4="img=../assets/scenes/scene-3.png&iy=125"
 O5="th=ambre&l=geant"; O6="th=creme"; O7=""; O8=""; O9="th=creme"
 post POST_01_constat.png  "$K1" "$T1" "$B1" "01 / 09" "$O1"
 post POST_02_testeurs.png "$K2" "$T2" "$B2" "02 / 09" "$O2"

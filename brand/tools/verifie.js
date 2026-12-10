@@ -18,7 +18,7 @@ const B = `http://localhost:${PORT}/templates`;
 const enc = encodeURIComponent;
 const AFFICHES = [
   ['01 constat', 'th=creme'],
-  ['02 testeurs', 'l=geant'],
+  ['02 testeurs', ''],
   ['03 score', 'th=creme'],
   ['04 regarde', 'img=../assets/scenes/scene-3.png&iy=125'],
   ['05 visa', 'th=ambre&l=geant'],
