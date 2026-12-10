@@ -10,6 +10,9 @@ sortie de la confirmation de profil). Rien ne testait l'ordre lui-même : un blo
 mauvais endroit ne cassait aucun test et partait en production. Ici l'ordre est une liste,
 lisible d'un coup d'œil, et tests/test_chaine_routage.py en vérifie les invariants.
 
+Le module porte aussi le journal des ratés (en bas) : masquage des coordonnées et
+regroupement par famille de mots, pour /misses et /rapport.
+
 Ce que ce module NE couvre PAS encore : la seconde moitié de la chaîne, après les commandes
 (réparation, questionnaires par étape, pré-onboarding, suites de liste, _free_text_to_command,
 puis le conseiller). Elle reste dans main.py.
@@ -25,6 +28,8 @@ Contrat :
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
@@ -215,3 +220,69 @@ def suite_de_lien(low: str, contient_url: bool) -> str:
     if any(k in low for k in _SUITE_CHANCES):
         return "chances"
     return ""
+
+
+# ── Journal des ratés ─────────────────────────────────────────────────────────────────────────
+# Ce que le bot n'a pas su router alimente /misses, /rapport et le jeu d'évaluation. Deux
+# besoins, tous deux déterministes : ne jamais garder de coordonnées dans ce journal (il finit
+# collé dans un dépôt public), et pouvoir lire 40 ratés d'un coup d'œil, regroupés par sujet.
+
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# Huit chiffres ou plus, séparés au plus par des espaces ou des points : un numéro béninois
+# (01 97 12 34 56), international (+229…), ou une pièce d'identité. Un montant comme
+# « 500 000 » n'en a que six. Une date à points y passe aussi : la perdre ne coûte rien.
+_NUMERO_RE = re.compile(r"\+?\d(?:[ .]?\d){7,}")
+
+
+def masque(texte: str) -> str:
+    """Retire e-mails et numéros avant que le message n'entre dans le journal."""
+    t = _EMAIL_RE.sub("[e-mail]", texte or "")
+    return _NUMERO_RE.sub("[numéro]", t)
+
+
+def _plie(s: str) -> str:
+    s = (s or "").lower().replace("’", "'")
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+
+
+# Familles de mots, par racine (début de mot, sans accent). Elles ne routent rien : elles
+# regroupent les ratés pour qu'on voie d'un coup d'œil quel sujet le routeur rate le plus.
+# Liste écrite à la main, donc incomplète par nature : un raté classé « autre » qui revient
+# souvent est le signe qu'une racine manque ici, ou qu'une route manque dans le bot.
+FAMILLES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("emploi", ("travail", "boulot", "job", "taf", "emploi", "poste", "stage", "embauch",
+                "recrut", "salaire", "cdi", "cdd", "alternan", "bosser", "metier")),
+    # Avant « études » : à égalité (« une bourse pour étudier »), la bourse est le sujet précis.
+    ("bourse", ("bourse", "financ", "scholarship")),
+    ("études", ("etud", "ecole", "universit", "fac", "master", "licence", "bts", "campus",
+                "concours", "formation", "diplom", "bac", "cours")),
+    ("départ", ("visa", "voyag", "partir", "etranger", "immigr", "ambassade", "passeport",
+                "sortir du pays")),
+    ("documents", ("cv", "lettre", "pdf", "document", "dossier", "scan", "photo", "fichier")),
+    ("prix", ("prix", "payer", "paie", "gratuit", "combien", "abonne", "premium", "credit",
+              "tarif", "argent", "fcfa")),
+    ("orientation", ("filiere", "orient", "choisir", "avenir", "reconver", "hesit")),
+)
+
+
+def famille(texte: str) -> str:
+    """La famille qui compte le plus de mots du message, ou « autre »."""
+    mots = re.findall(r"[a-z0-9']+", _plie(texte))
+    plie = " ".join(mots)
+    meilleur, score = "autre", 0
+    for nom, racines in FAMILLES:
+        n = sum(1 for r in racines
+                if (" " in r and r in plie) or any(m == r or (len(r) > 2 and m.startswith(r))
+                                                     for m in mots))
+        if n > score:
+            meilleur, score = nom, n
+    return meilleur
+
+
+def par_famille(textes: list) -> list[tuple[str, int]]:
+    """Comptes par famille, du plus fréquent au moins fréquent (« autre » toujours en dernier)."""
+    compte: dict = {}
+    for t in textes:
+        f = famille(t)
+        compte[f] = compte.get(f, 0) + 1
+    return sorted(compte.items(), key=lambda kv: (kv[0] == "autre", -kv[1], kv[0]))

@@ -2,6 +2,15 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.30 — Ce que le bot ne comprend pas arrive enfin dans /misses
+**Constat du Propriétaire, 10 décembre 2026, deux jours après le lancement.** `/misses jeu` répond « Aucun raté à exporter », alors que le bot ne comprend pas tout, c'est certain. Le journal n'était alimenté que par le conseiller des personnes **inscrites**. Tout ce qu'écrivait quelqu'un sans profil, presque tout le monde pendant le lancement, partait au modèle, comptait comme « compris », et ne laissait aucune trace. Le journal était vide et le taux de compréhension de `/misses` et `/rapport` gonflé.
+
+- **Les ratés d'avant l'inscription sont journalisés**, comme ceux des inscrits. Une intention reconnue et mise de côté pour après l'inscription n'est pas un raté ; un bonjour non plus. **Le taux de compréhension va baisser** : c'est la mesure qui devient juste, pas le bot qui empire.
+- **Le journal ne garde plus d'e-mail ni de numéro de téléphone**, masqués dès l'écriture : il finit collé dans `tests/jeu_routage.jsonl`, qui est public. Les noms ne peuvent pas être détectés de façon fiable : `/misses jeu` rappelle de relire chaque ligne avant de la coller.
+- **Les ratés se lisent par sujet** dans `/misses` et `/rapport` (emploi, bourse, études, départ, documents, prix, orientation, autre), par familles de mots (« taf », « boulot », « travailler » sont la même famille). Le regroupement ne route rien. Une famille « autre » qui grossit signale une racine ou une route qui manque.
+- Chaque ligne dit si la personne était **inscrite ou sans profil** : le même message n'attend pas la même réponse avant et après l'envoi du CV.
+- 23 tests ; 1215 au total.
+
 ## Chaîne de routage extraite et testée — 10 décembre 2026 (sans changement de version applicative)
 **Pourquoi.** Les v4.25 à v4.28 ont chacune déplacé un bloc du début de `process_text_message` : l'annonce collée insérée, le lien remonté avant les questions en attente, la sortie de la confirmation de profil. C'est l'ordre de ces blocs qui décidait, et aucun test ne le regardait : chaque défaut d'ordre a été vu en production.
 

@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.29.0"
+VERSION         = "4.30.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -813,6 +813,9 @@ def _rapport_testeurs(jours: int = 7) -> str:
     if not misses:
         out.append("_Aucun._")
     else:
+        out.append("Par sujet : " + " · ".join(f"{f} {n}" for f, n in
+                                               rt.par_famille([str(m.get("text", "")) for m in misses])))
+        out.append("")
         out.append(f"{len(misses)} message(s). **À coller dans `tests/jeu_routage.jsonl`**, "
                    "en remplissant `attendu` (`[]` si le conseiller doit répondre lui-même) :")
         out.append("")
@@ -820,7 +823,8 @@ def _rapport_testeurs(jours: int = 7) -> str:
         for m in misses[:40]:
             txt = json.dumps(str(m.get("text", ""))[:160], ensure_ascii=False)
             out.append('{"msg": ' + txt + ', "attendu": [], "source": "terrain", '
-                       + f'"note": "{m.get("kind", "?")} · {str(m.get("ts", ""))[:10]}"}}')
+                       + f'"note": "{m.get("kind", "?")} · {str(m.get("ts", ""))[:10]} · '
+                       + f'{_etape_lisible(m.get("etape"))} · {rt.famille(str(m.get("text", "")))}"}}')
         out.append("```")
     out.append("")
 
@@ -1293,7 +1297,9 @@ def _log_miss(session: dict, text: str, kind: str) -> None:
         "canal": session.get("channel", "?"),
         "kind": kind,
         "etape": session.get("etape", "?"),
-        "text": (text or "").strip()[:200],
+        # Jamais de coordonnées dans le journal : il finit collé dans le jeu d'évaluation,
+        # qui est dans un dépôt public.
+        "text": rt.masque((text or "").strip())[:200],
     }
     try:
         _ROUTE_MISSES.append(row)
@@ -1303,6 +1309,27 @@ def _log_miss(session: dict, text: str, kind: str) -> None:
         opp_store.add_miss(row)   # persistant : /retours ne repart plus à zéro à chaque redéploiement
     except Exception:
         pass
+
+def _etape_lisible(etape) -> str:
+    """« inscrit » ou « sans profil » : le même message ne veut pas dire la même chose avant
+    et après l'envoi du CV, et le jeu d'évaluation doit le savoir."""
+    return "inscrit" if etape == "ACTIF" else f"sans profil ({etape or '?'})"
+
+def _journal_sans_route(session: dict, t: str) -> None:
+    """Le modèle a répondu sans qu'aucune route ne prenne le message : on le compte et on le
+    journalise (une fois par phrase répétée). Un bonjour ou un merci ne compte pas.
+
+    Appelé à chaque endroit où le modèle improvise une réponse. Jusqu'au 10/12/2026 seul le
+    conseiller des inscrits le faisait : tout ce qu'écrivait une personne sans profil, donc
+    presque tout le monde pendant le lancement, comptait comme « compris » et n'entrait
+    jamais dans /misses. Le journal était vide, et le taux de compréhension gonflé.
+    """
+    if _ACQUIT_RE.match(t or ""):
+        return
+    _note_routage("sans_route")
+    if (t or "").strip() != (session.get("_dernier_miss") or ""):
+        session["_dernier_miss"] = (t or "").strip()
+        _log_miss(session, t, "sans_route")
 
 def _misses_recent(n: int = 20) -> list:
     try:
@@ -7413,11 +7440,14 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             by_kind = {}
             for r in rows:
                 by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
+            _fams = rt.par_famille([r.get("text") or "" for r in rows])
             lignes = [_taux,
                       f"🔎 *Messages sans route* ({len(rows)} récents · {', '.join(f'{k}:{v}' for k,v in by_kind.items())})",
+                      "🗂️ *Par sujet* : " + " · ".join(f"{f} {n}" for f, n in _fams),
                       "_Chaque ligne = une occasion d'améliorer (mot-clé à ajouter, cas à gérer)._", ""]
             for r in rows:
-                lignes.append(f"• [{r['kind']}] {_md_clean(r['text'])[:120]}  ·  _{r['ts'][11:16]} {r['canal']}_")
+                lignes.append(f"• [{rt.famille(r.get('text') or '')}] {_md_clean(r['text'])[:120]}"
+                              f"  ·  _{r['ts'][11:16]} {r['canal']} · {_etape_lisible(r.get('etape'))}_")
             lignes.append("\n📋 `/misses jeu` donne ces mêmes messages au format du jeu "
                           "d'évaluation du routage (`tests/jeu_routage.jsonl`) · "
                           "`/misses reset` repart d'un compteur propre.")
@@ -7449,7 +7479,10 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                 for r in rows:
                     txt = json.dumps((r.get("text") or "")[:120], ensure_ascii=False)
                     lignes.append('{"msg": ' + txt + ', "attendu": [], "source": "terrain", '
-                                  + f'"note": "{r["kind"]} · {r["ts"][:10]}"}}')
+                                  + f'"note": "{r["kind"]} · {r["ts"][:10]} · '
+                                  + f'{_etape_lisible(r.get("etape"))} · {rt.famille(r.get("text") or "")}"}}')
+                lignes.insert(1, "Relis chaque ligne avant de la coller : e-mails et numéros sont "
+                                 "masqués, pas les noms. Le dépôt est public.")
                 msg = "\n".join(lignes)
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
@@ -8635,6 +8668,10 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
             session["historique"] = (session.get("historique") or [])[:-1]   # le handler re-pousse le message
             return await process_text_message(session, "/orientation " + t)
         # 3) Sinon, on répond VRAIMENT à sa question (RGPD, prix, « c'est quoi »…) via l'IA, puis on nudge le CV.
+        # Aucune route n'a pris le message (une intention reconnue mais différée, pending_intent,
+        # en est une) : c'est un raté à journaliser, comme chez les inscrits.
+        if not intent_cmd:
+            _journal_sans_route(session, t)
         msg = await _preonboarding_reply(session, t)
         _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
@@ -8878,10 +8915,7 @@ JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"act
         # C'était LE trou de l'instrument : on ne journalisait que les réponses VIDES du
         # modèle, qui n'arrivent presque jamais. Le journal restait donc vide.
         # (Un bonjour ou un merci ne compte pas : la conversation EST la bonne réponse.)
-        _note_routage("sans_route")
-        if (t or "").strip() != (session.get("_dernier_miss") or ""):
-            session["_dernier_miss"] = (t or "").strip()
-            _log_miss(session, t, "sans_route")
+        _journal_sans_route(session, t)
     _push(session, "user", t); _push(session, "assistant", message)
     # Profilage progressif : on capte en douceur ce que la personne révèle d'elle (sans l'interroger).
     try:

@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.29.0** · 8 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.30.0** · 10 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,8 +47,8 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1192**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 33, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1215**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 34, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -184,6 +184,13 @@ déplacé un bloc de cette chaîne sans qu'aucun test ne regarde l'ordre.
 avant toute question en attente, l'annonce collée avant le lien…) et rejoue
 `tests/jeu_chaine.jsonl` : un état de session, un message, l'étape attendue. Comme pour le jeu
 de routage, seules les lignes `"source": "terrain"` mesurent quelque chose.
+
+**Journal des ratés (`/misses`, `/rapport`).** Chaque fois que le modèle improvise une réponse
+sans qu'aucune route ait pris le message, le message est compté « sans route » et journalisé,
+avant comme après l'inscription (avant la v4.30, seuls les inscrits l'étaient). E-mails et
+numéros sont masqués à l'écriture ; les noms ne le sont pas, d'où le rappel de relire dans
+`/misses jeu`. Les ratés sont regroupés par famille de mots (emploi, bourse, études, départ,
+documents, prix, orientation, autre) : une liste écrite à la main, qui regroupe sans router.
 
 ## Programme testeurs
 Le palier **testeur** n'est ni gratuit ni payant : même confort que le Premium (pas de quota,
