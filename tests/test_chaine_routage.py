@@ -37,8 +37,12 @@ JEU_ROUTAGE = RACINE / "tests" / "jeu_routage.jsonl"
 # d'intention (LLM) à l'étape recruteur, AVANT d'atteindre les mots-clés gratuits.
 # Mesuré à l'extraction (10/12/2026) : 6 sur 68, dont « je n'ai pas de cv » et
 # « mes candidatures ». Chacun paie un appel au modèle, et un faux « recruteur » à
-# confiance haute enverrait un candidat dans le dépôt d'offre. Ce nombre ne doit que baisser.
-PLAFOND_APPELS_RECRUTEUR = 6
+# confiance haute enverrait un candidat dans le dépôt d'offre.
+# Ramené à 0 le 10/12/2026 : l'étape recruteur a maintenant ses propres indices, côté
+# employeur seulement (_HINTS_RECRUTEUR), au lieu des indices génériques du routeur.
+# Ce nombre ne doit que baisser. Si une ligne RECRUTEUR est un jour ajoutée au jeu, elle
+# peut légitimement le faire remonter de 1 : vérifie alors que c'en est bien une.
+PLAFOND_APPELS_RECRUTEUR = 0
 
 
 def _lignes(chemin):
@@ -278,3 +282,37 @@ def test_une_commande_ne_traverse_que_les_etapes_qui_la_concernent():
     ai = rt.aiguiller(e, garde_seule, chaine=rt.CHAINE_APRES)
     assert ai is not None and ai.nom == "questionnaires"
     assert "reparation" not in vues, "une commande n'est pas une réparation de conversation"
+
+
+# ── 5. L'étape recruteur ne doit pas payer pour les candidats ────────────────────────────────
+# Mesuré le 10/12/2026 : 6 des 68 messages du jeu de routage déclenchaient un appel au modèle
+# à cette étape, tous des messages de candidats (« je n'ai pas de cv », « bourse pour étudier
+# en france »). La cause : l'étape réutilisait _ROUTE_HINTS, qui contient « cv », « bourse »,
+# « emploi », « profil » — des mots que candidat et recruteur emploient autant l'un que l'autre.
+
+RECRUTEURS = ("on a un poste à pourvoir en comptabilité",
+              "comment diffuser mon annonce ici",
+              "je voudrais publier une offre de stage",
+              "notre société embauche 3 commerciaux",
+              "vous avez des candidats en informatique ?",
+              "nous recrutons un développeur",
+              "j'ai une offre à pourvoir")
+
+CANDIDATS = ("je n'ai pas de cv", "mes candidatures", "tu peux corriger mon cv",
+             "bourse pour étudier en france", "des offres d'emploi à cotonou",
+             "y'a quoi comme bourse pour le maroc", "aide-moi à trouver un stage",
+             "mon profil est à jour", "je postule où ?")
+
+
+@pytest.mark.parametrize("msg", RECRUTEURS)
+def test_un_recruteur_atteint_toujours_letape(msg):
+    """Resserrer ne doit pas fermer la porte aux recruteurs : chacun doit encore être pris,
+    soit par la regex (gratuit), soit par le routeur d'intention."""
+    assert main._recruteur_indice(msg) in ("regex", "llm"), msg
+
+
+@pytest.mark.parametrize("msg", CANDIDATS)
+def test_un_candidat_ne_paie_aucun_appel(msg):
+    """L'erreur chère est ici : un faux « recruteur » à confiance haute enverrait un candidat
+    dans le flux de dépôt d'offre. Ne pas appeler le modèle du tout la rend impossible."""
+    assert main._recruteur_indice(msg) == "", msg

@@ -2,6 +2,18 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.32 — Ne plus poser deux questions d'affilée sans rien faire
+**Question du Propriétaire, 10 décembre 2026** : est-ce que le bot demande toujours plus d'informations avant de répondre, quand il lui en manque ? La réponse était « pas toujours, mais rien ne l'empêche d'enchaîner ».
+
+- **Le garde-fou anti-boucle ne gardait presque rien.** `_relance_en_boucle` arrête la deuxième redemande consécutive, mais il ne comptait que ce que reconnaissait une regex de neuf tournures (« peux-tu préciser », « qu'entends-tu »…). Mesure sur 20 relances écrites sans reprendre ces tournures : **0 vue sur 20**. « Tu parles de quel pays ? », « Et ton budget, tu as une idée ? » ne comptaient pour rien, donc le bot pouvait en enchaîner trois.
+- **On ne devine plus la formulation.** Un message qui nomme une commande, ou dont la dernière question propose au bot d'agir (« on attaque la lettre ? », « je commence par quoi ? »), fait avancer. Toute autre question compte comme un tour sans avancée. C'est la structure qui tranche, pas un vocabulaire à rallonger à chaque cas.
+- **20 sur 20** sur ce lot après correction, et **zéro faux positif** sur 25 messages qui font avancer, dont la clôture contextuelle que l'invite impose. C'est l'erreur à éviter en priorité ici : remplacer une étape utile par le message de repli.
+- **Le faux négatif reste pourtant l'erreur chère**, et c'est ce qui justifie d'élargir : une relance non comptée laisse passer une boucle, alors qu'un faux positif isolé ne coûte rien, puisqu'il faut deux tours de suite pour déclencher le repli.
+- **Ce qui n'est pas réglé** : les trois lots sont écrits, aucun ne vient du terrain, et le compteur ne voit que les tours du conseiller. Les questions déterministes (domaine, objectif ambigu, reconversion) n'y entrent pas ; chacune est plafonnée à une par session, donc elles ne peuvent pas boucler seules, mais une question déterministe suivie d'une relance compte pour une.
+- **L'étape recruteur ne paie plus pour les candidats.** Elle réutilisait les indices du routeur d'intention, qui contiennent « cv », « bourse », « emploi », « profil » : des mots que candidat et recruteur emploient autant l'un que l'autre. **6 des 68 messages** du jeu de routage payaient un appel au modèle avant d'atteindre les mots-clés gratuits, tous des messages de candidats (« je n'ai pas de cv », « mes candidatures »). Indices côté employeur seulement, posture candidat élargie aux possessifs : **0 sur 68**, et les sept messages de recruteurs testés sont toujours pris.
+- Un test de cadrage a changé d'attente, et c'est volontaire : il laissait passer trois questions d'affilée sur la même session. Une question de cadrage posée une fois passe toujours ; trois d'affilée sont désormais arrêtées.
+- 27 tests ; 1285 au total.
+
 ## Seconde moitié de la chaîne extraite — 10 décembre 2026
 Même geste que pour la première moitié, et même raison : après les commandes, quinze blocs se suivaient et c'était leur ordre qui décidait, sans qu'aucun test ne le regarde.
 

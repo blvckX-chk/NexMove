@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.31.0"
+VERSION         = "4.32.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -677,15 +677,60 @@ def _is_admin(session: dict) -> bool:
 
 _RELANCE_RE = re.compile(
     r"(peux-tu\s+(?:me\s+)?pr[ée]cis|pourrais-tu\s+pr[ée]cis|tu\s+peux\s+pr[ée]cis|"
-    r"pr[ée]cise[sz]?\s+(?:moi|ta|ton|le|la)|de\s+quoi\s+(?:s'agit|parles)|"
+    r"pr[ée]cise[sz]?[\s-]+(?:moi|ta|ton|le|la)|de\s+quoi\s+(?:s'agit|parles)|"
     r"qu'entends-tu|que\s+veux-tu\s+dire|s'agit-il\s+(?:de|d')|"
     r"dis-moi\s+(?:plus|en\s+plus)|peux-tu\s+(?:m')?en\s+dire)", re.I)
 
 
-def _est_relance(message: str) -> bool:
-    """Le bot demande-t-il une précision, plutôt que d'avancer ?"""
+# Une étape concrète nommée : le message fait avancer, même s'il finit par une question.
+# La clôture contextuelle imposée par l'invite du conseiller en produit beaucoup.
+_CMD_PROPOSEE_RE = re.compile(r"(?:^|[\s(`*])/[a-z\u00e9\u00e8\u00ea]{3,}", re.I)
+
+# Dans la phrase interrogative : le bot se propose d'agir (« on attaque la lettre ? »,
+# « je commence par quoi ? », « tu veux que je cible ? »). Mesuré sur tests/jeu_relances.jsonl :
+# c'est ce qui sépare une clôture utile d'une redemande d'information, sans lister de tournures.
+_BOT_AGIT_RE = re.compile(r"\b(?:je|on)\b|\bj'", re.I)
+
+
+def _derniere_question(message: str) -> str:
+    """La dernière phrase interrogative du message, ou "" s'il n'y en a aucune.
+
+    On regarde la DERNIÈRE parce que l'invite demande de terminer par l'étape la plus utile :
+    c'est elle qui dit si le tour fait avancer. Un « je » plus haut dans le message ne compte
+    pas (« Je n'ai pas bien saisi. Tu veux quoi ? » reste une redemande).
+    """
     m = (message or "").strip()
-    return bool(m) and "?" in m and bool(_RELANCE_RE.search(m))
+    if "?" not in m:
+        return ""
+    bout = m[: m.rfind("?") + 1]
+    debut = max(bout.rfind(c) for c in ".!?\n" if bout.rfind(c) < len(bout) - 1)
+    return bout[debut + 1:].strip() if debut >= 0 else bout.strip()
+
+
+def _est_relance(message: str) -> bool:
+    """Le bot redemande-t-il une information, plutôt que de faire avancer ?
+
+    Première version : une regex de neuf tournures (« peux-tu préciser », « qu'entends-tu »…).
+    Mesuré le 10/12/2026 sur tests/jeu_relances.jsonl : 0 relance sur 20 écrites sans réutiliser
+    ces tournures. Le garde-fou anti-boucle ne voyait donc presque rien, et le bot pouvait
+    enchaîner trois questions, et c'est ce qui fait abandonner.
+
+    Version actuelle : on ne devine plus la formulation. Un message qui nomme une commande, ou
+    dont la question propose au bot d'agir, fait avancer. Tout le reste, dès qu'il y a une
+    question, redemande. Le faux négatif (relance non vue) laisse passer une boucle ; le faux
+    positif ne coûte rien seul, puisqu'il faut DEUX tours de suite pour déclencher le repli.
+    """
+    m = (message or "").strip()
+    if not m:
+        return False
+    if _CMD_PROPOSEE_RE.search(m):
+        return False
+    if _RELANCE_RE.search(m):
+        # Tournure explicite (« précise-moi… ») : c'est une redemande même si le bot promet
+        # ensuite de mieux aider. Une promesse d'aide n'est pas une étape.
+        return True
+    q = _derniere_question(m)
+    return bool(q) and not _BOT_AGIT_RE.search(q)
 
 
 def _relance_en_boucle(message: str, session: dict) -> bool:
@@ -2648,6 +2693,26 @@ def _admin_nl_route(low: str, t: str):
 _ROUTE_INTENTS = ("recruteur_offre", "recherche_opportunite", "question_info",
                   "gestion_profil", "salutation", "autre")
 # Indices qui autorisent un appel au routeur (sinon on ne dépense rien).
+# Indices qui n'ont de sens que du côté EMPLOYEUR. _ROUTE_HINTS, qui sert au routeur
+# d'intention, contient aussi « cv », « bourse », « emploi », « profil », « stage » : ces mots
+# sont ceux du candidat autant que ceux du recruteur, donc ils ne disent rien de la posture et
+# faisaient payer un appel au modèle à des messages de candidats. Mesuré le 10/12/2026 sur les
+# 68 messages du jeu de routage : 6 appels, dont « je n'ai pas de cv » et « bourse pour étudier
+# en france ». « offre » n'est pas dans la liste : une offre collée par un recruteur est prise
+# bien plus haut dans la chaîne, à l'étape offre_collee. « poste », « entreprise » et
+# « société » y restent : un recruteur les emploie, et mesuré sur le même jeu ils ne font
+# payer aucun candidat, parce que la posture candidat les exclut juste après.
+_HINTS_RECRUTEUR = ("recrut", "embauch", "candidat", "diffus", "publi", "annonce", "pourvoir",
+                    "poste", "entreprise", "société", "societe")
+
+# Posture candidat : la personne parle de SON dossier ou cherche pour elle. Les possessifs
+# comptent autant que les verbes (« mes candidatures », « mon cv »), et c'est ce qui manquait.
+_POSTURE_CANDIDAT_RE = re.compile(
+    r"\b(?:je\s+(?:cherche|recherche|postule|candidate)|trouver\s+un|pour\s+moi|"
+    r"je\s+n['e]\s*ai\s+pas|aide[-\s]?moi|"
+    r"m(?:on|a|es)\s+(?:cv|candidatur|profil|lettre|dossier|diplome|dipl[ôo]me))",
+    re.IGNORECASE)
+
 _ROUTE_HINTS = ("offre", "recrut", "poste", "candidat", "embauch", "diffus", "publi",
                 "annonce", "cv", "profil", "emploi", "stage", "bourse", "entreprise", "société", "societe")
 
@@ -2687,10 +2752,9 @@ def _recruteur_indice(t: str) -> str:
     if _is_recruiter_intent(t):
         return "regex"
     tl = (t or "").strip().lower()
-    if len(tl) < 6 or len(tl) > 300 or not any(h in tl for h in _ROUTE_HINTS):
+    if len(tl) < 6 or len(tl) > 300 or not any(h in tl for h in _HINTS_RECRUTEUR):
         return ""
-    # Posture candidat explicite -> ce n'est pas un dépôt d'offre.
-    if any(k in tl for k in ("je cherche", "je recherche", "trouver un", "je postule", "pour moi")):
+    if _POSTURE_CANDIDAT_RE.search(tl):
         return ""
     return "llm"
 
