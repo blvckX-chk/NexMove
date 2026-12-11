@@ -11720,6 +11720,27 @@ SOURCE_CATALOG = [
     # suivent /offres/<slug>/. Contenu vérifié : emplois, stages ET formations, tous au Bénin.
     {"url": "https://jobsbenin.org/offres/",                   "type": "emploi",     "scope": "local",
      "kind": "html", "motif": r"/offres/[a-z0-9][a-z0-9-]{12,}/?$"},
+    # ── AFRIQUE DE L'OUEST · source RÉGIONALE (ajoutée en v4.30) ──────────────────────────
+    # Yaemploi-ici, proposé par le Propriétaire le 11/12/2026. Mesuré avant ajout, comme les
+    # deux précédentes :
+    #   · pas de flux RSS, mais la liste est rendue par le SERVEUR (aucun __NEXT_DATA__,
+    #     aucun point de montage React, Angular ou Nuxt dans le HTML) ;
+    #   · sitemap.xml déclaré, 145 offres au motif /offre/<id>/<slug> ;
+    #   · fetch_html_listing, tel qu'il est écrit, en extrait 18 offres de la page de liste,
+    #     avec des titres riches : type de contrat, employeur, ville et pays ;
+    #   · une page d'offre fait ~4 600 signes de texte lisible côté serveur ;
+    #   · robots.txt autorise explicitement ClaudeBot et les autres agents, et n'interdit que
+    #     les espaces privés (/profil, /cv, /candidatures…), pas /offre.
+    # Périmètre : CEDEAO, pas le Bénin. Sur l'échantillon relevé, Mali en tête, puis Côte
+    # d'Ivoire, Sénégal, Togo, Cameroun, avec des employeurs réels (UEMOA, Orabank, UNHCR,
+    # Moov Africa). D'où scope "both" et non "local" : à Cotonou, une offre à Bamako n'est pas
+    # locale, et la faire remonter comme telle tromperait le tri. "both" ne prend ni bonus ni
+    # malus de périmètre, elle reste éligible partout sans fausser le classement.
+    # À savoir : ce site est aussi un CONCURRENT direct (générateur de CV, lettre de
+    # motivation, assistant, page de tarifs). On l'ajoute pour ses offres, qui sont réelles ;
+    # c'est un arbitrage du Propriétaire, pris en connaissance de cause le 11/12/2026.
+    {"url": "https://www.yaemploi-ici.com/offre",              "type": "emploi",     "scope": "both",
+     "kind": "html", "motif": r"/offre/\d+/[a-z0-9][a-z0-9-]+$"},
 ]
 # NON AJOUTÉS, et pour une raison mesurée : emploisbenin.bj et jobbenin.com construisent leur
 # liste d'offres en JavaScript. Leur HTML ne contient aucun lien d'offre, donc aucun lecteur

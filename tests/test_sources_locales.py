@@ -155,3 +155,65 @@ def test_les_sites_en_javascript_ne_sont_pas_declares():
     for domaine in ("emploisbenin.bj", "jobbenin.com"):
         assert domaine not in urls, (
             f"{domaine} rend ses offres en JavaScript : aucun lecteur côté serveur ne les voit")
+
+
+# ── Yaemploi-ici · source régionale CEDEAO (v4.30) ───────────────────────────────────────
+# Proposée par le Propriétaire le 11/12/2026. Comme pour les sources béninoises, le test ne
+# touche pas au réseau : l'extrait ci-dessous est copié du HTML réellement servi ce jour-là.
+
+_MOTIF_YA = r"/offre/\d+/[a-z0-9][a-z0-9-]+$"
+
+_PAGE_YA = """
+<html><body>
+<nav><a href="/offre">Toutes les offres</a><a href="/tarifs">Tarifs</a></nav>
+<a href="/offre/800/agent-de-reseau">CDI Agent de Reseau Moov Africa Malitel - Mopti, Mali</a>
+<a href="/offre/785/responsable-trading">Responsable Trading Orabank Togo - Lome, Togo</a>
+<a href="/offre/782/assistant-public-information">Volontariat Assistant Public Information UNHCR - Bamako, Mali</a>
+<a href="/offre/800/agent-de-reseau">CDI Agent de Reseau Moov Africa Malitel - Mopti, Mali</a>
+<a href="/offre/12/x">Court</a>
+<a href="/generateur-de-cv">Creer mon CV gratuitement en ligne</a>
+</body></html>
+"""
+
+
+@pytest.fixture
+def _page_ya(monkeypatch):
+    class _Client:
+        async def get(self, url, **k):
+            return _Rep(_PAGE_YA)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+
+
+def test_yaemploi_extrait_les_offres(_page_ya):
+    """Le lecteur du code doit vraiment en tirer des offres : c'est la condition d'ajout."""
+    items = _run(main.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA))
+    assert len(items) == 3, items
+
+
+def test_yaemploi_ecarte_navigation_doublons_et_titres_courts(_page_ya):
+    urls = [i["url"] for i in _run(main.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA))]
+    assert len(urls) == len(set(urls))                       # pas de doublon
+    assert all("/offre/" in u for u in urls)                 # ni /tarifs ni /generateur-de-cv
+    assert not any(u.endswith("/offre/12/x") for u in urls)  # titre trop court
+
+
+def test_yaemploi_urls_absolues(_page_ya):
+    for it in _run(main.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA)):
+        assert it["url"].startswith("https://www.yaemploi-ici.com/offre/"), it["url"]
+
+
+def test_yaemploi_declaree_regionale_et_pas_locale():
+    """scope 'both' et non 'local' : à Cotonou, une offre à Bamako n'est pas locale, et la
+    faire remonter comme telle fausserait le bonus de périmètre de search_sources."""
+    ya = [s for s in main.SOURCE_CATALOG if "yaemploi" in s["url"]]
+    assert len(ya) == 1, ya
+    assert ya[0]["scope"] == "both"
+    assert ya[0]["type"] == "emploi"
+    assert ya[0]["kind"] == "html"
+
+
+def test_les_sources_locales_beninoises_restent_locales():
+    """Garde-fou : l'ajout régional ne doit pas diluer le périmètre local du Bénin."""
+    locales = [s for s in main.SOURCE_CATALOG if s.get("scope") == "local"]
+    assert any("jobsbenin" in s["url"] for s in locales)
+    assert any("novojob" in s["url"] for s in locales)
