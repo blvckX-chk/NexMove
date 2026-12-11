@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.33.0** · 10 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.34.0** · 11 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -71,7 +71,8 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-18 sources dans `SOURCE_CATALOG` (`api/main.py`), plus Adzuna, Himalayas, The Muse, Arbeitnow,
+24 sources dans `SOURCE_CATALOG` (`api/main.py`), dont 22 actives et 2 derrière une variable
+d'environnement (`ENABLE_RELIEFWEB`, `ENABLE_MATCHWORKS`), plus Adzuna, Himalayas, The Muse, Arbeitnow,
 RemoteOK, Remotive, Jobicy et EURAXESS en API. Chaque entrée porte un `scope` — `local`,
 `intl` ou `both` — et `_sources_for_profile` écarte les sources 100 % internationales quand
 l'objectif déclaré est purement local.

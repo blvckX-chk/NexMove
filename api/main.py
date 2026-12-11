@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.33.0"
+VERSION         = "4.34.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -11716,6 +11716,12 @@ SOURCE_CATALOG = [
     # page sont vides ; Sénégal 3, Côte d'Ivoire 20). On l'ajoute quand même : il ne coûte rien
     # tant qu'il est vide et il se remplira si la plateforme prend au Bénin.
     {"url": "https://www.novojob.com/benin/rss",               "type": "emploi",     "scope": "local"},
+    # Novojob Côte d'Ivoire : le MÊME flux par pays, remesuré le 11/12/2026 — http 200 et
+    # 20 offres réelles ce jour-là (« Mécanicien Tourneur Fraiseur H/F », « 01 Chargé de comptes
+    # entreprises H/F »), là où /benin/rss reste vide. Même plateforme, même format, aucun code
+    # nouveau : c'est le gain le moins cher de la liste. scope "both" et non "local" — Abidjan
+    # n'est pas Cotonou, et la faire passer pour locale fausserait le tri.
+    {"url": "https://www.novojob.com/cote-d-ivoire/rss",       "type": "emploi",     "scope": "both"},
     # Jobs Bénin : pas de flux RSS, mais la liste est rendue par le SERVEUR et les URL d'offres
     # suivent /offres/<slug>/. Contenu vérifié : emplois, stages ET formations, tous au Bénin.
     {"url": "https://jobsbenin.org/offres/",                   "type": "emploi",     "scope": "local",
@@ -11741,12 +11747,88 @@ SOURCE_CATALOG = [
     # c'est un arbitrage du Propriétaire, pris en connaissance de cause le 11/12/2026.
     {"url": "https://www.yaemploi-ici.com/offre",              "type": "emploi",     "scope": "both",
      "kind": "html", "motif": r"/offre/\d+/[a-z0-9][a-z0-9-]+$"},
+    # ── SOURCES PROPOSÉES PAR LE PROPRIÉTAIRE le 11/12/2026 ──────────────────────────────
+    # Vingt-huit sites soumis, quatre passes de sondage (robots.txt lu, user-agent déclaré,
+    # délai entre requêtes), et la même règle qu'en v4.16 : on mesure avant d'ajouter, et on
+    # écrit pourquoi on refuse. Quatre sites ont passé la mesure ; la liste des refus, avec la
+    # raison relevée pour chacun, est juste après la fin du catalogue.
+    #
+    # Piège rencontré, qui vaut d'être noté pour la prochaine fois : au deuxième essai, cinq
+    # sites semblaient fournir des dizaines de liens. C'étaient leurs CATÉGORIES, pas leurs
+    # offres (« L'Enseignement, La Formation Et Les Langues », /offres/categorie/emplois). Un
+    # motif trop large transforme une source en annuaire de rubriques. Les motifs ci-dessous
+    # exigent donc tous une marque d'offre INDIVIDUELLE : un identifiant numérique, une
+    # empreinte, ou un préfixe que les pages de rubrique n'ont pas.
+    #
+    # 1) gouv.bj — les opportunités publiques de l'État béninois. 60 liens au motif
+    #    /opportunite/<id>/<slug>, dont 33 titrés côté serveur, avec de vrais intitulés
+    #    (« Recrutement multipostes pour l'unité de gestion du Programme Dogo-bis »).
+    #    RÉSERVE MESURÉE, et c'est ce qui dicte le motif : la page mélange des recrutements et
+    #    des AVIS DE MARCHÉ (demandes de renseignements et de prix, locations d'espaces, appels
+    #    à projets, prix littéraires). Envoyer un appel d'offres à quelqu'un qui cherche un
+    #    emploi, c'est un faux positif qui coûte la confiance. Le motif exige donc « recrut »
+    #    dans le slug : 39 liens gardés sur 60, et les 21 écartés sont bien les avis de marché
+    #    et les sélections de bénéficiaires. Filtrer sur l'URL est grossier mais vérifiable ;
+    #    mieux vaut rater un poste que livrer une commande de mobilier de bureau.
+    {"url": "https://www.gouv.bj/opportunites",                "type": "emploi",     "scope": "local",
+     "kind": "html", "motif": r"/opportunite/\d+/[a-z0-9.-]*recrut[a-z0-9.-]*/?$"},
+    # 2) emploisbenin.bj — RENVERSE LE REFUS DE NOVEMBRE, et il faut le dire franchement : en
+    #    v4.16 j'ai écrit que ce site construisait sa liste en JavaScript. C'était faux, ou ce
+    #    n'est plus vrai. Remesuré le 11/12/2026 : 15 liens au motif /post/<id>, 15 titrés côté
+    #    serveur, avec le niveau requis et l'employeur dans l'intitulé (« Niveau BAC+3 Committed
+    #    To Good (CTG) recrute 02 chargés de su… »). Offres béninoises, d'où scope "local".
+    {"url": "https://emploisbenin.bj/",                        "type": "emploi",     "scope": "local",
+     "kind": "html", "motif": r"/post/\d{3,}$"},
+    # 3) jobartis.ga — plateforme GABONAISE. 20 à 22 liens, tous titrés, employeurs réels
+    #    (École internationale de Genève, Total VIE, Kawas Consulting). Attention au motif :
+    #    /emplois/<slug> renvoie les RUBRIQUES, les offres sont à la racine avec le préfixe
+    #    « emploi- ». Le motif exige ce préfixe et un slug long, ce qui écarte les rubriques.
+    #    scope "both" : le Gabon n'est ni le Bénin ni la CEDEAO, une offre à Libreville n'est
+    #    pas locale pour Cotonou, mais elle reste légitime pour qui cherche en Afrique centrale.
+    {"url": "https://www.jobartis.ga/emplois",                 "type": "emploi",     "scope": "both",
+     "kind": "html", "motif": r"/emploi-[a-z0-9][a-z0-9-]{14,}$"},
+    # 4) matchworks.app — 50 liens au motif /offres/<slug>-<empreinte 8 hex>, 50 titrés, employeurs
+    #    béninois nommés (« Finance Plus Bénin · Comptable junior »). La structure est donc bonne.
+    #    MAIS : sur les 50 relevés, toutes les dates limites affichées tombaient au 17 novembre
+    #    2026, soit TROIS SEMAINES AVANT la mesure. Une source qui ne sert que des offres
+    #    périmées est pire qu'une source absente : elle fait postuler dans le vide. Elle est donc
+    #    déclarée mais INACTIVE par défaut, derrière ENABLE_MATCHWORKS=1, en attendant de vérifier
+    #    si la plateforme se réalimente. Le jour où des dates fraîches apparaissent, il suffit de
+    #    la variable d'environnement — aucun code à reprendre.
+    {"url": "https://matchworks.app/offres/categorie/emplois", "type": "emploi",     "scope": "local",
+     "kind": "html", "motif": r"/offres/[a-z0-9][a-z0-9-]+-[0-9a-f]{8}$",
+     "active_env": "ENABLE_MATCHWORKS"},
 ]
-# NON AJOUTÉS, et pour une raison mesurée : emploisbenin.bj et jobbenin.com construisent leur
-# liste d'offres en JavaScript. Leur HTML ne contient aucun lien d'offre, donc aucun lecteur
-# côté serveur ne peut les voir. Les ajouter reviendrait à déclarer deux sources qui ne
-# renvoient jamais rien. Ils restent atteignables par la recherche web (Tavily), qui indexe
-# les pages rendues.
+# ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
+# Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
+# quoi reprendre si un site change. Tous restent atteignables par la recherche web (Tavily),
+# qui indexe les pages rendues : ne pas être dans le catalogue n'est pas être invisible.
+#
+# Liste rendue en JavaScript — aucun lien d'offre dans le HTML servi :
+#   · jobbenin.com — refus de v4.16 MAINTENU et revérifié : l'accueil ne sert que des
+#     href="/void(0);" et /offres ne contient aucun lien d'offre côté serveur.
+#   · jobivoire.ci — zéro lien d'offre extrait, quel que soit le motif essayé.
+#
+# Accès refusé à un lecteur automatique (on ne contourne pas) :
+#   · anpe.bj — http 503 sur toutes les tentatives.
+#   · emploibenin.com — http 403.      · devex.com — http 403.
+#   · fr.jooble.org — http 403.
+#   · fr.indeed.com — http 401, et un robots.txt de 166 règles. Indeed interdit le moissonnage
+#     dans ses conditions d'utilisation : c'est un non définitif, pas un obstacle technique.
+#
+# Pas d'offre individuelle au motif testé — la page ne sert que de la navigation, des rubriques
+# ou des pages d'institution :
+#   · setondji.org (/explore/opportunites/types/… = des types, pas des offres)
+#   · careers.au.int et ecowas.int/careers (pages d'institution ; les flux trouvés sont des
+#     fils d'actualité, pas des vacances de poste)
+#   · gdiz-benin.com/careers et /fr/nous-rejoindre (pages corporate, pas de liste de postes)
+#   · beninformations.bj · emploibougebenin.com · optioncarriere.bj
+#
+# Zéro lien exploitable relevé :
+#   · travail.gouv.bj · concoursfonctionpublique.gouv.bj · service-public.bj · offresdemplois.bj
+#   · emploi.bsmgroupe.com
+#
+# opportunitiesforafricans.com : DÉJÀ présent plus haut dans ce catalogue (type bourse).
 
 # ── IRCC Entrée express : rondes d'invitations en TEMPS RÉEL (open data officiel, cache 6 h) ──
 IRCC_ROUNDS_URL = os.getenv("IRCC_ROUNDS_URL",
