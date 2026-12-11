@@ -149,12 +149,19 @@ def test_les_sources_locales_restent_la_pour_un_objectif_international():
 
 
 def test_les_sites_en_javascript_ne_sont_pas_declares():
-    """emploisbenin.bj et jobbenin.com construisent leur liste en JS : leur HTML ne contient
-    aucun lien d'offre. Les déclarer reviendrait à annoncer des sources muettes."""
+    """Écrit en v4.16 pour DEUX domaines, corrigé en v4.34 pour n'en garder qu'un.
+
+    À l'époque j'avais relevé que emploisbenin.bj ET jobbenin.com rendaient leur liste en
+    JavaScript. Remesuré le 11/12/2026 : emploisbenin.bj sert bien ses offres côté serveur
+    (15 liens /post/<id>, tous titrés). Le constat de novembre était faux, ou n'est plus
+    vrai ; dans les deux cas la source est maintenant déclarée, et ce test ne doit plus
+    l'interdire — voir test_emploisbenin_renverse_le_refus_de_novembre.
+
+    jobbenin.com, lui, a été revérifié le même jour et le refus TIENT : son accueil ne sert
+    que des href="/void(0);" et sa page /offres ne contient aucun lien d'offre."""
     urls = " ".join(s["url"] for s in main.SOURCE_CATALOG)
-    for domaine in ("emploisbenin.bj", "jobbenin.com"):
-        assert domaine not in urls, (
-            f"{domaine} rend ses offres en JavaScript : aucun lecteur côté serveur ne les voit")
+    assert "jobbenin.com" not in urls, (
+        "jobbenin.com rend ses offres en JavaScript : aucun lecteur côté serveur ne les voit")
 
 
 # ── Yaemploi-ici · source régionale CEDEAO (v4.30) ───────────────────────────────────────
@@ -217,3 +224,223 @@ def test_les_sources_locales_beninoises_restent_locales():
     locales = [s for s in main.SOURCE_CATALOG if s.get("scope") == "local"]
     assert any("jobsbenin" in s["url"] for s in locales)
     assert any("novojob" in s["url"] for s in locales)
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# Les quatre sources proposées par le Propriétaire le 11/12/2026, après sondage.
+# Les extraits ci-dessous reproduisent la STRUCTURE relevée sur chaque site ; les intitulés
+# sont inventés, pour que la CI ne dépende ni du réseau ni du contenu du jour.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+def _motif(fragment):
+    """Le motif réellement déclaré dans le catalogue, pas une copie qui pourrait diverger."""
+    src = [s for s in main.SOURCE_CATALOG if fragment in s["url"]]
+    assert len(src) == 1, f"{fragment}: {src}"
+    return src[0], src[0]["motif"]
+
+
+def _lire(url, motif, page, monkeypatch):
+    class _Client:
+        async def get(self, u, **k):
+            return _Rep(page)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    return _run(main.fetch_html_listing(url, motif))
+
+
+# ── 1. gouv.bj : recrutements publics MÉLANGÉS à des avis de marché ─────────────────────
+_PAGE_GOUV = """
+<html><body>
+<a href="https://www.gouv.bj/opportunite/193/recrutement-multipostes-unite-gestion-programme-dogo/">
+  Recrutement multipostes pour l'unité de gestion du Programme Dogo</a>
+<a href="https://www.gouv.bj/opportunite/191/avis-recrutement-deux-pharmaciens-autorite-regulation/">
+  Avis de recrutement de deux pharmaciens au profit de l'autorité de régulation</a>
+<a href="https://www.gouv.bj/opportunite/188/demande-renseignements-prix-acquisition-mobiliers-bureau/">
+  Demande de renseignements et de prix pour l'acquisition de mobiliers de bureau</a>
+<a href="https://www.gouv.bj/opportunite/187/avis-demande-renseignements-prix-adrp-/">
+  Avis de demande de renseignements et de prix (ADRP)</a>
+<a href="https://www.gouv.bj/opportunite/185/appel-candidatures-grand-prix-litteraire-edition-2025/">
+  Appel à candidatures pour le grand prix littéraire, édition 2025</a>
+<a href="https://www.gouv.bj/opportunite/184/location-divers-espaces-pole-agroalimentaire-marche-gros/">
+  Location de divers espaces au pôle agroalimentaire du marché de gros</a>
+<a href="/opportunites">Toutes les opportunités</a>
+</body></html>
+"""
+
+
+def test_gouv_bj_ne_garde_que_les_recrutements(monkeypatch):
+    """La réserve mesurée : la page mêle recrutements et marchés publics. Envoyer une
+    commande de mobilier de bureau à quelqu'un qui cherche un emploi est un faux positif
+    qui coûte la confiance, donc le motif exige « recrut » dans le slug."""
+    _, motif = _motif("gouv.bj/opportunites")
+    items = _lire("https://www.gouv.bj/opportunites", motif, _PAGE_GOUV, monkeypatch)
+    assert len(items) == 2, items
+    assert all("recrut" in i["url"] for i in items)
+
+
+def test_gouv_bj_ecarte_nommement_les_avis_de_marche(monkeypatch):
+    _, motif = _motif("gouv.bj/opportunites")
+    urls = " ".join(i["url"] for i in _lire(
+        "https://www.gouv.bj/opportunites", motif, _PAGE_GOUV, monkeypatch))
+    for ecarte in ("demande-renseignements-prix", "adrp", "prix-litteraire", "location-divers"):
+        assert ecarte not in urls, ecarte
+
+
+def test_gouv_bj_declaree_locale_officielle():
+    src, _ = _motif("gouv.bj/opportunites")
+    assert src["scope"] == "local" and src["type"] == "emploi" and src["kind"] == "html"
+
+
+# ── 2. emploisbenin.bj : le refus de novembre est renversé ──────────────────────────────
+_PAGE_EMPLOISBENIN = """
+<html><body>
+<a href="/post/44397">Niveau BEPC — superviseurs pour entreprise de sécurité, dépôt le 20/12</a>
+<a href="/post/44382">Niveau BAC+3 — une organisation humanitaire recrute 02 chargés de suivi</a>
+<a href="/post/44370">Niveau BAC+2 — assistant administratif et comptable, Cotonou</a>
+<a href="/post/44370">Niveau BAC+2 — assistant administratif et comptable, Cotonou</a>
+<a href="/post/12">Voir</a>
+<a href="/categorie/emploi">Emploi</a>
+<a href="/post/44351/commentaires">Commentaires de l'offre, à ne pas prendre pour une offre</a>
+</body></html>
+"""
+
+
+def test_emploisbenin_renverse_le_refus_de_novembre(monkeypatch):
+    """En v4.16 j'avais écrit que ce site rendait sa liste en JavaScript. Remesuré le
+    11/12/2026 : 15 liens au motif /post/<id>, tous titrés côté serveur. Le refus était
+    faux, ou ne l'est plus — dans les deux cas, on corrige au lieu de le recopier."""
+    _, motif = _motif("emploisbenin.bj")
+    items = _lire("https://emploisbenin.bj/", motif, _PAGE_EMPLOISBENIN, monkeypatch)
+    assert len(items) == 3, items
+    assert all(i["titre"] for i in items)
+
+
+def test_emploisbenin_ecarte_doublons_titres_courts_et_sous_pages(monkeypatch):
+    _, motif = _motif("emploisbenin.bj")
+    urls = [i["url"] for i in _lire(
+        "https://emploisbenin.bj/", motif, _PAGE_EMPLOISBENIN, monkeypatch)]
+    assert len(urls) == len(set(urls))                      # doublon écarté
+    assert not any(u.endswith("/post/12") for u in urls)    # « Voir » : titre trop court
+    assert not any("/commentaires" in u for u in urls)      # sous-page, pas une offre
+    assert not any("/categorie/" in u for u in urls)        # rubrique
+
+
+def test_emploisbenin_declaree_locale():
+    src, _ = _motif("emploisbenin.bj")
+    assert src["scope"] == "local"
+
+
+# ── 3. jobartis.ga : les offres sont à la racine, les rubriques sous /emplois/ ───────────
+_PAGE_JOBARTIS = """
+<html><body>
+<a href="/emplois/informatique-telecoms">L'informatique Et Les Télécoms</a>
+<a href="/emplois/enseignement-formation-langues">L'Enseignement, La Formation Et Les Langues</a>
+<a href="/emploi-un-etablissement-scolaire-international-coordinateur-pedagogique-libreville">
+  Un établissement scolaire international recherche un coordinateur pédagogique, Libreville</a>
+<a href="/emploi-un-groupe-energetique-economiste-junior-programme-international">
+  Un groupe énergétique recrute un économiste junior pour son programme international</a>
+<a href="/emploi-court">Court</a>
+<a href="/emplois">Toutes les offres</a>
+</body></html>
+"""
+
+
+def test_jobartis_prend_les_offres_et_pas_les_rubriques(monkeypatch):
+    """Le piège du deuxième sondage : /emplois/<slug> renvoie les RUBRIQUES. Un motif trop
+    large aurait transformé la source en annuaire de catégories."""
+    _, motif = _motif("jobartis.ga")
+    items = _lire("https://www.jobartis.ga/emplois", motif, _PAGE_JOBARTIS, monkeypatch)
+    assert len(items) == 2, items
+    assert all("/emploi-" in i["url"] for i in items)
+    assert not any("/emplois/" in i["url"] for i in items)
+
+
+def test_jobartis_gabon_nest_pas_declaree_locale():
+    """Le Gabon n'est ni le Bénin ni la CEDEAO : une offre à Libreville n'est pas locale
+    pour Cotonou. scope 'both' ne prend ni bonus ni malus dans search_sources."""
+    src, _ = _motif("jobartis.ga")
+    assert src["scope"] == "both", src
+
+
+# ── 4. matchworks.app : structure bonne, offres périmées → déclarée mais inactive ────────
+_PAGE_MATCHWORKS = """
+<html><body>
+<a href="/offres/categorie/emplois">Emplois</a>
+<a href="/offres/categorie/stages">Stages</a>
+<a href="/offres/vendeuse-une-boutique-de-pret-a-porter-bedacdfc">
+  Une boutique de prêt-à-porter — vendeuse — date limite : 17 nov. 2026</a>
+<a href="/offres/comptable-junior-un-cabinet-de-gestion-1a2b3c4d">
+  Un cabinet de gestion — comptable junior — date limite : 17 nov. 2026</a>
+<a href="/offres/x-aabbccdd">Court</a>
+</body></html>
+"""
+
+
+def test_matchworks_structure_lisible_mais_source_inactive(monkeypatch):
+    """Le motif marche — ce n'est pas lui qui bloque. Ce qui bloque, c'est que les 50 offres
+    relevées affichaient toutes une date limite au 17 novembre 2026, soit trois semaines
+    avant la mesure. Une source qui ne sert que du périmé fait postuler dans le vide."""
+    src, motif = _motif("matchworks.app")
+    items = _lire(src["url"], motif, _PAGE_MATCHWORKS, monkeypatch)
+    assert len(items) == 2, items
+    assert not any("/categorie/" in i["url"] for i in items)
+    assert src["active_env"] == "ENABLE_MATCHWORKS"
+
+
+def test_matchworks_absente_du_catalogue_actif_sans_sa_variable(monkeypatch):
+    monkeypatch.delenv("ENABLE_MATCHWORKS", raising=False)
+    actives = [s["url"] for s in main.SOURCE_CATALOG
+               if not s.get("active_env") or os.getenv(s["active_env"])]
+    assert not any("matchworks" in u for u in actives)
+
+
+def test_matchworks_presente_quand_la_variable_est_posee(monkeypatch):
+    monkeypatch.setenv("ENABLE_MATCHWORKS", "1")
+    actives = [s["url"] for s in main.SOURCE_CATALOG
+               if not s.get("active_env") or os.getenv(s["active_env"])]
+    assert any("matchworks" in u for u in actives)
+
+
+# ── 5. Novojob Côte d'Ivoire : le flux par pays, là où celui du Bénin reste vide ─────────
+def test_novojob_deux_flux_pays_distincts():
+    nj = {s["url"]: s for s in main.SOURCE_CATALOG if "novojob" in s["url"]}
+    assert len(nj) == 2, nj
+    benin = next(s for u, s in nj.items() if "/benin/" in u)
+    civ = next(s for u, s in nj.items() if "cote-d-ivoire" in u)
+    assert benin["scope"] == "local"          # Cotonou, c'est local
+    assert civ["scope"] == "both"             # Abidjan, non
+    assert "kind" not in civ                  # vrai flux RSS, pas de lecture HTML
+
+
+# ── 6. Garde-fous sur l'ensemble ─────────────────────────────────────────────────────────
+def test_les_sites_refuses_restent_hors_du_catalogue():
+    """Un refus mesuré ne doit pas réapparaître par distraction. jobbenin.com rend sa liste
+    en JavaScript, indeed l'interdit dans ses conditions, les autres renvoient 403/503."""
+    urls = " ".join(s["url"] for s in main.SOURCE_CATALOG)
+    for refuse in ("jobbenin.com", "jobivoire.ci", "anpe.bj", "emploibenin.com",
+                   "indeed.com", "jooble.org", "devex.com", "setondji.org",
+                   "careers.au.int", "ecowas.int", "gdiz-benin.com", "optioncarriere.bj"):
+        assert refuse not in urls, refuse
+
+
+def test_tout_motif_html_exige_une_marque_doffre_individuelle():
+    """La leçon du deuxième sondage, transformée en garde-fou : tout motif de lecture HTML
+    doit ancrer sa fin (\\$) pour ne pas happer les sous-pages, et exiger autre chose qu'un
+    mot — un identifiant, une empreinte, un préfixe — sinon il ramène des rubriques."""
+    htmls = [s for s in main.SOURCE_CATALOG if s.get("kind") == "html"]
+    assert len(htmls) >= 6, len(htmls)
+    for s in htmls:
+        m = s["motif"]
+        assert m.endswith("$"), (s["url"], m)
+        assert any(marque in m for marque in (r"\d", "0-9a-f", "{1", "emploi-", "recrut")), \
+            (s["url"], m)
+
+
+def test_chaque_source_declare_un_type_et_un_scope_connus():
+    """Le scope est contraint : search_sources ne sait traiter que ces trois valeurs, et une
+    quatrième passerait silencieusement sans bonus ni malus. Les types, eux, sont lus dans
+    le catalogue plutôt que recopiés ici : le garde-fou sert à empêcher une FAUTE DE FRAPPE
+    sur une source ajoutée, pas à figer la nomenclature."""
+    types = {"emploi", "bourse", "ong", "fellowship"}
+    for s in main.SOURCE_CATALOG:
+        assert s["type"] in types, s
+        assert s["scope"] in {"local", "intl", "both"}, s
