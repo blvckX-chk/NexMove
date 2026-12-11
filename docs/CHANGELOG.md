@@ -2,6 +2,20 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.33 — Deux workers, une seule session
+**Priorité décidée avec le Propriétaire le 11 décembre 2026**, après la mise en production de la v4.32.
+
+- **Le verrou par utilisateur ne protégeait que la moitié du trafic.** `_user_locks` est un dictionnaire d'`asyncio.Lock` en mémoire du processus, et il y a deux workers uvicorn. La session étant enregistrée en un seul bloc JSON, deux messages du même utilisateur arrivés sur des workers différents s'écrasaient l'un l'autre. Mesure, deux processus et dix messages chacun : **10 incréments conservés sur 20**.
+- **`db.VerrouPartage`** : un verrou SQLite par utilisateur, pris en une seule instruction SQL conditionnelle, donc atomique entre workers. **20 sur 20** après, pour **2,15 ms par message** mesurées, à comparer aux secondes d'un appel au modèle. La contrainte des 2 Go ne tranche pas ici.
+- **La clé est hachée** : la table ne porte aucun identifiant de personne, donc rien à ajouter à l'effacement RGPD.
+- **Le verrou expire au bout de 180 s** : un worker qui meurt en plein traitement ne bloque personne jusqu'au redémarrage.
+- **Fail-open assumé** : si le verrou n'est pas obtenu en 45 s, le message est traité quand même et la chose est journalisée. Deux traitements concurrents peuvent perdre un compteur ; ne pas répondre perd la personne.
+- **Ce que je proposais d'abord était faux.** Une écriture atomique avec comparaison de version ne marche pas : le conflit n'apparaît qu'à l'écriture finale, quand la réponse est déjà envoyée et les appels au modèle déjà payés, donc impossible à rejouer. C'est le traitement entier qu'il faut sérialiser, ce que le verrou local faisait déjà sur un seul worker.
+- **Cinq écritures de fond réparées au passage.** Relances, rappels testeurs, nudge, récompense de parrainage, débit des crédits d'un recruteur : toutes modifiaient la session de quelqu'un d'autre à partir d'une copie lue bien plus tôt, puis la réécrivaient en entier. `_maj_session` prend le verrou, relit et applique sur la version fraîche. Les deux plus coûteuses étaient la récompense de parrainage et le débit de crédits, qui pouvaient disparaître sans trace.
+- **`/api/chat` n'avait aucun verrou**, pas même local : ce chemin historique (n8n) traite un message complet sans passer par `route_incoming`. Deux messages reçus par là s'écrasaient même sur un seul worker. Il est maintenant sous le même verrou.
+- Ce qui reste à faire : les tâches `asyncio.create_task` sans référence, qui peuvent être ramassées en cours de route et dont les messages en vol sont perdus au redéploiement.
+- 17 tests ; 1302 au total.
+
 ## v4.32 — Ne plus poser deux questions d'affilée sans rien faire
 **Question du Propriétaire, 10 décembre 2026** : est-ce que le bot demande toujours plus d'informations avant de répondre, quand il lui en manque ? La réponse était « pas toujours, mais rien ne l'empêche d'enchaîner ».
 

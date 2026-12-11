@@ -977,6 +977,86 @@ class Cache:
         con.commit(); con.close()
 
 
+class VerrouPartage:
+    """Verrou par utilisateur PARTAGÉ entre les deux workers uvicorn.
+
+    Pourquoi. `main._user_locks` est un dictionnaire d'`asyncio.Lock` en mémoire du processus.
+    Il y a deux workers, donc deux dictionnaires : deux messages du même utilisateur qui
+    tombent chacun sur un worker ne sont pas sérialisés, et la session est un blob JSON écrit
+    en entier (`SessionManager.set`). Le second write écrase donc tout ce que le premier a
+    fait. Mesuré le 11/12/2026, deux processus et dix messages chacun : **10 incréments
+    conservés sur 20**. C'est le même mécanisme que l'incident v4.12 sur les compteurs en
+    mémoire, cette fois sur la session elle-même.
+
+    La clé est HACHÉE : la table ne contient aucun identifiant, donc rien à effacer au titre
+    du droit à l'effacement, et rien à ajouter à `_DELETE_BY_USER`.
+
+    Le verrou EXPIRE (`ttl`) : si un worker meurt en plein traitement, le verrou se libère
+    tout seul. Le ttl doit donc dépasser le traitement le plus long (cascade LLM + recherche
+    web), sinon deux traitements repartiraient en parallèle.
+    """
+
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE IF NOT EXISTS verrous (cle TEXT PRIMARY KEY, "
+                    "proprietaire TEXT, expire_a REAL)")
+        con.commit(); con.close()
+
+    @staticmethod
+    def _cle(brut: str) -> str:
+        return hashlib.sha256(str(brut or "").encode("utf-8")).hexdigest()[:24]
+
+    def essayer(self, brut: str, ttl: float = 120.0) -> str:
+        """Tente de prendre le verrou SANS attendre. Rend un jeton, ou "" si déjà pris.
+
+        Une seule instruction SQL, donc atomique entre workers : la mise à jour ne s'applique
+        que si le verrou en place est expiré.
+        """
+        cle, jeton, maintenant = self._cle(brut), secrets.token_hex(8), time.time()
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            cur = con.execute(
+                "INSERT INTO verrous(cle, proprietaire, expire_a) VALUES(?,?,?) "
+                "ON CONFLICT(cle) DO UPDATE SET proprietaire=excluded.proprietaire, "
+                "expire_a=excluded.expire_a WHERE verrous.expire_a <= ?",
+                (cle, jeton, maintenant + ttl, maintenant))
+            con.commit()
+            pris = bool(cur.rowcount)
+            if pris:
+                # Purge des verrous oubliés depuis longtemps : la table reste minuscule.
+                con.execute("DELETE FROM verrous WHERE expire_a <= ?", (maintenant - 3600,))
+                con.commit()
+        finally:
+            con.close()
+        return jeton if pris else ""
+
+    def rendre(self, brut: str, jeton: str) -> bool:
+        """Rend le verrou, seulement si on en est bien le propriétaire."""
+        if not jeton:
+            return False
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            cur = con.execute("DELETE FROM verrous WHERE cle=? AND proprietaire=?",
+                              (self._cle(brut), jeton))
+            con.commit()
+            return bool(cur.rowcount)
+        finally:
+            con.close()
+
+    def prendre(self, brut: str, ttl: float = 120.0, attente: float = 30.0) -> str:
+        """Version BLOQUANTE, pour du code synchrone (scripts, tests). Le code asynchrone de
+        `main.py` passe par `essayer` et attend avec `asyncio.sleep`, pour ne pas bloquer la
+        boucle d'événements d'un worker entier."""
+        fin = time.time() + max(0.0, attente)
+        while True:
+            jeton = self.essayer(brut, ttl=ttl)
+            if jeton or time.time() >= fin:
+                return jeton
+            time.sleep(0.05)
+
+
 class LinkStore:
     """Raccourcisseur de liens maison : un code court -> URL cible, avec comptage de clics.
     Sert à n'afficher QU'UN lien propre par offre et à pouvoir mesurer/mettre à jour ensuite."""
@@ -1134,6 +1214,7 @@ premium_store = PremiumStore()
 credit_store = CreditStore()
 referral_store = ReferralStore()
 cache = Cache()
+verrous = VerrouPartage()
 link_store = LinkStore()
 recruiter_offer_store = RecruiterOfferStore()
 
