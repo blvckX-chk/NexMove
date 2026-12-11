@@ -2,6 +2,16 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.33 — Yaemploi-ici : une source régionale, mesurée avant d'être ajoutée
+**Renumérotée le 11 décembre 2026.** Cette entrée est sortie sous le numéro v4.30, déjà pris par le travail mené en parallèle sur le projet cloud : le bump de version de mon commit visait une ancre « 4.29 » qui n'existait plus sur `main`, passé entre-temps en 4.32. Le remplacement n'a donc rien fait, en silence, faute d'avoir vérifié que l'ancre existait. La source est partie sans numéro ; elle porte maintenant le sien.
+
+**Source proposée par le Propriétaire le 11 décembre 2026.**
+
+- **Vérifiée avant ajout**, selon la méthode posée en v4.16. Pas de flux RSS, mais la liste est rendue par le serveur : aucun `__NEXT_DATA__`, aucun point de montage React, Angular ou Nuxt dans le HTML. Un `sitemap.xml` déclare 145 offres au motif `/offre/<id>/<slug>`. `fetch_html_listing`, tel qu'il est écrit, en extrait 18 offres de la page de liste, avec des titres riches : type de contrat, employeur, ville et pays. Une page d'offre fait environ 4 600 signes lisibles côté serveur. Le `robots.txt` autorise explicitement les agents d'IA et n'interdit que les espaces privés.
+- **Déclarée `scope: "both"`, pas `"local"`.** Sur l'échantillon relevé, les offres sont maliennes, ivoiriennes, sénégalaises, togolaises et camerounaises, avec des employeurs réels (UEMOA, Orabank, UNHCR, Moov Africa). À Cotonou, une offre à Bamako n'est pas locale : la déclarer ainsi lui donnerait un bonus de périmètre qu'elle ne mérite pas et fausserait le tri. `"both"` reste éligible partout, sans bonus ni malus.
+- **Dit franchement dans le code** : ce site est aussi un concurrent direct (générateur de CV, lettre de motivation, assistant, page de tarifs). On l'ajoute pour ses offres, qui sont réelles. C'est un arbitrage du Propriétaire, pris en connaissance de cause.
+- 5 tests, dont un garde-fou qui vérifie que l'ajout régional ne dilue pas le périmètre local du Bénin. Aucun ne touche au réseau.
+
 ## v4.32 — Ne plus poser deux questions d'affilée sans rien faire
 **Question du Propriétaire, 10 décembre 2026** : est-ce que le bot demande toujours plus d'informations avant de répondre, quand il lui en manque ? La réponse était « pas toujours, mais rien ne l'empêche d'enchaîner ».
 
@@ -62,14 +72,6 @@ La détection d'un retour était **trois listes de tournures exactes**. Mesurée
 - **Quatre mises en page** au lieu d'une : `edito`, `geant`, `demo`, `etapes`. Le fond alterne nuit, crème et ambre. Deux affiches voisines dans un fil ne se ressemblent plus.
 - **Le lien entre elles** reste : fond à losanges, bandeau kente, marque, folio, pied en libellés.
 - Dans la mise en page `edito`, le texte descend en bas de page sous un filet : la respiration texturée est **encadrée par du contenu des deux côtés**, au lieu de traîner en fin d'affiche.
-
-## v4.30 — Yaemploi-ici : une source régionale, mesurée avant d'être ajoutée
-**Source proposée par le Propriétaire le 11 décembre 2026.**
-
-- **Vérifiée avant ajout**, selon la méthode posée en v4.16. Pas de flux RSS, mais la liste est rendue par le serveur : aucun `__NEXT_DATA__`, aucun point de montage React, Angular ou Nuxt dans le HTML. Un `sitemap.xml` déclare 145 offres au motif `/offre/<id>/<slug>`. `fetch_html_listing`, tel qu'il est écrit, en extrait 18 offres de la page de liste, avec des titres riches : type de contrat, employeur, ville et pays. Une page d'offre fait environ 4 600 signes lisibles côté serveur. Le `robots.txt` autorise explicitement les agents d'IA et n'interdit que les espaces privés.
-- **Déclarée `scope: "both"`, pas `"local"`.** Sur l'échantillon relevé, les offres sont maliennes, ivoiriennes, sénégalaises, togolaises et camerounaises, avec des employeurs réels (UEMOA, Orabank, UNHCR, Moov Africa). À Cotonou, une offre à Bamako n'est pas locale : la déclarer ainsi lui donnerait un bonus de périmètre qu'elle ne mérite pas et fausserait le tri. `"both"` reste éligible partout, sans bonus ni malus.
-- **Dit franchement dans le code** : ce site est aussi un concurrent direct (générateur de CV, lettre de motivation, assistant, page de tarifs). On l'ajoute pour ses offres, qui sont réelles. C'est un arbitrage du Propriétaire, pris en connaissance de cause.
-- 5 tests, dont un garde-fou qui vérifie que l'ajout régional ne dilue pas le périmètre local du Bénin. Aucun ne touche au réseau.
 
 ## v4.29 — Garder le fil : la demande du moment prime sur la fiche
 **Deux constats d'usage réel des 7 et 8 décembre 2026.**
