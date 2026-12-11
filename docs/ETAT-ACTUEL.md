@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.32.0** · 10 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.33.0** · 11 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,8 +47,8 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1285**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 36, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1302**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 37, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, verrou partagé entre workers, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -231,6 +231,37 @@ de routage payaient un appel au modèle avant d'atteindre les mots-clés gratuit
 messages de candidats. L'étape a maintenant ses propres indices, côté employeur seulement, et
 une posture candidat élargie aux possessifs (« mes candidatures », « mon cv »). **0 sur 68**
 après, les sept messages de recruteurs testés étant toujours pris.
+
+## Deux workers, une seule session (v4.33)
+Le VPS fait tourner **2 workers uvicorn**, et la session est enregistrée en **un seul bloc
+JSON** (`SessionManager.set`). Le verrou par utilisateur était un dictionnaire d'`asyncio.Lock`
+en mémoire de chaque processus : deux messages du même utilisateur arrivés sur des workers
+différents n'étaient pas sérialisés, et le second write écrasait tout ce que le premier avait
+fait. Mesuré le 11/12/2026, deux processus et dix messages chacun : **10 incréments conservés
+sur 20**, puis **20 sur 20** avec le verrou partagé. La déduplication des webhooks, elle,
+passait déjà par le cache partagé et tenait entre workers.
+
+`db.VerrouPartage` est un verrou SQLite par utilisateur, pris en une seule instruction
+(`INSERT … ON CONFLICT … WHERE expire_a <= maintenant`), donc atomique entre workers. Coût
+mesuré : **2,15 ms par message**, à comparer aux secondes d'un appel au modèle. La clé est
+**hachée** : la table ne contient aucun identifiant, donc rien à effacer au titre du droit à
+l'effacement. Le verrou **expire** au bout de 180 s, pour qu'un worker qui meurt en plein
+traitement ne bloque personne, et il est **fail-open** : non obtenu au bout de 45 s, le message
+est traité quand même et la chose est journalisée. C'est l'asymétrie des coûts qui le décide,
+deux traitements concurrents peuvent perdre un compteur, ne pas répondre perd la personne.
+
+Une écriture atomique avec comparaison de version ne répondrait pas au problème : le conflit
+n'apparaît qu'à l'écriture finale, quand la réponse est déjà partie et les appels au modèle
+déjà payés. C'est le traitement entier qu'il faut sérialiser.
+
+**Les écritures faites hors du chemin des messages passent par `_maj_session`.** Les relances,
+les rappels testeurs, le nudge, la récompense de parrainage et le débit des crédits d'un
+recruteur modifiaient la session de quelqu'un d'autre à partir d'une copie lue bien plus tôt,
+parfois au début d'une boucle sur tous les utilisateurs. `_maj_session` prend le verrou, relit
+la session et applique la modification sur la version fraîche. Les deux plus coûteux étaient la
+récompense de parrainage et le débit de crédits, qui pouvaient disparaître sans trace.
+`/api/chat`, le chemin historique n8n, traitait un message complet sans aucun verrou : il est
+maintenant sous le même verrou que les webhooks.
 
 ## Programme testeurs
 Le palier **testeur** n'est ni gratuit ni payant : même confort que le Premium (pas de quota,

@@ -7,6 +7,7 @@ import ipaddress, socket
 from datetime import datetime, timezone, timedelta, date, time as dtime
 from typing import Optional, Any
 from collections import deque
+from contextlib import asynccontextmanager
 
 import fitz
 import httpx
@@ -103,7 +104,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.32.0"
+VERSION         = "4.33.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -405,7 +406,7 @@ import routage as rt          # ordre de la chaîne d'aiguillage du texte libre 
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
-                link_store, recruiter_offer_store)
+                link_store, recruiter_offer_store, verrous)
 from fastapi.responses import RedirectResponse, PlainTextResponse
 
 
@@ -5919,10 +5920,9 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
                 if parrain:
                     cnt = referral_store.count_completed(parrain)
                     if cnt and cnt % REFERRAL_GOAL == 0:
-                        ps = session_manager.get(parrain)
+                        ps = await _maj_session(
+                            parrain, lambda x: _apply_premium(x, "premium", REFERRAL_REWARD_DAYS))
                         if ps:
-                            _apply_premium(ps, "premium", REFERRAL_REWARD_DAYS)
-                            session_manager.set(parrain, ps)
                             if _valid_id(ps.get("chat_id")):
                                 await send_message(str(ps.get("chat_id")),
                                     f"🎉 *Parrainage réussi !* Tu as {cnt} filleuls → *{REFERRAL_REWARD_DAYS} jours Premium* offerts. Tape /monabo.")
@@ -7538,9 +7538,12 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         debite = 0
         if not force and rec_sess:
             debite = cost
-            rec_sess["credits"] = max(0, rec_bal - cost)
             try:
-                session_manager.set(o.get("recruiter_id"), rec_sess)
+                # Le solde est relu sous verrou : un message du recruteur pendant la diffusion
+                # écrasait le débit, et l'offre partait sans être payée.
+                def _debite(x, _c=cost):
+                    x["credits"] = max(0, _credit_balance(x) - _c)
+                await _maj_session(o.get("recruiter_id"), _debite)
             except Exception as e:
                 logger.warning(f"[valider] débit crédits: {e}")
         recruiter_offer_store.set_status(oid, "validee", by=session.get("user_id"), broadcast_count=sent)
@@ -10675,9 +10678,78 @@ def _user_lock(user_id: str) -> asyncio.Lock:
                 _user_locks.pop(k, None)
     return lk
 
+# Attente maximale du verrou partagé, et sa durée de vie. Le ttl doit dépasser le traitement
+# le plus long (cascade LLM + recherche web), sinon deux traitements du même utilisateur
+# repartiraient en parallèle ; l'attente doit rester sous le ttl, sinon on attendrait un verrou
+# déjà périmé.
+_VERROU_TTL     = 180.0
+_VERROU_ATTENTE = 45.0
+
+
+@asynccontextmanager
+async def _verrou_utilisateur(user_id: str):
+    """Sérialise le traitement d'un utilisateur, y compris ENTRE les deux workers uvicorn.
+
+    `_user_lock` ne vaut que dans un processus, et il y en a deux : deux messages du même
+    utilisateur arrivés sur des workers différents écrivaient la session chacun de leur côté,
+    et comme elle est enregistrée en un seul bloc JSON, le dernier write écrasait l'autre.
+    Mesuré le 11/12/2026 : 10 incréments conservés sur 20.
+
+    Si le verrou partagé n'est pas obtenu dans le délai, **on traite quand même** et on le
+    journalise. Les deux erreurs ne coûtent pas pareil : laisser passer deux traitements
+    concurrents peut perdre un compteur, ne pas répondre du tout perd la personne.
+    """
+    async with _user_lock(str(user_id)):            # même worker : gratuit, immédiat
+        jeton, fin = "", time.monotonic() + _VERROU_ATTENTE
+        while True:
+            try:
+                jeton = verrous.essayer(user_id, ttl=_VERROU_TTL)
+            except Exception as e:                  # une base indisponible ne doit pas bloquer
+                logger.warning(f"[verrou] indisponible, on traite sans : {e}")
+                break
+            if jeton or time.monotonic() >= fin:
+                break
+            await asyncio.sleep(0.1)
+        if not jeton:
+            logger.warning(f"[verrou] non obtenu en {_VERROU_ATTENTE:.0f}s, traitement quand même")
+        try:
+            yield
+        finally:
+            if jeton:
+                try:
+                    verrous.rendre(user_id, jeton)
+                except Exception as e:
+                    logger.warning(f"[verrou] non rendu (il expirera) : {e}")
+
+
+async def _maj_session(user_id: str, applique) -> Optional[dict]:
+    """Modifie la session de QUELQU'UN D'AUTRE, sous verrou et sur une relecture fraîche.
+
+    Les tâches de fond (relances, rappels testeurs, nudge, récompense de parrainage, débit des
+    crédits d'un recruteur) tenaient en main une session lue bien plus tôt, parfois au début
+    d'une boucle sur tous les utilisateurs, puis la réécrivaient en entier. Entre les deux, la
+    personne avait pu envoyer un message : son profil, son étape ou son compteur repartaient à
+    la valeur d'avant. Une récompense de parrainage ou un débit de crédits disparaissait ainsi
+    sans laisser de trace.
+
+    `applique` reçoit la session FRAÎCHE et la modifie sur place. Rend la session écrite, ou
+    None si la personne n'existe plus (compte supprimé entre-temps).
+    """
+    uid = str(user_id or "")
+    if not uid:
+        return None
+    async with _verrou_utilisateur(uid):
+        s = session_manager.get(uid)
+        if s is None:
+            return None
+        applique(s)
+        session_manager.set(uid, s)
+        return s
+
+
 async def route_incoming(channel, user_id, chat_id, username, raw):
-    # Un seul traitement à la fois par utilisateur (évite les écritures de session concurrentes).
-    async with _user_lock(str(user_id)):
+    # Un seul traitement à la fois par utilisateur, sur les DEUX workers.
+    async with _verrou_utilisateur(str(user_id)):
         try:
             return await _route_incoming(channel, user_id, chat_id, username, raw)
         except Exception as e:
@@ -11092,6 +11164,14 @@ JSON: {{"titre_poste":"","resume_professionnel":"","competences_mises_en_avant":
 
 @app.post("/api/chat")
 async def chat(request: ChatRequest, _auth: bool = Depends(verify_api_key)):
+    """Chemin historique (n8n). Il traite un message complet SANS passer par route_incoming,
+    donc il n'avait aucun verrou, pas même local : deux messages reçus par ce chemin
+    s'écrasaient l'un l'autre même sur un seul worker."""
+    async with _verrou_utilisateur(str(request.user_id)):
+        return await _chat_sous_verrou(request)
+
+
+async def _chat_sous_verrou(request: ChatRequest):
     uid = request.user_id
     session = session_manager.get(uid) or session_manager.create_default(uid, request.chat_id, request.username)
     session["channel"] = "telegram"
@@ -13482,8 +13562,8 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
             await send_message(s["chat_id"],
                                f"🧪 *Petit point testeur* — {silence} jours sans nouvelles.\n\n{q}\n\n"
                                "_Réponds ici en français, pas besoin de commande. `/stop` si tu préfères qu'on te laisse._")
-            s["testeur_rappel_le"] = now.isoformat()
-            session_manager.set(s.get("user_id"), s)
+            await _maj_session(s.get("user_id"),
+                               lambda x, _t=now.isoformat(): x.update({"testeur_rappel_le": _t}))
             envoyes += 1
         except Exception as e:
             logger.warning(f"[rappel-testeur] {s.get('user_id')}: {e}")
@@ -13568,8 +13648,8 @@ async def relances(_auth: bool = Depends(verify_api_key)):
         else:
             continue  # juste un /start sans engagement -> pas de relance
         if await deliver_text(s, msg):
-            s["relance_sent"] = now.isoformat()
-            session_manager.set(s.get("user_id"), s)
+            await _maj_session(s.get("user_id"),
+                               lambda x, _t=now.isoformat(): x.update({"relance_sent": _t}))
             sent += 1
     logger.info(f"[relances] envoyees={sent}")
     return {"ok": True, "relances_envoyees": sent}
@@ -13620,8 +13700,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
                + "\n\n_Réponds ici si tu veux un coup de main._")
         try:
             if await deliver_text({"channel": chan, "chat_id": str(chat)}, msg):
-                s["nudge_sent"] = now.isoformat()
-                session_manager.set(rid, s)
+                await _maj_session(rid, lambda x, _t=now.isoformat(): x.update({"nudge_sent": _t}))
                 sent += 1
         except Exception as e:
             logger.warning(f"[nudge] envoi {rid}: {e}")
@@ -13637,7 +13716,10 @@ async def get_session(user_id: str, _auth: bool = Depends(verify_api_key)):
 
 @app.post("/api/session/{user_id}")
 async def set_session(user_id: str, session_data: dict, _auth: bool = Depends(verify_api_key)):
-    session_manager.set(user_id, session_data)
+    # Écriture en bloc venue de l'extérieur : sous verrou, sinon elle peut écraser un message
+    # en cours de traitement sur l'autre worker.
+    async with _verrou_utilisateur(str(user_id)):
+        session_manager.set(user_id, session_data)
     return {"ok": True}
 
 def _already_seen(key: str) -> bool:
