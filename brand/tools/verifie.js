@@ -26,6 +26,7 @@ const AFFICHES = [
   ['07 dossier', ''],
   ['08 limites', ''],
   ['09 retours', 'th=creme'],
+  ['10 cv', ''],
 ];
 
 // Les textes réels, repris de render.sh : vérifier sur du faux texte ne prouverait rien.
@@ -56,7 +57,7 @@ function croise(a, b) {
       const n = nom.slice(0, 2);
       const t = T[n];
       const url = `${B}/post.html?${format === '9:16' ? 'f=story&' : ''}`
-        + `k=${enc(t.k)}&t=${enc(t.t)}&b=${enc(t.b)}&n=${enc(n + ' / 09')}&${opt}`;
+        + `k=${enc(t.k)}&t=${enc(t.t)}&b=${enc(t.b)}&n=${enc(n + ' / 10')}&${opt}`;
       await page.goto(url, { waitUntil: 'networkidle' });
       await page.waitForFunction(() => document.documentElement.dataset.k !== undefined, { timeout: 5000 });
       const r = await page.evaluate(() => {

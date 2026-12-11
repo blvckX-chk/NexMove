@@ -43,5 +43,10 @@
   "k": "Un retour, mode d'emploi",
   "t": "Dis-le|*dans* le bot.",
   "b": "Quelque chose est cassé ? Tape `/bug` et décris en une phrase. Une capture suffit.¶Une idée ou un manque ? Tape `/contact`.¶Ça t'a servi ? Tape `/avis`, une phrase suffit.¶Et si tu ne sais pas quoi taper, écris-le comme tu le dirais : « ça marche pas ». C'est noté, et c'est lu chaque semaine."
+ },
+ "10": {
+  "k": "Le CV, de zéro ou déjà écrit",
+  "t": "Pas de CV ?|*Il en fait un.*",
+  "b": "Tape `/creercv` : il te pose les questions une par une, et le CV sort à la fin.¶Tu en as déjà un ? Envoie-le : il te dit ce qui le fait écarter avant qu'un humain le lise.¶Deux versions : ATS, sobre, celle que lisent les logiciels de tri des recruteurs. Graphique, dix modèles, pour un envoi direct.¶Un détail à corriger ? Tu le dis, il refait. Et en Word modifiable si tu veux retoucher toi-même."
  }
 }
