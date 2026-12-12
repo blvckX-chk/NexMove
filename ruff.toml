@@ -1,0 +1,70 @@
+# Configuration ruff — posée le 12 décembre 2026, après le premier audit outillé.
+#
+# POURQUOI CE FICHIER EXISTE, ET POURQUOI IL EST PROGRESSIF
+# La CI ne vérifiait que quatre familles (E9, F63, F7, F82). C'est très peu, et pourtant
+# c'est ce minuscule filet qui a attrapé, le 12/12, une variable indéfinie qui aurait planté
+# la production — un défaut que 1 320 tests n'avaient pas vu.
+#
+# En ouvrant toutes les règles d'un coup : 7 458 signalements. Les traiter en une fois
+# demanderait de toucher presque chaque fichier, sans aucun moyen de distinguer la
+# correction utile de la correction cosmétique. On procède donc par paliers :
+#   · PALIER 1 (ici, actif) — les familles qui trouvent de VRAIS bugs. Mesuré : 134
+#     signalements, dont 6 corrigés le 12/12 et le reste documenté comme accepté.
+#   · PALIER 2 (à venir) — la simplification et la modernisation (SIM, UP, C4, RET, PTH).
+#   · PALIER 3 (sans doute jamais) — les docstrings et la longueur de ligne : 4 121
+#     signalements pour E501 seul, sur un code dont les lignes portent des commentaires
+#     explicatifs assumés. Les ouvrir noierait les deux premiers paliers.
+#
+# Un palier ne s'ouvre qu'une fois le précédent à zéro, et après une passe complète de tests.
+
+target-version = "py311"
+line-length = 120          # indicatif : E501 n'est pas activé, voir palier 3
+exclude = ["brand/out", ".venv", "data"]
+
+[lint]
+# PALIER 1 · les familles qui trouvent de vrais défauts de fonctionnement.
+select = [
+    "F",        # pyflakes : noms indéfinis, imports et variables morts, redéfinitions
+    "E9",       # erreurs de syntaxe et d'indentation
+    "B",        # bugbear : pièges réels (mutable par défaut, zip non strict, except nu…)
+    "ASYNC",    # pièges asynchrones — critiques ici, tout le routage est async
+    "PLE",      # erreurs pylint (caractères invisibles, appels impossibles…)
+    "DTZ",      # dates sans fuseau : le produit manipule des ÉCHÉANCES, donc ça compte
+    "S",        # sécurité (bandit) — doublon volontaire avec l'outil bandit lui-même
+    "RUF013",   # Optional implicite : annonce un type qui ment sur la valeur par défaut
+    "RUF100",   # noqa devenus inutiles : sinon ils masquent de vraies alertes plus tard
+]
+
+# Ce qu'on ÉCARTE, avec la raison. Un ignore sans raison est une dette invisible.
+ignore = [
+    # 40 `except: pass` et 11 `except: continue`. Ils sont presque tous délibérés : une
+    # source qui tombe ne doit pas casser la recherche pour les 21 autres. Le vrai défaut
+    # n'est pas le `pass`, c'est l'absence de journal — c'est un chantier de fond, pas une
+    # correction mécanique, et le faire à l'aveugle rendrait le code plus bavard sans le
+    # rendre plus sûr. À reprendre bloc par bloc.
+    "S110", "S112",
+    # `assert` dans du code de démarrage, pas dans un chemin servi à un utilisateur.
+    "S101",
+    # Trois signalements vérifiés le 12/12 et tous FAUX : les noms de table viennent d'une
+    # constante du code, jamais d'une entrée utilisateur, et les valeurs sont toujours liées
+    # par paramètre. Les corriger reviendrait à réécrire du SQL correct pour faire taire un
+    # outil. Si une requête devait un jour prendre un nom de table venu du dehors, c'est la
+    # revue humaine qui doit l'arrêter, pas cette ligne.
+    "S608",
+    # Le parsing XML des flux externes est borné en taille par `_xml_sur` (api/main.py), ce
+    # qui traite la raison réelle de l'alerte sans ajouter de dépendance.
+    "S314", "S405",
+    # Variable de boucle inutilisée : du style, pas un bug.
+    "B007",
+    # Les 8 signalements ont été relus un par un le 12/12 : TOUS appellent `.date()` dans la
+    # foulée (`datetime(a, m, j).date()`, `strptime(...).date()`). Une date sans heure n'a pas
+    # de fuseau — il n'y a rien à corriger. Ajouter `tzinfo=` partout alourdirait du code juste
+    # pour faire taire l'outil, et donnerait l'illusion d'un traitement des fuseaux là où il
+    # n'y en a pas besoin. Si un jour une HEURE est manipulée, il faudra rouvrir ces deux
+    # règles : le code de l'échéance (`deadline`) est le premier endroit à surveiller.
+    "DTZ001", "DTZ007",
+]
+
+[lint.per-file-ignores]
+# Les tests ont le droit d'asserter, de nommer large et d'écrire des données factices.
+"tests/*" = ["S101", "S105", "S106", "F841"]

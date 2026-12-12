@@ -558,7 +558,7 @@ async def embed_text(text: str):
     text = (text or "").strip()
     if not text or not GEMINI_API_KEY or _embed_model_ok is False:
         return None
-    key = "emb:" + hashlib.sha1(text[:2000].encode("utf-8", "ignore")).hexdigest()
+    key = "emb:" + hashlib.sha1(text[:2000].encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
     hit = cache.get(key)
     if hit is not None:
         return hit
