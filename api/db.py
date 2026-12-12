@@ -154,7 +154,7 @@ class OppStore:
 
     # ---- sources (pool global de veille) ----
     def add_source(self, it) -> bool:
-        oid = hashlib.sha1(str(it.get("url", "")).encode("utf-8", "ignore")).hexdigest()
+        oid = hashlib.sha1(str(it.get("url", "")).encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         con = sqlite3.connect(self._path, timeout=10)
         try:
             if con.execute("SELECT 1 FROM sources_offres WHERE id=?", (oid,)).fetchone():
@@ -190,7 +190,7 @@ class OppStore:
 
     # ---- candidatures (dossiers suivis) ----
     def add_candidature(self, user_id, cible, deadline="", deadline_iso=""):
-        oid = hashlib.sha1(f"cand|{user_id}|{cible}".encode("utf-8", "ignore")).hexdigest()
+        oid = hashlib.sha1(f"cand|{user_id}|{cible}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         con = sqlite3.connect(self._path, timeout=10)
         con.execute("""INSERT INTO candidatures(id,user_id,cible,deadline,deadline_iso,statut,created_at)
                        VALUES(?,?,?,?,?,?,?)
@@ -255,7 +255,7 @@ class OppStore:
     # ---- offres (par utilisateur, notif digest) ----
     def add(self, user_id, opp) -> bool:
         url = opp.get("url") or opp.get("portail_officiel") or (str(opp.get("titre", "")) + str(opp.get("organisation", "")))
-        oid = hashlib.sha1(f"{user_id}|{url}".encode("utf-8", "ignore")).hexdigest()
+        oid = hashlib.sha1(f"{user_id}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         con = sqlite3.connect(self._path, timeout=10)
         try:
             if con.execute("SELECT 1 FROM offres WHERE id=?", (oid,)).fetchone():

@@ -132,9 +132,12 @@ def detect_situation(text: str) -> dict:
         out["niveau"] = "en poste"
         out["poste"] = m.group(1).strip()
         out["experience_ans"] = int(m.group(2))
-    elif re.search(r"\b(\d{1,2})\s+ans\s+d'?experience\b", low):
+    # Le motif était écrit DEUX fois, et la seconde cherchait à nouveau avant de lire le
+    # groupe : si quelqu'un modifiait l'un sans l'autre, `.group()` partait sur None. Signalé
+    # par mypy le 12/12/2026. On garde le résultat du test au lieu de le refaire.
+    elif (_mexp := re.search(r"\b(\d{1,2})\s+ans\s+d'?experience\b", low)):
         out["niveau"] = "en poste"
-        out["experience_ans"] = int(re.search(r"\b(\d{1,2})\s+ans\s+d'?experience", low).group(1))
+        out["experience_ans"] = int(_mexp.group(1))
     return out
 
 
@@ -456,6 +459,17 @@ def ressemble_a_une_offre(text: str) -> bool:
     return len(set(m.group(0) for m in _OFFRE_MOTS.finditer(low))) >= 2
 
 
+def _sans_www(hote: str) -> str:
+    """Retire le préfixe « www. » d'un nom d'hôte, et seulement lui.
+
+    Remplace `lstrip("www.")`, qui retirait en tête tout caractère de l'ensemble {w, .} :
+    « wallstreet.com » devenait « allstreet.com » et « wwf.org » devenait « f.org ». Ces
+    deux noms sont affichés à quelqu'un qu'on met en garde sur un lien — lui donner un
+    domaine déformé décrédibilise l'avertissement au moment où il compte.
+    """
+    h = (hote or "").strip().lower()
+    return h[4:] if h.startswith("www.") else h
+
 def analyse_offre(text: str) -> list[str]:
     """Ce qui, dans une annonce collée, mérite d'être vérifié avant d'y répondre.
 
@@ -484,7 +498,7 @@ def analyse_offre(text: str) -> list[str]:
                    "n'est jamais le canal d'un organisme officiel.")
     liens = _URL_RE.findall(text or "")
     if liens and not any(_SOURCE_OFFICIELLE.search(_fold(d)) for d in liens):
-        hote = liens[0].lower().lstrip("www.")
+        hote = _sans_www(liens[0].lower())
         out.append(f"Le lien pointe vers *{hote}*, qui relaie des annonces. Ce n'est pas la "
                    "source : cherche la page de l'organisateur lui-même avant d'envoyer quoi "
                    "que ce soit.")

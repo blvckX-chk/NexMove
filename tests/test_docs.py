@@ -78,6 +78,7 @@ DOCS_ATTENDUS = {
     "SECURITE.md",           # secrets, rotation, ce qui est public
     "SAUVEGARDE.md",         # sauvegarder, restaurer, changer de serveur
     "RUNBOOK.md",            # que faire quand ça casse, sans la personne qui a construit
+    "AUDIT-OUTILLE-2026-12.md",   # premier audit ruff/mypy/bandit, et les ignores justifiés
 }
 
 

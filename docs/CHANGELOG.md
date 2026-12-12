@@ -2,6 +2,43 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.38 — Premier audit outillé du code, et les affiches normalisées partout
+
+**Demande du Propriétaire** : finir avec les affiches pour que la campagne reparte, puis ajouter les outils et faire l'audit complet.
+
+### Les affiches, de bout en bout
+
+Les visuels regénérés sans folio étaient sur la machine de travail mais nulle part ailleurs. Le dossier Drive portait **19 fichiers, tous numérotés**, et il manquait POST_10. Remplacement complet : **21 fichiers montés** (10 affiches 4:5, 10 stories 9:16, la story du rebours), les 19 anciens mis à la corbeille. Notion référence les visuels **par leur nom**, pas par URL Drive : rien n'est cassé par le remplacement, et les noms sont conservés à l'identique.
+
+### Trois outils ajoutés, et le premier audit complet
+
+| Outil | Ce qu'il cherche | Avant | Après |
+|---|---|---|---|
+| **ruff** (palier 1) | bugs réels : noms indéfinis, pièges async, sécurité | 134 | **31** |
+| **mypy** `--check-untyped-defs` | types incompatibles dans les corps non annotés | 134 | 131 |
+| **bandit** | failles de sécurité | 65 dont **6 HIGH** | 58 dont **0 HIGH** |
+
+Avec toutes les règles ouvertes, ruff signale **7 458** points — dont 4 121 lignes trop longues. Ce chiffre ne veut presque rien dire, et les ouvrir d'un coup noierait les vrais défauts. D'où un découpage en **paliers**, écrit et justifié dans `ruff.toml`.
+
+### Les quatre défauts réels, corrigés
+
+- **Aucune limite de taille avant de parser un flux externe.** Le bot interroge seul 22 flux qu'il ne contrôle pas, et lisait la réponse entière sans borne : un flux piraté ou cassé renvoyant un corps énorme faisait gonfler la mémoire du conteneur. `_xml_sur()` borne à 4 Mo (le plus gros flux réel fait ~900 Ko), rend `None` plutôt que de lever — un flux hostile ne doit pas casser la recherche pour les 21 autres — et **journalise** au lieu d'avaler.
+- **`lstrip("www.")` déformait les noms de domaine**, dans les deux messages qui mettent l'utilisateur en garde sur un lien. `lstrip` ne retire pas le préfixe : il retire tout caractère de l'ensemble `{w, .}`. `wallstreet.com` s'affichait `allstreet.com`, `wwf.org` s'affichait `f.org`. Donner un domaine déformé au moment précis où l'on alerte quelqu'un décrédibilise l'avertissement.
+- **Six alertes SHA1 en HIGH**, toutes fausses : déduplication, clés de cache, noms de dossier. `usedforsecurity=False` le déclare. Six HIGH qui restent affichés finissent par en cacher un vrai.
+- **Un motif d'expression régulière écrit deux fois** dans `orientation.py` : le second `re.search` était relancé pour lire son groupe. Correct aujourd'hui, cassé le jour où l'un des deux changerait.
+
+### La leçon la plus utile de l'audit
+
+La correction automatique de ruff a retiré **neuf imports « inutilisés »** — et la suite de tests a cassé immédiatement. `main.py` est volontairement une **façade** : il ré-exporte des noms que les tests et les autres modules atteignent sous `main.X`. Un outil ne peut pas deviner cette intention. **Un autofix ne se fait jamais sans rejouer les tests derrière.** Une note en tête de `main.py` l'explique désormais.
+
+### Ce qui est écarté, avec la mesure qui le justifie
+
+- **3 injections SQL** : vérifiées une par une, **toutes fausses**. Les noms de table viennent d'une constante du code, les valeurs sont liées par paramètre.
+- **8 dates sans fuseau** : toutes appellent `.date()` dans la foulée. Une date sans heure n'a pas de fuseau.
+- **51 `except: pass`** : presque tous délibérés. Le vrai défaut n'est pas le `pass`, c'est l'absence de journal — chantier de fond, pas correction mécanique.
+
+Rapport complet : `docs/AUDIT-OUTILLE-2026-12.md`. **1338 tests.**
+
 ## v4.37 — Simulation de parcours : le produit échouait sur la formulation
 
 **Demande du Propriétaire, 12 décembre 2026** : « fais une simulation sérieuse sur tous les cas d'entrée possibles », avec des exemples pris **hors informatique**. 73 messages, 11 familles d'usage, joués de bout en bout avec le réseau et le modèle bouchonnés — ce qu'on observe est la **décision** du bot, qui est déterministe, pas la qualité d'une phrase écrite par le modèle.

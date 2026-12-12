@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.37.0** · 12 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.38.0** · 12 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -314,6 +314,7 @@ jour et reconstruire le système. Neuf fichiers, aucun doublon, chacun avec un r
 | SECURITE.md | ce qui est public, les secrets, la rotation des clés |
 | SAUVEGARDE.md | sauvegarde chiffrée, restauration, changement de serveur |
 | RUNBOOK.md | que faire quand ça casse — écrit pour quelqu'un d'autre que le constructeur |
+| AUDIT-OUTILLE-2026-12.md | premier audit outillé (ruff, mypy, bandit) : ce qui a été corrigé, et ce qui est écarté avec sa raison mesurée |
 
 Les documents de **stratégie** (monétisation, plan de lancement, kit de campagne, identité de
 marque) ont été sortis du dépôt : il est public. Les anciennes analyses techniques et

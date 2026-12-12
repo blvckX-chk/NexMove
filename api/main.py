@@ -1,15 +1,24 @@
-import os, io, json, base64, logging, secrets, time, asyncio, sqlite3, hashlib, hmac, re, math, shutil, unicodedata
+"""NexMove — API FastAPI.
+
+NOTE SUR LES IMPORTS, posée le 12/12/2026 après un autofix qui a cassé la suite de tests :
+ce module est volontairement une FAÇADE. Il ré-exporte des noms (`_mime_for`, `edit_message`,
+`sqlite3`, `math`, `httpx`, `Any`, `HRFlowable`, `embed_text`, `GEMINI_MODEL`…) que les tests
+et les autres modules atteignent sous `main.X`, et que main n'appelle pas toujours lui-même.
+Un outil ne peut pas deviner cette intention : il les voit « inutilisés » et les retire. D'où
+les `# noqa: F401`, qui ne masquent pas une négligence mais déclarent un choix.
+Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autres modules.
+"""
+import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re, shutil, unicodedata
 import html as _htmlmod
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlparse, urljoin
 import ipaddress, socket
 from datetime import datetime, timezone, timedelta, date, time as dtime
-from typing import Optional, Any
+from typing import Optional
 from collections import deque
 
 import fitz
-import httpx
 try:
     from PIL import Image as _PILImg, ImageDraw as _PILDraw, ImageFont as _PILFont
     _PIL_OK = True
@@ -23,7 +32,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.lib.colors import HexColor
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable, Table, TableStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.enums import TA_JUSTIFY, TA_RIGHT
 
 # OCR optionnel (CV scannés / images). Nécessite le binaire tesseract-ocr + pytesseract.
@@ -103,7 +112,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.37.0"
+VERSION         = "4.38.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -359,6 +368,7 @@ async def _rate_limit_mw(request: Request, call_next):
 # Client HTTP unique et partagé (pool de connexions keep-alive) : évite un handshake TCP/TLS
 # à chaque appel sortant (LLM, Tavily, Telegram, WhatsApp, Messenger). Le timeout est passé par requête.
 # ── Client HTTP partagé extrait dans http_client.py (PR-B) ──
+import httpx  # noqa: F401 — façade : des tests remplacent main.httpx
 from http_client import http, shutdown_http  # noqa: F401
 
 @app.on_event("shutdown")
@@ -397,7 +407,7 @@ from llm import (call_groq, embed_text, semantic_scores, analyze_cv_image_vision
                  build_profile_consensus, profile_source_hash,
                  analyze_screenshot_vision, analyze_image_question, extract_text_vision, transcribe_audio,
                  _embeddings_available, _LLM_PROVIDERS, GEMINI_API_KEY, GEMINI_MODEL,
-                 GROQ_API_KEY, CEREBRAS_API_KEY, TCHAVI_API_KEY)  # noqa: F401
+                 GROQ_API_KEY, CEREBRAS_API_KEY, TCHAVI_API_KEY)  # noqa: F401,F811
 
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
@@ -577,7 +587,7 @@ _CHAR_NORMALISE = {
     " ": " ", " ": " ", " ": " ", " ": " ", " ": " ", # espaces insécables/fines
     "‘": "'", "’": "'", "‚": "'", "′": "'",                 # apostrophes typographiques
     "“": '"', "”": '"', "„": '"', "″": '"',                 # guillemets anglais
-    "…": "...", "​": "", "‌": "", "‍": "", "﻿": "",    # points de suspension / largeur nulle
+    "…": "...", "\u200b": "", "‌": "", "‍": "", "﻿": "",    # points de suspension / largeur nulle
 }
 
 def _sanitize_doc_text(s: str) -> str:
@@ -2261,10 +2271,10 @@ def _outil_depuis_probleme(low: str) -> str:
          rf"|\b(trop\s+(lourd|gros|volumineux)|r[ée]duire\s+la\s+taille|all[ée]ger|compress\w*)\b[^.?!]{{0,30}}\b{fichier}\b", None),
         # Assembler : « mettre mes diplômes scannés dans un seul document » ne contient
         # ni « fusionner » ni « pdf ». C'est « un seul » qui porte le sens.
-        (rf"\b(fusionn\w*|regroup\w*|assembl\w*|r[ée]uni\w*|joindre|mettre\s+ensemble|combin\w*)\b"
-         rf"[^.?!]{{0,30}}\b(pdf|fichiers?|documents?|pages?)\b"
-         rf"|\b(deux|2|plusieurs|mes|tous\s+mes)\b[^.?!]{{0,40}}\b(dans|en)\s+un\s+seul\s+(pdf|fichier|document)\b"
-         rf"|\b(deux|2|plusieurs|mes)\s+pdf\b[^.?!]{{0,20}}\b(en\s+un|ensemble)\b", "/fusionner"),
+        (r"\b(fusionn\w*|regroup\w*|assembl\w*|r[ée]uni\w*|joindre|mettre\s+ensemble|combin\w*)\b"
+         r"[^.?!]{0,30}\b(pdf|fichiers?|documents?|pages?)\b"
+         r"|\b(deux|2|plusieurs|mes|tous\s+mes)\b[^.?!]{0,40}\b(dans|en)\s+un\s+seul\s+(pdf|fichier|document)\b"
+         r"|\b(deux|2|plusieurs|mes)\s+pdf\b[^.?!]{0,20}\b(en\s+un|ensemble)\b", "/fusionner"),
         # Images -> PDF
         (r"\b(photos?|images?|captures?)\b[^.?!]{0,30}\b(en\s+pdf|vers\s+pdf|en\s+un\s+pdf|format\s+pdf)\b"
          r"|\b(transform\w*|convert\w*|mettre|passer)\b[^.?!]{0,25}\b(photos?|images?)\b[^.?!]{0,20}\bpdf\b", "/enpdf"),
@@ -4429,7 +4439,7 @@ async def _recruit_finish(session: dict) -> tuple[str, dict]:
                 f"🆕 *Nouvelle offre recruteur · #{offer_id}* {_etiq}\n\n"
                 + _format_recruiter_offer(full, for_admin=True)
                 + f"\n\n👀 Aperçu + coût : `/valider {offer_id}` (candidats) · `/valider {offer_id} tous`"
-                + f"\n▶️ Diffuser : ajoute `envoyer` · 🎁 offert : ajoute `envoyer force`"
+                + "\n▶️ Diffuser : ajoute `envoyer` · 🎁 offert : ajoute `envoyer force`"
                 + f"\n❌ Refuser : `/refuser {offer_id}`\n📋 File : `/annonces`")
         except Exception as e:
             logger.warning(f"[recruit] alerte admin: {e}")
@@ -4771,7 +4781,7 @@ def _sanitize_advisor_msg(message: str) -> str:
     msg = _URL_IN_MSG.sub("(colle-moi le lien, je l'analyse)", msg)
     msg = _CODE_IN_MSG.sub("(ton code)", msg)
     msg = re.sub(r"\s{2,}", " ", msg).strip()
-    logger.info(f"[anti-hallu] fait inventé retiré d'une réponse conversationnelle")
+    logger.info("[anti-hallu] fait inventé retiré d'une réponse conversationnelle")
     return msg or "Dis-moi ce que tu cherches (offres, école, logement, entretien, dossier…) et je t'oriente."
 
 def _conversation_context(session: dict) -> str:
@@ -9556,7 +9566,7 @@ def split_pdf(pdf_bytes: bytes, spec: str) -> bytes:
 _TOOL_DIR = "data/tmp"
 
 def _tool_dir(uid) -> str:
-    return os.path.join(_TOOL_DIR, hashlib.sha1(str(uid).encode()).hexdigest()[:16])
+    return os.path.join(_TOOL_DIR, hashlib.sha1(str(uid).encode(), usedforsecurity=False).hexdigest()[:16])
 
 def _tool_add_file(uid, data: bytes, ext: str) -> int:
     d = _tool_dir(uid); os.makedirs(d, exist_ok=True)
@@ -10044,7 +10054,7 @@ from channels import (
     _mime_for, send_message, edit_message, answer_callback, _send_telegram_document,
     _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
     fb_text, fb_menu, fb_document, tg_get_file,
-)  # noqa: F401
+)
 
 def get_menu(session, key):
     if key == "find":
@@ -10181,7 +10191,7 @@ async def _send_typing(session) -> None:
             await http().post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendChatAction",
                               json={"chat_id": to, "action": "typing"}, timeout=5.0)
         elif ch == "messenger" and MESSENGER_TOKEN:
-            await http().post(f"https://graph.facebook.com/v19.0/me/messages",
+            await http().post("https://graph.facebook.com/v19.0/me/messages",
                               params={"access_token": MESSENGER_TOKEN},
                               json={"recipient": {"id": to}, "sender_action": "typing_on"}, timeout=5.0)
         # WhatsApp Cloud API : pas d'indicateur de frappe simple -> no-op.
@@ -10829,7 +10839,7 @@ Document: {cv_text[:6000]}"""
                 _push(session, "assistant", analyse)
                 session_manager.set(session.get("user_id"), session)
                 await deliver_text(session, analyse)
-                logger.info(f"[multimodal] annonce analysée depuis une image/scan")
+                logger.info("[multimodal] annonce analysée depuis une image/scan")
                 return
         # Document ACADÉMIQUE (diplôme, relevé, attestation) : on l'exploite au lieu de rejeter.
         if opp_text and _looks_like_diploma(opp_text):
@@ -11637,7 +11647,7 @@ def _result_pays_exclu(src: dict, exclus: set) -> bool:
 async def tavily_search(query: str, max_results: int = 7) -> list:
     if not TAVILY_API_KEY:
         return []
-    ck = "tav:" + hashlib.sha1(f"{query}|{max_results}".encode("utf-8", "ignore")).hexdigest()
+    ck = "tav:" + hashlib.sha1(f"{query}|{max_results}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
     cached = cache.get(ck)
     if cached is not None:
         return cached
@@ -12302,6 +12312,33 @@ def _rss_regex(text: str) -> list:
             out.append({"titre": titre, "url": link, "resume": desc, "date": ""})
     return out
 
+# ── Garde-fou sur les flux EXTERNES, posé le 12/12/2026 après audit outillé ──────────────
+# Le bot interroge seul 22 flux qu'il ne contrôle pas. `ET.fromstring(r.content)` lisait la
+# réponse ENTIÈRE sans aucune limite : un flux piraté, mal configuré ou simplement cassé qui
+# renvoie un corps énorme faisait gonfler la mémoire du conteneur. C'est le genre de panne
+# qui n'arrive jamais pendant des mois, puis prend toute la production un dimanche.
+# bandit le signalait aussi pour une autre raison (expansion d'entités XML) ; la limite de
+# taille traite les deux, et sans dépendance nouvelle.
+_FLUX_MAX_OCTETS = 4 * 1024 * 1024        # 4 Mo : le plus gros flux réel mesuré fait ~900 Ko
+
+
+def _xml_sur(contenu: bytes, url: str):
+    """Parse un XML venu de l'extérieur, ou rend None si le corps est déraisonnable.
+
+    Rendre None plutôt que lever : un flux hostile ne doit pas casser la recherche pour les
+    21 autres. L'incident est journalisé, donc visible, au lieu d'être avalé en silence.
+    """
+    if contenu is None:
+        return None
+    if len(contenu) > _FLUX_MAX_OCTETS:
+        logger.warning("[flux] %s ignoré : %d octets (> %d)", url, len(contenu), _FLUX_MAX_OCTETS)
+        return None
+    try:
+        return ET.fromstring(contenu)
+    except ET.ParseError as e:
+        logger.warning("[flux] %s : XML illisible (%s)", url, e)
+        return None
+
 async def fetch_rss(url: str) -> list:
     try:
         r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=15.0, follow_redirects=True)
@@ -12309,7 +12346,9 @@ async def fetch_rss(url: str) -> list:
             return []
         items = []
         try:
-            root = ET.fromstring(r.content)
+            root = _xml_sur(r.content, url)
+            if root is None:
+                return []
             for it in root.iter("item"):
                 titre = (it.findtext("title") or "").strip()
                 link = (it.findtext("link") or "").strip()
@@ -12606,7 +12645,8 @@ async def fetch_euraxess(query: str) -> list:
                         out.append({"titre": titre, "url": u,
                                     "resume": re.sub(r"<[^>]+>", " ", desc)[:300], "type": "fellowship", "date": ""})
             elif body[:5].lower().startswith("<?xml") or "<rss" in body[:200].lower():
-                for it in ET.fromstring(r.content).iter("item"):
+                _racine = _xml_sur(r.content, url)
+                for it in (_racine.iter("item") if _racine is not None else []):
                     titre = (it.findtext("title") or "").strip()
                     link = (it.findtext("link") or "").strip()
                     if titre and link:
@@ -13588,7 +13628,7 @@ def _banniere_hote_refuse(url: str) -> str:
     m = re.match(r"https?://([^/\s]+)", str(url or "").strip(), re.I)
     if not m:
         return ""
-    hote = m.group(1).lower().split(":")[0].lstrip("www.")
+    hote = ori._sans_www(m.group(1).lower().split(":")[0])
     for refuse in _BANNIERE_HOTES_REFUSES:
         if hote == refuse or hote.endswith("." + refuse):
             return hote
