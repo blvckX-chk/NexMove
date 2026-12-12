@@ -38,6 +38,33 @@ confirmation est un mensonge.
 
 ## 2. Comment on décide
 
+**La solution attendue est celle d'un senior, toujours — pas la plus rapide à écrire.**
+Posé par le Propriétaire le 12 décembre 2026, et valable sans qu'il ait à le redemander.
+Concrètement, avant d'écrire : quelle est la meilleure solution ici, pas la plus courte ?
+tiendra-t-elle quand le bot aura deux fois plus de commandes, d'autres pays, d'autres
+canaux ? un correctif ponctuel qui devra être refait à chaque cas suivant n'est pas une
+solution, c'est une dette. *Mesuré le 12/12 : pour router « travail de sécurité » j'avais
+accepté « <mot ambigu> de <n'importe quoi> » — un test a immédiatement sorti « poste de
+télé ». Le discriminant n'était pas grammatical mais sémantique : un lexique de métiers et
+de domaines a réglé le cas, et sert maintenant partout ailleurs.*
+
+**Se mettre à la place de la personne en face, à chaque étage.** Avant de répondre, se
+demander ce qu'elle sait déjà, ce qu'elle craint, ce qu'elle a envie de lire. Un conseiller
+ne récite pas son catalogue, il écoute. *Incidents : un accueil de 16 lignes identique pour
+tout le monde ; « envoie ton CV » servi juste après « je n'ai rien trouvé ».*
+
+**Le produit n'est pas fait pour des informaticiens.** La plupart des gens cherchent en
+santé, bâtiment, commerce, couture, agriculture, sécurité, transport, restauration. Tout
+exemple, tout test, tout visuel doit refléter cela. *Le code a longtemps été écrit comme si
+tout le monde cherchait un poste de développeur.*
+
+**Chaque version fait son point : dépôt ET Drive.** Pas l'un sans l'autre. Dans le dépôt :
+entrée de CHANGELOG, en-tête d'ETAT-ACTUEL à la bonne version, tests verts, numéro de
+version vérifié par une assertion d'ancre. Sur le Drive : une entrée de suivi datée dans
+`suivi_en_attente/`, et les visuels remis à jour s'ils ont changé. *Une version est partie
+sans numéro parce que le remplacement visait une ancre qui n'existait plus, en silence.*
+
+
 **Mesurer avant d'optimiser.** Un chiffre avant, un chiffre après, dans un test qui reste.
 *Le routage du langage naturel a tourné des mois avec 218 mots-clés sans qu'aucune mesure
 existe : première mesure, 55 %.*
