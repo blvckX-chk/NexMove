@@ -309,6 +309,17 @@ _DETRESSE_RE = re.compile(
     r"|plus\s+aucune?\s+(raison|espoir)\b"
     r"|personne\s+ne\s+(tient|pense)\s+a\s+moi)\b")
 
+# Ajouté le 12/12/2026 après simulation : « j'en peux plus, je suis au bout » n'était pas vu.
+# « au bout du rouleau » l'était, « au bout » tout court non, et « j'en peux plus » pas du tout.
+# Ces deux tournures sont parmi les plus courantes de l'épuisement en français.
+# On ne les prend que NUES — c'est-à-dire quand la phrase s'arrête là, ou qu'elle enchaîne sur
+# un autre signe de détresse. « j'en peux plus de chercher du travail » reste une lassitude
+# ordinaire : y répondre par un message de crise serait déplacé, et ferait fuir.
+_DETRESSE_NU_RE = re.compile(
+    r"^\W*(?:j'?en\s+peux\s+plus|je\s+(?:suis|me\s+sens)\s+au\s+bout|je\s+tiens\s+plus)"
+    r"\s*(?:[,.!…]\s*(?:j'?en\s+peux\s+plus|je\s+(?:suis|me\s+sens)\s+au\s+bout|"
+    r"je\s+tiens\s+plus|je\s+craque|c'?est\s+trop))?\s*[.!…]*\s*$")
+
 # Contre-exemples fréquents : on ne déclenche pas dessus.
 _DETRESSE_FAUX = re.compile(r"\b(ce\s+\w+\s+me\s+tue|tu\s+me\s+tues|mort\s+de\s+rire|trop\s+mortel"
                             r"|je\s+meurs\s+de\s+(faim|soif|chaud|froid|rire))\b")
@@ -319,7 +330,7 @@ def detecte_detresse(text: str) -> bool:
     low = _fold(text)
     if _DETRESSE_FAUX.search(low):
         return False
-    return bool(_DETRESSE_RE.search(low))
+    return bool(_DETRESSE_RE.search(low) or _DETRESSE_NU_RE.search(low))
 
 
 # ── Arnaque : la protection la plus utile de tout le produit ───────────────────────────────

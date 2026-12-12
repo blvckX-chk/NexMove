@@ -2,6 +2,42 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.37 — Simulation de parcours : le produit échouait sur la formulation
+
+**Demande du Propriétaire, 12 décembre 2026** : « fais une simulation sérieuse sur tous les cas d'entrée possibles », avec des exemples pris **hors informatique**. 73 messages, 11 familles d'usage, joués de bout en bout avec le réseau et le modèle bouchonnés — ce qu'on observe est la **décision** du bot, qui est déterministe, pas la qualité d'une phrase écrite par le modèle.
+
+**Résultat de la première exécution : 24 messages sur 73 n'avaient aucune route.** Une bonne moitié est normale (un lien, un remerciement, une salutation n'ont rien à router). Six ne l'étaient pas du tout.
+
+### L'usage principal du produit échouait, en silence
+
+| Message | Avant |
+|---|---|
+| `des offres de comptable au Bénin` | aucune route → conseiller |
+| `offres pour juriste d'entreprise` | aucune route → conseiller |
+| `travail de sécurité, agent de surveillance` | aucune route → conseiller |
+| `apprendre la mécanique auto` | aucune route → conseiller |
+| `des cours de pâtisserie professionnelle` | aucune route → conseiller |
+| `je veux faire mes études de droit en France` | aucune route → conseiller |
+
+Le conseiller a **interdiction de nommer des opportunités** : ces gens recevaient donc une phrase aimable au lieu d'offres. Les causes : le mot « offre » n'existait que collé à « d'emploi » ; le vocabulaire de formation se limitait à des mots d'école (« formation », « certif », « cours en ligne ») alors que dans les filières manuelles on dit « apprendre » et « des cours de » ; et « études en France » était testé comme chaîne exacte, donc « mes études **de droit** en France » passait à travers.
+
+### Un lexique de métiers, né d'une régression
+
+Pour router « travail de sécurité », j'ai d'abord accepté la forme « <mot ambigu> de <quelque chose> ». **Un test écrit bien avant l'a refusée sur-le-champ : « poste de télé » partait en recherche d'emploi.** Le discriminant n'est pas grammatical, il est sémantique — « sécurité » est un domaine, « télé » est un objet.
+
+D'où `_METIERS_ET_DOMAINES` : plus de 250 métiers et filières, volontairement larges sur le manuel, l'agricole, le sanitaire et l'administratif. Elle ne décide jamais seule : elle **confirme** une tournure déjà ambiguë. Elle a aussi fait tomber un faux positif **préexistant** que personne n'avait vu : « je regarde un poste de télévision ».
+
+### Deux promesses que le code ne tenait pas
+
+- **`/ecoles` et `/canada`** figurent dans `_PREONB_DIRECT` — donc déclarées utilisables sans profil — et **refusaient de répondre sans CV**. Contradiction interne, doublée depuis la v4.35 d'une promesse faite à l'accueil : « tu n'as rien à m'envoyer pour commencer ». Les deux répondent maintenant, le CV n'affinant que le ciblage.
+- **La détresse** : « j'en peux plus, je suis au bout » n'était pas vu. « au bout du rouleau » l'était, « au bout » tout court non. Élargi aux seules formes **nues** : « j'en peux plus de chercher du travail » reste une lassitude ordinaire, et y répondre par un message de crise serait déplacé.
+
+### Le garde-fou
+
+La simulation devient un test permanent (`tests/test_simulation_parcours.py`) : toute recherche d'emploi doit partir en recherche, toute demande de formation en formation, et un lot de faux amis doit rester dehors. Les exemples y sont pris en santé, bâtiment, couture, élevage, sécurité, douane, pêche, pâtisserie, topographie — **pas en informatique**, et c'est une règle de fond désormais écrite dans `CLAUDE.md`.
+
+- 10 tests. **1338 au total.**
+
 ## v4.36 — Relecture QC du correctif de la veille, et les numéros sur les affiches
 
 **Trois défauts trouvés dans la v4.35 elle-même**, en la relisant au lieu de la défendre. Un correctif qui se croit complet est le plus dangereux : il ferme le sujet.

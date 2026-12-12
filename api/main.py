@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.36.0"
+VERSION         = "4.37.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -2124,6 +2124,55 @@ def _refers_to_prior_list(low: str, session: dict) -> bool:
 # Ordre = priorité : le PLUS SPÉCIFIQUE d'abord (simulation avant entretien, chances avant postuler…).
 # Les tests (matrice test_nl_intents) verrouillent positifs ET négatifs.
 # ─────────────────────────────────────────────────────────────────────────────
+# ── Lexique des métiers et domaines ──────────────────────────────────────────────────────
+# Né d'une régression, le 12/12/2026. Pour router « travail de sécurité » et « poste de
+# magasinier », j'avais accepté la forme « <mot ambigu> de <quelque chose> ». Un test écrit
+# bien avant l'a refusée sur-le-champ : « poste de télé » partait en recherche d'emploi.
+# Le discriminant n'est pas grammatical, il est SÉMANTIQUE — « sécurité » est un domaine,
+# « télé » est un objet. D'où cette liste, volontairement large sur les filières manuelles,
+# agricoles, sanitaires et administratives : c'est là que sont la plupart des gens, et le
+# produit était jusqu'ici beaucoup trop centré sur les métiers de bureau et l'informatique.
+#
+# Elle ne décide jamais seule : elle sert à CONFIRMER une tournure déjà ambiguë. Un domaine
+# absent de la liste ne bloque rien — la phrase est simplement traitée comme avant.
+_METIERS_ET_DOMAINES = frozenset("""
+sante santé soin soins infirmier infirmiere infirmière aide-soignant aide-soignante soignant
+medecin médecin pharmacie pharmacien laborantin laboratoire sage-femme sagefemme kine
+kinesitherapeute dentaire dentiste ambulancier hopital hôpital clinique secourisme
+droit juridique juriste avocat notaire huissier greffe justice contentieux fiscalite fiscalité
+comptabilite comptabilité comptable gestion finance financier audit paie fiscal tresorerie
+banque bancaire microfinance assurance credit crédit guichet caisse caissier caissiere
+btp batiment bâtiment maconnerie maçonnerie macon maçon coffrage ferraillage carrelage
+peinture plomberie plombier electricite électricité electricien électricien menuiserie
+menuisier soudure soudeur metallerie serrurerie charpente couverture topographie geometre
+géomètre genie génie travaux chantier conducteur
+mecanique mécanique mecanicien mécanicien automobile moto tolerie tôlerie carrosserie
+frigoriste climatisation froid maintenance industriel industrielle usinage chaudronnerie
+agriculture agricole agronomie agronome elevage élevage volaille aviculture pisciculture
+peche pêche maraichage maraîchage semence irrigation agroalimentaire agro transformation
+veterinaire vétérinaire foresterie environnement assainissement eau
+logistique transport chauffeur conduite magasinier magasinage stock entrepot entrepôt
+approvisionnement achat achats douane transit dedouanement dédouanement fret manutention
+commerce vente vendeur vendeuse commercial marchandisage caisse boutique distribution
+marketing communication publicite publicité relation clientele clientèle
+hotellerie hôtellerie restauration cuisine cuisinier patisserie pâtisserie boulangerie
+serveur serveuse reception réception tourisme guide evenementiel événementiel traiteur
+couture mode stylisme styliste modelisme broderie textile tissage teinture maroquinerie
+coiffure coiffeur coiffeuse esthetique esthétique beaute beauté cosmetique cosmétique
+manucure barbier
+securite sécurité surveillance gardiennage protection incendie
+enseignement education éducation enseignant professeur instituteur pedagogie pédagogie
+formation alphabetisation alphabétisation animation
+social humanitaire travailleur assistant psychologie psychologue sociologie
+administration secretariat secrétariat secretaire secrétaire bureautique archivage
+ressources humaines rh recrutement administratif
+journalisme presse redaction rédaction medias médias audiovisuel montage photographie
+photographe graphisme design imprimerie serigraphie sérigraphie
+art artisanat musique danse theatre théâtre culture sport coaching
+energie énergie solaire petrole pétrole mines mine geologie géologie
+telecom télécom reseau réseau electronique électronique
+""".split())
+
 _PREP = r"(?:aux|au|pour|chez|sur|dans|des|du|[àa]|en|de|l[ea']?s?)"   # multi-car d'abord (sinon « au » -> « u »)
 _ENTR = r"l['’\s]\s*entretien|entretien"   # « l'entretien », « l entretien » ou « entretien »
 _NL_INTENTS = [
@@ -2474,7 +2523,17 @@ def _free_text_to_command(low: str, t: str) -> str:
         return "/testorientation"
     if ori.is_orientation_query(t):
         return "/orientation " + t
-    if any(k in low for k in ("formation", "certif", "cours en ligne", "me former", "se former")):
+    # Simulation du 12/12/2026 : « apprendre la mécanique auto » et « des cours de pâtisserie
+    # professionnelle » n'avaient AUCUNE route. Le vocabulaire se limitait à « formation »,
+    # « certif », « cours en ligne » — des mots d'école, pas des mots de métier. Dans les
+    # filières manuelles on dit « apprendre », « des cours de », « apprentissage de ».
+    # « apprendre » est tenu par l'orientation juste au-dessus quand la phrase cherche un
+    # MÉTIER (« je veux apprendre un métier mais je sais pas lequel ») : ici on ne voit donc
+    # que les cas où le sujet est déjà nommé.
+    if any(k in low for k in ("formation", "certif", "cours en ligne", "me former", "se former")) \
+            or re.search(r"\b(?:apprendre|apprentissage\s+(?:de|du|d'))\s+(?:la|le|les|l'|un|une|du|de\s+la)?\s*"
+                         r"[a-zà-ÿ]{3,}", low) \
+            or re.search(r"\bcours\s+(?:de|d'|en)\s+[a-zà-ÿ]{3,}", low):
         return "/formations " + t
     if any(k in low for k in ("logement", "loger", "appartement", "crous", "résidence", "residence")) \
             or re.search(r"\b(chambre|studio|colocation|coloc|se\s+loger|où\s+(dormir|habiter)|ou\s+(dormir|habiter))\b", low):
@@ -2560,7 +2619,14 @@ def _free_text_to_command(low: str, t: str) -> str:
                  r"m'?expatrier|expatriation|vivre\s+[àa]\s+l'?[ée]tranger|"
                  r"(voyager|bouger)\s+(pour|et)\s+(travailler|[ée]tudier))\b", low):
         return "/mobilite " + t
-    if "campus france" in low or "études en france" in low or "etudes en france" in low:
+    # « je veux faire mes études de DROIT en France » ne contenait pas la chaîne exacte
+    # « études en france » et n'avait donc aucune route (simulation du 12/12/2026). La
+    # matière peut s'intercaler, et c'est le cas le plus naturel à l'oral.
+    # Garde-fou : si la phrase demande une BOURSE ou des OFFRES, c'est une recherche, pas la
+    # procédure — « des bourses pour étudier le droit en France » ne doit pas partir ici.
+    if ("campus france" in low or "études en france" in low or "etudes en france" in low
+            or (re.search(r"\b[ée]tud(?:es|ier)\b[^.?!]{0,40}\ben\s+france\b", low)
+                and not re.search(r"\bbourses?\b|\boffres?\b|\bfinancement\b", low))):
         return "/campusfrance"
     if "canada" in low or "québec" in low or "quebec" in low:
         return "/canada"
@@ -2579,13 +2645,48 @@ def _free_text_to_command(low: str, t: str) -> str:
         _search = bool(re.search(r"\b(cherche|recherche|trouve|trouver|veux|voudrais|besoin|aimerais|postuler)\b", low))
         if any(k in low for k in _JOB_STRONG) and not (_past and not _search):
             return "/mobilite " + t
+        # Simulation du 12/12/2026, et c'est le défaut le plus grave qu'elle a montré :
+        # « des offres de comptable au Bénin » et « offres pour juriste d'entreprise »
+        # n'avaient AUCUNE route. Le mot « offre » n'existait dans _JOB_STRONG que collé à
+        # « d'emploi ». Ces phrases tombaient donc sur le conseiller — qui a INTERDICTION de
+        # nommer des opportunités. L'usage principal du produit échouait sur la formulation,
+        # en silence, sans que rien ne le signale.
+        # Exclusions : « vos/tes offres », « offres premium », « offres d'abonnement »
+        # parlent des TARIFS, pas d'emploi.
+        if re.search(r"\boffres?\s+(?:d'|de\s+|pour\s+|en\s+|dans\s+)", low) and not re.search(
+                r"\b(?:vos|tes|nos)\s+offres?\b|\boffres?\s+(?:premium|d'?abonnement|payantes?)", low):
+            return "/mobilite " + t
         _JOB_AMBIG = ("travail", "travailler", "bosser", "poste", "métier", "metier", "carrière",
                       "carriere", "job", "débouché", "debouche")
         _JOB_INTENT = ("cherche", "recherche", "trouve", "trouver", "veux", "voudrais", "besoin",
                        "vise", "postule", "aimerais", "aimerai")
         _has_intent = any(v in low for v in _JOB_INTENT)
+        # Un possessif change le sens : « MON travail de maths » parle d'un devoir, « travail
+        # de sécurité » parle d'un métier. C'est le discriminant qui manquait pour accepter
+        # la forme « <mot ambigu> de <domaine> » sans réintroduire le faux positif que la
+        # règle d'origine redoutait — et qui est écrit juste au-dessus.
+        _possessif = re.compile(r"\b(?:mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos)\s+"
+                                r"(?:\w+\s+){0,1}?(?:travail|poste|m[ée]tier|carri[èe]re|job)\b")
         for w in _JOB_AMBIG:
-            if w in low and (_has_intent or re.search(r"\b(?:un|une|du|des|d'un|d'une)\s+" + re.escape(w), low)):
+            if w not in low:
+                continue
+            # Ce qui SUIT le mot ambigu tranche mieux que ce qui le précède. « un poste de
+            # télévision » portait bien un article, et partait donc en recherche d'emploi :
+            # faux positif PRÉEXISTANT, mis au jour par la matrice de simulation du 12/12.
+            # Règle : si le mot ambigu est suivi d'un complément qui n'est PAS un métier ni
+            # un domaine connu, on ne route pas — sauf si la phrase dit explicitement qu'on
+            # cherche (« je cherche du travail de nuit » : « nuit » n'est pas un métier, mais
+            # « cherche » ne laisse aucun doute sur l'intention).
+            _suite = re.search(r"\b" + re.escape(w) + r"\s+(?:de|d'|en|dans)\s+"
+                               r"(?:la\s+|le\s+|l')?([a-zà-ÿ-]{3,})", low)
+            if _suite and not _has_intent \
+                    and rt._plie(_suite.group(1)) not in _METIERS_ET_DOMAINES:
+                continue
+            if _has_intent or re.search(r"\b(?:un|une|du|des|d'un|d'une)\s+" + re.escape(w), low):
+                return "/mobilite " + t
+            _m = re.search(r"\b" + re.escape(w) + r"\s+(?:de|d'|en|dans)\s+(?:la\s+|le\s+|l')?"
+                           r"([a-zà-ÿ-]{3,})", low)
+            if _m and not _possessif.search(low) and rt._plie(_m.group(1)) in _METIERS_ET_DOMAINES:
                 return "/mobilite " + t
     return ""
 
@@ -6853,8 +6954,14 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         parts = t.split(maxsplit=1)
         domaine = parts[1].strip() if len(parts) > 1 else (prefs.get("mots_cles") or (profil.get("formation") or [{}])[0].get("domaine", "") or "ton domaine")
         pays = prefs.get("pays_cibles") or "France"
-        if not profil.get("identite"):
-            msg = "📄 Fais d'abord /start puis envoie ton CV · je cible ensuite les écoles adaptées."
+        # Avant le 12/12/2026, cette commande refusait de répondre sans CV, alors qu'elle est
+        # déclarée dans _PREONB_DIRECT comme utilisable sans profil, et que l'accueil promet
+        # « tu n'as rien à m'envoyer pour commencer ». Quelqu'un qui demande « je cherche une
+        # école de coiffure » reçoit maintenant sa réponse ; le CV n'affine que le ciblage.
+        if not profil.get("identite") and not domaine.strip():
+            msg = ("🎓 *Quelles écoles ?*\n\nDis-moi le domaine : `/ecoles coiffure`, "
+                   "`/ecoles comptabilité`, `/ecoles mécanique`.\n"
+                   "_Avec ton CV je cible en plus selon ton niveau, mais ce n'est pas obligatoire._")
         else:
             try:
                 msg = await conseil_grounded(profil,
@@ -7027,8 +7134,14 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         return msg, session
 
     if low.startswith("/canada"):
-        if not profil.get("identite"):
-            msg = "📄 Fais d'abord /start puis envoie ton CV · je détermine ensuite la meilleure voie Canada pour toi."
+        # Même correction que /ecoles : la commande est déclarée utilisable sans profil et le
+        # refusait. On répond sur la procédure, qui ne dépend d'aucune donnée personnelle ;
+        # le CV ne sert qu'à départager les volets d'immigration.
+        if not profil.get("identite") and not (t.split(maxsplit=1)[1:] or [""])[0].strip():
+            msg = ("🇨🇦 *Immigration au Canada*\n\nDis-moi ta situation en une ligne — métier, "
+                   "diplôme, expérience — ou tape `/canada <ton métier>`.\n"
+                   "_Les voies ne sont pas les mêmes selon le profil : je ne veux pas t'envoyer "
+                   "sur la mauvaise. Ton CV rend la réponse plus précise, mais il n'est pas obligatoire._")
         else:
             try:
                 rounds = await fetch_ircc_rounds(6)      # rondes réelles (open data IRCC, cache 6 h)
