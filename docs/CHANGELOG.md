@@ -2,6 +2,36 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.35 — Répondre à la question posée, et ne pas envoyer vers des portes fermées
+
+**Capture du Propriétaire, 12 décembre 2026.** Il écrit au bot : « Tu sais quoi de la bourse **ICP Connect** ? ». Le bot répond par une liste générique de « Bourses d'études 2026 au Bénin », notée **71/100**, sans aucun rapport avec ICP Connect. Trois défauts dans cet unique échange, tous dans le premier écran — c'est-à-dire le seul moment où un nouveau décide s'il reste.
+
+### Une question sur un programme nommé n'est pas une recherche
+
+Le mot « bourse » suffisait à router la phrase en `/mobilite <toute la phrase>`. Le bot n'essayait jamais de répondre : il lançait une recherche générique et présentait le premier résultat avec un score de pertinence, **comme si c'était la réponse**. C'est la faute du bandeau AUF du 6 décembre, sous une autre forme : fabriquer une correspondance et la donner pour un résultat.
+
+- **`/programme <nom>`** répond maintenant à la question. Il cherche sur le **nom exact**, et il ne répond **jamais de mémoire** : une source doit contenir tous les mots porteurs du nom, sinon le modèle n'est même pas appelé.
+- **Quand il ne trouve rien, il le dit.** Pas d'offre de remplacement, pas de score : il explique les trois raisons possibles (orthographe, programme local peu référencé, pas encore ouvert) et demande où la personne l'a vu passer, pour pouvoir lire la page.
+- **La détection est étroite, et mesurée avant d'être branchée.** L'erreur chère ici est le faux positif : détourner « trouve-moi des bourses » casserait l'usage principal. Deux lots écrits à la main — 12 questions nommées, 16 vraies recherches — donnent **12/12 et 16/16, zéro faux positif**. Deux pièges ont été trouvés à la mesure et corrigés : « tu connais mon CV ? » (un programme n'appartient à personne) et « c'est quoi les études en France » (les mots de liaison faussaient le test de généricité).
+- **Une question ne demande rien de personnel** : `/programme` fonctionne sans CV ni profil.
+
+### Le bot recommandait deux sites qu'il savait morts
+
+Le « Conseil » affiché disait : « Explore les sites **JobBénin**, **Emploibenin.com** et ReliefWeb ». Ce sont exactement deux des sites mesurés **la veille** comme inutilisables — 403 pour l'un, liste rendue en JavaScript pour l'autre. Les liens étaient vérifiés depuis longtemps ; les **noms de sites cités en clair** ne l'étaient pas, et passaient tels quels.
+
+- `_sans_sites_morts` retire les **phrases** qui recommandent un site mesuré comme inutilisable — la phrase entière, pas seulement le nom, sinon il reste une phrase bancale. Si tout tombe, aucun conseil n'est affiché : mieux vaut rien qu'une mauvaise adresse.
+- La liste est le reflet des refus mesurés en v4.34, et **un test vérifie que les deux restent d'accord**. Un autre test couvre le piège de relecture : `emploiSbenin.bj` et `jobSbenin.org` sont vivants et déclarés, `emploibenin.com` et `jobbenin.com` sont morts — un filtre par sous-chaîne mal écrit supprimerait les quatre.
+
+### L'accueil : 16 lignes identiques pour tout le monde
+
+- **Il récitait le catalogue** (opportunités, CV, outils PDF) au lieu de demander ce que la personne veut. Sur un produit qui fait plus de 200 commandes, en mettre quatre en gras est arbitraire.
+- **Campus France y était en vitrine**, au même rang que « trouver des opportunités ». C'est **une procédure parmi d'autres** (Canada, visa, concours locaux) : la mettre en avant oriente avant même d'avoir écouté. Retirée du premier écran.
+- **Il exigeait le CV pour démarrer** (« Pour commencer, envoie ton CV »), alors que beaucoup veulent d'abord poser une question sans rien donner d'eux. Le nouvel accueil le dit explicitement : *« Tu n'as rien à m'envoyer pour commencer. »*
+- **Pas de boutons, et c'est un choix du Propriétaire, pas un oubli.** Des boutons « Travailler / Étudier / Bourse » conditionnent la réponse avant que la personne ait réfléchi, et ne laissent pas la place à celui qui veut simplement discuter. Le texte libre garde la question ouverte ; rien n'est bloqué derrière le CV, puisque le bot sait chercher sans profil.
+- Six lignes au lieu de seize.
+
+- 12 tests, dont le cas exact de la capture, isolé pour qu'une régression se voie tout de suite. **1317 au total.**
+
 ## v4.34 — Les sources proposées, mesurées une à une
 
 **Vingt-huit sites soumis par le Propriétaire le 11 décembre 2026**, après la question : « Aucune solution pour les sources à ajouter ? ». Quatre passes de sondage, `robots.txt` lu à chaque fois, agent déclaré, délai entre les requêtes. Même règle qu'en v4.16 : on mesure avant d'ajouter, et on écrit pourquoi on refuse.

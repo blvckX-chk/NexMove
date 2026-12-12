@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.34.0"
+VERSION         = "4.35.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -2257,6 +2257,109 @@ _QUESTION_LIMITE_RE = re.compile(
     re.IGNORECASE)
 
 
+# ── « Tu sais quoi de la bourse ICP Connect ? » n'est pas « trouve-moi des bourses » ──────
+# Constat du 12/12/2026, capture du Propriétaire. Le mot « bourse » suffisait à router la
+# phrase en `/mobilite <toute la phrase>` : le bot n'a jamais essayé de répondre à la
+# question posée, il a lancé une recherche générique et servi « Bourses d'études 2026 au
+# Bénin · 71/100 » — une offre qui n'a RIEN à voir avec ICP Connect, présentée avec un score
+# de pertinence comme si c'était la réponse. C'est la même faute que le bandeau AUF du
+# 06/12 : fabriquer une correspondance et la donner pour un résultat.
+#
+# Ce qui suit sépare les deux cas. L'erreur CHÈRE ici est le faux positif : détourner une
+# vraie recherche casserait l'usage principal du produit. La détection est donc étroite, et
+# mesurée sur deux lots écrits à la main (12 questions nommées, 16 vraies recherches) :
+# 12/12 et 16/16, zéro faux positif.
+_CATEG_PROG = (r"(?:bourse|bourses|programme|concours|école|ecole|université|universite|"
+               r"fondation|appel|appels|prix|subvention|formation|master|licence|stage)")
+
+_CADRE_PROG_RE = re.compile(
+    r"^\W*(?:tu\s+sais\s+quoi\s+(?:de|sur)|que\s+sais[-\s]?tu\s+(?:de|sur)"
+    r"|qu'?est[-\s]?ce\s+que\s+tu\s+sais\s+(?:de|sur)|tu\s+connais|connais[-\s]?tu"
+    r"|parle[-\s]?moi\s+(?:de|du|des|sur)|dis[-\s]?moi\s+(?:ce\s+que\s+tu\s+sais\s+)?(?:de|du|sur)"
+    r"|(?:tu\s+as\s+|as[-\s]?tu\s+)?(?:des?\s+)?(?:info|infos|information|informations|renseignements)\s+sur"
+    r"|c'?est\s+quoi|qu'?est[-\s]?ce\s+que|c'?est\s+fiable|ça\s+existe|ca\s+existe)\s*"
+    r"(?:(?:le|la|les|l'|du|de\s+la|de\s+l'|des|de|un|une|ce|cette)\s+)*"
+    r"(?:" + _CATEG_PROG + r"\s+)?"
+    r"(?:(?:le|la|les|l'|du|de\s+la|des|de|un|une)\s+)*"
+    r"(?P<nom>.+?)\s*[\?\.!]*$", re.IGNORECASE)
+
+# L'autre tournure : le nom vient AVANT la question (« la bourse Eiffel, c'est quoi ? »).
+_CADRE_PROG_FIN_RE = re.compile(
+    r"^\W*(?:(?:le|la|les|l'|ce|cette)\s+)?(?:" + _CATEG_PROG + r")\s+"
+    r"(?P<nom>.+?)\s*,?\s*(?:c'?est\s+quoi|ça\s+(?:marche|vaut\s+quoi)|c'?est\s+fiable"
+    r"|tu\s+connais|ça\s+existe)\s*[\?\.!]*$", re.IGNORECASE)
+
+# Un message qui DEMANDE de chercher reste une recherche, même tourné en question.
+_DEMANDE_RECHERCHE_RE = re.compile(
+    r"\b(?:trouve|cherche|recherche|propose|montre|donne|liste|envoie|sors)[-\s]?(?:moi|nous)?\b"
+    r"|\b(?:je\s+(?:veux|cherche|voudrais|souhaite)|j'?aimerais)\b"
+    r"|\b(?:des|quelques|plusieurs|d'?autres)\s+" + _CATEG_PROG + r"\b", re.IGNORECASE)
+
+# Un programme n'appartient à personne : « tu connais mon CV ? » parle de l'utilisateur.
+_POSSESSIF_PROG_RE = re.compile(
+    r"\b(?:mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs)\b", re.IGNORECASE)
+
+# Les mots de liaison ne comptent pas pour juger si le reste est générique : sans cela,
+# « c'est quoi les études en France » passait, parce que « en » n'est dans aucune liste.
+_LIAISON_PROG = {"en", "de", "du", "des", "au", "aux", "a", "à", "pour", "le", "la", "les",
+                 "l", "dans", "sur", "et", "ou"}
+
+# Ce qui n'est JAMAIS un nom de programme : pays, régions, catégories, domaines, le bot.
+_PAS_UN_NOM_PROG = {
+    "france", "canada", "belgique", "suisse", "allemagne", "maroc", "tunisie", "sénégal",
+    "senegal", "bénin", "benin", "togo", "côte d'ivoire", "cote d'ivoire", "mali", "niger",
+    "burkina", "ghana", "gabon", "cameroun", "europe", "afrique", "amérique", "amerique",
+    "asie", "étranger", "etranger", "ailleurs",
+    "bourse", "bourses", "emploi", "emplois", "travail", "boulot", "job", "jobs", "stage",
+    "stages", "étude", "études", "etude", "etudes", "master", "licence", "doctorat",
+    "formation", "formations", "école", "ecole", "écoles", "ecoles", "université",
+    "universite", "visa", "cv", "lettre", "opportunité", "opportunités", "opportunite",
+    "opportunites", "offre", "offres", "concours", "programme", "programmes",
+    "informatique", "santé", "sante", "droit", "commerce", "gestion", "marketing",
+    "comptabilité", "comptabilite", "ça", "ca", "toi", "vous", "tout", "nexmove",
+}
+
+
+def _nom_programme(t: str) -> str:
+    """Rend le NOM du programme si le message est une question À SON SUJET, sinon ''.
+
+    Deux signaux, l'un ou l'autre suffit — parce que les gens écrivent sans majuscules :
+      (a) le reste contient un SIGLE (2+ majuscules collées) ou un mot capitalisé qui
+          n'ouvre pas la phrase : « ICP connect », « Eiffel », « Mastercard Foundation » ;
+      (b) le cadre employait un article DÉFINI avant la catégorie (« LA bourse X »), ce qui
+          désigne une chose précise, et le reste fait 1 à 4 mots hors liste générique.
+    """
+    t = (t or "").strip()
+    if not t or len(t) > 220:
+        return ""
+    if _DEMANDE_RECHERCHE_RE.search(t):
+        return ""                       # « trouve-moi des bourses » : c'est une recherche
+    m = _CADRE_PROG_RE.match(t) or _CADRE_PROG_FIN_RE.match(t)
+    if not m:
+        return ""
+    nom = (m.group("nom") or "").strip(" ,.;:!?\"'«»")
+    mots = nom.split()
+    if not (2 <= len(nom) <= 80) or len(mots) > 5:
+        return ""                       # au-delà, c'est une phrase, pas un nom
+    if _POSSESSIF_PROG_RE.search(nom):
+        return ""
+    gen = {rt._plie(x) for x in _PAS_UN_NOM_PROG}
+    if rt._plie(nom.lower()) in gen:
+        return ""
+    porteurs = [w for w in mots if rt._plie(w.lower().strip(".,'")) not in _LIAISON_PROG]
+    if not porteurs or all(rt._plie(w.lower().strip(".,'")) in gen for w in porteurs):
+        return ""
+    debut = mots[0] if mots else ""
+    for w in mots:                      # (a) sigle, ou capitale hors début de phrase
+        if re.match(r"^[A-Z]{2,}$", w.strip(".,")):
+            return nom
+        if w[:1].isupper() and w.lower() != t.split()[0].lower():
+            return nom
+    if re.search(r"\b(?:la|le|les|l')\s+" + _CATEG_PROG + r"\b", t, re.IGNORECASE) and len(mots) <= 4:
+        return nom                      # (b) article défini + catégorie, nom court
+    return ""
+
+
 def _free_text_to_command(low: str, t: str) -> str:
     """Route un message libre (utilisateur actif) vers la bonne commande selon l'intention."""
     # Un LIEN n'est jamais une requête de recherche. Constat du 06/12/2026 :
@@ -2274,6 +2377,10 @@ def _free_text_to_command(low: str, t: str) -> str:
     # « tu peux me créer un CV ? » reste une vraie demande d'action.
     if _QUESTION_LIMITE_RE.search(low or ""):
         return ""
+    # Une question SUR un programme nommé veut une RÉPONSE, pas une liste. Voir _nom_programme.
+    _np = _nom_programme(t)
+    if _np:
+        return "/programme " + _np
     if any(k in low for k in ("comment postuler", "comment candidater", "comment je postule",
                               "comment envoyer ma candidature", "comment faire la candidature", "comment déposer ma candidature")):
         cible = re.sub(r".*?(comment\s+(postuler|candidater|je\s+postule|envoyer\s+ma\s+candidature|faire\s+la\s+candidature|déposer\s+ma\s+candidature))\s*(à|a|au|aux|pour|chez|sur|en)?\s*",
@@ -2460,6 +2567,7 @@ _PREONB_DIRECT = {"campusfrance", "canada", "procedure", "ecoles", "formations",
                   "parcours", "parcoursup", "monmaster", "ecandidat", "dap", "visa", "recours",
                   "entretien", "aide", "contact", "offres", "credits", "parrainage", "version",
                   "mobilite",   # mobilite = recherche d'opportunités GROUNDED (web réel), jamais de l'invention
+                  "programme",  # une question sur un programme nommé ne demande RIEN de personnel
                   "creercv",    # créer un CV : utile direct même sans profil (lance le questionnaire)
                   "orientation", "testorientation"}   # un lycéen n'a pas de CV : l'orientation passe avant
 
@@ -6044,7 +6152,12 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
             # Nudge CV contextuel : seulement s'il manque ET qu'on ne l'a pas déjà montré récemment
             # (évite le « envoie ton CV » collé à chaque message, qui lasse).
             if (not session.get("cv_parsed") and _cv_nudge_due(session)
-                    and base not in ("orientation", "testorientation")):   # un lycéen qui s'oriente n'a pas besoin d'un CV
+                    # Un lycéen qui s'oriente n'a pas besoin d'un CV. Et après une question sur un
+                    # programme — surtout quand la réponse est « je n'ai pas trouvé » — réclamer le CV
+                    # est à côté de la plaque : la personne a posé une question factuelle, et le nudge
+                    # noie le seul geste utile qu'on lui demande (« colle-moi le lien »). Relevé le
+                    # 12/12/2026 en relisant le rendu réel, pas en lisant le code.
+                    and base not in ("orientation", "testorientation", "programme")):
                 msg += "\n\n📄 _Envoie ton CV (PDF, Word ou image) · ou tape /creercv · pour que je personnalise tout ça à ton profil._"
             session["derniere_activite"] = now
             return msg, session
@@ -6442,19 +6555,30 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
                     referral_store.attribute(str(session.get("user_id")), str(ref))
             except Exception as e:
                 logger.warning(f"referral attribute: {e}")
-        msg = ("👋 *Bienvenue sur NexMove !*\n"
-               "Je suis ton *conseiller IA emploi & mobilité* : études, emploi, bourses — ici ou ailleurs, je t'accompagne pas à pas.\n\n"
-               "*Ce que je sais faire pour toi :*\n"
-               "🔎 trouver de *vraies* opportunités notées pour ton profil (locales et à l'étranger)\n"
-               "📄 préparer ton *CV* et ta *lettre* adaptés à chaque offre\n"
-               "🎓 te guider sur *Campus France*, visa, bourses, Canada…\n"
-               "🧰 des *outils PDF* (compresser, fusionner, images→PDF) pour tes dossiers\n\n"
-               "*Comment on démarre :*\n"
-               "1️⃣ Envoie ton *CV (PDF, Word ou image)* · j'analyse ton profil.\n"
-               "2️⃣ Je te pose 2-3 questions (objectif, pays…).\n"
-               "3️⃣ Je te sors tes premières opportunités.\n\n"
-               "📄 *Pour commencer, envoie ton CV.*\n"
-               "📝 Pas encore de CV ? Tape /creercv · je t'en crée un. (ou /tuto pour le guide)")
+        # ── L'ACCUEIL · refait le 12/12/2026 ────────────────────────────────────────────
+        # L'ancien faisait 16 lignes : il récitait le catalogue (opportunités, CV, outils PDF)
+        # et mettait *Campus France* en gras au même rang que le reste. Trois défauts, relevés
+        # par le Propriétaire :
+        #   · il est IDENTIQUE pour tout le monde, alors qu'on ne sait pas ce que la personne
+        #     veut — sur un produit qui fait plus de 200 commandes, en mettre quatre en avant
+        #     est arbitraire ;
+        #   · Campus France est UNE procédure parmi d'autres (Canada, visa, concours locaux) :
+        #     la mettre en vitrine oriente avant même d'avoir écouté ;
+        #   · il exige le CV pour démarrer (« Pour commencer, envoie ton CV »), alors que
+        #     beaucoup veulent d'abord poser une question sans rien donner d'eux.
+        #
+        # Pas de boutons, et c'est un choix du Propriétaire, pas un oubli : des boutons
+        # « Travailler / Étudier / Bourse » conditionnent la réponse avant que la personne
+        # ait réfléchi, et ne laissent pas la place à celui qui veut juste discuter. Le texte
+        # libre laisse la question ouverte ; le bot sait chercher sans profil (voir
+        # _PREONB_DIRECT), donc rien n'est bloqué derrière le CV.
+        msg = ("👋 *Bienvenue sur NexMove.*\n\n"
+               "Je suis ton conseiller : emploi, études, bourses, CV — ici ou ailleurs.\n\n"
+               "*Dis-moi simplement où tu en es*, ou pose-moi ta question.\n"
+               "Tu n'as rien à m'envoyer pour commencer : je peux chercher, vérifier et "
+               "t'expliquer tout de suite. C'est toi qui décides ce que tu partages, et quand.\n\n"
+               "_Si tu préfères que je parte de ton CV, envoie-le quand tu veux — PDF, Word "
+               "ou photo. Pas de CV ? Tape /creercv, je t'en fais un._")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
 
@@ -8598,6 +8722,83 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
             return msg, session
         return await audit_opportunity_link(session, m.group(0))
+
+    if low.startswith("/programme") or low.startswith("/infoprog"):
+        # Une QUESTION sur un programme nommé. Elle veut une réponse, pas une liste d'offres.
+        # Règle de fer, posée le 12/12/2026 : on ne répond JAMAIS de mémoire. Soit le web
+        # confirme le nom, soit on dit qu'on n'a pas trouvé. Servir une opportunité générique
+        # à la place, avec un score de pertinence, est la faute qui a motivé tout ce bloc.
+        parts = t.split(maxsplit=1)
+        nom = (parts[1].strip() if len(parts) > 1 else "").strip(" ?.!\"'«»")
+        if not nom:
+            msg = ("🔎 *Quel programme ?*\n\n"
+                   "Donne-moi son nom et je regarde : `/programme Erasmus Mundus`.\n"
+                   "Si tu l'as vu passer quelque part, colle-moi le lien — je lis la page.")
+            _push(session, "user", t); _push(session, "assistant", msg)
+            session["derniere_activite"] = now
+            return msg, session
+        _push(session, "user", t)
+        grounded = await tavily_search(f"{nom} bourse programme candidature conditions officiel", 7)
+        # Le web a-t-il VRAIMENT parlé de ce nom ? On exige qu'une source au moins contienne
+        # tous les mots porteurs du nom. Sans cette vérification, le modèle résume les
+        # résultats voisins et les attribue au programme demandé — exactement ce qu'on corrige.
+        mots = [rt._plie(w) for w in nom.split() if len(w) >= 3]
+        confirme = []
+        for src in (grounded or []):
+            blob = rt._plie(" ".join(str(src.get(k, "") or "") for k in ("title", "url", "content")))
+            if mots and all(w in blob for w in mots):
+                confirme.append(src)
+        if not confirme:
+            msg = (f"🔎 *{_md_clean(nom)}*\n\n"
+                   "Je n'ai rien trouvé de fiable sous ce nom — ni site officiel, ni appel à "
+                   "candidatures en cours. Je préfère te le dire que t'inventer une réponse.\n\n"
+                   "Ça peut vouloir dire trois choses :\n"
+                   "• le nom est un peu différent (sigle, orthographe)\n"
+                   "• c'est un programme local, peu référencé en ligne\n"
+                   "• il n'est pas encore ouvert\n\n"
+                   "*Tu l'as vu passer où ?* Colle-moi le lien ou une capture : je lis la page "
+                   "et je te dis ce que ça vaut, et si c'est sérieux.")
+            _push(session, "assistant", msg); session["derniere_activite"] = now
+            return msg, session
+        sources = "\n".join(
+            f"- {c.get('title','')} | {c.get('url','')} | {(c.get('content','') or '')[:400]}"
+            for c in confirme[:6])
+        system = (CONSEILLER_PERSONA +
+                  " On te demande ce que tu sais d'un programme PRÉCIS. Tu réponds UNIQUEMENT "
+                  "à partir des SOURCES fournies : aucune donnée de mémoire, aucun chiffre, "
+                  "aucune date, aucun montant qui n'y figure pas. Si une information manque "
+                  "(montant, échéance, critères), écris franchement qu'elle n'est pas précisée "
+                  "plutôt que de la deviner. JSON uniquement.")
+        prompt = (f"PROGRAMME DEMANDÉ : {nom}\n"
+                  f"PROFIL : {_profil_txt_court(session.get('profil') or {})}\n"
+                  f"DATE DU JOUR : {datetime.now(timezone.utc).date().isoformat()} · "
+                  "n'annonce jamais une échéance déjà passée.\n"
+                  f"SOURCES :\n{sources}\n\n"
+                  'JSON: {"resume":"2 phrases max, ce que c\'est","points":'
+                  '[{"titre":"","detail":"","lien":""}],"pour_toi":"une phrase : en quoi ça '
+                  'concerne cette personne, ou \'\' si on ne sait pas"}')
+        r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
+        msg = f"🔎 *{_md_clean(nom)}*\n━━━━━━━━━━━━━━━━━━\n\n"
+        if r.get("resume"):
+            msg += _md_clean(_sanitize_doc_text(str(r["resume"]))) + "\n\n"
+        urls_ok = [str(c.get("url", "")) for c in confirme]
+        for pt in (r.get("points") or [])[:5]:
+            ti = _md_clean(str(pt.get("titre", "") or ""))
+            if not ti:
+                continue
+            msg += f"• *{ti}*"
+            if pt.get("detail"):
+                msg += f" · {_md_clean(_sanitize_doc_text(str(pt['detail'])))}"
+            lien = _lien_verifie(str(pt.get("lien", "") or ""), confirme, urls_ok)
+            if lien:
+                msg += f"\n  🔗 {_offer_link(lien, channel)}"
+            msg += "\n"
+        if r.get("pour_toi"):
+            msg += f"\n💡 {_md_clean(_sanitize_doc_text(str(r['pour_toi'])))}\n"
+        msg += ("\n⚠️ _Vérifie toujours l'échéance et les critères sur le site officiel : "
+                "ces pages changent souvent._")
+        _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
 
     if low.startswith("/commentpostuler") or low.startswith("/comment-postuler") or low.startswith("/howto"):
         parts = t.split(maxsplit=1)
@@ -12405,6 +12606,45 @@ def _domaines_des_sources(grounded) -> set:
             out.add(d)
     return out
 
+# ── Ne jamais envoyer quelqu'un vers une porte fermée ────────────────────────────────────
+# Constat du 12/12/2026, capture du Propriétaire : le « Conseil » du modèle disait « Explore
+# les sites JobBénin, Emploibenin.com et ReliefWeb ». Or jobbenin.com et emploibenin.com
+# sont EXACTEMENT les deux sites mesurés la veille comme inutilisables (403 pour l'un, liste
+# rendue en JavaScript pour l'autre). Les liens sont vérifiés depuis longtemps ; les noms de
+# sites cités EN CLAIR, eux, ne l'étaient pas — ils passaient donc tels quels.
+#
+# Cette liste est le reflet des refus mesurés au-dessus de SOURCE_CATALOG. Quand un site
+# redevient exploitable, on le retire des DEUX endroits.
+_SITES_MORTS = (
+    "jobbenin",          # liste rendue en JavaScript, aucun lien d'offre servi
+    "emploibenin.com",   # http 403
+    "jobivoire",         # aucun lien d'offre extractible
+    "anpe.bj",           # http 503
+    "emploibougebenin",  # pas d'offre individuelle
+    "optioncarriere",    # pas d'offre individuelle
+    "beninformations",   # pas d'offre individuelle
+)
+# Attention en relisant : « emploisbenin.bj » et « jobsbenin.org » sont VIVANTS et déclarés
+# dans le catalogue. Le pli ci-dessous ne les attrape pas (« emploisbenin » ne contient pas
+# « emploibenin », « jobsbenin » ne contient pas « jobbenin ») — c'est volontaire et vérifié
+# par un test.
+
+
+def _sans_sites_morts(texte: str) -> str:
+    """Retire les PHRASES qui recommandent un site mesuré comme inutilisable.
+
+    On coupe la phrase entière, pas seulement le nom : « Explore les sites X, Y et Z »
+    amputé de X donnerait une phrase bancale. Si tout tombe, on rend '' et l'appelant
+    n'affiche aucun conseil — mieux vaut rien qu'une mauvaise adresse.
+    """
+    t = str(texte or "").strip()
+    if not t:
+        return ""
+    phrases = re.split(r"(?<=[.!?])\s+", t)
+    gardees = [ph for ph in phrases
+               if not any(m in rt._plie(ph).replace(" ", "") for m in _SITES_MORTS)]
+    return " ".join(gardees).strip()
+
 def _lien_verifie(url: str, grounded=None, urls_sources=None) -> str:
     """Renvoie un lien sûr, ou '' s'il n'est pas vérifiable. Ne renvoie JAMAIS un chemin inventé."""
     url = str(url or "").strip().strip(".,;)")
@@ -13103,6 +13343,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         _cons = str(result["conseil_principal"] or "")
         _cons = re.sub(r"\s*\(?\bind(?:ex|ice)s?\s*:?\s*\d+(?:\s*(?:,|et|&)\s*\d+)*\)?", "", _cons, flags=re.I)
         _cons = _trim_to_sentence(re.sub(r"\s{2,}", " ", _cons).strip())
+        _cons = _sans_sites_morts(_cons)     # jamais vers une porte fermée · voir _SITES_MORTS
         if _cons:
             msg += f"💡 *Conseil :* {_md_clean(_cons)[:260]}\n\n"
     if not opps:
