@@ -2,6 +2,39 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.36 — Relecture QC du correctif de la veille, et les numéros sur les affiches
+
+**Trois défauts trouvés dans la v4.35 elle-même**, en la relisant au lieu de la défendre. Un correctif qui se croit complet est le plus dangereux : il ferme le sujet.
+
+### Les gens disent bonjour — et ça cassait tout
+
+Les motifs de détection étaient ancrés sur le **début** du message. « Salut, tu sais quoi de la bourse ICP Connect ? » ne correspondait donc à rien et **repartait en `/mobilite`** : exactement le bug que la v4.35 prétendait avoir corrigé, remis en route par un simple « Salut, ». Sept tournures ordinaires passaient à travers, dont « slt tu connais Chevening ? », « ICP Connect c'est fiable ? » et « est-ce que tu connais Erasmus Mundus ».
+
+- Le message est désormais **découpé en phrases**, et chaque phrase est examinée avec les motifs toujours ancrés — c'est l'ancrage qui empêche les faux positifs, pas la position dans le message.
+- Les salutations et liaisons (`salut`, `slt`, `bonjour`, `merci`, `et`, `du coup`…) sont retirées en tête de chaque phrase.
+- Deux cadres ajoutés pour les tournures les plus courtes : le nom seul devant la question (« ICP Connect c'est fiable ? ») et la question réduite au minimum (« la bourse Eiffel ? »). Ils sont bien plus permissifs, donc le **signal fort — sigle ou capitale — y est obligatoire**.
+- Le garde-fou « demande de recherche » reste mesuré sur le message **entier**, pour qu'une recherche ne se faufile pas par une phrase isolée.
+- Corpus porté à 21 questions nommées et 32 négatifs : **21/21 et 0 faux positif**.
+
+### Le filtre des sites morts ne couvrait qu'une sortie sur cinq
+
+La v4.35 l'appliquait au seul conseil des résultats de recherche. Les quatre autres endroits où le modèle écrit librement n'étaient pas contrôlés : l'intro, le détail d'un point et le conseil de `_conseil_ancre_web` — qui alimente `/ecoles`, `/logement`, `/entretien` et `/canada` — et **la toute première réponse faite à un visiteur**, qui est la pire des cinq. Les cinq sont couvertes ; si le filtre vide entièrement la première réponse, la relance contextuelle prend le relais plutôt que de renvoyer du vide.
+
+### Un `channel` indéfini, trouvé par le linter et non par les tests
+
+Sans clé Tavily en local, le chemin « programme trouvé » ne s'exécutait jamais : il aurait planté en production. Deux tests l'exercent maintenant pour de bon, dont un qui vérifie que le modèle **n'est pas appelé** quand aucune source ne confirme le nom — la règle qui empêche de répondre de mémoire, et qui n'était testée nulle part.
+
+### Les numéros en haut à droite des affiches
+
+**Relevé par le Propriétaire** en partageant une affiche sur WhatsApp et Facebook. Le folio (« 07 / 10 ») venait d'un réflexe de mise en page **imprimée** : dans un magazine, les pages se suivent, donc les numéroter aide. Sur un réseau social, les publications ne se suivent pas, et **une affiche isolée est le cas normal, pas l'exception**. Pour quelqu'un qui tombe dessus seul, « 07 / 10 » dit trois choses, toutes mauvaises : « tu as raté les six premières » (un retardataire se sent en retard, donc il passe), « il n'y en aura que dix » (ça plafonne la campagne et rend la onzième illisible), et ça expose un plan de production interne à des gens à qui il n'apporte rien.
+
+- Retiré des **trois** séries : 10 affiches 4:5, 10 stories 9:16 et 10 PDF d'impression. La première passe n'en avait enlevé que vingt sur trente — la série PDF avait été oubliée, et c'est l'assertion de comptage qui l'a montré.
+- `verifie.js` **portait encore le folio en dur** : il validait donc une affiche différente de celle qu'on publie. Aligné.
+- Le gabarit sait toujours poser un folio : c'est l'usage **public** qui est écarté, pas le mécanisme. Une planche de contrôle interne pourra encore numéroter ses pages.
+- Tout le set regénéré, vérification automatique repassée : **aucun chevauchement, aucun débordement, aucune bande vide** sur les 20 rendus et les 2 stories.
+
+- 9 tests ajoutés, dont un lot entier pour les cadres permissifs et quatre qui gardent les trois séries et le vérificateur alignés. **1329 au total.**
+
 ## v4.35 — Répondre à la question posée, et ne pas envoyer vers des portes fermées
 
 **Capture du Propriétaire, 12 décembre 2026.** Il écrit au bot : « Tu sais quoi de la bourse **ICP Connect** ? ». Le bot répond par une liste générique de « Bourses d'études 2026 au Bénin », notée **71/100**, sans aucun rapport avec ICP Connect. Trois défauts dans cet unique échange, tous dans le premier écran — c'est-à-dire le seul moment où un nouveau décide s'il reste.

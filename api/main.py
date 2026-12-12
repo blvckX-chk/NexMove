@@ -103,7 +103,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.35.0"
+VERSION         = "4.36.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -2274,7 +2274,8 @@ _CATEG_PROG = (r"(?:bourse|bourses|programme|concours|école|ecole|université|u
 
 _CADRE_PROG_RE = re.compile(
     r"^\W*(?:tu\s+sais\s+quoi\s+(?:de|sur)|que\s+sais[-\s]?tu\s+(?:de|sur)"
-    r"|qu'?est[-\s]?ce\s+que\s+tu\s+sais\s+(?:de|sur)|tu\s+connais|connais[-\s]?tu"
+    r"|qu'?est[-\s]?ce\s+que\s+tu\s+sais\s+(?:de|sur)"
+    r"|(?:est[-\s]?ce\s+que\s+)?tu\s+connais|connais[-\s]?tu"
     r"|parle[-\s]?moi\s+(?:de|du|des|sur)|dis[-\s]?moi\s+(?:ce\s+que\s+tu\s+sais\s+)?(?:de|du|sur)"
     r"|(?:tu\s+as\s+|as[-\s]?tu\s+)?(?:des?\s+)?(?:info|infos|information|informations|renseignements)\s+sur"
     r"|c'?est\s+quoi|qu'?est[-\s]?ce\s+que|c'?est\s+fiable|ça\s+existe|ca\s+existe)\s*"
@@ -2282,6 +2283,26 @@ _CADRE_PROG_RE = re.compile(
     r"(?:" + _CATEG_PROG + r"\s+)?"
     r"(?:(?:le|la|les|l'|du|de\s+la|des|de|un|une)\s+)*"
     r"(?P<nom>.+?)\s*[\?\.!]*$", re.IGNORECASE)
+
+# Le nom SEUL devant la question, sans mot de catégorie : « ICP Connect, c'est fiable ? ».
+# Plus permissif, donc réservé aux noms qui portent un signal fort (sigle ou capitale) —
+# la vérification est faite plus bas, dans _nom_programme.
+_CADRE_PROG_NU_RE = re.compile(
+    r"^\W*(?P<nom>[^?.!,]{2,60}?)\s*,?\s*(?:c'?est\s+quoi|c'?est\s+fiable|ça\s+vaut\s+quoi"
+    r"|ça\s+existe|tu\s+connais)\s*[\?\.!]*$", re.IGNORECASE)
+
+# « Salut, », « slt », « bonjour. », « merci. », « et » : des politesses et des liaisons qui
+# n'apportent rien au sens mais décalaient le début de la phrase, donc cassaient l'ancrage.
+_POLITESSE_RE = re.compile(
+    r"^(?:\s*(?:salut|slt|bjr|bonjour|bonsoir|coucou|cc|hello|hey|yo|merci|ok|d'?accord"
+    r"|s'?il\s+te\s+pla[iî]t|svp|et|donc|alors|du\s+coup)\b[\s,!.:;]*)+", re.IGNORECASE)
+
+# La question réduite à sa plus simple expression : « la bourse Eiffel ? ». Aucun verbe, juste
+# un point d'interrogation. Très permissif, donc le signal fort (sigle ou capitale) y est
+# obligatoire, comme pour le cadre nu.
+_CADRE_PROG_COURT_RE = re.compile(
+    r"^\W*(?:(?:le|la|les|l'|ce|cette)\s+)?(?:" + _CATEG_PROG + r")\s+"
+    r"(?P<nom>[^?.!]{2,60}?)\s*\?+\s*$", re.IGNORECASE)
 
 # L'autre tournure : le nom vient AVANT la question (« la bourse Eiffel, c'est quoi ? »).
 _CADRE_PROG_FIN_RE = re.compile(
@@ -2334,10 +2355,31 @@ def _nom_programme(t: str) -> str:
         return ""
     if _DEMANDE_RECHERCHE_RE.search(t):
         return ""                       # « trouve-moi des bourses » : c'est une recherche
-    m = _CADRE_PROG_RE.match(t) or _CADRE_PROG_FIN_RE.match(t)
-    if not m:
-        return ""
-    nom = (m.group("nom") or "").strip(" ,.;:!?\"'«»")
+    # Les gens disent bonjour. Le premier jet ancrait les motifs sur le DÉBUT du message :
+    # « Salut, tu sais quoi de la bourse ICP Connect ? » ne correspondait donc à rien et
+    # repartait en /mobilite — le bug même qu'on corrigeait. Relevé en relecture QC le
+    # 12/12/2026. On découpe donc en phrases et on examine chacune, en gardant les motifs
+    # ancrés sur la phrase : c'est l'ancrage qui empêche les faux positifs, pas la position
+    # dans le message. Le garde-fou « demande de recherche » ci-dessus, lui, reste mesuré sur
+    # le message ENTIER, pour qu'une recherche ne se faufile pas dans une phrase isolée.
+    for seg in re.split(r"(?<=[\?\.!;])\s+|\s+(?:et|mais|puis|donc)\s+(?=[^\s])", t):
+        seg = _POLITESSE_RE.sub("", (seg or "").strip(" ,;:")).strip(" ,;:")
+        if len(seg) < 4:
+            continue
+        m = (_CADRE_PROG_RE.match(seg) or _CADRE_PROG_FIN_RE.match(seg)
+             or _CADRE_PROG_NU_RE.match(seg) or _CADRE_PROG_COURT_RE.match(seg))
+        if m:
+            nom = _valide_nom_programme(
+                m.group("nom"), seg,
+                nu=m.re in (_CADRE_PROG_NU_RE, _CADRE_PROG_COURT_RE))
+            if nom:
+                return nom
+    return ""
+
+
+def _valide_nom_programme(brut: str, phrase: str, nu: bool = False) -> str:
+    """Vérifie qu'un candidat est bien un NOM de programme, et le rend, sinon ''."""
+    nom = (brut or "").strip(" ,.;:!?\"'«»")
     mots = nom.split()
     if not (2 <= len(nom) <= 80) or len(mots) > 5:
         return ""                       # au-delà, c'est une phrase, pas un nom
@@ -2349,13 +2391,16 @@ def _nom_programme(t: str) -> str:
     porteurs = [w for w in mots if rt._plie(w.lower().strip(".,'")) not in _LIAISON_PROG]
     if not porteurs or all(rt._plie(w.lower().strip(".,'")) in gen for w in porteurs):
         return ""
-    debut = mots[0] if mots else ""
+    premier = (phrase.split() or [""])[0].lower()
     for w in mots:                      # (a) sigle, ou capitale hors début de phrase
         if re.match(r"^[A-Z]{2,}$", w.strip(".,")):
             return nom
-        if w[:1].isupper() and w.lower() != t.split()[0].lower():
+        if w[:1].isupper() and w.lower() != premier:
             return nom
-    if re.search(r"\b(?:la|le|les|l')\s+" + _CATEG_PROG + r"\b", t, re.IGNORECASE) and len(mots) <= 4:
+    if nu:
+        return ""                       # cadre sans catégorie : le signal (a) est OBLIGATOIRE
+    if re.search(r"\b(?:la|le|les|l')\s+" + _CATEG_PROG + r"\b", phrase, re.IGNORECASE) \
+            and len(mots) <= 4:
         return nom                      # (b) article défini + catégorie, nom court
     return ""
 
@@ -4038,7 +4083,11 @@ async def _preonboarding_reply(session: dict, t: str) -> str:
     # Premier contact = première impression : FIABILITÉ (tier "smart") + anti-troncature + relance.
     best = await _gen_text(system, t, max_tokens=450, temperature=0.4, tier="smart")
     if best:                       # imparfait mais réel : toujours mieux que le pitch générique
-        return best
+        # Première impression : surtout pas une adresse morte. Voir _SITES_MORTS. Si le filtre
+        # vide tout, on tombe sur la relance contextuelle plus bas plutôt que sur du vide.
+        best = _sans_sites_morts(best)
+        if best:
+            return best
     if _is_pitch_question((t or "").lower()):
         return _WELCOME_PITCH      # vraie question « c'est quoi » -> pitch OK
     # repli CONTEXTUEL (on ne répond pas à côté) : on relance utilement
@@ -10972,14 +11021,14 @@ JSON: {{"intro":"","points":[{{"titre":"","detail":"","lien":""}}],"checklist":[
     r = await call_groq(system, prompt, temperature=0.2, max_tokens=1400)
     msg = f"{titre_aff}\n━━━━━━━━━━━━━━━━━━\n"
     if r.get("intro"):
-        msg += _md_clean(r["intro"]) + "\n\n"
+        msg += _md_clean(_sans_sites_morts(r["intro"])) + "\n\n"
     for p in (r.get("points") or [])[:6]:
         ti = _md_clean(p.get("titre", ""))
         if not ti:
             continue
         msg += f"• *{ti}*"
         if p.get("detail"):
-            msg += f" · {_md_clean(p['detail'])}"
+            msg += f" · {_md_clean(_sans_sites_morts(p['detail']))}"
         lien = _lien_verifie(str(p.get("lien", "") or "").replace("*", "").replace("`", ""), grounded)
         if lien:
             msg += f"\n  🔗 {lien}"
@@ -10987,7 +11036,7 @@ JSON: {{"intro":"","points":[{{"titre":"","detail":"","lien":""}}],"checklist":[
     if r.get("checklist"):
         msg += "\n📋 *À préparer :*\n" + "\n".join(f"⬜ {_md_clean(c)}" for c in r["checklist"][:6]) + "\n"
     if r.get("conseil"):
-        msg += f"\n💡 {_md_clean(r['conseil'])}\n"
+        msg += f"\n💡 {_md_clean(_sans_sites_morts(r['conseil']))}\n"
     if cta:
         msg += "\n" + cta
     return msg

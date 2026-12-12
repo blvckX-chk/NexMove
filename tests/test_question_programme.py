@@ -238,3 +238,85 @@ def test_le_modele_nest_pas_appele_si_le_web_ne_confirme_pas_le_nom(monkeypatch)
     assert not appels, "le modèle a été appelé alors qu'aucune source ne confirme le nom"
     assert "rien trouvé de fiable" in msg
     assert "71/100" not in msg and "Bourses au Bénin" not in msg
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# RELECTURE QC du 12/12/2026 — trois défauts trouvés dans le correctif v4.35 lui-même.
+# Ils sont consignés ici parce qu'un correctif qui se croit complet est le plus dangereux.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+# ── Défaut 1 : les gens disent bonjour ──────────────────────────────────────────────────
+# Les motifs étaient ancrés sur le DÉBUT du message. « Salut, tu sais quoi de la bourse ICP
+# Connect ? » ne correspondait donc à rien et repartait en /mobilite — exactement le bug
+# qu'on prétendait avoir corrigé. Sept tournures ordinaires passaient à travers.
+POLITESSES_ET_SUITES = [
+    "Salut, tu sais quoi de la bourse ICP Connect ?",
+    "Bonjour. C'est quoi la bourse Eiffel ?",
+    "slt tu connais Chevening ?",
+    "merci. et le programme Mastercard Foundation ?",
+    "Tu sais quoi de la bourse ICP Connect ? Et comment postuler ?",
+    "ICP Connect c'est fiable ?",          # le nom seul, sans mot de catégorie
+    "est-ce que tu connais Erasmus Mundus",
+    "la bourse Eiffel ?",                  # la question réduite au minimum
+    "coucou, le concours ENAM ?",
+]
+
+
+def test_une_salutation_ne_casse_plus_la_detection():
+    rates = [t for t in POLITESSES_ET_SUITES if not _route(t).startswith("/programme")]
+    assert not rates, rates
+
+
+# Le cadre « nom nu » et le cadre court sont bien plus permissifs que les autres : ils
+# n'exigent aucun verbe. Ils ne doivent donc JAMAIS passer sans signal fort (sigle ou
+# capitale). Ce lot existe pour que cette permissivité reste sous contrôle.
+NEGATIFS_DES_CADRES_PERMISSIFS = [
+    "bonjour c'est quoi ?",
+    "et voilà c'est quoi",
+    "mon dossier c'est quoi",
+    "ça c'est quoi",
+    "salut tu connais ?",
+    "trouve moi une bourse. tu connais le Canada ?",
+    "je veux travailler, c'est quoi la procédure ?",
+    "le CV c'est quoi",
+    "des bourses pour le Canada ?",
+    "une formation en informatique ?",
+    "salut",
+    "bonjour, tu peux m'aider ?",
+    "la bourse ?",
+    "des offres à Cotonou ?",
+    "merci beaucoup",
+    "le programme c'est quoi ?",
+]
+
+
+def test_les_cadres_permissifs_ne_creent_aucun_faux_positif():
+    fp = [(t, _route(t)) for t in NEGATIFS_DES_CADRES_PERMISSIFS
+          if _route(t).startswith("/programme")]
+    assert not fp, fp
+
+
+def test_une_demande_de_recherche_dans_la_phrase_bloque_tout_le_message():
+    """Le garde-fou « demande de recherche » se mesure sur le message ENTIER, pas sur la
+    phrase : sinon « trouve moi une bourse. tu connais le Canada ? » se faufilerait par sa
+    deuxième phrase."""
+    assert not _route("trouve moi une bourse. tu connais le Canada ?").startswith("/programme")
+
+
+# ── Défaut 2 : le filtre des sites morts ne couvrait qu'une sortie sur cinq ─────────────
+def test_le_filtre_couvre_toutes_les_sorties_de_texte_libre():
+    """Il n'était appliqué qu'au conseil des résultats de recherche. Les quatre autres
+    endroits où le modèle écrit librement — l'intro, le détail d'un point et le conseil de
+    `_conseil_ancre_web` (qui alimente /ecoles, /logement, /entretien, /canada), et la toute
+    première réponse faite à un visiteur — passaient sans contrôle. Une source morte
+    recommandée dans la PREMIÈRE réponse est la pire des trois."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    assert src.count("_sans_sites_morts(") >= 5, src.count("_sans_sites_morts(")
+
+
+def test_la_premiere_reponse_ne_tombe_pas_dans_le_vide_si_tout_est_filtre():
+    """Si le filtre vide entièrement la réponse générée, il ne faut pas renvoyer du vide :
+    la relance contextuelle prend le relais."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    debut = src.index("best = _sans_sites_morts(best)")
+    assert "if best:" in src[debut:debut + 120], src[debut:debut + 200]
