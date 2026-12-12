@@ -9,7 +9,21 @@ python3 -m http.server "$PORT" >/dev/null 2>&1 &
 SRV=$!; trap 'kill $SRV 2>/dev/null' EXIT; sleep 1
 B="http://localhost:$PORT/templates"
 enc(){ python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$1"; }
-post(){ # $1 sortie  $2 kicker  $3 titre  $4 texte  $5 folio  [$6 options : th=creme|ambre, img=…&iy=…]
+# ── Le folio (« 07 / 10 ») est RETIRÉ depuis le 12/12/2026 ────────────────────────────────
+# Il était posé en haut à droite de chaque affiche. Raison d'origine, écrite dans post.html :
+# « ce qui relie les affiches entre elles […] folio en haut à droite ». C'est un réflexe de
+# mise en page IMPRIMÉE — dans un magazine, les pages se suivent, donc numéroter aide.
+#
+# Sur un réseau social, les publications ne se suivent pas. Le Propriétaire l'a relevé le
+# 12/12 en partageant une affiche sur WhatsApp et Facebook : pour quelqu'un qui tombe dessus
+# seul, « 07 / 10 » dit trois choses, toutes mauvaises —
+#   · « tu as raté les six premières » : un retardataire se sent en retard, donc il passe ;
+#   · « il n'y en aura que dix » : ça plafonne la campagne, et rend la onzième illisible ;
+#   · ça expose un plan de production interne à des gens à qui il n'apporte rien.
+# Les trois séries sont concernées : affiches 4:5, stories 9:16 et PDF d'impression. Le 5e
+# paramètre reste accepté : on passe "" partout. Si une planche de contrôle INTERNE a besoin
+# un jour d'une numérotation, le gabarit sait toujours la poser.
+post(){ # $1 sortie  $2 kicker  $3 titre  $4 texte  $5 folio (vide : voir ci-dessus)  [$6 options]
   node tools/shot.js "$B/post.html?k=$(enc "$2")&t=$(enc "$3")&b=$(enc "$4")&n=$(enc "$5")&${6:-}" "out/$1" 1080 1350
 }
 # Même affiche en 9:16 (1080×1920) : statuts WhatsApp, Telegram, TikTok, Instagram. Le 4:5 y est
@@ -60,28 +74,28 @@ B10="Tape \`/creercv\` : il te pose les questions une par une, et le CV sort à 
 #   04 nuit · démo     05 ambre · géant  06 crème · étapes
 O1="th=creme"; O2=""; O3="th=creme"; O4="img=../assets/scenes/scene-3.png&iy=125"
 O5="th=ambre&l=geant"; O6="th=creme"; O7=""; O8=""; O9="th=creme"; O10=""
-post POST_01_constat.png  "$K1" "$T1" "$B1" "01 / 10" "$O1"
-post POST_02_testeurs.png "$K2" "$T2" "$B2" "02 / 10" "$O2"
-post POST_03_score.png    "$K3" "$T3" "$B3" "03 / 10" "$O3"
-post POST_04_regarde.png  "$K4" "$T4" "$B4" "04 / 10" "$O4"
-post POST_05_visa.png     "$K5" "$T5" "$B5" "05 / 10" "$O5"
-post POST_06_tester.png   "$K6" "$T6" "$B6" "06 / 10" "$O6"
-post POST_07_dossier.png  "$K7" "$T7" "$B7" "07 / 10" "$O7"
-post POST_08_limites.png  "$K8" "$T8" "$B8" "08 / 10" "$O8"
-post POST_09_retours.png  "$K9" "$T9" "$B9" "09 / 10" "$O9"
-post POST_10_cv.png       "$K10" "$T10" "$B10" "10 / 10" "$O10"
+post POST_01_constat.png  "$K1" "$T1" "$B1" "" "$O1"
+post POST_02_testeurs.png "$K2" "$T2" "$B2" "" "$O2"
+post POST_03_score.png    "$K3" "$T3" "$B3" "" "$O3"
+post POST_04_regarde.png  "$K4" "$T4" "$B4" "" "$O4"
+post POST_05_visa.png     "$K5" "$T5" "$B5" "" "$O5"
+post POST_06_tester.png   "$K6" "$T6" "$B6" "" "$O6"
+post POST_07_dossier.png  "$K7" "$T7" "$B7" "" "$O7"
+post POST_08_limites.png  "$K8" "$T8" "$B8" "" "$O8"
+post POST_09_retours.png  "$K9" "$T9" "$B9" "" "$O9"
+post POST_10_cv.png       "$K10" "$T10" "$B10" "" "$O10"
 # Les mêmes en 9:16, pour les statuts
 mkdir -p out/story
-story POST_01_constat.png  "$K1" "$T1" "$B1" "01 / 10" "$O1"
-story POST_02_testeurs.png "$K2" "$T2" "$B2" "02 / 10" "$O2"
-story POST_03_score.png    "$K3" "$T3" "$B3" "03 / 10" "$O3"
-story POST_04_regarde.png  "$K4" "$T4" "$B4" "04 / 10" "$O4"
-story POST_05_visa.png     "$K5" "$T5" "$B5" "05 / 10" "$O5"
-story POST_06_tester.png   "$K6" "$T6" "$B6" "06 / 10" "$O6"
-story POST_07_dossier.png  "$K7" "$T7" "$B7" "07 / 10" "$O7"
-story POST_08_limites.png  "$K8" "$T8" "$B8" "08 / 10" "$O8"
-story POST_09_retours.png  "$K9" "$T9" "$B9" "09 / 10" "$O9"
-story POST_10_cv.png       "$K10" "$T10" "$B10" "10 / 10" "$O10"
+story POST_01_constat.png  "$K1" "$T1" "$B1" "" "$O1"
+story POST_02_testeurs.png "$K2" "$T2" "$B2" "" "$O2"
+story POST_03_score.png    "$K3" "$T3" "$B3" "" "$O3"
+story POST_04_regarde.png  "$K4" "$T4" "$B4" "" "$O4"
+story POST_05_visa.png     "$K5" "$T5" "$B5" "" "$O5"
+story POST_06_tester.png   "$K6" "$T6" "$B6" "" "$O6"
+story POST_07_dossier.png  "$K7" "$T7" "$B7" "" "$O7"
+story POST_08_limites.png  "$K8" "$T8" "$B8" "" "$O8"
+story POST_09_retours.png  "$K9" "$T9" "$B9" "" "$O9"
+story POST_10_cv.png       "$K10" "$T10" "$B10" "" "$O10"
 # Story à compte à rebours vers la fin de l'accès libre. Le nombre de jours est calculé pour le
 # jour du rendu : régénérer avant chaque publication (DATE=AAAA-MM-JJ ./tools/render.sh).
 CJOUR=${DATE:-$(date -u +%F)}
@@ -93,16 +107,16 @@ mm(){ python3 -c "print(round($1*25.4/96,2))"; }
 node tools/print.js "$B/hero.html" out/pdf/HERO_v2 $(mm 1080) $(mm 1080) >/dev/null
 node tools/print.js "$B/og.html" out/pdf/og $(mm 1200) $(mm 630) >/dev/null
 postpdf(){ node tools/print.js "$B/post.html?k=$(enc "$2")&t=$(enc "$3")&b=$(enc "$4")&n=$(enc "$5")&${6:-}" "out/pdf/$1" $(mm 1080) $(mm 1350) >/dev/null; }
-postpdf POST_01_constat  "$K1" "$T1" "$B1" "01 / 10" "$O1"
-postpdf POST_02_testeurs "$K2" "$T2" "$B2" "02 / 10" "$O2"
-postpdf POST_03_score    "$K3" "$T3" "$B3" "03 / 10" "$O3"
-postpdf POST_04_regarde  "$K4" "$T4" "$B4" "04 / 10" "$O4"
-postpdf POST_05_visa     "$K5" "$T5" "$B5" "05 / 10" "$O5"
-postpdf POST_06_tester   "$K6" "$T6" "$B6" "06 / 10" "$O6"
-postpdf POST_07_dossier  "$K7" "$T7" "$B7" "07 / 10" "$O7"
-postpdf POST_08_limites  "$K8" "$T8" "$B8" "08 / 10" "$O8"
-postpdf POST_09_retours  "$K9" "$T9" "$B9" "09 / 10" "$O9"
-postpdf POST_10_cv       "$K10" "$T10" "$B10" "10 / 10" "$O10"
+postpdf POST_01_constat  "$K1" "$T1" "$B1" "" "$O1"
+postpdf POST_02_testeurs "$K2" "$T2" "$B2" "" "$O2"
+postpdf POST_03_score    "$K3" "$T3" "$B3" "" "$O3"
+postpdf POST_04_regarde  "$K4" "$T4" "$B4" "" "$O4"
+postpdf POST_05_visa     "$K5" "$T5" "$B5" "" "$O5"
+postpdf POST_06_tester   "$K6" "$T6" "$B6" "" "$O6"
+postpdf POST_07_dossier  "$K7" "$T7" "$B7" "" "$O7"
+postpdf POST_08_limites  "$K8" "$T8" "$B8" "" "$O8"
+postpdf POST_09_retours  "$K9" "$T9" "$B9" "" "$O9"
+postpdf POST_10_cv       "$K10" "$T10" "$B10" "" "$O10"
 # Supports imprimés (PDF prêt à imprimer + aperçus 300 DPI)
 node tools/print.js "$B/affiche-a4.html" out/affiche-a4 216 303
 node tools/print.js "$B/carte-visite.html" out/carte-visite 91 61 .card
