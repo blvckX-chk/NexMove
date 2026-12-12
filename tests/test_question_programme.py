@@ -174,3 +174,67 @@ def test_pas_de_relance_cv_apres_une_question_sur_un_programme():
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
     debut = src.index("_cv_nudge_due(session)")
     assert '"programme"' in src[debut:debut + 900], src[debut:debut + 500]
+
+
+# ── 6. Le chemin « trouvé » doit s'exécuter pour de vrai ────────────────────────────────
+# Il ne s'exécutait JAMAIS en test : sans clé Tavily, la recherche rend [], donc seul le
+# chemin « je n'ai rien trouvé » était couvert. Un `channel` indéfini y est resté jusqu'à ce
+# que le linter de la CI le voie — une erreur qui aurait planté en production, pas en local.
+# Ce test simule une source qui confirme le nom, pour que le chemin complet soit exercé.
+def test_le_chemin_trouve_sexecute_sans_planter(monkeypatch):
+    import asyncio
+
+    async def _faux_tavily(q, n=7):
+        return [{"title": "Bourse Machin — appel à candidatures",
+                 "url": "https://exemple-officiel.org/bourse-machin",
+                 "content": "La bourse Machin finance des études de master. Candidatures ouvertes."}]
+
+    async def _faux_groq(system, prompt, **k):
+        return {"resume": "Une bourse de master.",
+                "points": [{"titre": "Qui peut candidater", "detail": "Niveau licence",
+                            "lien": "https://exemple-officiel.org/bourse-machin"}],
+                "pour_toi": ""}
+
+    monkeypatch.setattr(main, "tavily_search", _faux_tavily)
+    monkeypatch.setattr(main, "call_groq", _faux_groq)
+    sess = {"user_id": "t", "chat_id": "t", "historique": [], "profil": {},
+            "onboarding_complete": True, "etape": "ACTIF"}
+    loop = asyncio.new_event_loop()
+    try:
+        msg, _ = loop.run_until_complete(main.process_text_message(sess, "/programme Machin"))
+    finally:
+        loop.close()
+    assert "Machin" in msg
+    assert "Qui peut candidater" in msg
+    assert "exemple-officiel.org" in msg          # le lien vérifié est bien rendu
+    assert "Vérifie toujours l'échéance" in msg
+
+
+def test_le_modele_nest_pas_appele_si_le_web_ne_confirme_pas_le_nom(monkeypatch):
+    """La règle de fer : on ne répond jamais de mémoire. Si aucune source ne contient les
+    mots du nom, le modèle ne doit même pas être sollicité — sinon il résume les résultats
+    voisins et les attribue au programme demandé, ce qui est exactement le défaut d'origine."""
+    import asyncio
+    appels = []
+
+    async def _faux_tavily(q, n=7):
+        return [{"title": "Bourses au Bénin 2026", "url": "https://autre.org/x",
+                 "content": "Des bourses d'études ouvertes au Bénin."}]
+
+    async def _faux_groq(system, prompt, **k):
+        appels.append(1)
+        return {}
+
+    monkeypatch.setattr(main, "tavily_search", _faux_tavily)
+    monkeypatch.setattr(main, "call_groq", _faux_groq)
+    sess = {"user_id": "t", "chat_id": "t", "historique": [], "profil": {},
+            "onboarding_complete": True, "etape": "ACTIF"}
+    loop = asyncio.new_event_loop()
+    try:
+        msg, _ = loop.run_until_complete(
+            main.process_text_message(sess, "/programme ICP Connect"))
+    finally:
+        loop.close()
+    assert not appels, "le modèle a été appelé alors qu'aucune source ne confirme le nom"
+    assert "rien trouvé de fiable" in msg
+    assert "71/100" not in msg and "Bourses au Bénin" not in msg

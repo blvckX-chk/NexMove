@@ -8791,7 +8791,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                 msg += f" · {_md_clean(_sanitize_doc_text(str(pt['detail'])))}"
             lien = _lien_verifie(str(pt.get("lien", "") or ""), confirme, urls_ok)
             if lien:
-                msg += f"\n  🔗 {_offer_link(lien, channel)}"
+                msg += f"\n  🔗 {_offer_link(lien, session.get('channel', 'telegram'))}"
             msg += "\n"
         if r.get("pour_toi"):
             msg += f"\n💡 {_md_clean(_sanitize_doc_text(str(r['pour_toi'])))}\n"
