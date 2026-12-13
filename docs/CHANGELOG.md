@@ -2,6 +2,45 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.41 — Recouper, et non plus seulement collecter
+
+**Demande du Propriétaire**, après l'aveu de la veille : notre système ne recoupait rien, il collectait. La même offre publiée sur trois sites donnait trois lignes, parce que le dédoublonnage se faisait par URL.
+
+### Le principe, qui est un choix de fond
+
+Une offre vue sur **plusieurs** sources est à la fois **une seule ligne** et un **signal de crédibilité**. On ne jette pas l'information quand on dédoublonne : on la transforme en « 🔁 vu sur 4 sources », affiché à côté du score.
+
+Aucun modèle de langage : la décision est déterministe, testable et gratuite.
+
+### L'algorithme, et pourquoi celui-là
+
+Quatre règles, toutes mesurées sur **285 offres réelles** collectées depuis les 23 sources actives.
+
+1. **Le bruit est retiré du titre.** « AVIS DE RECRUTEMENT : 02 Comptables (H/F) — URGENT » et « Comptable » décrivent le même poste : tout ce qui diffère décrit la *forme* de l'annonce. Les pluriels sont repliés, à partir de 5 lettres seulement — pour ne pas confondre « cours » et « cour ».
+2. **Les mots sont pondérés par leur rareté** dans le lot comparé. C'est ce qui sépare un vrai doublon d'une ressemblance de surface : « challenge », « youth » et « 2026 » reviennent partout et rapprochaient « International Youth Math Challenge » de « Third Youth Human Rights Challenge ». « OHCHR » ou « TechLeaders » n'apparaissent que dans leur propre annonce. Le lot sert de corpus à lui-même : aucune donnée externe, rien à tenir à jour.
+3. **Deux mesures, parce qu'elles ratent des cas différents** : la part de mots communs sur l'ensemble, et la part du plus court des deux titres qui se retrouve dans l'autre. La seconde attrape « Comptable junior » dans « Comptable junior chez Finance Plus ».
+4. **Trois refus absolus** : deux annonces du même site, deux types différents (un emploi n'est jamais une formation), et **moins de deux mots distinctifs en commun**.
+
+### Le seuil n'a pas été choisi, il a été mesuré
+
+| Seuil | Groupes formés | Verdict après vérification un par un |
+|---|---|---|
+| 0,60 | 10 | plusieurs **faux** |
+| **0,75** | **4** | **tous vrais** — dont un programme vu sur **4 sites** |
+| 0,80 | 4 | identique : rien entre les deux |
+
+### Trois défauts trouvés par les tests
+
+- **Un emploi fusionné avec une formation.** « Directeur des Ressources Humaines H/F » (offre, Libreville) rejoignait « GESTION DES RESSOURCES HUMAINES » (formation, Abidjan). Garde-fou gratuit, qui protège aussi aux seuils bas.
+- **`gouv.bj` n'était pas reconnu comme officiel.** Le motif exigeait un point *avant* « gouv » : à score égal, un agrégateur passait donc devant le site officiel béninois. On teste maintenant les **étiquettes** du domaine, pas une sous-chaîne.
+- **Un test qui se trompait.** J'avais écrit que « Comptable » vu sur deux sites était un doublon. C'est faux : ce sont presque toujours deux employeurs. L'algorithme avait raison de refuser — d'où la règle des deux mots distinctifs minimum.
+
+### Le profil décide
+
+Exigence du Propriétaire : le recoupement doit suivre le profil établi. Entre deux doublons, on garde celui que le **scoring a jugé le plus pertinent pour cette personne**, puis la source la plus officielle, puis la fiche la plus complète. Le classement par pertinence fait en amont n'est pas défait.
+
+- 13 tests, dont un lot entier de faux amis relevés sur données réelles. **1368 au total.**
+
 ## v4.40 — « Ailleurs » ne veut pas dire « la France »
 
 **Question du Propriétaire** : pourquoi l'audit outillé n'a-t-il pas trouvé le trou des formations, et y en a-t-il d'autres sur d'autres chemins ?
