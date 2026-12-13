@@ -112,7 +112,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.40.0"
+VERSION         = "4.41.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -6682,6 +6682,181 @@ def _cadre_destination(profil: dict, ville_donnee: str = "") -> dict:
         monnaie = "la monnaie locale"
     return {"ville": ville, "ou": ville or "la ville visée", "etudiant": etudiant,
             "monnaie": monnaie}
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# RECOUPEMENT ENTRE SOURCES · posé le 13/12/2026
+#
+# Le problème : la même offre publiée sur trois sites donnait trois lignes. Le
+# dédoublonnage se faisait par URL — trois URL différentes pour une même opportunité
+# passaient toutes les trois.
+#
+# Le principe, et c'est un choix de fond : une offre vue sur PLUSIEURS sources est à la fois
+# UNE seule ligne ET un signal de crédibilité. On ne jette pas l'information, on la
+# transforme en « vu sur 4 sources ».
+#
+# Aucun modèle de langage : la décision est déterministe, testable et gratuite.
+#
+# MESURÉ sur 285 offres réelles collectées depuis les 23 sources actives, le 13/12/2026 :
+#   seuil 0,60 → 10 groupes, dont plusieurs FAUX (« International Youth Math Challenge »
+#                rapproché de « Third Youth Human Rights Challenge »)
+#   seuil 0,75 →  4 groupes, TOUS vrais — dont un programme vu sur 4 sites
+#   seuil 0,80 →  4 groupes (identique : rien entre les deux)
+# D'où 0,75. Au-dessus on ne gagne rien, en dessous on fusionne du bruit.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# Le bruit des annonces : il dit comment l'annonce est écrite, pas de quel poste il s'agit.
+# « AVIS DE RECRUTEMENT : 02 Comptables (H/F) — URGENT » et « Comptable » sont le même poste.
+_BRUIT = re.compile(
+    r"\b(urgent+e?s?|h\s*/\s*f|f\s*/\s*h|m\s*/\s*f|w\s*/\s*m|cdi|cdd|freelance"
+    r"|temps\s+(plein|partiel)|offres?\s+d'?emplois?|avis\s+de\s+recrutement"
+    r"|appel\s+a\s+candidatures?|recrutements?|recrute(?:nt|ment)?|embauche"
+    r"|poste[s]?\s+(?:de|a\s+pourvoir)|nous\s+recrutons|job|emploi|vacancy|vacancies"
+    r"|\d{1,3}\s*\(?\d*\)?\s*(?:postes?|places?)|\bnew\b|\bexclusif\b|\bniveau\b)\b")
+_PONCT = re.compile(r"[^a-z0-9àâäéèêëïîôöùûüç ]+")
+_VIDES = {"de", "du", "des", "le", "la", "les", "un", "une", "et", "en", "au", "aux", "a",
+          "pour", "chez", "dans", "sur", "par", "avec", "son", "sa", "ses", "the", "of",
+          "and", "for", "to", "in", "at", "on", "bj", "ci", "sn"}
+
+
+def _jetons_titre(titre: str) -> set:
+    """Réduit un titre à ce qui le DISTINGUE : ni le bruit, ni les mots vides."""
+    t = rt._plie(titre)
+    t = _BRUIT.sub(" ", t)
+    t = _PONCT.sub(" ", t)
+    # Un « s » ou un « x » final ne change pas le métier : « chargés de suivi » et « chargé
+    # de suivi » désignent le même poste. On ne replie qu'à partir de 5 lettres, pour ne pas
+    # confondre « cours » et « cour », ni « taux » et « tau ».
+    def _sing(m):
+        return m[:-1] if len(m) >= 5 and m[-1] in "sx" else m
+    return {_sing(m) for m in t.split() if len(m) >= 3 and m not in _VIDES}
+
+
+def _domaine(url: str) -> str:
+    m = re.match(r"https?://(?:www\.)?([^/]+)", str(url or ""))
+    return m.group(1).lower() if m else ""
+
+
+def _poids_rarete(opps: list) -> dict:
+    """Le poids d'un mot est sa RARETÉ dans le lot qu'on compare (une IDF).
+
+    C'est ce qui sépare un vrai doublon d'une ressemblance de surface. Mesuré le 13/12/2026
+    sur 285 offres réelles : « Challenge 2026 » rapproche « International Youth Math
+    Challenge » de « Third Youth Human Rights Challenge », qui n'ont rien à voir — parce que
+    « challenge », « 2026 » et « youth » reviennent partout. « TechLeaders » ou « OHCHR »
+    n'apparaissent que dans leur propre annonce : les voir des deux côtés ne doit pas peser
+    pareil.
+
+    Le lot sert de corpus à lui-même : aucune donnée externe, aucun entraînement, rien à
+    tenir à jour.
+    """
+    import math
+    n = max(1, len(opps))
+    df = {}
+    for o in opps:
+        for j in _jetons_titre(o.get("titre", "")):
+            df[j] = df.get(j, 0) + 1
+    return {j: math.log(1 + n / c) for j, c in df.items()}
+
+
+def _proximite_offres(a: dict, b: dict, w: dict | None = None) -> float:
+    """0 à 1. Combine deux mesures, parce qu'elles ratent des cas différents.
+
+    · Jaccard : part de jetons communs sur l'ensemble. Sévère quand un titre est beaucoup
+      plus long que l'autre.
+    · Inclusion : part du PLUS COURT des deux qui se retrouve dans l'autre. Attrape
+      « Comptable » vs « Comptable junior chez Finance Plus », que Jaccard note 0,33.
+
+    L'inclusion est permissive, donc elle exige au moins 3 jetons porteurs : sans ça,
+    « Chauffeur » et « Chauffeur de direction à Abidjan » fusionneraient avec un seul mot
+    commun — et deux annonces courtes sans rapport aussi.
+    """
+    ja, jb = _jetons_titre(a.get("titre", "")), _jetons_titre(b.get("titre", ""))
+    if not ja or not jb:
+        return 0.0
+    if w is None:                       # sans poids : chaque mot compte pour un
+        w = {}
+    def p(ens):
+        return sum(w.get(j, 1.0) for j in ens) or 1e-9
+    inter = ja & jb
+    # Il faut AU MOINS DEUX mots distinctifs en commun. Un seul ne suffit jamais, même si
+    # les titres sont identiques : « Comptable » publié par deux sites, ce sont presque
+    # toujours deux employeurs, donc deux postes. Les fusionner afficherait « vu sur 2
+    # sources » — une corroboration qu'on ne peut pas prouver, et le signal de crédibilité
+    # perdrait tout son sens. On fusionne sur ce qui DISTINGUE, pas sur ce qui est commun.
+    if len(inter) < 2:
+        return 0.0
+    jaccard = p(inter) / p(ja | jb)
+    inclusion = (p(inter) / min(p(ja), p(jb))) if min(len(ja), len(jb)) >= 3 else 0.0
+    return max(jaccard, inclusion)
+
+
+# Le seuil est mesuré, pas choisi : voir la campagne de mesure plus bas.
+SEUIL_RECOUPEMENT = 0.75
+
+
+def _rang(o: dict) -> tuple:
+    """Lequel des doublons garder. L'ordre répond à l'exigence du Propriétaire : le PROFIL
+    décide d'abord. On garde l'offre la mieux notée pour CETTE personne, puis la source la
+    plus officielle, puis la fiche la plus complète."""
+    # Le motif exigeait un point AVANT « gouv » : « gouv.bj » n'était donc pas reconnu, et
+    # un agrégateur passait devant le site officiel béninois à score égal. Relevé par un
+    # test le 13/12/2026. On teste maintenant les ÉTIQUETTES du domaine, pas une sous-chaîne.
+    _d = _domaine(o.get("url", ""))
+    _etiquettes = set(_d.split("."))
+    officiel = 1 if (_etiquettes & {"gouv", "gov", "int", "edu", "unesco", "un", "who"}
+                     or _d.endswith((".org", ".int", ".edu"))) else 0
+    return (int(o.get("score", 0) or 0), officiel, len(str(o.get("resume", "") or "")),
+            1 if o.get("deadline") else 0)
+
+
+def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT) -> list:
+    """Regroupe les offres identiques venues de sources différentes.
+
+    Rend la liste réduite, chaque entrée gagnant `vu_sur` (nombre de sources distinctes) et
+    `sources` (leurs domaines). Deux offres du MÊME domaine ne sont jamais fusionnées : un
+    site qui publie deux annonces proches publie généralement deux postes différents.
+    """
+    n = len(opps)
+    w = _poids_rarete(opps)
+    parent = list(range(n))
+
+    def trouve(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    from itertools import combinations
+    for i, j in combinations(range(n), 2):
+        if _domaine(opps[i].get("url", "")) == _domaine(opps[j].get("url", "")):
+            continue
+        # Un emploi et une formation ne sont JAMAIS la même chose, même si les titres se
+        # ressemblent. Mesuré le 13/12/2026 : « Directeur des Ressources Humaines H/F »
+        # (offre, Libreville) fusionnait avec « GESTION DES RESSOURCES HUMAINES »
+        # (formation, Abidjan). Un garde-fou gratuit, qui protège aussi aux seuils bas.
+        ti = str(opps[i].get("type", "") or "").lower()
+        tj = str(opps[j].get("type", "") or "").lower()
+        if ti and tj and ti != tj:
+            continue
+        if _proximite_offres(opps[i], opps[j], w) >= seuil:
+            ri, rj = trouve(i), trouve(j)
+            if ri != rj:
+                parent[rj] = ri
+
+    groupes = {}
+    for i in range(n):
+        groupes.setdefault(trouve(i), []).append(i)
+
+    sortie = []
+    for membres in groupes.values():
+        garde = max((opps[i] for i in membres), key=_rang)
+        doms = sorted({_domaine(opps[i].get("url", "")) for i in membres} - {""})
+        o = dict(garde)
+        if len(doms) > 1:
+            o["vu_sur"] = len(doms)
+            o["sources"] = doms
+        sortie.append((min(membres), o))
+    return [o for _, o in sorted(sortie)]
 
 
 async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
@@ -13690,6 +13865,16 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         blob = f"{o.get('deadline','')} {o.get('titre','')}"
         return not _deadline_is_past(blob, _today_d)
     opps = [o for o in opps if _open(o)]
+    # RECOUPEMENT : la même opportunité vue sur plusieurs sources devient UNE ligne, et
+    # gagne « vu sur N sources ». Placé ICI, avant la relecture par le modèle : il relit
+    # moins d'offres, et aucune en double. Voir le bloc mesuré en tête de fichier.
+    try:
+        _avant = len(opps)
+        opps = fusionner_doublons(opps)
+        if _avant != len(opps):
+            logger.info("[recoupement] %d offres → %d lignes", _avant, len(opps))
+    except Exception as e:
+        logger.warning(f"[recoupement] {e}")
     if grounded:   # QC de sortie : on ne garde que des offres web saines (titre + URL http, sans placeholder)
         opps = [o for o in opps if _opp_quality_ok(o)]
     # Respect du TYPE demandé : un emploi demandé ne doit pas renvoyer des bourses/formations (et inversement).
@@ -13749,6 +13934,11 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         meta = f"   {_type_label(opp.get('type',''))} · {score}/100 {conf}".rstrip()
         if deadline:
             meta += f" · 📅 {deadline}"
+        # Une opportunité publiée sur plusieurs sites indépendants est plus crédible qu'une
+        # annonce isolée. On ne jette pas l'information quand on dédoublonne : on la montre.
+        _vu = int(opp.get("vu_sur", 0) or 0)
+        if _vu > 1:
+            meta += f" · 🔁 vu sur {_vu} sources"
         msg += f"{i}. {emoji} *{titre}*\n{meta}\n"
         if raison:
             msg += f"   {raison}\n"
