@@ -12,6 +12,7 @@ pas, et on ne les déclare pas en prétendant le contraire.
 Aucun test ici ne touche au réseau : la CI doit rester déterministe.
 """
 import asyncio
+import json
 import os
 import pathlib
 import sys
@@ -131,7 +132,7 @@ def test_toute_source_html_declare_son_motif():
 def test_le_catalogue_est_bien_forme():
     for s in main.SOURCE_CATALOG:
         assert s["url"].startswith("https://"), s
-        assert s["type"] in ("bourse", "emploi", "fellowship", "ong"), s
+        assert s["type"] in ("bourse", "emploi", "fellowship", "formation", "ong"), s
         assert s["scope"] in ("local", "intl", "both"), s
 
 
@@ -431,7 +432,11 @@ def test_tout_motif_html_exige_une_marque_doffre_individuelle():
     for s in htmls:
         m = s["motif"]
         assert m.endswith("$"), (s["url"], m)
-        assert any(marque in m for marque in (r"\d", "0-9a-f", "{1", "emploi-", "recrut")), \
+        # « formation- » et « .html » ajoutés le 13/12 : la marque d'une fiche individuelle
+        # n'est pas toujours un identifiant numérique. Ce qui compte est qu'elle distingue
+        # une FICHE d'une rubrique — ici le préfixe du chemin et l'extension le font.
+        assert any(marque in m for marque in (r"\d", "0-9a-f", "{1", "emploi-", "recrut",
+                                              "formation-", r"\.html")), \
             (s["url"], m)
 
 
@@ -440,7 +445,142 @@ def test_chaque_source_declare_un_type_et_un_scope_connus():
     quatrième passerait silencieusement sans bonus ni malus. Les types, eux, sont lus dans
     le catalogue plutôt que recopiés ici : le garde-fou sert à empêcher une FAUTE DE FRAPPE
     sur une source ajoutée, pas à figer la nomenclature."""
-    types = {"emploi", "bourse", "ong", "fellowship"}
+    # « formation » ajouté le 13/12/2026 : le catalogue n'avait AUCUNE source de ce type,
+    # et tout ce que /formations renvoyait venait de la recherche web.
+    types = {"emploi", "bourse", "ong", "fellowship", "formation"}
     for s in main.SOURCE_CATALOG:
         assert s["type"] in types, s
         assert s["scope"] in {"local", "intl", "both"}, s
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# FORMATIONS · le trou le plus large du catalogue, comblé le 13/12/2026.
+#
+# L'audit du 12/12 a montré que SOURCE_CATALOG ne contenait AUCUNE source de type
+# « formation ». Tout ce que `/formations` renvoyait venait de la recherche web — et
+# l'invite du modèle nommait explicitement Coursera, edX, OpenClassrooms, AWS et Cisco.
+# Une couturière qui demandait une formation recevait donc des MOOC de code.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+def _formations():
+    return [s for s in main.SOURCE_CATALOG if s.get("type") == "formation"]
+
+
+def test_le_catalogue_declare_des_sources_de_formation():
+    """Le constat de départ : il n'y en avait aucune."""
+    assert len(_formations()) >= 3, _formations()
+
+
+def test_les_trois_lecteurs_sont_representes():
+    """RSS, HTML et JSON. Le lecteur JSON est né de FUN-MOOC, dont la page est en
+    JavaScript mais qui publie une API ouverte : sans lui, un catalogue entier de
+    formations francophones gratuites restait invisible."""
+    kinds = {s.get("kind") or "rss" for s in _formations()}
+    assert {"rss", "html", "json"} <= kinds, kinds
+
+
+_PAGE_EDUC = """
+<html><body>
+<a href="https://formation.educarriere.ci/formation-20980-devenir-technicien-de-securite-incendie-.html">
+  DEVENIR TECHNICIEN DE SECURITE INCENDIE</a>
+<a href="https://formation.educarriere.ci/formation-20975-assistant-comptable-et-gestion.html">
+  ASSISTANT(E) COMPTABLE ET GESTION</a>
+<a href="https://formation.educarriere.ci/formation-20975-assistant-comptable-et-gestion.html">
+  ASSISTANT(E) COMPTABLE ET GESTION</a>
+<a href="https://www.educarriere.ci/formations">Toutes les formations</a>
+<a href="https://formation.educarriere.ci/formation-1-x.html">Voir</a>
+</body></html>
+"""
+
+
+def test_educarriere_lit_de_vraies_fiches(monkeypatch):
+    """Ce qui compte ici n'est pas le nombre, c'est le REGISTRE : sécurité incendie,
+    comptabilité, logistique, paie. Du professionnel francophone ouest-africain."""
+    src = next(s for s in _formations() if "educarriere" in s["url"])
+
+    class _Client:
+        async def get(self, u, **k):
+            return _Rep(_PAGE_EDUC)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    items = _run(main.fetch_html_listing(src["url"], src["motif"]))
+    assert len(items) == 2, items                       # doublon écarté
+    assert all(i["titre"] for i in items)
+    assert not any(u["url"].endswith("/formations") for u in items)   # pas la rubrique
+
+
+def test_educarriere_ecarte_les_fiches_au_titre_trop_court(monkeypatch):
+    src = next(s for s in _formations() if "educarriere" in s["url"])
+
+    class _Client:
+        async def get(self, u, **k):
+            return _Rep(_PAGE_EDUC)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    urls = [i["url"] for i in _run(main.fetch_html_listing(src["url"], src["motif"]))]
+    assert not any("formation-1-x" in u for u in urls)   # « Voir » : 4 caractères
+
+
+class _RepJson:
+    def __init__(self, data, code=200):
+        self.status_code = code
+        self._d = data
+        self.content = json.dumps(data).encode("utf-8")
+
+    def json(self):
+        return self._d
+
+
+def test_le_lecteur_json_ramene_les_cours_au_format_commun(monkeypatch):
+    src = next(s for s in _formations() if s.get("kind") == "json")
+    data = {"objects": [
+        {"title": "Les fondamentaux de la prévention des risques au travail",
+         "absolute_url": "/fr/cours/prevention-risques/", "introduction": "<p>Cours gratuit.</p>"},
+        {"title": "Court", "absolute_url": "/fr/cours/x/", "introduction": ""},     # titre trop court
+        {"title": "Hygiène et sécurité alimentaire en restauration",
+         "absolute_url": "https://www.fun-mooc.fr/fr/cours/hygiene/", "introduction": ""},
+    ]}
+
+    class _Client:
+        async def get(self, u, **k):
+            return _RepJson(data)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    items = _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"]))
+    assert len(items) == 2, items
+    assert all(i["url"].startswith("https://") for i in items)   # URL relative complétée
+    assert "<p>" not in items[0]["resume"]                       # HTML retiré du résumé
+
+
+def test_le_lecteur_json_est_borne_en_taille(monkeypatch):
+    """Même garde-fou que les flux XML : une réponse déraisonnable est ignorée, pas parsée."""
+    src = next(s for s in _formations() if s.get("kind") == "json")
+
+    class _Gros:
+        status_code = 200
+        content = b"x" * (main._FLUX_MAX_OCTETS + 1)
+
+        def json(self):
+            raise AssertionError("le corps n'aurait pas dû être lu")
+
+    class _Client:
+        async def get(self, u, **k):
+            return _Gros()
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    assert _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"])) == []
+
+
+def test_linvite_des_formations_ne_pousse_plus_vers_les_mooc_de_code():
+    """L'invite nommait Coursera, edX, OpenClassrooms, Google, AWS, Cisco, (ISC)². Le modèle
+    suivait la consigne : c'est l'invite qui était fausse. On ne nomme plus aucune plateforme,
+    les sources décident."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    debut = src.index("Tu es conseiller en formation professionnelle")
+    invite = src[debut:debut + 900]
+    for plateforme in ("Coursera", "edX", "OpenClassrooms", "AWS", "Cisco", "(ISC)"):
+        assert plateforme not in invite, plateforme
+    assert "métier manuel" in invite or "manuel" in invite
+
+
+def test_la_recherche_web_ne_dit_plus_en_ligne_par_defaut():
+    """« en ligne » était écrit en dur dans la requête : chercher un centre de soudure à
+    Cotonou partait donc chercher des MOOC."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    assert "meilleures formations certifications en ligne" not in src

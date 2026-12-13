@@ -382,7 +382,7 @@ def test_guide_screenshot_vide_garde_fou(monkeypatch):
 def test_catalog_integrite():
     for s in main.SOURCE_CATALOG:
         assert s["scope"] in ("local", "intl", "both")
-        assert s["type"] in ("bourse", "emploi", "fellowship", "ong")
+        assert s["type"] in ("bourse", "emploi", "fellowship", "formation", "ong")
         assert s["url"].startswith("http")
 
 def test_source_active_flag(monkeypatch):
@@ -989,10 +989,17 @@ def test_adzuna_countries_elargi():
 
 # ------------------ A3 : flux bourses/mobilité ------------------
 def test_feeds_bourses_mobilite_presents():
+    """Écrit à l'origine pour trois flux de bourses. Corrigé le 13/12/2026 : le flux
+    scholarship-positions.com est DÉCLARÉ mais désactivé — son certificat TLS ne correspond
+    plus au domaine (deux mesures). SOURCE_FEEDS ne liste que les sources ACTIVES, le test
+    le cherchait donc là où il ne peut plus être. On vérifie maintenant les deux choses
+    séparément : il reste déclaré, avec sa raison, et il n'est plus interrogé pour rien."""
     feeds = " ".join(main.SOURCE_FEEDS)
-    assert "scholarship-positions.com" in feeds
     assert "opportunitiescircle.com" in feeds
     assert "scholarshipsads.com" in feeds
+    declarees = " ".join(s["url"] for s in main.SOURCE_CATALOG)
+    assert "scholarship-positions.com" in declarees
+    assert "scholarship-positions.com" not in feeds
 
 # ------------------ A4 : sources locales / régionales ------------------
 def test_sources_locales_voisins_ajoutes():

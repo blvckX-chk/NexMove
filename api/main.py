@@ -112,7 +112,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.38.0"
+VERSION         = "4.39.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -8027,12 +8027,49 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             prefs.get("mots_cles") or " ".join((profil.get("competences", {}).get("techniques", []))[:3]) or "informatique")
         try:
             grounded = await tavily_search(
-                f"meilleures formations certifications en ligne {domaine} {prefs.get('objectif','')} pour se distinguer", 6)
+                # « en ligne » était écrit en dur dans la requête : une recherche de centre de
+                # formation en soudure à Cotonou partait donc chercher des MOOC. Le mot n'est
+                # ajouté que si la personne l'a demandé.
+                f"formation {domaine} {prefs.get('objectif','')} "
+                + ("en ligne certification" if re.search(r"\ben\s+ligne\b|\bmooc\b|\bdistance\b", domaine.lower())
+                   else "centre école certificat Bénin Afrique de l'Ouest francophone"), 6)
+            # Depuis le 13/12/2026, la recherche web n'est plus la SEULE source. Le catalogue
+            # déclare trois sources de formation mesurées (ReliefWeb formations, Educarriere
+            # Côte d'Ivoire, FUN-MOOC). Les ignorer revenait à les déclarer pour rien.
+            _cat = []
+            try:
+                for _src in SOURCE_CATALOG:
+                    if _src.get("type") != "formation" or not _source_active(_src):
+                        continue
+                    _k = _src.get("kind")
+                    if _k == "html":
+                        _items = await fetch_html_listing(_src["url"], _src["motif"])
+                    elif _k == "json":
+                        _items = await fetch_json_listing(_src["url"], _src.get("chemin", "objects"),
+                                                          _src.get("champs", {}))
+                    else:
+                        _items = await fetch_rss(_src["url"])
+                    _cat += [{"title": i.get("titre", ""), "url": i.get("url", ""),
+                              "content": i.get("resume", "")} for i in _items[:8]]
+            except Exception as e:
+                logger.warning(f"[formations] catalogue : {e}")
+            grounded = (grounded or []) + _cat
             sources = "\n".join(
                 f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:180]}"
-                for s in grounded[:6]) if grounded else "(pas de résultat web)"
-            system = ("Tu es conseiller en développement de carrière. Recommande des formations/certifications RÉELLES "
-                      "(Coursera, edX, OpenClassrooms, Google, AWS, Cisco, (ISC)²...) qui aident à se distinguer. "
+                for s in grounded[:14]) if grounded else "(pas de résultat web)"
+            # L'invite nommait Coursera, edX, OpenClassrooms, Google, AWS, Cisco, (ISC)². Résultat
+            # mesuré le 13/12/2026 : quelqu'un qui demandait une formation en couture, en soudure
+            # ou en pâtisserie recevait des MOOC de code. Le modèle suivait la consigne — c'est
+            # l'invite qui était fausse. On ne nomme plus AUCUNE plateforme : les sources fournies
+            # décident, et elles contiennent maintenant du professionnel francophone.
+            system = ("Tu es conseiller en formation professionnelle. Recommande des formations "
+                      "RÉELLES, prises UNIQUEMENT dans les sources fournies. "
+                      "Le métier demandé commande tout : pour un métier manuel, artisanal, "
+                      "sanitaire, agricole ou commercial, ne propose PAS de cours en ligne "
+                      "généralistes — cherche le centre, l'école ou le certificat qui correspond. "
+                      "Ne nomme jamais une plateforme qui n'est pas dans les sources. "
+                      "Privilégie, dans cet ordre : ce qui est près de la personne, ce qui est "
+                      "en français, ce qui est gratuit ou financé. "
                       "Base-toi sur les sources web, garde les URL exactes. "
                       # Le « conseil » final partait en « vous » alors que tout le reste du bot tutoie.
                       "TUTOIE toujours dans le champ \"conseil\" : « tu », « ton », jamais « vous » ni « votre ». "
@@ -12065,10 +12102,19 @@ SOURCE_CATALOG = [
     {"url": "https://www.opportunitiesforafricans.com/feed/",  "type": "bourse",     "scope": "both"},
     {"url": "https://afterschoolafrica.com/feed/",             "type": "bourse",     "scope": "both"},
     {"url": "https://www.opportunitiesforyouth.org/feed/",     "type": "fellowship", "scope": "both"},
-    {"url": "https://youthop.com/feed/",                       "type": "fellowship", "scope": "both"},
+    # Mesuré le 13/12/2026, deux essais : délai d'attente dépassé à chaque fois. Un flux mort
+    # ne coûte pas rien — il fait patienter CHAQUE recherche jusqu'au bout du délai de 15 s
+    # avant de rendre une liste vide. On le désactive plutôt que de le supprimer : si le site
+    # revient, il suffit de la variable. Le site reste atteignable par la recherche web.
+    {"url": "https://youthop.com/feed/",                       "type": "fellowship", "scope": "both",
+     "active_env": "ENABLE_YOUTHOP"},
     {"url": "https://mladiinfo.eu/feed/",                      "type": "bourse",     "scope": "intl"},
     # Bourses & mobilité internationales (études France/Europe/Canada) · A3
-    {"url": "https://scholarship-positions.com/feed/",         "type": "bourse",     "scope": "intl"},
+    # Mesuré le 13/12/2026, deux essais : erreur TLS (« tlsv1 unrecognized name »), c'est-à-dire
+    # un certificat qui ne correspond plus au domaine. Rien à contourner de notre côté — et on
+    # ne désactive jamais la vérification TLS pour faire passer une source.
+    {"url": "https://scholarship-positions.com/feed/",         "type": "bourse",     "scope": "intl",
+     "active_env": "ENABLE_SCHOLARSHIP_POSITIONS"},
     {"url": "https://www.opportunitiescircle.com/feed/",       "type": "bourse",     "scope": "both"},
     {"url": "https://www.scholarshipsads.com/feed/",           "type": "bourse",     "scope": "both"},
     {"url": "https://oyaop.com/feed/",                         "type": "bourse",     "scope": "both"},
@@ -12171,6 +12217,37 @@ SOURCE_CATALOG = [
     {"url": "https://matchworks.app/offres/categorie/emplois", "type": "emploi",     "scope": "local",
      "kind": "html", "motif": r"/offres/[a-z0-9][a-z0-9-]+-[0-9a-f]{8}$",
      "active_env": "ENABLE_MATCHWORKS"},
+    # ── FORMATIONS · le trou le plus large du catalogue, comblé le 13/12/2026 ────────────
+    # Constat de l'audit du 12/12 : SOURCE_CATALOG ne contenait AUCUNE source de type
+    # « formation ». Tout ce que `/formations` renvoyait venait de la recherche web, et
+    # l'invite du modèle nommait explicitement Coursera, edX, OpenClassrooms, AWS et Cisco.
+    # Autrement dit : une couturière qui demandait une formation recevait des MOOC de code.
+    # C'est la même dérive que le produit entier avait — écrit comme si tout le monde
+    # cherchait un poste de développeur.
+    #
+    # Mesurées le 13/12/2026, même méthode que pour les offres : robots lu, agent déclaré,
+    # délai entre requêtes, et on ne déclare que ce dont on a VU les fiches.
+    #
+    # ReliefWeb · formations : le même site que le flux d'emplois déjà déclaré, mais sa
+    # section formation. 20 entrées au relevé, secteur humanitaire et développement —
+    # WASH, action humanitaire, adaptation climatique. Très présent en Afrique de l'Ouest,
+    # souvent gratuit ou financé. Vrai flux RSS, aucun code nouveau.
+    {"url": "https://reliefweb.int/training/rss.xml",         "type": "formation", "scope": "both"},
+    # Educarriere · Côte d'Ivoire : 12 fiches au relevé, et c'est le REGISTRE qui compte —
+    # « Devenir technicien de sécurité incendie », « Assistant comptable et gestion »,
+    # « Transport logistique et supply chain », « Gestion de la paie ». Du professionnel
+    # francophone ouest-africain, pas du MOOC de la Silicon Valley. robots.txt n'interdit
+    # que d'anciens espaces d'administration.
+    {"url": "https://www.educarriere.ci/formations",          "type": "formation", "scope": "both",
+     "kind": "html", "motif": r"/formation-[a-z0-9][a-z0-9-]{9,}\.html$"},
+    # FUN-MOOC : la page de liste est construite en JavaScript — refusée, donc, par la
+    # méthode habituelle. Mais la plateforme publie une API ouverte, et c'est ce qui a
+    # motivé `fetch_json_listing`. 50 cours par requête, gratuits, certifiants, en
+    # français : « Les fondamentaux de la prévention des risques au travail » vaut mieux,
+    # pour ce public, que dix cours de machine learning. Aucun robots.txt (404).
+    {"url": "https://www.fun-mooc.fr/api/v1.0/courses/?limit=50", "type": "formation", "scope": "both",
+     "kind": "json", "chemin": "objects",
+     "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}},
 ]
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
@@ -12349,9 +12426,19 @@ async def fetch_rss(url: str) -> list:
             root = _xml_sur(r.content, url)
             if root is None:
                 return []
+            _titres_vus = set()
             for it in root.iter("item"):
                 titre = (it.findtext("title") or "").strip()
                 link = (it.findtext("link") or "").strip()
+                # Un même cours proposé à six dates différentes rend la liste illisible :
+                # ReliefWeb · formations sert « Refresher Course » six fois, avec six URL
+                # distinctes. Mesuré le 13/12/2026 sur les sept flux vivants du catalogue :
+                # 63 entrées, 63 titres distincts, donc ZÉRO perte pour les offres et les
+                # bourses. On garde la première occurrence de chaque titre.
+                _cle = rt._plie(titre)
+                if _cle in _titres_vus:
+                    continue
+                _titres_vus.add(_cle)
                 desc = re.sub("<[^>]+>", " ", (it.findtext("description") or ""))
                 desc = re.sub(r"\s+", " ", desc).strip()[:300]
                 pub = (it.findtext("pubDate") or "").strip()
@@ -12399,12 +12486,61 @@ async def fetch_html_listing(url: str, motif: str) -> list:
         return []
 
 
+async def fetch_json_listing(url: str, chemin: str, champs: dict) -> list:
+    """Lit un catalogue exposé en JSON (API publique) et le ramène au format commun.
+
+    Ajouté le 13/12/2026 pour FUN-MOOC, qui construit sa page en JavaScript mais publie
+    une API ouverte. Sans ce lecteur, un catalogue entier de formations francophones
+    gratuites restait invisible — alors qu'il suffisait de demander au bon endroit.
+
+    `chemin` : la clé qui porte la liste dans la réponse (« objects », « results »…).
+    `champs` : la correspondance {notre_champ: clé_de_la_source}.
+    """
+    try:
+        r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0,
+                             follow_redirects=True)
+        if r.status_code != 200:
+            return []
+        if len(r.content) > _FLUX_MAX_OCTETS:          # même garde-fou que les flux XML
+            logger.warning("[json] %s ignoré : %d octets", url, len(r.content))
+            return []
+        data = r.json()
+    except Exception as e:
+        logger.warning(f"[json] {url}: {e}")
+        return []
+    brut = data.get(chemin) if isinstance(data, dict) else data
+    if not isinstance(brut, list):
+        return []
+    base = re.match(r"https?://[^/]+", url)
+    base = base.group(0) if base else ""
+    out, vus = [], set()
+    for o in brut[:40]:
+        if not isinstance(o, dict):
+            continue
+        titre = str(o.get(champs.get("titre", "title"), "") or "").strip()
+        lien = str(o.get(champs.get("url", "url"), "") or "").strip()
+        if lien and not lien.startswith("http"):
+            lien = base + lien
+        if len(titre) < 15 or not lien or lien in vus:
+            continue
+        vus.add(lien)
+        resume = str(o.get(champs.get("resume", "introduction"), "") or "")
+        out.append({"titre": titre[:160], "url": lien,
+                    "resume": re.sub(r"<[^>]+>", " ", resume)[:300].strip(), "date": ""})
+    return out
+
 async def ingest_feeds() -> int:
     total = 0
     for url in SOURCE_FEEDS:
         meta = _SOURCE_META.get(url, {})
-        items = (await fetch_html_listing(url, meta["motif"]) if meta.get("kind") == "html"
-                 else await fetch_rss(url))
+        _kind = meta.get("kind")
+        if _kind == "html":
+            items = await fetch_html_listing(url, meta["motif"])
+        elif _kind == "json":
+            items = await fetch_json_listing(url, meta.get("chemin", "objects"),
+                                             meta.get("champs", {}))
+        else:
+            items = await fetch_rss(url)
         for it in items:
             it.setdefault("type", meta.get("type", "bourse"))   # type/scope hérités de la source
             it.setdefault("scope", meta.get("scope", "both"))
