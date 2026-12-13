@@ -2,6 +2,38 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.40 — « Ailleurs » ne veut pas dire « la France »
+
+**Question du Propriétaire** : pourquoi l'audit outillé n'a-t-il pas trouvé le trou des formations, et y en a-t-il d'autres sur d'autres chemins ?
+
+La réponse à la première question est méthodologique et vaut d'être écrite : **ruff, mypy et bandit vérifient que le code est CORRECT, jamais qu'il est JUSTE.** Aucun outil ne sait qu'une invite nommant Coursera trahit le public du produit. Pour trouver ce genre de défaut, il faut lire ce qu'on **dit** au modèle. Je l'ai fait, invite par invite, sur les 29 du fichier.
+
+### Trois chemins portaient le même présupposé
+
+| Commande | Ce qui était supposé en dur |
+|---|---|
+| `/logement` | Ville par défaut **« France »**, requête contenant **CROUS**, résidence universitaire et **garant Visale** — trois dispositifs français réservés aux étudiants |
+| `/budget` | Ville par défaut **« France »**, budget demandé **en euros**, rappel des « ressources à justifier pour le visa/Campus France » |
+| `/dossier` | Invite : « conseiller en candidatures **internationales** (Campus France, bourses) » |
+
+Quelqu'un qui déménage à Cotonou pour un poste de magasinier recevait des conseils sur le CROUS et un budget en euros. C'est exactement la faute de `/formations` qui nommait Coursera : **le modèle suivait la consigne, la consigne était fausse.**
+
+### Ce qui remplace la supposition
+
+`_cadre_destination()` lit l'**objectif** et les **pays visés** du profil, et rend trois choses : la destination, la monnaie, et si l'angle étudiant a un sens.
+
+- La **monnaie suit la destination** : FCFA en zone UEMOA, euros en zone euro, dollars canadiens au Canada, et ailleurs « la monnaie locale, avec l'ordre de grandeur en FCFA ».
+- Les **dispositifs français** ne sont nommés que si la destination est la France **et** que la personne est étudiante. Sinon l'invite les **interdit** explicitement, au lieu de laisser le modèle les ressortir de sa mémoire.
+- **Aucune ville par défaut.** L'ignorance se dit, elle ne se comble pas par un pays.
+
+### Un défaut dans mon propre correctif
+
+Première version : `etudiant = not _is_travail(objectif)`. Un profil **vide** était donc présumé étudiant — je remplaçais une supposition par une autre. L'étiquette ne se pose plus que si l'objectif le dit ; sans objectif connu, le bot ne parle ni de CROUS, ni de visa étudiant, ni de preuve de ressources.
+
+Et la zone euro manquait : un étudiant visant la France recevait « la monnaie locale » au lieu d'euros.
+
+- 9 tests, dont un lot entier sur la monnaie par destination et un qui vérifie que **chaque** mention de Visale est sur une ligne conditionnelle. **1355 au total.**
+
 ## v4.39 — Les formations : de zéro source à soixante-et-onze
 
 **Demande du Propriétaire** : « il faut enrichir les sources des formations ». L'audit de la veille avait montré le trou ; celui-ci le comble.
