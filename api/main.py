@@ -112,7 +112,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.39.0"
+VERSION         = "4.40.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -6632,6 +6632,58 @@ def _sonde_apres(session: dict, t: str, low: str):
     return sonde
 
 
+# ── « Ailleurs » ne veut pas dire « la France » ──────────────────────────────────────────
+# Trouvé le 13/12/2026 en relisant ce qu'on DIT au modèle, commande par commande — ce
+# qu'aucun outil d'analyse ne regarde. Trois commandes supposaient en dur que la personne
+# est ÉTUDIANTE et qu'elle part en FRANCE :
+#   · /logement : ville par défaut « France », requête contenant CROUS, résidence
+#     universitaire et garant Visale — trois dispositifs français réservés aux étudiants ;
+#   · /budget : ville par défaut « France », budget demandé EN EUROS, et rappel des
+#     « ressources à justifier pour le visa/Campus France » ;
+#   · /dossier : invite « conseiller en candidatures internationales (Campus France) ».
+# Quelqu'un qui déménage à Cotonou pour un poste de magasinier recevait donc des conseils
+# sur le CROUS et un budget en euros. C'est la même faute que l'invite de /formations qui
+# nommait Coursera : le modèle suivait la consigne, la consigne était fausse.
+_ZONE_FCFA = ("benin", "togo", "niger", "burkina", "mali", "senegal", "ivoire", "cotonou",
+              "porto-novo", "parakou", "abidjan", "dakar", "lome", "ouagadougou", "bamako",
+              "niamey", "guinee-bissau", "bissau")
+_ZONE_CAD = ("canada", "quebec", "montreal", "toronto", "ottawa")
+_ZONE_EURO = ("france", "belgique", "allemagne", "espagne", "italie", "portugal", "irlande",
+              "pays-bas", "autriche", "grece", "finlande", "paris", "lyon", "marseille",
+              "toulouse", "bruxelles", "berlin", "madrid")
+
+
+def _cadre_destination(profil: dict, ville_donnee: str = "") -> dict:
+    """Rend le cadrage à employer : destination, monnaie, et si l'angle étudiant a un sens.
+
+    Rien n'est deviné : on lit l'objectif et les pays visés du profil. Quand on ne sait
+    pas, on reste NEUTRE plutôt que de supposer la France — l'ignorance se dit, elle ne se
+    comble pas par un pays par défaut.
+    """
+    prefs = (profil or {}).get("preferences", {}) or {}
+    ville = (ville_donnee or "").strip() or str(prefs.get("pays_cibles", "") or "").strip()
+    # Première version : `not _is_travail(...)`, donc un profil VIDE était présumé étudiant.
+    # C'était remplacer une supposition par une autre. On n'affirme « étudiant » que si
+    # l'objectif le dit ; sinon on reste neutre, et le modèle ne parle ni de CROUS, ni de
+    # visa étudiant, ni de preuve de ressources à quelqu'un dont on ignore le projet.
+    _obj = rt._plie(str(prefs.get("objectif", "") or ""))
+    etudiant = bool(_obj) and any(k in _obj for k in ("etudi", "etude", "formation", "ecole",
+                                                      "universit", "master", "licence", "bourse"))
+    v = rt._plie(ville)
+    if any(k in v for k in _ZONE_FCFA):
+        monnaie = "FCFA"
+    elif any(k in v for k in _ZONE_EURO):
+        monnaie = "euros, avec l'ordre de grandeur en FCFA"
+    elif any(k in v for k in _ZONE_CAD):
+        monnaie = "dollars canadiens, avec l'ordre de grandeur en FCFA"
+    elif v:
+        monnaie = "la monnaie locale, avec l'ordre de grandeur en FCFA"
+    else:
+        monnaie = "la monnaie locale"
+    return {"ville": ville, "ou": ville or "la ville visée", "etudiant": etudiant,
+            "monnaie": monnaie}
+
+
 async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     t = (text or "").strip()
     low = t.lower()
@@ -6987,12 +7039,25 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
     if low.startswith("/logement"):
         profil = session.get("profil", {}) or {}
         parts = t.split(maxsplit=1)
-        ville = parts[1].strip() if len(parts) > 1 else ((profil.get("preferences", {}) or {}).get("pays_cibles") or "France")
+        _c = _cadre_destination(profil, parts[1].strip() if len(parts) > 1 else "")
+        ville = _c["ou"]
+        # CROUS, résidence universitaire et garant Visale sont des dispositifs FRANÇAIS
+        # réservés aux ÉTUDIANTS. On ne les nomme que lorsque les deux conditions tiennent.
+        _fr_etudiant = _c["etudiant"] and "france" in rt._plie(_c["ville"])
         try:
             msg = await conseil_grounded(profil,
-                f"🏠 *Logement étudiant · {_md_clean(ville)}*",
-                f"logement étudiant {ville} CROUS résidence universitaire garant Visale plateforme fiable budget arnaque {_annee_courante()}",
-                "Explique concrètement comment trouver un logement étudiant abordable et ÉVITER LES ARNAQUES : CROUS/résidences, plateformes fiables, dispositif garant Visale, budget réaliste, pièces à préparer, délais.",
+                f"🏠 *Se loger · {_md_clean(ville)}*",
+                (f"logement {ville} "
+                 + ("étudiant CROUS résidence universitaire garant Visale " if _fr_etudiant
+                    else "location chambre studio caution garant quartier ")
+                 + f"plateforme fiable budget arnaque {_annee_courante()}"),
+                ("Explique concrètement comment se loger sans se faire arnaquer : où chercher, "
+                 "ce qu'on demande à la signature, le budget réaliste, les délais. "
+                 + ("Mentionne le CROUS, les résidences universitaires et le garant Visale."
+                    if _fr_etudiant else
+                    "Ne cite AUCUN dispositif qui n'existe pas à cet endroit : pas de CROUS ni "
+                    "de Visale hors de France, pas de logement étudiant si la personne ne "
+                    "l'est pas. Parle de ce qui se pratique VRAIMENT sur place.")),
                 cta="🔎 Commence tôt, les logements partent vite. /entretien pour la suite.")
         except Exception as e:
             logger.error(f"logement: {e}"); msg = _err("préparer des conseils logement", e, ["Donne-moi la ville : `/logement Lyon`."])
@@ -7377,12 +7442,20 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
     if low.startswith("/budget") or low.startswith("/cout") or low.startswith("/coût"):
         profil = session.get("profil", {}) or {}
         parts = t.split(maxsplit=1)
-        ville = parts[1].strip() if len(parts) > 1 else ((profil.get("preferences", {}) or {}).get("pays_cibles") or "France")
+        _c = _cadre_destination(profil, parts[1].strip() if len(parts) > 1 else "")
+        ville = _c["ou"]
         try:
             msg = await conseil_grounded(profil,
                 f"💶 *Budget & coût de la vie · {_md_clean(ville)}*",
-                f"coût de la vie étudiant {ville} loyer transport nourriture budget mensuel preuve de ressources visa {_annee_courante()}",
-                "Donne un budget mensuel étudiant réaliste (loyer, nourriture, transport, santé, divers) en euros · et l'ordre de grandeur en FCFA · puis rappelle le montant de RESSOURCES à justifier pour le visa/Campus France si connu.",
+                (f"coût de la vie {ville} loyer transport nourriture budget mensuel "
+                 + ("preuve de ressources visa étudiant " if _c["etudiant"] else "")
+                 + str(_annee_courante())),
+                (f"Donne un budget mensuel réaliste (loyer, nourriture, transport, santé, divers) "
+                 f"en {_c['monnaie']}. "
+                 + ("Puis rappelle le montant de RESSOURCES à justifier pour le visa, si connu "
+                    "pour cette destination." if _c["etudiant"] else
+                    "Ne parle NI de visa étudiant NI de preuve de ressources : cette personne "
+                    "cherche du travail, pas une inscription.")),
                 cta="Ensuite : /eligibilite <programme> · /compresser (justificatifs).")
         except Exception as e:
             logger.error(f"budget: {e}"); msg = _err("estimer le budget", e, ["Indique la ville : `/budget Montréal`."])
@@ -9113,7 +9186,12 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                     for s in grounded[:6]) if grounded else "(pas de résultat web)"
                 ident = profil.get("identite", {})
                 comp = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
-                system = ("Tu es conseiller en candidatures internationales (Campus France, bourses). "
+                # Nommait « candidatures internationales (Campus France, bourses) » : un dossier
+                # de candidature pour un poste à Cotonou recevait donc un cadrage académique
+                # et français. La cible est dans la demande ; l'invite ne doit rien présumer.
+                system = ("Tu es conseiller en candidatures. Adapte-toi à la CIBLE indiquée : "
+                          "un poste, un concours, une école ou une bourse n'exigent pas les "
+                          "mêmes pièces. Ne présume ni l'étranger, ni le cadre académique. "
                           "Base-toi sur les sources web pour les exigences RÉELLES, sans inventer. "
                           "Rédige aussi un projet d'études / lettre de motivation adapté. JSON uniquement.")
                 prompt = f"""CIBLE: {cible_desc}
