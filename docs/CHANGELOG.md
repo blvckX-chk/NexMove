@@ -2,6 +2,45 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.39 — Les formations : de zéro source à soixante-et-onze
+
+**Demande du Propriétaire** : « il faut enrichir les sources des formations ». L'audit de la veille avait montré le trou ; celui-ci le comble.
+
+### Le constat de départ
+
+`SOURCE_CATALOG` ne contenait **aucune** source de type « formation ». Tout ce que `/formations` renvoyait venait de la recherche web. Pire : l'invite donnée au modèle nommait explicitement **Coursera, edX, OpenClassrooms, Google, AWS, Cisco et (ISC)²**, et la requête web contenait « en ligne » **écrit en dur**.
+
+Autrement dit, une couturière qui demandait une formation recevait des MOOC de code, et chercher un centre de soudure à Cotonou partait chercher des cours à distance. Le modèle suivait la consigne : **c'est l'invite qui était fausse.**
+
+### Trois sources, mesurées comme les autres
+
+| Source | Lecteur | Relevé | Pourquoi elle compte |
+|---|---|---|---|
+| **ReliefWeb · formations** | RSS | 6 distinctes | Humanitaire et développement, très présent en Afrique de l'Ouest, souvent financé |
+| **Educarriere · Côte d'Ivoire** | HTML | 12 | Le **registre** : sécurité incendie, comptabilité, logistique, paie. Du professionnel francophone, pas du MOOC californien |
+| **FUN-MOOC** | **JSON** | 39 | Gratuit, certifiant, en français. « Les fondamentaux de la prévention des risques au travail » vaut mieux ici que dix cours de machine learning |
+
+**71 formations là où il y en avait zéro.**
+
+### Un lecteur JSON, né d'un refus
+
+FUN-MOOC construit sa page en JavaScript : refusée, donc, par la méthode habituelle. Mais la plateforme publie une **API ouverte**. Plutôt que d'abandonner un catalogue entier de formations francophones gratuites, `fetch_json_listing` lit ce format — avec le même garde-fou de taille que les flux XML, posé la veille.
+
+### Ce qui a été corrigé dans `/formations`
+
+- **L'invite ne nomme plus aucune plateforme.** Les sources décident. Elle dit en revanche que pour un métier manuel, artisanal, sanitaire, agricole ou commercial, on ne propose **pas** de cours en ligne généraliste.
+- **Le mot « en ligne » n'est plus écrit en dur** dans la requête web : il n'est ajouté que si la personne l'a demandé. Sinon la recherche vise centre, école, certificat, Bénin, Afrique de l'Ouest.
+- **Les sources déclarées sont réellement utilisées.** Avant, `/formations` ignorait le catalogue et ne s'appuyait que sur le web — déclarer des sources sans les lire n'aurait rien changé.
+
+### Deux défauts trouvés en chemin
+
+- **Un même cours servi six fois.** ReliefWeb propose « Refresher Course » à six dates, avec six URL distinctes : 20 entrées pour 6 formations réelles. `fetch_rss` dédoublonne maintenant par titre. **Mesuré avant d'être posé** : sur les sept flux vivants du catalogue, 63 entrées pour 63 titres distincts — zéro perte pour les offres et les bourses.
+- **Deux flux morts qui ralentissaient chaque recherche.** `youthop.com` dépasse le délai d'attente (deux mesures) et `scholarship-positions.com` renvoie une erreur TLS — un certificat qui ne correspond plus au domaine. Un flux mort ne coûte pas rien : il fait patienter **chaque** recherche jusqu'au bout des 15 secondes avant de rendre une liste vide. Désactivés avec leur raison, pas supprimés.
+
+Un test existant a dû être corrigé : il cherchait `scholarship-positions.com` parmi les sources **actives**. Il vérifie maintenant les deux choses séparément — la source reste déclarée, et elle n'est plus interrogée pour rien.
+
+- 8 tests. **1346 au total.** Catalogue : 27 sources déclarées, 23 actives.
+
 ## v4.38 — Premier audit outillé du code, et les affiches normalisées partout
 
 **Demande du Propriétaire** : finir avec les affiches pour que la campagne reparte, puis ajouter les outils et faire l'audit complet.
