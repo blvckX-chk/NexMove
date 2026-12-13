@@ -15,6 +15,7 @@ Ce test garde les trois séries ET le vérificateur alignés : si le folio revie
 part, il doit revenir partout ou nulle part, sinon on contrôle autre chose que ce qu'on
 publie — c'était le cas de `verifie.js`, qui portait encore le folio en dur.
 """
+import json
 import pathlib
 import re
 
@@ -22,6 +23,7 @@ RACINE = pathlib.Path(__file__).resolve().parent.parent
 RENDER = RACINE / "brand" / "tools" / "render.sh"
 VERIFIE = RACINE / "brand" / "tools" / "verifie.js"
 GABARIT = RACINE / "brand" / "templates" / "post.html"
+TEXTES = RACINE / "brand" / "tools" / "textes.json"
 
 _FOLIO_RE = re.compile(r'"\d\d\s*/\s*10"')
 
@@ -35,11 +37,21 @@ def test_aucune_serie_ne_porte_de_folio():
 
 
 def test_les_trois_series_existent_toujours():
-    """Garde-fou du garde-fou : le test ci-dessus passerait aussi si quelqu'un supprimait
-    les appels. On vérifie donc que les trente lignes sont bien là, sans folio."""
+    """Garde-fou du garde-fou : le test du folio passerait aussi si quelqu'un supprimait les
+    appels. On vérifie donc que les trois séries sont bien là.
+
+    Écrit d'abord avec le nombre 10 en dur — et cassé le 13/12/2026 par l'ajout de trois
+    affiches validées. Un test qui fige un nombre destiné à grandir se casse à chaque
+    progrès, et on finit par le corriger sans réfléchir. Ce qui compte n'est pas « dix »,
+    c'est que les trois séries soient COMPLÈTES et d'accord entre elles, et qu'elles
+    couvrent exactement les affiches déclarées au vérificateur."""
     s = RENDER.read_text(encoding="utf-8")
-    for prefixe, attendu in (("post POST_", 10), ("story POST_", 10), ("postpdf POST_", 10)):
-        assert s.count(prefixe) == attendu, (prefixe, s.count(prefixe))
+    comptes = {p: s.count(p) for p in ("post POST_", "story POST_", "postpdf POST_")}
+    assert len(set(comptes.values())) == 1, comptes      # les trois séries d'accord
+    n = next(iter(comptes.values()))
+    assert n >= 10, comptes                              # on n'en perd jamais
+    declarees = len(json.loads(TEXTES.read_text(encoding="utf-8")))
+    assert n == declarees, (comptes, declarees)          # rien rendu qui ne soit déclaré
 
 
 def test_le_verificateur_contrôle_ce_qui_est_publie():

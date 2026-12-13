@@ -27,6 +27,11 @@ const AFFICHES = [
   ['08 limites', ''],
   ['09 retours', 'th=creme'],
   ['10 cv', ''],
+  // Ajoutées le 13/12/2026, validées par le Propriétaire. Déclarées ici ET dans
+  // textes.json : sans ça, le vérificateur contrôlerait moins que ce qu'on publie.
+  ['11 metiers', 'th=creme'],
+  ['12 etat', ''],
+  ['13 formations', 'th=creme'],
 ];
 
 // Les textes réels, repris de render.sh : vérifier sur du faux texte ne prouverait rien.

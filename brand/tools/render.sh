@@ -72,8 +72,29 @@ B10="Tape \`/creercv\` : il te pose les questions une par une, et le CV sort à 
 # Alternance voulue : le fond ET la mise en page changent d'une affiche à l'autre.
 #   01 crème · édito   02 nuit · édito   03 crème · édito
 #   04 nuit · démo     05 ambre · géant  06 crème · étapes
+# ── Trois affiches ajoutées le 13/12/2026, validées par le Propriétaire ──────────────────
+# Elles viennent de l'audit, pas d'une idée : chacune dit une capacité RÉELLE que la
+# campagne ne mentionnait nulle part.
+# - 11 : le bot reconnaît 279 métiers, dont la maçonnerie, la couture, l'élevage et la
+#   soudure. Toute la campagne parlait d'études à l'étranger et de CV de bureau. C'est la
+#   seule affiche qui élargit le public au lieu d'améliorer la conversion.
+# - 12 : les recrutements publiés par l'État béninois arrivent dans le bot (v4.34), avec le
+#   tri qui écarte les avis de marché. Local, officiel, vérifiable en trois secondes.
+# - 13 : les formations existent enfin (v4.39) — 71 là où il y en avait zéro. Les quatre
+#   domaines cités sont des titres RÉELS des sources branchées, rien d'inventé.
+#   Elle remplace une proposition écartée par le Propriétaire (« 28 sites testés, 5
+#   marchent ») : avouer publiquement 23 échecs nomme les concurrents et se lit comme une
+#   faiblesse. On parle de ce que la personne gagne, pas de ce qu'on a traversé.
+K11="Pas que pour les bureaux"; T11="Maçon, couturière,|*aide-soignante*."
+B11="Dis ce que tu fais, avec tes mots : « je suis maçon, il y a du travail ? », « je veux une formation en couture ». Il cherche sur des sources réelles, au Bénin et ailleurs, et note chaque offre selon ton profil. Pas de CV ? Il t'en fait un. Et tu n'as rien à envoyer pour commencer."
+K12="Sources locales";          T12="Les recrutements|de *l'État*."
+B12="Les avis de recrutement publiés sur gouv.bj arrivent dans le bot, avec le lien vers la page officielle. Les avis de marché sont écartés : tu cherches un poste, pas un appel d'offres. Quatre autres sources béninoises à côté, et les sites régionaux quand tu vises plus loin."
+K13="Se former, pas seulement postuler"; T13="Un métier,|ça *s'apprend*."
+B13="Sécurité incendie, comptabilité, logistique, prévention des risques au travail : il cherche des formations réelles, en français, et te dit lesquelles sont gratuites. Tape /formations suivi de ce que tu veux apprendre. Si tu ne sais pas encore, dis-lui où tu en es : il t'aide à choisir avant de chercher."
 O1="th=creme"; O2=""; O3="th=creme"; O4="img=../assets/scenes/scene-3.png&iy=125"
 O5="th=ambre&l=geant"; O6="th=creme"; O7=""; O8=""; O9="th=creme"; O10=""
+# L'alternance continue : 10 nuit, 11 crème, 12 nuit, 13 crème.
+O11="th=creme"; O12=""; O13="th=creme"
 post POST_01_constat.png  "$K1" "$T1" "$B1" "" "$O1"
 post POST_02_testeurs.png "$K2" "$T2" "$B2" "" "$O2"
 post POST_03_score.png    "$K3" "$T3" "$B3" "" "$O3"
@@ -84,6 +105,9 @@ post POST_07_dossier.png  "$K7" "$T7" "$B7" "" "$O7"
 post POST_08_limites.png  "$K8" "$T8" "$B8" "" "$O8"
 post POST_09_retours.png  "$K9" "$T9" "$B9" "" "$O9"
 post POST_10_cv.png       "$K10" "$T10" "$B10" "" "$O10"
+post POST_11_metiers.png       "$K11" "$T11" "$B11" "" "$O11"
+post POST_12_etat.png       "$K12" "$T12" "$B12" "" "$O12"
+post POST_13_formations.png       "$K13" "$T13" "$B13" "" "$O13"
 # Les mêmes en 9:16, pour les statuts
 mkdir -p out/story
 story POST_01_constat.png  "$K1" "$T1" "$B1" "" "$O1"
@@ -96,6 +120,9 @@ story POST_07_dossier.png  "$K7" "$T7" "$B7" "" "$O7"
 story POST_08_limites.png  "$K8" "$T8" "$B8" "" "$O8"
 story POST_09_retours.png  "$K9" "$T9" "$B9" "" "$O9"
 story POST_10_cv.png       "$K10" "$T10" "$B10" "" "$O10"
+story POST_11_metiers.png       "$K11" "$T11" "$B11" "" "$O11"
+story POST_12_etat.png       "$K12" "$T12" "$B12" "" "$O12"
+story POST_13_formations.png       "$K13" "$T13" "$B13" "" "$O13"
 # Story à compte à rebours vers la fin de l'accès libre. Le nombre de jours est calculé pour le
 # jour du rendu : régénérer avant chaque publication (DATE=AAAA-MM-JJ ./tools/render.sh).
 CJOUR=${DATE:-$(date -u +%F)}
@@ -117,6 +144,9 @@ postpdf POST_07_dossier  "$K7" "$T7" "$B7" "" "$O7"
 postpdf POST_08_limites  "$K8" "$T8" "$B8" "" "$O8"
 postpdf POST_09_retours  "$K9" "$T9" "$B9" "" "$O9"
 postpdf POST_10_cv       "$K10" "$T10" "$B10" "" "$O10"
+postpdf POST_11_metiers       "$K11" "$T11" "$B11" "" "$O11"
+postpdf POST_12_etat       "$K12" "$T12" "$B12" "" "$O12"
+postpdf POST_13_formations       "$K13" "$T13" "$B13" "" "$O13"
 # Supports imprimés (PDF prêt à imprimer + aperçus 300 DPI)
 node tools/print.js "$B/affiche-a4.html" out/affiche-a4 216 303
 node tools/print.js "$B/carte-visite.html" out/carte-visite 91 61 .card
