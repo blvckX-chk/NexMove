@@ -112,7 +112,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.41.0"
+VERSION         = "4.42.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -6711,7 +6711,20 @@ _BRUIT = re.compile(
     r"|temps\s+(plein|partiel)|offres?\s+d'?emplois?|avis\s+de\s+recrutement"
     r"|appel\s+a\s+candidatures?|recrutements?|recrute(?:nt|ment)?|embauche"
     r"|poste[s]?\s+(?:de|a\s+pourvoir)|nous\s+recrutons|job|emploi|vacancy|vacancies"
-    r"|\d{1,3}\s*\(?\d*\)?\s*(?:postes?|places?)|\bnew\b|\bexclusif\b|\bniveau\b)\b")
+    r"|\d{1,3}\s*\(?\d*\)?\s*(?:postes?|places?)|\bnew\b|\bexclusif\b|\bniveau\b"
+    # Ajouté le 13/12/2026, après la question : « le recoupement est-il adapté à tous les
+    # domaines ? ». Mesuré : la liste avait été écrite pour les offres d'EMPLOI. Sur une
+    # bourse, « Fully Funded DAAD Scholarship 2027 | Apply Now | Deadline soon » gardait
+    # fully, funded, apply, now, deadline, soon, scholarship — sept mots de présentation
+    # pour un seul mot utile (daad). Sur une formation, « FORMATION CERTIFIANTE » gardait
+    # ses deux mots de catégorie. Le bruit n'est pas le même selon le domaine ; il fallait
+    # donc le dire pour chacun.
+    r"|fully\s+funded|partially\s+funded|fully|funded|apply\s+now|apply|deadline|soon"
+    r"|scholarships?|bourses?|fellowships?|grants?|awards?|programs?|programmes?"
+    r"|opportunit(?:y|ies|e|es)|candidatures?|inscriptions?|ouvertes?|open\s+call"
+    r"|formations?\s+(?:certifiante|qualifiante|professionnelle)s?|formations?|certifiantes?"
+    r"|cours|stages?|seminaires?|webinaires?|ateliers?|training|course|intake"
+    r"|\bgratuit\w*\b|\bfree\b|\bonline\b|\ben\s+ligne\b)\b")
 _PONCT = re.compile(r"[^a-z0-9àâäéèêëïîôöùûüç ]+")
 _VIDES = {"de", "du", "des", "le", "la", "les", "un", "une", "et", "en", "au", "aux", "a",
           "pour", "chez", "dans", "sur", "par", "avec", "son", "sa", "ses", "the", "of",

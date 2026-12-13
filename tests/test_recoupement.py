@@ -170,3 +170,61 @@ def test_lordre_initial_est_preserve():
            _o("Troisieme poste autre", "https://c.com/3")]
     res = main.fusionner_doublons(lot)
     assert [o["titre"] for o in res] == [o["titre"] for o in lot]
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# TOUS LES DOMAINES, SANS LIMITATION ?
+#
+# Question du Propriétaire le 13/12/2026. Réponse mesurée : le CŒUR est générique — la
+# pondération par rareté se recalibre toute seule sur le lot présenté, quel que soit le
+# sujet. Mais la liste de bruit, elle, avait été écrite pour les offres d'EMPLOI.
+#
+# Mesuré : « Fully Funded DAAD Scholarship 2027 | Apply Now | Deadline soon » gardait sept
+# mots de présentation (fully, funded, apply, now, deadline, soon, scholarship) pour un seul
+# mot utile (daad). Le bruit n'est pas le même selon le domaine ; il fallait le dire pour
+# chacun.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+CAS_PAR_DOMAINE = [
+    ("emploi", "AVIS DE RECRUTEMENT : 02 Soudeurs (H/F) — URGENT", {"soudeur"}),
+    ("formation", "FORMATION CERTIFIANTE : Technicien de sécurité incendie 2027",
+     {"technicien", "securite", "incendie", "2027"}),
+    ("bourse", "Fully Funded DAAD Scholarship 2027 | Apply Now | Deadline soon",
+     {"daad", "2027"}),
+    ("agricole", "Appel à candidatures : 05 techniciens en aviculture (H/F)",
+     {"technicien", "aviculture"}),
+    ("artisanat", "Formation gratuite en ligne : couture et modélisme — inscriptions ouvertes",
+     {"couture", "modelisme"}),
+]
+
+
+def test_le_bruit_est_retire_dans_tous_les_domaines():
+    """Chaque famille a ses mots de présentation. Ce qui reste doit être ce qui DISTINGUE
+    l'annonce, et rien d'autre."""
+    for domaine, titre, attendu in CAS_PAR_DOMAINE:
+        assert main._jetons_titre(titre) == attendu, (domaine, main._jetons_titre(titre))
+
+
+def test_deux_bourses_differentes_ne_fusionnent_pas_pour_leur_emballage():
+    """Avant l'extension, « Fully Funded … Apply Now » rapprochait deux bourses sans rapport
+    par leur seul emballage marketing."""
+    lot = [_o("Fully Funded DAAD Scholarship 2027 | Apply Now", "https://a.org/1", type="bourse"),
+           _o("Fully Funded Chevening Scholarship 2027 | Apply Now", "https://b.org/2", type="bourse")]
+    assert len(main.fusionner_doublons(lot)) == 2
+
+
+def test_deux_formations_differentes_ne_fusionnent_pas_pour_le_mot_formation():
+    lot = [_o("Formation certifiante en couture et modélisme", "https://a.ci/1", type="formation"),
+           _o("Formation certifiante en soudure industrielle", "https://b.org/2", type="formation")]
+    assert len(main.fusionner_doublons(lot)) == 2
+
+
+def test_la_ponderation_se_recalibre_sur_le_lot_presente():
+    """C'est ce qui rend le cœur de l'algorithme indépendant du domaine : dans un lot de
+    bourses, « scholarship » est banal ; dans un lot mixte, il distingue. Aucune liste à
+    tenir à jour pour ça."""
+    bourses = [_o(f"Machin Scholarship {i} Taiwan Korea", f"https://s{i}.org/x") for i in range(12)]
+    w_bourses = main._poids_rarete(bourses)
+    mixte = bourses[:1] + [_o(f"Soudeur chantier numero {i}", f"https://e{i}.com/x") for i in range(11)]
+    w_mixte = main._poids_rarete(mixte)
+    assert w_mixte.get("taiwan", 0) > w_bourses.get("taiwan", 0)

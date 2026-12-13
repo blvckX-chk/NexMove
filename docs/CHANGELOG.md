@@ -2,6 +2,25 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.42 — Le recoupement, dans tous les domaines
+
+**Question du Propriétaire** : le recoupement est-il adapté à tous les domaines, sans limitation ?
+
+**Réponse mesurée : le cœur oui, la liste de bruit non.** La pondération par rareté se recalibre toute seule sur le lot présenté, quel que soit le sujet — c'est ce qui rend l'algorithme indépendant du domaine, et il n'y a rien à tenir à jour pour ça. Mais la liste des mots à retirer avait été écrite pour les offres d'**emploi**.
+
+| Domaine | Ce qui restait du titre | Ce qui reste maintenant |
+|---|---|---|
+| Emploi | `soudeur` | `soudeur` |
+| Formation | `formation`, `certifiante`, `technicien`, `securite`, `incendie`, `2027` | `technicien`, `securite`, `incendie`, `2027` |
+| Bourse | `fully`, `funded`, `apply`, `now`, `deadline`, `soon`, `scholarship`, `daad`, `2027` | `daad`, `2027` |
+| Artisanat | `formation`, `gratuite`, `ligne`, `couture`, `modelisme`, `inscriptions`, `ouvertes` | `couture`, `modelisme` |
+
+Sur une bourse, **sept mots de présentation pour un seul mot utile**. « Fully Funded … Apply Now » rapprochait deux bourses sans aucun rapport par leur seul emballage. Le bruit n'est pas le même selon le domaine ; il fallait le dire pour chacun.
+
+Vérifié sur le même lot de 285 offres réelles : **les quatre groupes formés sont inchangés**, aucune régression.
+
+- 4 tests, dont un qui vérifie la recalibration automatique de la pondération. **1372 au total.**
+
 ## v4.41 — Recouper, et non plus seulement collecter
 
 **Demande du Propriétaire**, après l'aveu de la veille : notre système ne recoupait rien, il collectait. La même offre publiée sur trois sites donnait trois lignes, parce que le dédoublonnage se faisait par URL.
