@@ -1,67 +1,67 @@
 {
- "01": {
-  "k": "Le constat",
-  "t": "Tu postules partout.|*Personne* ne répond.",
-  "b": "NexMove lit ton CV, trouve de vraies opportunités et note chacune selon ton profil. Tu sais où postuler, et pourquoi."
- },
- "02": {
-  "k": "Programme testeurs · ouvert à tous",
-  "t": "Tout est|ouvert|jusqu'au|*1er mars*.",
-  "b": "CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange, tu nous dis quand ça ne marche pas. Tape /testeur."
- },
- "03": {
-  "k": "Comment ça marche",
-  "t": "Ton CV, noté|*offre par offre*.",
-  "b": "Pour chaque offre, un score expliqué : ce que tu as déjà, ce qui manque, ce que tu peux faire. Puis la lettre et le CV adaptés."
- },
- "04": {
-  "k": "Avant de te lancer",
-  "t": "Regarde-le|*travailler*.",
-  "b": "Trois conversations complètes sont sur le site : quand tu ne sais pas par où commencer, quand tu envoies ton CV, quand on te demande de l'argent."
- },
- "05": {
-  "k": "À faire circuler",
-  "t": "Un visa|ne s'achète *pas.*",
-  "b": "Un vrai employeur, une vraie école, une vraie ambassade ne te demandent jamais d'argent. Les seuls frais se paient au guichet officiel, avec un reçu à ton nom."
- },
- "06": {
-  "k": "Programme testeurs · mode d'emploi",
-  "t": "Teste-le|en *3 étapes*.",
-  "b": "Ouvre le bot et tape `/testeur` : tout est ouvert jusqu'au 1er mars 2027.¶Tape `/mission` : il te propose cinq choses à essayer.¶Quand ça coince, dis-le avec tes mots : « ça marche pas », « j'ai pas compris ». Le bot le note, on lit tout chaque semaine."
- },
- "07": {
-  "k": "Un dossier, c'est aussi des fichiers",
-  "t": "Ton scan fait 12 Mo.|La limite est à *2*.",
-  "b": "Plusieurs photos d'un relevé à réunir en un seul PDF : `/enpdf`.¶Un fichier trop lourd à alléger : `/compresser`.¶Un document à traduire, un gros PDF à découper : `/traduire`, `/decouper`.¶Tu ne sais plus lequel : `/outils`. Tu envoies le fichier, tu dis ce que tu veux."
- },
- "08": {
-  "k": "Les limites, dites franchement",
-  "t": "Ce qu'il ne|fera *pas*.",
-  "b": "Personne ne peut te garantir un visa ou une admission. Qui te le promet te ment.¶Il ne postule pas à ta place : il prépare ton dossier, tu l'envoies.¶Il ne remplace ni Campus France, ni une ambassade, ni une université.¶Tes données restent dans l'Union européenne et `/supprimer` efface tout, tout de suite.¶Il se trompe encore. C'est pour ça qu'il est en test, et qu'on te demande de le dire."
- },
- "09": {
-  "k": "Un retour, mode d'emploi",
-  "t": "Dis-le|*dans* le bot.",
-  "b": "Quelque chose est cassé ? Tape `/bug` et décris en une phrase. Une capture suffit.¶Une idée ou un manque ? Tape `/contact`.¶Ça t'a servi ? Tape `/avis`, une phrase suffit.¶Et si tu ne sais pas quoi taper, écris-le comme tu le dirais : « ça marche pas ». C'est noté, et c'est lu chaque semaine."
- },
- "10": {
-  "k": "Le CV, de zéro ou déjà écrit",
-  "t": "Pas de CV ?|*Il en fait un.*",
-  "b": "Tape `/creercv` : il te pose les questions une par une, et le CV sort à la fin.¶Tu en as déjà un ? Envoie-le : il te dit ce qui le fait écarter avant qu'un humain le lise.¶Deux versions : ATS, sobre, celle que lisent les logiciels de tri des recruteurs. Graphique, dix modèles, pour un envoi direct.¶Un détail à corriger ? Tu le dis, il refait. Et en Word modifiable si tu veux retoucher toi-même."
- },
- "11": {
-  "k": "Pas que pour les bureaux",
-  "t": "Maçon, couturière,|*aide-soignante*.",
-  "b": "Dis ce que tu fais, avec tes mots : « je suis maçon, il y a du travail ? », « je veux une formation en couture ». Il cherche sur des sources réelles, au Bénin et ailleurs, et note chaque offre selon ton profil. Pas de CV ? Il t'en fait un. Et tu n'as rien à envoyer pour commencer."
- },
- "12": {
-  "k": "Sources locales",
-  "t": "Les recrutements|de *l'État*.",
-  "b": "Les avis de recrutement publiés sur gouv.bj arrivent dans le bot, avec le lien vers la page officielle. Les avis de marché sont écartés : tu cherches un poste, pas un appel d'offres. Quatre autres sources béninoises à côté, et les sites régionaux quand tu vises plus loin."
- },
- "13": {
-  "k": "Se former, pas seulement postuler",
-  "t": "Un métier,|ça *s'apprend*.",
-  "b": "Sécurité incendie, comptabilité, logistique, prévention des risques au travail : il cherche des formations réelles, en français, et te dit lesquelles sont gratuites. Tape /formations suivi de ce que tu veux apprendre. Si tu ne sais pas encore, dis-lui où tu en es : il t'aide à choisir avant de chercher."
- }
+  "01": {
+    "k": "Le constat",
+    "t": "Tu postules partout.|*Personne* ne *répond*.",
+    "b": "NexMove lit ton CV, trouve de vraies opportunités et note chacune selon ton profil. Tu sais où postuler, et pourquoi."
+  },
+  "02": {
+    "k": "Programme testeurs · ouvert à tous",
+    "t": "Tout est|*ouvert*|jusqu'au|*1er mars*.",
+    "b": "CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange, tu nous dis quand ça ne marche pas. Tape /testeur."
+  },
+  "03": {
+    "k": "Comment ça marche",
+    "t": "Ton *CV*, *noté*|offre par offre.",
+    "b": "Pour chaque offre, un score expliqué : ce que tu as déjà, ce qui manque, ce que tu peux faire. Puis la lettre et le CV adaptés."
+  },
+  "04": {
+    "k": "Avant de te lancer",
+    "t": "Regarde-le|*travailler*.",
+    "b": "Trois conversations complètes sont sur le site : quand tu ne sais pas par où commencer, quand tu envoies ton CV, quand on te demande de l'argent."
+  },
+  "05": {
+    "k": "À faire circuler",
+    "t": "Un *visa*|ne *s'achète pas*.",
+    "b": "Un vrai employeur, une vraie école, une vraie ambassade ne te demandent jamais d'argent. Les seuls frais se paient au guichet officiel, avec un reçu à ton nom."
+  },
+  "06": {
+    "k": "Programme testeurs · mode d'emploi",
+    "t": "*Teste-le*|en *3 étapes*.",
+    "b": "Ouvre le bot et tape `/testeur` : tout est ouvert jusqu'au 1er mars 2027.¶Tape `/mission` : il te propose cinq choses à essayer.¶Quand ça coince, dis-le avec tes mots : « ça marche pas », « j'ai pas compris ». Le bot l'enregistre : c'est comme ça qu'il se corrige."
+  },
+  "07": {
+    "k": "Un dossier, c'est aussi des fichiers",
+    "t": "Ton *scan* fait *12 Mo*.|La limite est à *2*.",
+    "b": "Plusieurs photos d'un relevé à réunir en un seul PDF : `/enpdf`.¶Un fichier trop lourd à alléger : `/compresser`.¶Un document à traduire, un gros PDF à découper : `/traduire`, `/decouper`.¶Tu ne sais plus lequel : `/outils`. Tu envoies le fichier, tu dis ce que tu veux."
+  },
+  "08": {
+    "k": "Les limites, dites franchement",
+    "t": "Ce qu'il ne|*fera pas*.",
+    "b": "Personne ne peut te garantir un visa ou une admission. Qui te le promet te ment.¶Il ne postule pas à ta place : il prépare ton dossier, tu l'envoies.¶Il ne remplace ni Campus France, ni une ambassade, ni une université.¶Tes données restent dans l'Union européenne et `/supprimer` efface tout, tout de suite.¶Il se trompe encore. C'est pour ça qu'il est en test, et qu'on te demande de le dire."
+  },
+  "09": {
+    "k": "Un retour, mode d'emploi",
+    "t": "*Dis-le*|dans le *bot*.",
+    "b": "Quelque chose est cassé ? Tape `/bug` et décris en une phrase. Une capture suffit.¶Une idée ou un manque ? Tape `/contact`.¶Ça t'a servi ? Tape `/avis`, une phrase suffit.¶Et si tu ne sais pas quoi taper, écris-le comme tu le dirais : « ça marche pas ». C'est enregistré : c'est comme ça qu'il se corrige."
+  },
+  "10": {
+    "k": "Le CV, de zéro ou déjà écrit",
+    "t": "Pas de *CV* ?|*Il en fait un.*",
+    "b": "Tape `/creercv` : il te pose les questions une par une, et le CV sort à la fin.¶Tu en as déjà un ? Envoie-le : il te dit ce qui le fait écarter avant qu'un humain le lise.¶Deux versions : ATS, sobre, celle que lisent les logiciels de tri des recruteurs. Graphique, pour un envoi direct.¶Un détail à corriger ? Tu le dis, il refait. Et en Word modifiable si tu veux retoucher toi-même."
+  },
+  "11": {
+    "k": "Pas que pour les bureaux",
+    "t": "Maçon, couturière,|*aide-soignante*.",
+    "b": "Dis ce que tu fais, avec tes mots : « je suis maçon, il y a du travail ? », « je veux une formation en couture ». Il cherche sur des sources réelles, au Bénin et ailleurs, et note chaque offre selon ton profil. Pas de CV ? Il t'en fait un."
+  },
+  "12": {
+    "k": "Sources locales",
+    "t": "Les *recrutements*|de *l'État*.",
+    "b": "Les avis de recrutement publiés sur gouv.bj arrivent dans le bot, avec le lien vers la page officielle. Les avis de marché sont écartés : tu cherches un poste, pas un appel d'offres. Plusieurs autres sources béninoises à côté, et les sites régionaux quand tu vises plus loin."
+  },
+  "13": {
+    "k": "Se former, pas seulement postuler",
+    "t": "Un *métier*,|ça *s'apprend*.",
+    "b": "Sécurité incendie, comptabilité, logistique, prévention des risques au travail : il cherche des formations réelles, en français, et te dit lesquelles sont gratuites. Tape /formations suivi de ce que tu veux apprendre. Si tu ne sais pas encore, dis-lui où tu en es : il t'aide à choisir avant de chercher."
+  }
 }
