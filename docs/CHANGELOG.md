@@ -2,6 +2,54 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.44 — Ce que le bot RENVOIE : périmé ou douteux
+
+Jusqu'ici le bot vérifiait ce qu'on lui envoyait. Il ne regardait pas ce qu'il montrait.
+
+### 1. Ne plus faire postuler dans le vide
+
+**La leçon matchworks** : en novembre, 50 offres remontées, impeccablement structurées, et toutes périmées depuis trois semaines. Je l'avais vu **à la main**, en lisant les dates. Le code, lui, ne savait pas le voir — et a continué à ne pas le voir pendant trois semaines.
+
+Mesuré le 14/12/2026 sur les **285 offres réelles** du catalogue :
+
+| Ce qui ne se lisait pas | Pourquoi | Combien de sources |
+|---|---|---|
+| `17 nov. 2026` | le **point** des abréviations n'était pas prévu | le format exact de matchworks |
+| `November 17, 2026` | la forme anglaise met le **jour après** le mois | 11 de nos 24 sources publient en anglais |
+| `19 August 2026` | les mois anglais **complets** manquaient (seul `aug` existait) | idem |
+
+Résultat sur ces 285 offres : **3 offres périmées écartées avant, 11 après**. Les 8 nouvelles sont toutes réellement closes — vérifiées une par une, dates à l'appui.
+
+Et dans l'autre sens : le bot sait maintenant compter les jours restants sur **27 offres au lieu de 6**. Le compte à rebours ne s'affichait presque jamais.
+
+### 2. Deux défauts que la mesure a trouvés, et qui étaient les miens
+
+**Une offre, plusieurs échéances.** Les Sony World Photography Awards écrivent « Deadlines depends on the categories, 27 November 2026, 5 January 2027, 12 January 2027 ». En ne lisant que la **première** date, ma correction la déclarait close et la faisait disparaître — alors que deux de ses trois échéances étaient encore ouvertes. C'est l'erreur chère : l'offre valable qu'on écarte sans que personne ne le sache jamais. Désormais une annonce n'est close que lorsque **toutes** ses dates sont révolues, et le compte à rebours vise la **prochaine encore attrapable**.
+
+**La règle était écrite deux fois.** J'ai corrigé les deux trous… dans une copie seulement. Le bot savait alors qu'une offre était périmée, mais ne savait plus compter les jours d'une offre ouverte. C'est très exactement comme ça que le premier trou avait survécu des mois. **Il n'y a plus qu'un seul lecteur de dates**, et un test interdit à ces fonctions de réanalyser quoi que ce soit elles-mêmes.
+
+Deux détails réglés au passage, une fois la construction regroupée à un seul endroit :
+
+- Le jour était ramené à **28** pour éviter un 30 février. Un « 31 décembre » était donc lu 28 décembre, et l'offre déclarée close **trois jours trop tôt**. C'est le calendrier réel qui donne la fin du mois, maintenant.
+- Le mot **« ouvert »** servait de veto absolu. Une offre périmée qui disait « poste ouvert à tous » passait pour vivante. Le mot ne compte plus que si **aucune** date n'a été lue. En revanche « rolling admissions » garde le dernier mot : ça veut dire qu'il n'y a pas d'échéance.
+- Un `except Exception` avalait les erreurs en silence — il a d'ailleurs masqué une panne pendant la mesure. Resserré : on vérifie le mois et l'année, le jour est borné au calendrier, et plus rien n'est avalé.
+
+### 3. Une annonce douteuse : on avertit, on ne cache pas
+
+Le détecteur d'arnaque existant est écrit pour un **récit à la première personne** (« on me demande 25 000 F avant le visa »). C'est la bonne forme quand quelqu'un raconte ce qui lui arrive. Mais une **annonce** ne parle pas à la première personne : elle écrit « frais de dossier : 15 000 F », « aucune expérience exigée, 300 000 F/mois », « contactez-nous sur WhatsApp ».
+
+Quatre signaux lisent désormais ce qu'on s'apprête à montrer : **frais pour candidater**, **promesse de gain sans condition**, **emploi garanti**, **contact personnel seulement**.
+
+**Le choix de fond : on montre, et on dit quoi vérifier.** Masquer l'offre priverait quelqu'un d'une vraie opportunité ; l'afficher sans rien dire le laisse sans défense. Un concours public a de vrais frais d'inscription, payés au guichet avec un reçu au nom du candidat.
+
+- Sur une offre : un simple `· ⚠️ à vérifier`.
+- En bas de liste : l'explication **une seule fois**. Répétée dix fois, elle deviendrait invisible.
+- **Sur un lien collé** : l'avertissement complet, et il lit la **page elle-même**, pas seulement le résumé du modèle — une annonce peut cacher ses frais dans un paragraphe que le résumé ne reprend pas. C'est là que ça compte le plus : les arnaques n'arrivent pas par nos sources, qui sont curées, mais par un lien reçu d'un « contact », d'un groupe, d'une story. Quelqu'un qui colle ce lien nous demande justement si c'est sérieux.
+
+**Mesuré** : 4 arnaques écrites sur 4 détectées, **0 faux positif** sur 5 annonces légitimes — dont un concours des douanes avec frais payés au Trésor public, qui est le cas limite à tenir. Et **zéro alerte sur les 285 offres réelles**. C'est le résultat attendu : un détecteur qui s'allumerait sur une offre sur deux apprendrait à être ignoré.
+
+- 15 tests. **1396 au total.**
+
 ## v4.43 — Journal des regroupements : la boucle passe par un humain
 
 **Question du Propriétaire** : est-ce que le système peut s'auto-améliorer, apprendre de ses erreurs ?

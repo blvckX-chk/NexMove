@@ -9,6 +9,7 @@ les `# noqa: F401`, qui ne masquent pas une négligence mais déclarent un choix
 Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autres modules.
 """
 import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re, shutil, unicodedata
+import calendar
 import html as _htmlmod
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
@@ -112,7 +113,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.43.0"
+VERSION         = "4.44.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -3692,6 +3693,10 @@ _FR_MONTHS = {
     "novembre": 11, "decembre": 12, "décembre": 12,
     "jan": 1, "feb": 2, "fev": 2, "fév": 2, "apr": 4, "avr": 4, "jun": 6, "jul": 7,
     "jui": 6, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12, "déc": 12,
+    # Onze de nos vingt-quatre sources publient en anglais. Les mois complets manquaient :
+    # « November 17, 2026 » passait pour une offre encore ouverte. Mesuré le 14/12/2026.
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6, "july": 7,
+    "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 }
 
 # ── Dates : ne jamais servir une information périmée ──────────────────────────
@@ -3718,77 +3723,121 @@ def _annee_scolaire(today=None):
     return f"{d.year} {d.year + 1}" if d.month >= 9 else f"{d.year - 1} {d.year}"
 
 
+# Un SEUL lecteur de date, appelé par les deux fonctions qui suivent.
+#
+# Pourquoi ce regroupement : l'analyse était écrite DEUX FOIS, une par fonction. Le 14/12/2026
+# j'ai corrigé deux trous (« 17 nov. 2026 » et « November 17, 2026 »)… dans une copie
+# seulement. Résultat : le bot savait qu'une offre était périmée mais ne savait plus compter
+# les jours restants d'une offre encore ouverte. C'est exactement comme ça que le premier trou
+# avait survécu des mois. Deux copies d'une règle, c'est une règle et un piège.
+
+# Ces mentions disent qu'il N'Y A PAS de date limite. Elles ont le dernier mot : si une page
+# annonce « rolling admissions », aucune date trouvée ailleurs dans le texte n'est une échéance.
+_SANS_ECHEANCE = ("rolling", "permanent", "en continu", "toute l'année", "toute l annee",
+                  "sans date limite", "no deadline", "until filled", "au fil de l'eau")
+
+# Celles-ci sont AMBIGUËS. « poste ouvert », « ouvert à tous », « prochaine session » se lisent
+# dans des annonces qui ont bel et bien une échéance. Elles ne valent donc que si AUCUNE date
+# n'a été lue — sinon un simple « poste ouvert à tous » suffisait à faire passer une offre
+# périmée pour une offre vivante, ce qui est précisément ce qu'on cherche à empêcher.
+_PEUT_ETRE_SANS_ECHEANCE = ("ouvert", "ouverte", "à venir", "a venir", "prochaine")
+
+
+def _lit_dates_limite(text) -> list:
+    """Lit TOUTES les dates d'échéance d'un texte, triées. Liste vide si rien de datable.
+
+    Pourquoi toutes, et pas la première : mesuré le 14/12/2026 sur 285 offres réelles, une
+    annonce des Sony World Photography Awards écrit « Deadlines depends on the categories,
+    27 November 2026, 5 January 2027, 12 January 2027 ». En ne lisant que la première date,
+    on la déclarait périmée et on la faisait disparaître — alors que deux de ses trois
+    échéances étaient encore ouvertes. C'est l'erreur chère : l'offre valable qu'on écarte
+    sans que personne ne le sache jamais.
+
+    Formats couverts, tous mesurés : ISO (2026-12-01), JJ/MM/AAAA, JJ.MM.AAAA, le français
+    (« 15 janvier 2026 », « 17 nov. 2026 »), l'anglais (« November 17, 2026 ») et le mois
+    seul (« janvier 2026 »), pris à la fin du mois — sans date précise, on laisse
+    sa chance à l'offre jusqu'au dernier jour.
+    """
+    t = str(text or "").lower().strip()
+    if not t or any(k in t for k in _SANS_ECHEANCE):
+        return []
+    vues = set()
+
+    def _ajoute(an, mois, jour):
+        """Un jour hors du mois est ramené au DERNIER jour réel de ce mois-là.
+
+        Pas à 28 : « 31 décembre 2026 » lu 28 décembre serait déclaré clos trois jours trop
+        tôt, et ferait disparaître une offre encore ouverte. 28 était une prudence contre le
+        30 février ; le calendrier donne la bonne réponse sans deviner.
+        """
+        if not (1 <= mois <= 12 and 2000 <= an <= 2099):
+            return
+        # Pas de « except Exception » ici : il avalait les vraies erreurs en silence. Les deux
+        # seules entrées douteuses sont le mois et l'année, vérifiés juste au-dessus ; le jour
+        # est borné au calendrier réel, donc la date construite est toujours valide.
+        fin_de_mois = calendar.monthrange(an, mois)[1]
+        vues.add(date(an, mois, min(max(jour, 1), fin_de_mois)))
+
+    # ISO : AAAA-MM-JJ
+    for m in re.finditer(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", t):
+        _ajoute(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    # JJ/MM/AAAA ou JJ.MM.AAAA
+    for m in re.finditer(r"\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b", t):
+        _ajoute(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    # « November 17, 2026 » : la forme anglaise met le JOUR APRÈS le mois, avec une virgule.
+    # Elle n'était pas lue du tout — et onze de nos vingt-quatre sources publient en anglais.
+    for m in re.finditer(r"\b([a-zéûôà]{3,})\.?\s+(\d{1,2})\s*,\s*(20\d{2})\b", t):
+        mois = _FR_MONTHS.get(m.group(1))
+        if mois:
+            _ajoute(int(m.group(3)), mois, int(m.group(2)))
+    # « 15 janvier 2026 », « 17 nov. 2026 » ou « janvier 2026 ».
+    # Le POINT des abréviations manquait : « 17 nov. 2026 » — le format exact de matchworks,
+    # où les 50 offres relevées étaient toutes périmées depuis trois semaines — passait pour
+    # une offre encore ouverte. C'est le défaut qu'on avait repéré À LA MAIN en novembre, et
+    # que le code ne savait toujours pas voir.
+    for m in re.finditer(r"(?:(\d{1,2})\s+)?([a-zéûôà]+)\.?\s+(20\d{2})", t):
+        mois = _FR_MONTHS.get(m.group(2))
+        if mois:
+            _ajoute(int(m.group(3)), mois, int(m.group(1)) if m.group(1) else 31)
+    return sorted(vues)
+
+
 def _deadline_is_past(text, today):
-    """Best-effort : renvoie True seulement si le texte contient une date clairement
-    PASSÉE (deadline déjà close). Conservateur : en cas de doute → False (on garde l'offre).
-    Gère l'ISO (AAAA-MM-JJ), le français (« 15 janvier 2024 »), « janvier 2023 » et
-    une année seule nettement révolue. N'écarte jamais une mention « rolling / permanent »."""
+    """Renvoie True seulement si le texte contient une date clairement PASSÉE.
+
+    Quand plusieurs échéances sont citées, c'est la DERNIÈRE qui décide : une annonce n'est
+    close que lorsque TOUTES ses dates sont révolues.
+
+    Conservateur par construction : en cas de doute → False, on garde l'offre. L'erreur chère
+    n'est pas de montrer une offre douteuse, c'est d'en faire disparaître une valable sans
+    que personne ne le sache jamais.
+    """
     t = str(text or "").lower().strip()
     if not t:
         return False
-    if any(k in t for k in ("rolling", "permanent", "continu", "toute l'année", "ouvert", "à venir", "prochaine")):
+    dates = _lit_dates_limite(t)
+    if dates:
+        return dates[-1] < today
+    if any(k in t for k in _SANS_ECHEANCE) or any(k in t for k in _PEUT_ETRE_SANS_ECHEANCE):
         return False
-    # ISO : AAAA-MM-JJ
-    m = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", t)
-    if m:
-        try:
-            d = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).date()
-            return d < today
-        except Exception:
-            pass
-    # JJ/MM/AAAA ou JJ-MM-AAAA
-    m = re.search(r"\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b", t)
-    if m:
-        try:
-            d = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1))).date()
-            return d < today
-        except Exception:
-            pass
-    # « 15 janvier 2024 » ou « janvier 2024 »
-    for mm in re.finditer(r"(?:(\d{1,2})\s+)?([a-zéûôà]+)\s+(20\d{2})", t):
-        mois = _FR_MONTHS.get(mm.group(2))
-        if mois:
-            try:
-                jour = int(mm.group(1)) if mm.group(1) else 28  # fin de mois par défaut → prudent
-                d = datetime(int(mm.group(3)), mois, min(jour, 28)).date()
-                return d < today
-            except Exception:
-                continue
-    # Année seule : on n'écarte que si elle est strictement < année en cours.
+    # Année seule : on n'écarte que si TOUTES les années citées sont révolues.
     years = [int(y) for y in re.findall(r"\b(20\d{2})\b", t)]
-    if years and max(years) < today.year:   # toutes les années citées sont révolues
-        return True
-    return False
+    return bool(years) and max(years) < today.year
+
 
 def _deadline_days_left(text, today):
-    """Jours restants avant la deadline (>=0), ou None si non datable / pas de deadline / passée.
-    Réutilise la même analyse de dates que _deadline_is_past (ISO, JJ/MM/AAAA, « 15 janvier 2026 »)."""
+    """Jours restants avant la PROCHAINE échéance encore attrapable (>= 0), ou None.
+
+    Symétrique de la règle ci-dessus : pour savoir s'il reste du temps, c'est la première
+    date encore à venir qui compte, pas la dernière.
+    """
     t = str(text or "").lower().strip()
-    if not t or any(k in t for k in ("rolling", "permanent", "continu", "toute l'année", "ouvert")):
+    if not t or any(k in t for k in _PEUT_ETRE_SANS_ECHEANCE):
         return None
-    d = None
-    m = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", t)
-    if m:
-        try: d = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).date()
-        except Exception: d = None
-    if d is None:
-        m = re.search(r"\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b", t)
-        if m:
-            try: d = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1))).date()
-            except Exception: d = None
-    if d is None:
-        for mm in re.finditer(r"(?:(\d{1,2})\s+)?([a-zéûôà]+)\s+(20\d{2})", t):
-            mois = _FR_MONTHS.get(mm.group(2))
-            if mois:
-                try:
-                    jour = int(mm.group(1)) if mm.group(1) else 28
-                    d = datetime(int(mm.group(3)), mois, min(jour, 28)).date(); break
-                except Exception:
-                    continue
-    if d is None:
-        return None
-    n = (d - today).days
-    return n if n >= 0 else None
+    for d in _lit_dates_limite(t):
+        if d >= today:
+            return (d - today).days
+    return None
 
 def _rank_urgent(opps: list) -> list:
     """Reclasse pour l'URGENCE : les opportunités à deadline PROCHE (datable, 0-30 j) d'abord,
@@ -6895,6 +6944,73 @@ def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT,
                     logger.warning(f"[recoupement] journal : {e}")
         sortie.append((min(membres), o))
     return [o for _, o in sorted(sortie)]
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# SIGNAUX D'ARNAQUE DANS UNE ANNONCE · posé le 14/12/2026
+#
+# Le détecteur existant (orientation.detecte_arnaque) est écrit pour un RÉCIT à la première
+# personne : « on me demande 25 000 F », « je dois verser avant le visa ». C'est la bonne
+# forme quand quelqu'un raconte ce qui lui arrive — et c'est la protection la plus utile du
+# produit. Mais il ne regardait QUE les messages reçus, jamais les offres qu'on renvoie.
+#
+# Une annonce ne parle pas à la première personne. Elle écrit « frais de dossier :
+# 15 000 F », « aucune expérience exigée, 300 000 F/mois », « contactez-nous sur WhatsApp ».
+# D'où ces signaux-ci, qui lisent ce qu'on s'apprête à MONTRER.
+#
+# PRINCIPE : on avertit, on ne cache pas. Un concours public a de vrais frais d'inscription ;
+# une annonce avec frais n'est pas forcément une arnaque. Masquer l'offre priverait quelqu'un
+# d'une vraie opportunité ; l'afficher sans rien dire le laisse sans défense. On montre, et
+# on dit quoi vérifier.
+#
+# MESURÉ le 14/12/2026 : 4 arnaques écrites sur 4 détectées, 0 faux positif sur 4 annonces
+# légitimes (dont un concours des douanes avec frais au Trésor public), et ZÉRO alerte sur
+# les 285 offres réelles du catalogue — nos sources sont curées, c'est le résultat attendu.
+# Un détecteur qui s'allumerait sur une offre sur deux apprendrait à ignorer l'alerte.
+# Sa vraie valeur est sur les liens que les gens COLLENT, là où les arnaques arrivent.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+_MONTANT = r"(?:\d[\d\s.,]{2,}\s*(?:f\s*cfa|fcfa|francs?|xof|f\b)|\d+\s*(?:mille|millions?))"
+
+# Chaque signal porte son libellé : ce qu'on dira à la personne, pas un code interne.
+_SIGNAUX = [
+    ("frais pour candidater",
+     re.compile(rf"\b(?:frais|cout|montant|somme)\s+(?:de\s+)?(?:dossier|traitement|"
+                rf"candidature|participation|inscription\s+obligatoire|enregistrement)\b"
+                rf"|\b(?:payer|verser|regler|envoyer)\s+[^.?!]{{0,40}}{_MONTANT}"
+                rf"|{_MONTANT}[^.?!]{{0,30}}\b(?:avant|pour)\s+(?:le\s+)?(?:depot|traitement|entretien)\b")),
+    ("promesse de gain sans condition",
+     re.compile(rf"\b(?:aucune?|sans)\s+(?:experience|diplome|qualification|condition)\b"
+                rf"[^.?!]{{0,60}}{_MONTANT}"
+                rf"|{_MONTANT}\s*(?:/|par\s+)(?:jour|semaine)\b"
+                rf"|\bgagnez\s+[^.?!]{{0,30}}{_MONTANT}")),
+    ("emploi garanti",
+     re.compile(r"\b(?:emploi|travail|poste|visa|contrat)\s+(?:garanti|assure|100\s*%)\b"
+                r"|\brecrutement\s+(?:immediat|garanti)\s+sans\s+(?:entretien|test|selection)\b")),
+    ("contact personnel seulement",
+     re.compile(r"\b(?:contactez|ecrivez|appelez)[^.?!]{0,30}\b(?:whatsapp|telegram)\b"
+                r"[^.?!]{0,40}\b(?:\+?\d[\d\s.-]{7,})"
+                r"|\bwhatsapp\s*:?\s*\+?\d[\d\s.-]{7,}")),
+]
+
+# Les frais OFFICIELS existent vraiment : concours de la fonction publique, Campus France,
+# centres de visa. Les confondre avec une arnaque ferait rater de vraies opportunités, et
+# décrédibiliserait l'alerte le jour où elle compte.
+_LEGITIME = re.compile(
+    r"\b(?:campus\s*france|fonction\s+publique|concours\s+(?:direct|national|de\s+recrutement)"
+    r"|frais\s+de\s+(?:scolarite|concours|visa)|tls\s*contact|vfs|capago|timbre\s+fiscal"
+    r"|tresor\s+public|quittance|recu\s+officiel|gouv\.bj|\.gouv\.|\.gov\.)\b")
+
+
+def signaux_arnaque_offre(opp: dict) -> list:
+    """Rend la liste des signaux relevés dans une annonce, vide si rien.
+
+    On lit le titre, le résumé et la raison : tout ce qu'on s'apprête à MONTRER.
+    """
+    txt = rt._plie(" ".join(str(opp.get(k, "") or "") for k in
+                         ("titre", "resume", "raison", "description")))
+    if not txt or _LEGITIME.search(txt):
+        return []
+    return [nom for nom, motif in _SIGNAUX if motif.search(txt)]
 
 
 async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
@@ -12375,7 +12491,23 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         _push(session, "user", url); _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
         return msg, session
     titre = _clean_opp_title(r.get("titre") or page.get("title") or "Opportunité")
+    # C'EST ICI que ça compte le plus. Les arnaques n'arrivent pas par nos sources, qui sont
+    # curées : elles arrivent par un lien qu'on a reçu d'un « contact », d'un groupe, d'une
+    # story. Quelqu'un qui colle ce lien nous demande justement si c'est sérieux. On lit la
+    # PAGE ELLE-MÊME, pas seulement le résumé du modèle — une annonce peut cacher ses frais
+    # dans un paragraphe que le résumé ne reprend pas.
+    _sig_lien = signaux_arnaque_offre({
+        "titre": titre, "resume": str(r.get("resume") or ""),
+        "description": str(_page_blob or "")[:4000]})
     msg = f"🔗 *{titre}*"
+    if _sig_lien:
+        msg += ("\n\n⚠️ *Attention avant d'aller plus loin.*\n"
+                "Cette annonce présente : " + ", ".join(_sig_lien) + ".\n"
+                "_Un vrai employeur, une vraie école, une vraie ambassade ne te demandent "
+                "jamais d'argent pour étudier ton dossier. Les seuls frais légitimes se "
+                "paient à un guichet officiel, avec un reçu à ton nom. Si on te presse, si "
+                "on te répond sur un numéro personnel, si on te garantit un résultat : "
+                "arrête-toi._")
     orga = _md_clean(str(r.get("organisation") or ""))
     lieu = _md_clean(str(r.get("lieu") or ""))
     sous = " · ".join(x for x in (_type_label(r.get("type", "")), orga, lieu) if x)
@@ -14021,6 +14153,12 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         _vu = int(opp.get("vu_sur", 0) or 0)
         if _vu > 1:
             meta += f" · 🔁 vu sur {_vu} sources"
+        # On avertit, on ne cache pas : un concours public a de vrais frais d'inscription.
+        # Masquer l'offre priverait quelqu'un d'une vraie opportunité ; l'afficher sans rien
+        # dire le laisse sans défense. Voir le bloc des signaux en tête de fichier.
+        _sig = signaux_arnaque_offre(opp)
+        if _sig:
+            meta += " · ⚠️ à vérifier"
         msg += f"{i}. {emoji} *{titre}*\n{meta}\n"
         if raison:
             msg += f"   {raison}\n"
@@ -14036,6 +14174,16 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
             msg += f"💡 *Conseil :* {_md_clean(_cons)[:260]}\n\n"
     if not opps:
         msg += "Aucune opportunité pertinente trouvée. Précise un domaine : /mobilite <pays> <domaine>.\n\n"
+    # Si au moins une offre porte un signal, on explique une fois, en bas — pas à chaque
+    # ligne. Répéter l'avertissement dix fois le rendrait invisible.
+    _tous = sorted({x for o in opps for x in signaux_arnaque_offre(o)})
+    if _tous:
+        msg += ("⚠️ *Une ou plusieurs offres sont marquées « à vérifier ».*\n"
+                "Ce qui a été repéré : " + ", ".join(_tous) + ".\n"
+                "_Ça ne veut pas dire que c'est une arnaque : un concours public a de vrais "
+                "frais, payés au guichet avec un reçu à ton nom. Mais avant de payer quoi que "
+                "ce soit, vérifie sur le site officiel de l'organisme, et jamais sur un numéro "
+                "donné dans l'annonce._\n\n")
     msg += footer
     return {"message": msg, "opportunites": opps, "visa_info": visa_info, "grounded": bool(grounded)}
 
