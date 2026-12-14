@@ -3,6 +3,37 @@
 Source de vérité versionnée de la marque (gabarits + outil de rendu). Les fichiers produits
 vont dans `out/` (non versionné) ; l'image de partage de la vitrine est copiée dans `web/og.png`.
 
+
+## La couleur dans les titres
+
+**La couleur tombe sur ce qui porte le message — le nom dont on parle, et le verbe qui dit ce
+qui se passe. Jamais sur un mot-outil** (article, préposition, conjonction, auxiliaire de
+négation isolé), **jamais sur un fragment de mot.**
+
+Dans `tools/textes.json`, le champ `t` marque la couleur avec des astérisques et la coupure de
+ligne avec `|` : `"*Dis-le*|dans le *bot*."`
+
+Pourquoi la règle existe : l'affiche 09 disait `Dis-le|*dans* le bot.` L'œil va à la couleur ;
+il allait donc sur **dans**, le mot le plus vide de la phrase. Relevé par le Propriétaire le
+14/12/2026 en regardant les treize affiches côte à côte.
+
+| Affiche | Titre | Ce qui est coloré |
+|---|---|---|
+| 05 | Un **visa** ne **s'achète pas**. | nom + verbe (« ne » reste noir) |
+| 07 | Ton **scan** fait **12 Mo**. La limite est à **2**. | le contraste EST le message |
+| 09 | **Dis-le** dans le **bot**. | verbe + nom |
+| 12 | Les **recrutements** de **l'État**. | nom + nom (« de » reste noir) |
+| 13 | Un **métier**, ça **s'apprend**. | nom + verbe |
+
+`tests/test_affiches_couleur.py` interdit la chose précise qui s'était produite : un groupe
+coloré fait uniquement de mots-outils. Il ne juge pas le goût.
+
+**Une seule source de texte.** `render.sh` ET `verifie.js` lisent `tools/textes.json`. Les
+textes y étaient écrits deux fois — en dur dans le script de rendu, et dans le JSON du
+vérificateur. Deux copies d'une même chose, c'est une chose et un piège : le jour où elles
+divergent, le vérificateur passe au vert sur une affiche que personne ne publie.
+
+
 ## Système « Mobilité éditoriale »
 
 | Élément | Règle |

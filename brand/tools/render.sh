@@ -43,32 +43,12 @@ DSF=1 node tools/shot.js "$B/og.html" out/og.png 1200 630
 # - POST_06 : mode d'emploi du test. /testeur, /mission et les retours dits avec ses mots
 #   (« ça marche pas ») existent dans le bot ; ne pas promettre une commande qui n'existe pas.
 # - Aucun chiffre, aucun témoignage, aucune rareté inventés (règle de brand/README.md).
-K1="Le constat";             T1="Tu postules partout.|*Personne* ne répond."
-B1="NexMove lit ton CV, trouve de vraies opportunités et note chacune selon ton profil. Tu sais où postuler, et pourquoi."
-K2="Programme testeurs · ouvert à tous"; T2="Tout est|ouvert|jusqu'au|*1er mars*."
-B2="CV, lettres, entretiens, offres et bourses. Sans quota, sans carte bancaire. En échange, tu nous dis quand ça ne marche pas. Tape /testeur."
-K3="Comment ça marche";      T3="Ton CV, noté|*offre par offre*."
-B3="Pour chaque offre, un score expliqué : ce que tu as déjà, ce qui manque, ce que tu peux faire. Puis la lettre et le CV adaptés."
-K4="Avant de te lancer";     T4="Regarde-le|*travailler*."
-B4="Trois conversations complètes sont sur le site : quand tu ne sais pas par où commencer, quand tu envoies ton CV, quand on te demande de l'argent."
-K5="À faire circuler";       T5="Un visa|ne s'achète *pas.*"
-B5="Un vrai employeur, une vraie école, une vraie ambassade ne te demandent jamais d'argent. Les seuls frais se paient au guichet officiel, avec un reçu à ton nom."
-K6="Programme testeurs · mode d'emploi"; T6="Teste-le|en *3 étapes*."
-B6="Ouvre le bot et tape \`/testeur\` : tout est ouvert jusqu'au 1er mars 2027.¶Tape \`/mission\` : il te propose cinq choses à essayer.¶Quand ça coince, dis-le avec tes mots : « ça marche pas », « j'ai pas compris ». Le bot le note, on lit tout chaque semaine."
 # Trois affiches ajoutées le 08/12/2026 (passe senior) : elles comblent trois trous du mois.
 # - 07 : les outils de dossier existent (/outils) et n'étaient cités nulle part.
 # - 08 : dire ce qu'on NE fait PAS construit la confiance plus vite que dix promesses.
 # - 09 : aucun support n'expliquait comment remonter un retour depuis le bot.
 # Commandes vérifiées dans api/main.py le 08/12/2026 : /enpdf, /compresser, /traduire,
 # /decouper, /outils, /bug, /contact, /avis, /testeur, /mission, /supprimer.
-K7="Un dossier, c'est aussi des fichiers"; T7="Ton scan fait 12 Mo.|La limite est à *2*."
-B7="Plusieurs photos d'un relevé à réunir en un seul PDF : \`/enpdf\`.¶Un fichier trop lourd à alléger : \`/compresser\`.¶Un document à traduire, un gros PDF à découper : \`/traduire\`, \`/decouper\`.¶Tu ne sais plus lequel : \`/outils\`. Tu envoies le fichier, tu dis ce que tu veux."
-K8="Les limites, dites franchement"; T8="Ce qu'il ne|fera *pas*."
-B8="Personne ne peut te garantir un visa ou une admission. Qui te le promet te ment.¶Il ne postule pas à ta place : il prépare ton dossier, tu l'envoies.¶Il ne remplace ni Campus France, ni une ambassade, ni une université.¶Tes données restent dans l'Union européenne et \`/supprimer\` efface tout, tout de suite.¶Il se trompe encore. C'est pour ça qu'il est en test, et qu'on te demande de le dire."
-K9="Un retour, mode d'emploi"; T9="Dis-le|*dans* le bot."
-B9="Quelque chose est cassé ? Tape \`/bug\` et décris en une phrase. Une capture suffit.¶Une idée ou un manque ? Tape \`/contact\`.¶Ça t'a servi ? Tape \`/avis\`, une phrase suffit.¶Et si tu ne sais pas quoi taper, écris-le comme tu le dirais : « ça marche pas ». C'est noté, et c'est lu chaque semaine."
-K10="Le CV, de zéro ou déjà écrit"; T10="Pas de CV ?|*Il en fait un.*"
-B10="Tape \`/creercv\` : il te pose les questions une par une, et le CV sort à la fin.¶Tu en as déjà un ? Envoie-le : il te dit ce qui le fait écarter avant qu'un humain le lise.¶Deux versions : ATS, sobre, celle que lisent les logiciels de tri des recruteurs. Graphique, dix modèles, pour un envoi direct.¶Un détail à corriger ? Tu le dis, il refait. Et en Word modifiable si tu veux retoucher toi-même."
 # Alternance voulue : le fond ET la mise en page changent d'une affiche à l'autre.
 #   01 crème · édito   02 nuit · édito   03 crème · édito
 #   04 nuit · démo     05 ambre · géant  06 crème · étapes
@@ -85,12 +65,20 @@ B10="Tape \`/creercv\` : il te pose les questions une par une, et le CV sort à 
 #   Elle remplace une proposition écartée par le Propriétaire (« 28 sites testés, 5
 #   marchent ») : avouer publiquement 23 échecs nomme les concurrents et se lit comme une
 #   faiblesse. On parle de ce que la personne gagne, pas de ce qu'on a traversé.
-K11="Pas que pour les bureaux"; T11="Maçon, couturière,|*aide-soignante*."
-B11="Dis ce que tu fais, avec tes mots : « je suis maçon, il y a du travail ? », « je veux une formation en couture ». Il cherche sur des sources réelles, au Bénin et ailleurs, et note chaque offre selon ton profil. Pas de CV ? Il t'en fait un. Et tu n'as rien à envoyer pour commencer."
-K12="Sources locales";          T12="Les recrutements|de *l'État*."
-B12="Les avis de recrutement publiés sur gouv.bj arrivent dans le bot, avec le lien vers la page officielle. Les avis de marché sont écartés : tu cherches un poste, pas un appel d'offres. Quatre autres sources béninoises à côté, et les sites régionaux quand tu vises plus loin."
-K13="Se former, pas seulement postuler"; T13="Un métier,|ça *s'apprend*."
-B13="Sécurité incendie, comptabilité, logistique, prévention des risques au travail : il cherche des formations réelles, en français, et te dit lesquelles sont gratuites. Tape /formations suivi de ce que tu veux apprendre. Si tu ne sais pas encore, dis-lui où tu en es : il t'aide à choisir avant de chercher."
+
+# ── UNE SEULE SOURCE DE TEXTE : tools/textes.json ─────────────────────────────────────────
+# Les textes étaient écrits DEUX FOIS : en dur ici, et dans textes.json que lit verifie.js.
+# Deux copies d'une même chose, c'est une chose et un piège : le jour où elles divergent, le
+# vérificateur contrôle une affiche que personne ne publie, et il passe au vert sur un défaut
+# réel. C'est exactement le défaut qu'on venait de corriger dans la lecture des dates
+# (api/main.py, 14/12/2026), trouvé parce qu'une correction n'avait été faite que dans une
+# copie. Le rendu lit donc maintenant le MÊME fichier que le vérificateur.
+lit(){ python3 -c 'import json,sys; print(json.load(open("tools/textes.json"))[sys.argv[1]][sys.argv[2]])' "$1" "$2"; }
+for i in 01 02 03 04 05 06 07 08 09 10 11 12 13; do
+  n=$((10#$i))
+  eval "K$n=\$(lit $i k)"; eval "T$n=\$(lit $i t)"; eval "B$n=\$(lit $i b)"
+done
+
 O1="th=creme"; O2=""; O3="th=creme"; O4="img=../assets/scenes/scene-3.png&iy=125"
 O5="th=ambre&l=geant"; O6="th=creme"; O7=""; O8=""; O9="th=creme"; O10=""
 # L'alternance continue : 10 nuit, 11 crème, 12 nuit, 13 crème.

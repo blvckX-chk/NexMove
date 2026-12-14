@@ -161,6 +161,22 @@ l'argent disponible ne sert à personne ici.
 - Le test d'orientation a **une seule source** : `api/orientation.py`. `web/orientation-data.js`
   est généré par `scripts/gen-orientation-web.py`, et la CI compare les deux implémentations.
 
+- **La couleur dans un titre d'affiche tombe sur ce qui porte le message** : le nom dont on
+  parle, le verbe qui dit ce qui se passe. Jamais sur un mot-outil (`de`, `dans`, `en`, `ne`),
+  jamais sur un fragment de mot. Règle posée par le Propriétaire le 14/12/2026, détaillée dans
+  `brand/README.md`, tenue par `tests/test_affiches_couleur.py`.
+- **Une chose écrite deux fois est une chose et un piège.** Deux copies finissent toujours par
+  diverger, et c'est la copie qu'on ne regarde pas qui ment. Deux occurrences le même jour :
+  la lecture des dates (corrigée dans une seule des deux fonctions) et les textes d'affiche
+  (en dur dans `render.sh`, et dans le `textes.json` que lit le vérificateur). Quand on trouve
+  une copie, on ne corrige pas les deux : on en supprime une.
+- **Ne jamais laisser croire qu'on lit les conversations.** « On lit tout chaque semaine »
+  disait, sans le vouloir, qu'un humain ouvre les échanges. Un retour est *enregistré* et sert
+  à corriger le bot — c'est ça qui est vrai, et c'est ça qu'on écrit. *Relevé le 14/12/2026.*
+- **Aucun chiffre dans un texte public qu'on n'a pas besoin d'annoncer.** « Dix modèles »,
+  « quatre autres sources » : ça se périme tout seul, ça plafonne ce qu'on fait, et ça n'aide
+  personne à décider. On dit *plusieurs*, ou on ne compte pas. *Relevé le 14/12/2026.*
+
 ---
 
 ## 7. Quand demander
