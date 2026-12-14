@@ -361,6 +361,68 @@ class OppStore:
         con.close()
         return [dict(zip(("ts", "uid", "canal", "kind", "etape", "text"), r)) for r in rows]
 
+    # ---- journal des REGROUPEMENTS entre sources (v4.43) ----
+    # Pourquoi ce journal existe, et pourquoi il n'y a pas d'apprentissage automatique
+    # derrière : le seuil de recoupement (0,75) a été réglé sur 285 offres relevées un
+    # jour donné. C'est honnête, mais c'est un échantillon. Un système qui ajusterait ce
+    # seuil tout seul en production dériverait en silence, et quand on s'en apercevrait on
+    # ne saurait plus quand ça a commencé — exactement la famille de défauts qu'on passe
+    # la semaine à déterrer.
+    #
+    # On journalise donc les décisions, et c'est le PROPRIÉTAIRE qui tranche. `/recoupements`
+    # montre les derniers regroupements avec leur proximité : il voit, il dit ce qui est
+    # faux, on re-règle sur des preuves. Semi-automatique, moins impressionnant, et c'est
+    # ce qui tient.
+    #
+    # Aucune donnée personnelle ici : on enregistre des TITRES D'OFFRES PUBLIQUES et des
+    # noms de domaines, jamais qui a fait la recherche.
+    def _ensure_recoupements(self):
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("""CREATE TABLE IF NOT EXISTS recoupements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, garde TEXT, fusionnes TEXT,
+            domaines TEXT, proximite REAL, seuil REAL, n INTEGER)""")
+        con.commit(); con.close()
+
+    def add_recoupement(self, row: dict) -> None:
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("""INSERT INTO recoupements(ts,garde,fusionnes,domaines,proximite,seuil,n)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (row.get("ts", ""), str(row.get("garde", ""))[:140],
+                     str(row.get("fusionnes", ""))[:400], str(row.get("domaines", ""))[:200],
+                     float(row.get("proximite", 0) or 0), float(row.get("seuil", 0) or 0),
+                     int(row.get("n", 0) or 0)))
+        # Rétention bornée, comme pour les ratés : on garde les 1000 derniers.
+        con.execute("DELETE FROM recoupements WHERE id <= (SELECT MAX(id) FROM recoupements) - 1000")
+        con.commit(); con.close()
+
+    def list_recoupements(self, limit: int = 30) -> list:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            rows = con.execute("""SELECT ts,garde,fusionnes,domaines,proximite,seuil,n
+                                  FROM recoupements ORDER BY id DESC LIMIT ?""",
+                               (int(limit),)).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        con.close()
+        return [dict(zip(("ts", "garde", "fusionnes", "domaines", "proximite", "seuil", "n"), r))
+                for r in rows]
+
+    def stats_recoupements(self) -> dict:
+        """De quoi re-régler le seuil sur des PREUVES : combien de regroupements, et à
+        quelle proximité ils se sont faits. Si la plupart se jouent à 0,76, le seuil est
+        au bon endroit ; s'ils se jouent tous à 0,95, on peut le descendre sans risque."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            n = con.execute("SELECT COUNT(*) FROM recoupements").fetchone()[0]
+            mini = con.execute("SELECT MIN(proximite) FROM recoupements").fetchone()[0]
+            moy = con.execute("SELECT AVG(proximite) FROM recoupements").fetchone()[0]
+            serres = con.execute("SELECT COUNT(*) FROM recoupements WHERE proximite < seuil + 0.05").fetchone()[0]
+        except sqlite3.OperationalError:
+            n = serres = 0; mini = moy = None
+        con.close()
+        return {"total": int(n or 0), "proximite_min": mini, "proximite_moyenne": moy,
+                "proches_du_seuil": int(serres or 0)}
+
     # ---- compteurs de routage ----
     # En mémoire, ces compteurs mentaient deux fois : uvicorn tourne avec 2 workers, donc
     # chacun ne voyait que la moitié du trafic et `/misses` affichait l'un ou l'autre au
@@ -1126,6 +1188,7 @@ opp_store._ensure_feedback()
 opp_store._ensure_contacts()
 opp_store._ensure_broadcasts()
 opp_store._ensure_misses()
+opp_store._ensure_recoupements()
 opp_store._ensure_compteurs()
 opp_store._ensure_bannieres()
 profile_store = ProfileStore()

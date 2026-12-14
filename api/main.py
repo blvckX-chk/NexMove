@@ -112,7 +112,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.42.0"
+VERSION         = "4.43.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -6822,7 +6822,8 @@ def _rang(o: dict) -> tuple:
             1 if o.get("deadline") else 0)
 
 
-def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT) -> list:
+def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT,
+                       journal: bool = False) -> list:
     """Regroupe les offres identiques venues de sources différentes.
 
     Rend la liste réduite, chaque entrée gagnant `vu_sur` (nombre de sources distinctes) et
@@ -6832,6 +6833,7 @@ def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT) -> list:
     n = len(opps)
     w = _poids_rarete(opps)
     parent = list(range(n))
+    _proches: dict = {}
 
     def trouve(i):
         while parent[i] != i:
@@ -6851,10 +6853,15 @@ def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT) -> list:
         tj = str(opps[j].get("type", "") or "").lower()
         if ti and tj and ti != tj:
             continue
-        if _proximite_offres(opps[i], opps[j], w) >= seuil:
+        _p = _proximite_offres(opps[i], opps[j], w)
+        if _p >= seuil:
             ri, rj = trouve(i), trouve(j)
             if ri != rj:
                 parent[rj] = ri
+            # On garde la proximité la plus BASSE du groupe : c'est le maillon faible, celui
+            # qui dira si le seuil est au bon endroit. Une fusion à 0,98 ne prouve rien ;
+            # une fusion à 0,76 est le cas qu'il faut relire.
+            _proches[trouve(i)] = min(_proches.get(trouve(i), 1.0), _p)
 
     groupes = {}
     for i in range(n):
@@ -6868,6 +6875,24 @@ def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT) -> list:
         if len(doms) > 1:
             o["vu_sur"] = len(doms)
             o["sources"] = doms
+            # JOURNAL : on enregistre la décision pour pouvoir la relire. Pas d'ajustement
+            # automatique du seuil — un système qui se re-règle seul en production dérive en
+            # silence. C'est le Propriétaire qui tranche, sur `/recoupements`, avec sous les
+            # yeux la proximité la plus basse du groupe. Aucune donnée personnelle : des
+            # titres d'offres publiques et des noms de domaines, jamais qui a cherché.
+            if journal:
+                try:
+                    racine = next(iter(membres))
+                    opp_store.add_recoupement({
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                        "garde": str(garde.get("titre", ""))[:140],
+                        "fusionnes": " | ".join(str(opps[i].get("titre", ""))[:90]
+                                                for i in membres if opps[i] is not garde),
+                        "domaines": ", ".join(doms),
+                        "proximite": _proches.get(racine, 0.0) or _proches.get(trouve(racine), 0.0),
+                        "seuil": seuil, "n": len(doms)})
+                except Exception as e:
+                    logger.warning(f"[recoupement] journal : {e}")
         sortie.append((min(membres), o))
     return [o for _, o in sorted(sortie)]
 
@@ -8822,6 +8847,50 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                    "`/rapport` sept jours (par défaut) · `/rapport 30` un mois · `/rapport jour` la journée.")
         except Exception as e:
             msg = _err("la génération du rapport", e)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+
+    if low.startswith("/recoupements") or low.startswith("/doublons"):
+        # La boucle de progrès du recoupement, et elle passe par un humain.
+        # Le seuil (0,75) a été réglé sur 285 offres relevées un jour donné : honnête, mais
+        # c'est un échantillon. Plutôt que de laisser le système se re-régler tout seul — ce
+        # qui dérive en silence — on montre ses décisions, et le Propriétaire tranche.
+        if not _is_admin(session):
+            msg = _refus_admin(session)
+            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+            return msg, session
+        st = opp_store.stats_recoupements()
+        rows = opp_store.list_recoupements(15)
+        if not st["total"]:
+            msg = ("🔁 *Regroupements entre sources*\n━━━━━━━━━━━━━━━━━━\n\n"
+                   "*Aucun regroupement enregistré pour l'instant.*\n\n"
+                   "_Le journal se remplit quand une même opportunité est trouvée sur "
+                   "plusieurs sites lors d'une recherche. C'est normal qu'il soit vide au "
+                   "début : il faut du trafic réel._")
+        else:
+            moy = st["proximite_moyenne"] or 0
+            mini = st["proximite_min"] or 0
+            msg = (f"🔁 *Regroupements entre sources*\n━━━━━━━━━━━━━━━━━━\n\n"
+                   f"*{st['total']}* regroupements enregistrés · seuil actuel *{SEUIL_RECOUPEMENT:.2f}*\n"
+                   f"Proximité : moyenne *{moy:.2f}* · la plus basse *{mini:.2f}*\n"
+                   f"*{st['proches_du_seuil']}* se sont joués à moins de 0,05 du seuil — "
+                   f"ce sont ceux-là qu'il faut relire.\n\n")
+            if moy >= 0.92 and st["total"] >= 20:
+                msg += ("💡 _Presque tous se jouent très au-dessus du seuil : on pourrait "
+                        "le descendre et regrouper davantage, sans risque mesuré._\n\n")
+            elif st["proches_du_seuil"] > st["total"] // 2 and st["total"] >= 20:
+                msg += ("⚠️ _Plus de la moitié se jouent au ras du seuil : relis-les avant "
+                        "de le descendre._\n\n")
+            for r in rows[:10]:
+                jour = str(r["ts"])[:10]
+                msg += (f"• *{_md_clean(str(r['garde']))[:58]}*\n"
+                        f"   {r['n']} sources · proximité {float(r['proximite'] or 0):.2f} · {jour}\n"
+                        f"   _{_md_clean(str(r['domaines']))[:70]}_\n")
+                if r["fusionnes"]:
+                    msg += f"   ↪︎ {_md_clean(str(r['fusionnes']))[:90]}\n"
+                msg += "\n"
+            msg += ("_Si l'un de ces regroupements est faux, dis-le : on re-règle le seuil "
+                    "sur des cas réels, pas sur un échantillon._")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
 
@@ -13883,7 +13952,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
     # moins d'offres, et aucune en double. Voir le bloc mesuré en tête de fichier.
     try:
         _avant = len(opps)
-        opps = fusionner_doublons(opps)
+        opps = fusionner_doublons(opps, journal=True)
         if _avant != len(opps):
             logger.info("[recoupement] %d offres → %d lignes", _avant, len(opps))
     except Exception as e:

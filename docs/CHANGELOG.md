@@ -2,6 +2,35 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.43 — Journal des regroupements : la boucle passe par un humain
+
+**Question du Propriétaire** : est-ce que le système peut s'auto-améliorer, apprendre de ses erreurs ?
+
+**Ce qu'il fait déjà** : les 👍/👎 nourrissent une table `feedback` qui ajuste le score des offres suivantes, par utilisateur, avec une borne de ±25 points. Ce n'est pas cosmétique.
+
+**Ce qu'il ne fera pas, et c'est délibéré** : re-régler ses propres seuils en production. Un seuil qui bouge tout seul dérive en silence, et quand on s'en aperçoit on ne sait plus quand ça a commencé — exactement la famille de défauts qu'on a passé la semaine à déterrer.
+
+### Ce qui remplace l'apprentissage automatique
+
+Le seuil de recoupement (0,75) a été réglé sur **285 offres relevées un jour donné**. C'est honnête, mais c'est un échantillon. Le journal transforme chaque décision en preuve réutilisable :
+
+- **`/recoupements`** montre les derniers regroupements avec leur **proximité la plus basse** — c'est le maillon faible qui dit si le seuil est au bon endroit. Une fusion à 0,98 ne prouve rien ; une fusion à 0,76 est le cas qu'il faut relire.
+- La commande **lit les chiffres pour vous** : si presque tout se joue très au-dessus du seuil, elle dit qu'on peut le descendre ; si plus de la moitié se joue au ras, elle dit de relire d'abord.
+- Le **seuil en vigueur** est enregistré avec chaque ligne : sans lui, une entrée ancienne serait illisible.
+
+### Les garde-fous
+
+- **Aucune donnée personnelle.** Des titres d'offres publiques et des noms de domaines, jamais qui a fait la recherche. Un test vérifie que la table ne contient aucune colonne d'identité.
+- **Le journal est un choix explicite de l'appelant.** Les tests et les rejeux internes ne polluent pas les preuves qui serviront à décider.
+- **Une panne du journal ne casse pas la recherche.** Un outil de mesure ne doit jamais faire tomber ce qu'il mesure.
+- **Un test interdit toute réaffectation du seuil** ailleurs que sa définition unique. Journaliser n'est pas apprendre.
+
+### Un test qui se trompait, encore
+
+J'avais écrit que la proximité d'un groupe devait être strictement inférieure à 1. Faux : quand un titre **contient** l'autre, elle vaut légitimement 1. Le test recalcule maintenant les proximités deux à deux et vérifie que le journal a retenu la plus basse — il vérifie un **comportement**, plus un nombre deviné.
+
+- 9 tests. **1381 au total.**
+
 ## v4.42 — Le recoupement, dans tous les domaines
 
 **Question du Propriétaire** : le recoupement est-il adapté à tous les domaines, sans limitation ?
