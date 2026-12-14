@@ -64,3 +64,25 @@ def test_le_gabarit_sait_toujours_poser_un_folio():
     """On n'a pas arraché la fonctionnalité : une planche de contrôle INTERNE pourra encore
     numéroter ses pages. C'est l'usage public qui est écarté, pas le mécanisme."""
     assert 'id="n"' in GABARIT.read_text(encoding="utf-8")
+
+
+def test_le_dossier_publie_contient_toutes_les_affiches_declarees():
+    """Le dépôt est PUBLIC, et `brand/exports/` est ce qu'on y publie.
+
+    Défaut constaté le 14/12/2026 : la normalisation du folio avait été faite dans
+    `brand/out/` (le rendu, ignoré par Git) mais JAMAIS reportée dans `brand/exports/`.
+    Résultat : les affiches numérotées étaient toujours en ligne dans le dépôt public, et
+    les trois affiches validées le 13/12 n'y étaient pas du tout. Un rendu qu'on ne publie
+    pas ne corrige rien ; c'est le dossier publié qui fait foi pour qui télécharge.
+
+    Ce test ne peut pas juger du CONTENU d'un PNG, mais il attrape le défaut qui se répète :
+    une affiche ajoutée au rendu et oubliée à la publication.
+    """
+    # La source de vérité des noms de fichiers est render.sh : « post POST_11_metiers ».
+    declarees = set(re.findall(r"post (POST_\d\d_[a-z]+)", RENDER.read_text(encoding="utf-8")))
+    assert len(declarees) == len(json.loads(TEXTES.read_text(encoding="utf-8")))
+    exports = RACINE / "brand" / "exports"
+    for sous_dossier, suffixe in (("", ".png"), ("story", ".png"), ("canva", ".pdf")):
+        presentes = {f.stem for f in (exports / sous_dossier).glob("POST_*" + suffixe)}
+        manquantes = declarees - presentes
+        assert not manquantes, (sous_dossier or "exports/", sorted(manquantes))
