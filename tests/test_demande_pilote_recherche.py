@@ -1,0 +1,174 @@
+"""Ce que la personne DEMANDE doit piloter la recherche. Et un sommaire n'est pas une offre.
+
+Les deux défauts viennent du même échange réel, le 16/12/2026. Le Propriétaire a écrit au bot :
+
+    « J'ai quelqu'un qui a des notions en DEVOPS qui quitte Lomé pour s'installer à Cotonou,
+      quelles opportunités il peut avoir actuellement ? »
+
+Il a reçu : l'accueil d'un job board (81/100), une offre de dessinateur BIM (76/100), et la
+« page 2 sur 117 » d'un site de bourses (73/100). Rien sur le devops.
+
+Interrogé, le bot a répondu : « la liste que je t'ai envoyée était générale, pas ciblée
+devops ». Il le savait. Il ne l'avait pas dit.
+"""
+import json
+import os
+import pathlib
+import sys
+
+RACINE = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RACINE / "api"))
+os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import main  # noqa: E402
+
+DEMANDE_REELLE = ("J'ai quelqu'un qui a des notions en devops qui quitte Lomé pour "
+                  "s'installer à Cotonou, quels opportunités il peut avoir actuellement ?")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# 1. LA DEMANDE ENTRE DANS LA RECHERCHE
+#
+# La cause exacte : `_profil_search_terms` ne lisait QUE le profil enregistré. La phrase tapée
+# servait au pays, au type et au télétravail — jamais au sujet. Profil vide, le domaine tombait
+# sur la chaîne littérale « opportunités », et la requête web était « opportunités Bénin 2026
+# candidature ». Les trois résultats sont exactement ce que cette requête retourne.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+def test_le_mot_du_demandeur_arrive_dans_la_requete_web():
+    """Le test qui aurait attrapé le défaut : « devops » doit être DANS la requête."""
+    termes = main._profil_search_terms({}, DEMANDE_REELLE)
+    assert termes["domaine"].lower() == "devops"
+    assert termes["_source"] == "demande"
+    requetes = main._build_osint_queries(termes, "", "", "Bénin", "Bénin", "", True, False)
+    assert any("devops" in q.lower() for q in requetes), requetes
+
+
+def test_la_demande_passe_devant_le_profil_enregistre():
+    """Le profil décrit le passé ; la phrase décrit le besoin d'aujourd'hui — et parfois celui
+    de quelqu'un d'autre (« j'ai un ami qui… »). Quand les deux divergent, la phrase gagne."""
+    profil = {"preferences": {"mots_cles": "intelligence artificielle"}}
+    assert main._profil_search_terms(profil, "")["domaine"] == "intelligence artificielle"
+    assert main._profil_search_terms(profil, DEMANDE_REELLE)["domaine"].lower() == "devops"
+
+
+def test_le_domaine_nest_jamais_le_mot_opportunites():
+    """C'est le symptôme visible : chercher le mot « opportunités » ne ramène que des
+    sommaires. Avec une demande vide on retombe sur le profil, ce qui est le comportement
+    voulu ; avec une demande qui dit quelque chose, jamais."""
+    t = main._profil_search_terms({}, DEMANDE_REELLE)
+    assert t["domaine"].lower() != "opportunités"
+
+
+SUJETS = [
+    # La phrase réelle, puis des demandes HORS informatique : la règle vaut pour tout le monde.
+    (DEMANDE_REELLE, "devops"),
+    ("Je suis maçon, il y a du travail à Cotonou ?", "maçon"),
+    ("ma sœur est aide-soignante et cherche un poste à Parakou", "aide-soignante"),
+    ("je veux une formation en couture", "couture"),
+    ("quelles bourses pour un master en agronomie au Canada ?", "agronomie"),
+    ("mon frère fait de la soudure, il cherche", "soudure"),
+    ("des offres pour un comptable débutant", "comptable"),
+    ("je suis chauffeur poids lourd", "chauffeur"),
+    ("un ami veut travailler dans la logistique à Abidjan", "logistique"),
+]
+
+RIEN_A_EN_TIRER = [
+    "je cherche du travail",          # aucun sujet : on retombe sur le profil, c'est voulu
+    "quelles opportunités actuellement ?",
+    "salut",
+    "",
+]
+
+
+def test_le_sujet_est_extrait_de_phrases_reelles():
+    faux = [(p, main._sujet_de_la_demande(p)[0], att) for p, att in SUJETS
+            if main.rt._plie(main._sujet_de_la_demande(p)[0]) != main.rt._plie(att)]
+    assert not faux, faux
+
+
+def test_une_phrase_qui_ne_dit_rien_laisse_la_main_au_profil():
+    """L'erreur chère ici serait d'inventer un sujet à partir de mots d'encadrement et de
+    chercher « quelqu'un » ou « actuellement ». Mesuré : c'est arrivé deux fois pendant
+    l'écriture — « J'ai » (élision non coupée) puis « quelqu'un » (apostrophe interne)."""
+    restes = [p for p in RIEN_A_EN_TIRER if main._sujet_de_la_demande(p)[0]]
+    assert not restes, restes
+
+
+def test_lelision_francaise_est_coupee():
+    """« J'ai » devenait le sujet de la recherche. Une lettre et une apostrophe."""
+    assert main._sujet_de_la_demande("J'ai un ami plombier")[0] == "plombier"
+    assert main._sujet_de_la_demande("qu'est-ce qu'il faut pour la menuiserie ?")[0] == "menuiserie"
+    # Et le trait d'union d'un vrai mot composé n'est JAMAIS coupé.
+    assert main._sujet_de_la_demande("je suis aide-soignante")[0] == "aide-soignante"
+
+
+def test_un_type_nest_pas_un_sujet():
+    """« formation », « bourse », « stage » disent le FORMAT, pas ce qu'on veut faire.
+    `_requested_type` les lit déjà, séparément. Sans ça, « une formation en couture »
+    cherchait « formation » et non « couture »."""
+    assert main._sujet_de_la_demande("je veux une formation en couture")[0] == "couture"
+    assert main._sujet_de_la_demande("une bourse en agronomie")[0] == "agronomie"
+    assert main._sujet_de_la_demande("un stage en comptabilité")[0] == "comptabilité"
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# 2. UN SOMMAIRE N'EST PAS UNE OFFRE
+#
+# « Bourses d'études et opportunités au Bénin | Page 2 sur 117 | Greatyop », noté 73/100.
+# La personne lit « correspond à ton profil », elle clique, elle tombe sur un moteur de
+# recherche. C'est pire que de ne rien trouver.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+SOMMAIRES = [
+    ("Bourses d'études et opportunités au Bénin | Page 2 sur 117 | Greatyop",
+     "https://greatyop.com/benin/page/2/"),
+    ("Offres d'emploi au Bénin - JOBS BÉNIN", "https://jobsbenin.com/"),
+    ("Emplois Bénin - Offres d'emploi à Cotonou et partout au Bénin | Emploi",
+     "https://emploi.bj/offres"),
+    ("Scholarships Page 3 of 48", "https://x.org/scholarships/page/3"),
+    ("Recherche", "https://exemple.org/search"),
+]
+
+
+def test_les_trois_cas_reels_sont_reconnus_comme_des_sommaires():
+    rates = [(t, u) for t, u in SOMMAIRES if not main._est_page_de_liste(t, u)]
+    assert not rates, rates
+
+
+def test_aucune_vraie_offre_nest_prise_pour_un_sommaire():
+    """L'erreur chère est ici : écarter une vraie annonce la fait disparaître en silence.
+    Mesuré sur les 285 offres réelles du catalogue : zéro faux positif."""
+    vraies = [
+        ("Avis de recrutement de deux pharmaciens",
+         "https://www.gouv.bj/opportunite/1612/avis-de-recrutement-de-deux-pharmaciens/"),
+        ("Comptable junior", "https://emploisbenin.bj/post/12345"),
+        ("Fully Funded DAAD Scholarship 2027",
+         "https://www.scholars4dev.com/daad-scholarship-2027/"),
+        ("Mécanicien automobile H/F", "https://matchworks.app/offres/mecanicien-auto-9f3b2c71"),
+        ("Chargé de suivi évaluation", "https://www.novojob.com/emploi-charge-de-suivi-evaluation"),
+    ]
+    pris = [(t, u) for t, u in vraies if main._est_page_de_liste(t, u)]
+    assert not pris, pris
+
+
+def test_un_sommaire_ne_porte_pas_de_note_ni_de_date():
+    """On ne peut pas mesurer l'adéquation d'un sommaire à un profil, et sa « date limite »
+    serait celle d'un élément pris au hasard dans la liste."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    deb = src.index("_liste = _est_page_de_liste(")
+    bloc = src[deb:deb + 700]
+    assert "if _liste:" in bloc
+    # La note et la date ne sont construites que dans la branche « ce n'est PAS un sommaire ».
+    apres = bloc[bloc.index("if _liste:"):]
+    avant_else = apres[:apres.index("else:")]
+    assert "/100" not in avant_else, avant_else
+    assert "📅" not in avant_else, avant_else
+
+
+def test_quand_tout_est_sommaire_le_bot_le_dit_sans_quon_le_lui_demande():
+    """Le bot a reconnu que sa liste était « générale, pas ciblée devops » — mais seulement
+    après qu'on l'a interrogé. Une franchise qui attend d'être provoquée n'est pas de la
+    franchise."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    assert "_n_listes == len(opps)" in src
+    assert "que des pages de recherche" in src

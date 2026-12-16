@@ -177,6 +177,20 @@ l'argent disponible ne sert à personne ici.
   « quatre autres sources » : ça se périme tout seul, ça plafonne ce qu'on fait, et ça n'aide
   personne à décider. On dit *plusieurs*, ou on ne compte pas. *Relevé le 14/12/2026.*
 
+- **Ce que la personne écrit passe devant ce qu'on sait d'elle.** Un profil enregistré décrit
+  son passé ; sa phrase décrit son besoin d'aujourd'hui — et parfois celui de quelqu'un
+  d'autre (« j'ai un ami qui… »). Chercher autre chose que ce qu'elle a écrit est une faute,
+  pas une approximation. *Constaté le 16/12/2026 : « devops » n'est jamais entré dans la
+  recherche, qui est partie sur le mot « opportunités ».*
+- **Une page de liste n'est pas une offre.** Accueil de site, rubrique, « page 2 sur 117 » :
+  on ne leur met JAMAIS de note de correspondance ni de date limite. Quelqu'un qui lit
+  « 81/100 » et tombe sur un moteur de recherche est plus mal servi que si on n'avait rien
+  trouvé. Le piège est revenu deux fois par deux chemins différents (sondage de sites en
+  décembre, recherche web le 16/12) : c'est une famille de défauts, pas un incident.
+- **Une franchise qui attend d'être provoquée n'est pas de la franchise.** Le bot savait que
+  sa liste était hors sujet ; il ne l'a dit qu'une fois interrogé. Ce qu'on n'a pas trouvé se
+  dit en premier, sans qu'on le demande.
+
 ---
 
 ## 7. Quand demander
