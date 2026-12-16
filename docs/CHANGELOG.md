@@ -2,6 +2,51 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.45 — Ce que la personne demande pilote la recherche
+
+**Trouvé sur un vrai besoin, pas dans un audit.** Le Propriétaire a écrit au bot, pour répondre à quelqu'un :
+
+> « J'ai quelqu'un qui a des notions en **devops** qui quitte Lomé pour s'installer à Cotonou, quelles opportunités il peut avoir actuellement ? »
+
+Il a reçu l'accueil d'un job board (**81/100**), une offre de dessinateur BIM (**76/100**), et la « **page 2 sur 117** » d'un site de bourses (**73/100**). Rien sur le devops.
+
+### La cause, reproduite
+
+`_profil_search_terms` ne lisait **que le profil enregistré**. La phrase tapée servait au pays, au type et au télétravail — **jamais au sujet**. Profil vide, le domaine tombait sur la chaîne littérale « opportunités », et la requête envoyée au web était :
+
+```
+opportunités Bénin 2026 candidature
+```
+
+Les trois résultats sont **exactement** ce que cette requête retourne. Le mot « devops » n'est jamais entré dans la recherche.
+
+Ce qu'on en retient, et qui dépasse ce cas : **quand quelqu'un prend la peine d'écrire ce qu'il veut, c'est ce qu'il écrit qui compte**, pas ce qu'on sait déjà de lui. Un profil décrit son passé ; sa phrase décrit son besoin d'aujourd'hui — et parfois celui de quelqu'un d'autre.
+
+La demande passe maintenant devant le profil, et la phrase littérale est mise en tête de la sélection. Même demande, nouvelle requête : `devops Bénin 2026 candidature`.
+
+**Mesuré sur 12 phrases réelles, dont 8 hors informatique** (maçon, aide-soignante, couture, agronomie, soudure, comptable, chauffeur, logistique) : 12/12. Et quand la phrase ne dit rien (« je cherche du travail »), on retombe sur le profil — on ne remplace jamais une information par une devinette.
+
+Deux défauts trouvés **en mesurant**, pas en relisant :
+- `J'ai` devenait le sujet : l'élision française n'était pas coupée.
+- `quelqu'un` aussi : son apostrophe est interne, elle échappait au découpage.
+- « formation », « bourse », « stage » passaient devant le vrai sujet : ce sont des **types**, pas des métiers. « une formation en couture » cherchait *formation*.
+
+### Un sommaire n'est pas une offre
+
+« Page 2 sur 117 » n'est pas une opportunité. L'accueil d'un job board non plus. C'est le piège relevé en sondant les 28 sites — les liens extraits étaient des **catégories** — revenu par un autre chemin.
+
+Ce que ça fait vivre à la personne : elle lit « 81/100 · correspond à ton profil », elle clique, elle tombe sur un moteur de recherche. **C'est pire que de ne rien trouver.**
+
+On ne supprime pas, on arrête de mentir sur ce que c'est : la page reste proposée, annoncée pour ce qu'elle est, **sans note de correspondance ni date limite** — on ne note pas l'adéquation d'un sommaire, et sa « date limite » serait celle d'un élément pris au hasard dans la liste.
+
+**Mesuré** : 6 sommaires sur 6 reconnus, **0 faux positif sur les 285 offres réelles** du catalogue.
+
+### Une franchise qui attend d'être provoquée n'en est pas une
+
+Interrogé, le bot a répondu : « la liste que je t'ai envoyée était générale, pas ciblée devops ». Il le savait. Il ne l'avait pas dit. Quand tout ce qu'on a trouvé est un sommaire, il le dit **de lui-même**, et propose la suite utile.
+
+- 11 tests. **1412 au total.**
+
 ## v4.44 — Ce que le bot RENVOIE : périmé ou douteux
 
 Jusqu'ici le bot vérifiait ce qu'on lui envoyait. Il ne regardait pas ce qu'il montrait.

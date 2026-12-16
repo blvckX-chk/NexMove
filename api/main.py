@@ -113,7 +113,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.44.0"
+VERSION         = "4.45.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -13497,6 +13497,66 @@ def _offer_link(lien: str, channel: str = "telegram") -> str:
         return f"👉 [Voir l'offre]({lien})"
     return f"👉 {lien}"
 
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# UNE PAGE DE LISTE N'EST PAS UNE OFFRE · posé le 16/12/2026
+#
+# Le même échange a montré ceci, noté 73/100 et présenté comme une opportunité :
+#   « Bourses d'études et opportunités au Bénin | Page 2 sur 117 | Greatyop »
+# et ceci, noté 81/100 : « Offres d'emploi au Bénin - JOBS BÉNIN » — l'accueil d'un job board.
+#
+# C'est le piège que j'avais relevé en sondant les 28 sites : les liens extraits étaient des
+# CATÉGORIES, pas des offres. Il revenait ici par un autre chemin — la recherche web.
+#
+# Ce qu'une page de liste fait vivre à la personne : elle lit « 81/100 · correspond à ton
+# profil », elle clique, et elle tombe sur un moteur de recherche. On lui a fait croire qu'on
+# avait trouvé quelque chose pour elle. C'est pire que de ne rien trouver.
+#
+# On NE SUPPRIME PAS : on arrête de mentir sur ce que c'est. La page reste utile à explorer,
+# elle est juste annoncée pour ce qu'elle est, et elle ne porte plus de note de correspondance
+# — on ne peut pas noter l'adéquation d'un sommaire à un profil.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+_PAGINATION_RE = re.compile(r"\bpage\s*\d+\s*(?:sur|/|of|de)\s*\d+\b|\bpage\s*\d+\s*$", re.I)
+# Un seul segment, générique : c'est une rubrique, pas une annonce.
+_RUBRIQUES = frozenset("""
+offre offres emploi emplois job jobs recrutement recrutements annonce annonces
+bourse bourses scholarship scholarships opportunite opportunites opportunity opportunities
+formation formations stage stages concours categorie categories category tag tags
+search recherche rechercher resultats results accueil home index actualites news blog
+""".split())
+
+
+def _est_page_de_liste(titre: str, url: str) -> bool:
+    """Vrai si ce lien est un SOMMAIRE (accueil, rubrique, pagination) et non une annonce.
+
+    Trois signes, chacun constaté sur un cas réel du 16/12/2026 :
+      · le titre annonce une pagination (« Page 2 sur 117 ») ;
+      · l'URL porte /page/2 ;
+      · le chemin est vide (accueil) ou tient en un seul segment générique sans identifiant.
+
+    Conservateur : au moindre identifiant (un nombre, une suite de mots) on considère que
+    c'est une offre. Se tromper dans ce sens ne coûte qu'une mention en moins ; se tromper
+    dans l'autre fait cliquer quelqu'un sur un moteur de recherche en lui promettant un poste.
+    """
+    t = str(titre or "")
+    if _PAGINATION_RE.search(t):
+        return True
+    try:
+        chemin = urlparse(str(url or "")).path
+    except Exception:
+        chemin = str(url or "")
+    segs = [x for x in chemin.split("/") if x]
+    if any(re.fullmatch(r"page", x, re.I) for x in segs):
+        return True
+    if not segs:                       # racine du site : un accueil n'est jamais une offre
+        return True
+    if len(segs) == 1:
+        seul = rt._plie(re.sub(r"\.(html?|php|aspx?)$", "", segs[0]))
+        # « /offres » est une rubrique ; « /offre-de-stage-logistique-2026 » est une annonce.
+        if seul in _RUBRIQUES or (seul.isalpha() and len(seul) <= 12 and "-" not in segs[0]):
+            return True
+    return False
+
+
 def _url_specificity(url: str) -> int:
     """Heuristique : plus une URL a de segments de chemin et de chiffres (id d'offre),
     plus elle est 'spécifique' (une offre précise) plutôt qu'une page de recherche."""
@@ -13651,9 +13711,109 @@ _REAL_JOB_PORTALS = [
 _TIER_QUERIES = {"free": 2, "premium": 3, "pro": 4, "vip": 5, "admin": 8}
 _TIER_CONC = {"free": 2, "premium": 3, "pro": 4, "vip": 6, "admin": 8}
 
-def _profil_search_terms(profil: dict) -> dict:
-    """Dérive de MEILLEURS termes de recherche à partir du profil (mots-clés explicites,
-    dernier poste, domaine de formation, compétences) en gérant les reconversions."""
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# CE QUE LA PERSONNE DEMANDE DOIT PILOTER LA RECHERCHE · posé le 16/12/2026
+#
+# Défaut constaté en production, sur un vrai besoin. Le Propriétaire a écrit :
+#   « J'ai quelqu'un qui a des notions en DEVOPS qui quitte Lomé pour s'installer à Cotonou,
+#     quelles opportunités il peut avoir actuellement ? »
+# Le bot a renvoyé une page d'accueil de job board, une offre de dessinateur BIM, et la
+# « page 2 sur 117 » d'un site de bourses — notées 81, 76 et 73 sur 100.
+#
+# La cause, reproduite : `_profil_search_terms` ne lisait QUE le profil enregistré. La phrase
+# tapée servait au pays, au type et au télétravail — jamais au SUJET. Profil vide, le domaine
+# tombait sur la chaîne littérale « opportunités », et la requête envoyée au web était :
+#       « opportunités Bénin 2026 candidature »
+# Les trois résultats sont exactement ce que cette requête retourne. Le mot « devops » n'a
+# jamais été cherché. Le bot l'a d'ailleurs reconnu quand on l'a interrogé — mais APRÈS, et
+# seulement parce qu'on lui a demandé.
+#
+# Ce qu'on en retient, et qui dépasse ce cas : quand quelqu'un prend la peine d'écrire ce
+# qu'il veut, c'est CE QU'IL ÉCRIT qui compte, pas ce qu'on sait déjà de lui. Un profil
+# enregistré décrit son passé ; sa phrase décrit son besoin d'aujourd'hui — et parfois le
+# besoin de quelqu'un d'autre.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+# Mots qui ENCADRENT une demande sans jamais la décrire : on les retire avant de chercher le
+# sujet. Liste bâtie sur des phrases réelles, pas sur une intuition de grammaire.
+_CADRE_DEMANDE = frozenset("""
+quel quels quelle quelles quoi comment pourquoi combien ou est-ce esce
+j ai jai nous on tu te toi il elle lui ils elles se me moi mon ma mes son sa ses leur leurs
+ton ta tes notre nos votre vos ce cet cette ces un une des du de la le les d l au aux
+quelquun quelque personne gens ami amie amis copain copine frere soeur cousin cousine
+collegue connaissance voisin fils fille femme mari epoux epouse parent parents
+notion notions connaissance connaissances niveau base bases peu bases rudiments
+avoir eu peut peux peuvent veut veux veulent souhaite souhaites cherche cherches cherchent
+chercher trouver trouve besoin aimerait aimerais voudrais voudrait doit dois
+quitte quitter part partir partent installe installer installant deplace demenage
+vient venir arrive arriver reste rester vit habite habiter
+est sont etre etait suis es sommes etes fait faire fais font
+actuellement maintenant aujourdhui bientot moment present deja encore toujours
+opportunite opportunites offre offres emploi emplois job jobs poste postes travail boulot
+formation formations bourse bourses stage stages concours alternance apprentissage
+possibilite possibilites chose choses truc trucs
+pour avec sans dans sur sous vers chez par en et ou mais donc or ni car que qui dont si
+plus moins tres bien mal bon bonne grand petit autre autres meme
+merci stp svp salut bonjour bonsoir coucou hello
+""".split())
+
+# Les lieux sont traités par la logique « pays » : ils ne doivent pas devenir le SUJET.
+_LIEUX_CONNUS = frozenset(list(_ZONE_FCFA) + list(_ZONE_CAD) + list(_ZONE_EURO))
+
+
+def _sujet_de_la_demande(texte: str) -> tuple:
+    """Extrait (domaine, mots-clés) de la PHRASE tapée. Rend ('', []) si elle ne dit rien.
+
+    Règle : on retire l'encadrement (qui parle, pour qui, quand, où) et il reste le sujet.
+    Un métier connu l'emporte comme domaine ; sinon c'est le premier mot porteur restant.
+
+    Conservateur par construction : quand rien de sûr ne reste, on rend ('', []) et l'appelant
+    retombe sur le profil. On ne remplace jamais une information par une devinette.
+    """
+    brut = str(texte or "")
+    if not brut.strip():
+        return "", []
+    mots = []
+    for m in re.split(r"[^0-9A-Za-zÀ-ÿ+#'\-]+", brut):
+        # Élision : « j'ai » -> « ai », « s'installer » -> « installer », « qu'il » -> « il ».
+        # Sans ça, « J'ai » survivait en un seul mot, échappait à la liste d'encadrement, et
+        # devenait le SUJET de la recherche. Constaté en mesurant, le 16/12/2026.
+        m = re.sub(r"^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|quoiqu)'", "", m, flags=re.I)
+        m = m.strip("'-")
+        if len(m) < 3:
+            continue
+        plie = rt._plie(m)
+        # « quelqu'un » n'est pas une élision (« qu' » n'est pas en tête) : il traverse le
+        # découpage entier. On compare donc sans apostrophe, la liste étant écrite ainsi.
+        plie_cmp = plie.replace("'", "")
+        if not plie or plie_cmp in _CADRE_DEMANDE or plie_cmp in _LIEUX_CONNUS:
+            continue
+        if plie.isdigit():
+            continue
+        if plie_cmp not in [rt._plie(x).replace("'", "") for x in mots]:
+            mots.append(m)
+    if not mots:
+        return "", []
+    # Un métier reconnu passe devant : c'est le mot qui décrit le mieux ce qu'on cherche.
+    metier = next((m for m in mots if rt._plie(m) in _METIERS_ET_DOMAINES), "")
+    domaine = metier or mots[0]
+    # Le domaine en tête, puis le reste : la requête la plus utile commence par le sujet.
+    kws = [domaine] + [m for m in mots if m != domaine]
+    return domaine, kws[:6]
+
+
+def _profil_search_terms(profil: dict, demande: str = "") -> dict:
+    """Dérive les termes de recherche. La PHRASE TAPÉE l'emporte sur le profil enregistré.
+
+    Pourquoi dans cet ordre : le profil décrit le passé de la personne, sa phrase décrit son
+    besoin d'aujourd'hui — et parfois celui de quelqu'un d'autre (« j'ai un ami qui… »). Quand
+    elle a pris la peine d'écrire ce qu'elle veut, chercher autre chose est une faute.
+    Voir le bloc au-dessus : le 16/12/2026, « devops » n'est jamais entré dans la recherche.
+    """
+    _dom_dem, _kw_dem = _sujet_de_la_demande(demande)
+    if _dom_dem:
+        return {"domaine": _dom_dem, "keywords": _kw_dem, "mots_list": _kw_dem,
+                "_source": "demande"}
     prefs = (profil.get("preferences") or {})
     mots = prefs.get("mots_cles") or ""
     mots_list = [m.strip() for m in re.split(r"[,/;]| et ", mots) if m.strip()] \
@@ -13679,7 +13839,8 @@ def _profil_search_terms(profil: dict) -> dict:
             x = (x or "").strip()
             if x and x.lower() not in [k.lower() for k in kw]:
                 kw.append(x)
-    return {"domaine": domaine, "keywords": kw[:6], "mots_list": mots_list}
+    return {"domaine": domaine, "keywords": kw[:6], "mots_list": mots_list,
+            "_source": "profil"}
 
 def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
                          local_pays: str, type_emploi: str, veut_local: bool, remote: bool = False) -> list:
@@ -13895,10 +14056,15 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     formations = [f.get("diplome", "") for f in (profil.get("formation") or []) if f.get("diplome")][:3]
     experiences = [f"{e.get('poste','')} ({e.get('organisation','')})" for e in (profil.get("experience") or []) if e.get("poste")][:3]
     competences = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
-    terms = _profil_search_terms(profil)
+    # La demande est normalisée ICI, AVANT d'en tirer les termes : elle pilote la recherche.
+    # Elle ne servait qu'au pays, au type et au télétravail — jamais au sujet. Voir le bloc
+    # au-dessus de _profil_search_terms : c'est ce défaut qui a renvoyé « opportunités Bénin »
+    # à quelqu'un qui demandait du devops.
+    cible = (cible or "").strip()
+    terms = _profil_search_terms(profil, cible)
     domaine = terms["domaine"]; mots_list = terms["mots_list"]
     type_emploi = prefs.get("type_emploi") or ""
-    cible = (cible or "").strip() or f"{domaine} {pays_eff}".strip() or "opportunités"
+    cible = cible or f"{domaine} {pays_eff}".strip() or "opportunités"
     cible_lower = cible.lower()
     # Un pays EXCLU ne peut jamais être détecté comme cible (garde-fou anti-inversion).
     pays_detecte = next((p for p in VISA_DB if p != "default" and p not in pays_exclus
@@ -13998,7 +14164,13 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         exclus_txt = (f"⛔ PAYS À EXCLURE : {', '.join(sorted(pays_exclus))}. Ne sélectionne AUCUNE "
                       f"opportunité située dans ces pays, même si elle apparaît dans les résultats.\n"
                       if pays_exclus else "")
-        prompt = f"""PROFIL CANDIDAT: {profil_txt}
+        # La DEMANDE littérale, en tête : c'est elle qui dit ce qu'on cherche aujourd'hui.
+        # Le profil enregistré décrit le passé de la personne — et quand elle écrit « j'ai un
+        # ami qui… », il décrit même quelqu'un d'autre. Sans cette ligne, le sélecteur ne
+        # voyait que le profil, et choisissait pour la mauvaise personne.
+        demande_txt = (f"DEMANDE EXACTE (fais-y répondre ta sélection en priorité) : « {cible[:300]} »\n"
+                       if terms.get("_source") == "demande" else "")
+        prompt = f"""{demande_txt}PROFIL CANDIDAT: {profil_txt}
 DOMAINE VISÉ: {domaine} · PAYS: {'TÉLÉTRAVAIL / à distance — AUCUNE restriction géographique (ne privilégie PAS le pays local)' if remote else (pays_detecte or pays_eff or (local_pays + ' (local) + international' if local_pays else 'indifférent'))}
 {diversite}{type_emploi_txt}{local_txt}{exclus_txt}DATE DU JOUR: {today}.
 ⛔ ÉCHÉANCES : EXCLUS impérativement toute opportunité dont la date limite de candidature est ANTÉRIEURE à {today} (édition déjà close, bourse d'une année passée). En cas de doute sur une date passée, NE la sélectionne PAS. Quand une date limite À VENIR est visible dans le résultat, renseigne-la dans "deadline" (texte) ET "deadline_iso" (AAAA-MM-JJ) ; sinon laisse les deux vides (n'invente jamais de date).
@@ -14135,9 +14307,9 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         msg += f"🔔 *{n_alertes} offre(s) correspondent à tes alertes !*\n"
     if pays_detecte:
         msg += f"🗺️ Visa {pays_detecte} : {visa_info['facilite']}/100, ~{visa_info['delai']}j\n\n"
+    _n_listes = 0          # combien de SOMMAIRES parmi ce qu'on montre (voir plus bas)
     for i, opp in enumerate(opps[:4], 1):
         score = opp.get("score_composite", 0)
-        emoji = "🔥" if score >= 75 else "✅" if score >= 55 else "⚠️"
         conf = conf_emoji.get(str(opp.get("confiance", "")).lower(), "")
         titre = _md_clean(_sanitize_doc_text(opp.get("titre", "")))[:70]
         raw = str(opp.get("url", "") or opp.get("portail_officiel", "")).replace("*", "").replace("`", "").strip()
@@ -14145,9 +14317,19 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         lien = (_short(raw) if grounded else raw) if raw else ""
         deadline = _md_clean(opp.get("deadline", ""))
         raison = _md_clean(_trim_to_sentence(_sanitize_doc_text(str(opp.get("raison", "") or ""))))[:160]
-        meta = f"   {_type_label(opp.get('type',''))} · {score}/100 {conf}".rstrip()
-        if deadline:
-            meta += f" · 📅 {deadline}"
+        # Un SOMMAIRE ne porte pas de note : on ne peut pas mesurer l'adéquation d'une page de
+        # recherche à un profil. Et sa « date limite » est celle d'un élément pris au hasard
+        # dans la liste — l'afficher serait inventer une échéance. Voir _est_page_de_liste.
+        _liste = _est_page_de_liste(opp.get("titre", ""), raw)
+        if _liste:
+            _n_listes += 1
+            emoji = "🗂️"
+            meta = "   Page à explorer · ce n'est pas une offre précise"
+        else:
+            emoji = "🔥" if score >= 75 else "✅" if score >= 55 else "⚠️"
+            meta = f"   {_type_label(opp.get('type',''))} · {score}/100 {conf}".rstrip()
+            if deadline:
+                meta += f" · 📅 {deadline}"
         # Une opportunité publiée sur plusieurs sites indépendants est plus crédible qu'une
         # annonce isolée. On ne jette pas l'information quand on dédoublonne : on la montre.
         _vu = int(opp.get("vu_sur", 0) or 0)
@@ -14165,6 +14347,14 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         if lien:
             msg += f"   {_offer_link(lien, channel)}\n"
         msg += "\n"
+    # Le dire franchement vaut mieux que de laisser croire. Le 16/12/2026, le bot a servi
+    # trois sommaires comme des offres, et n'a reconnu que la liste était « générale, pas
+    # ciblée devops » QUE lorsqu'on le lui a demandé. Une franchise qui attend d'être
+    # provoquée n'est pas de la franchise.
+    if opps and _n_listes == len(opps):
+        msg += ("ℹ️ _Je n'ai trouvé que des pages de recherche, pas d'annonces précises. "
+                "Dis-moi le métier et la ville en une phrase, ou envoie un CV : je relance "
+                "avec ça._\n\n")
     if result.get("conseil_principal"):
         _cons = str(result["conseil_principal"] or "")
         _cons = re.sub(r"\s*\(?\bind(?:ex|ice)s?\s*:?\s*\d+(?:\s*(?:,|et|&)\s*\d+)*\)?", "", _cons, flags=re.I)
