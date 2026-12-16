@@ -202,6 +202,14 @@ l'argent disponible ne sert à personne ici.
 - **On ne demande pas de noter ce qu'on sait mauvais.** Un 👎 sur une liste hors sujet
   apprend au système à écarter un métier, alors que c'est la recherche qui a échoué.
 
+- **Une contradiction dans une invite finit toujours par être tranchée — rarement dans le bon
+  sens.** « TUTOIE » et « c'est pour quelqu'un d'autre » cohabitaient : le modèle a écrit
+  « ses compétences » à un endroit et « ton CV » à l'autre. On lève la contradiction, on
+  n'espère pas. *Vu le 16/12/2026.*
+- **Une coupe d'affichage ne se met jamais après une mise en forme qu'elle peut défaire**, et
+  une fonction qui sert à décider des relances de modèle ne se durcit pas pour régler un
+  problème d'affichage : on écrit l'outil d'affichage à part.
+
 ---
 
 ## 7. Quand demander
