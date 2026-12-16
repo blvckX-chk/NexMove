@@ -155,14 +155,16 @@ def test_un_sommaire_ne_porte_pas_de_note_ni_de_date():
     """On ne peut pas mesurer l'adéquation d'un sommaire à un profil, et sa « date limite »
     serait celle d'un élément pris au hasard dans la liste."""
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    deb = src.index("_liste = _est_page_de_liste(")
-    bloc = src[deb:deb + 700]
-    assert "if _liste:" in bloc
-    # La note et la date ne sont construites que dans la branche « ce n'est PAS un sommaire ».
-    apres = bloc[bloc.index("if _liste:"):]
-    avant_else = apres[:apres.index("else:")]
-    assert "/100" not in avant_else, avant_else
-    assert "📅" not in avant_else, avant_else
+    deb = src.index("        if _liste:\n")
+    # On lit EXACTEMENT la branche « c'est un sommaire » : jusqu'au prochain elif/else de
+    # même indentation. Écrit d'abord « jusqu'au premier else », ce test s'est cassé le jour
+    # où une branche s'est intercalée — il contrôlait la forme du code, pas le comportement.
+    reste = src[deb + len("        if _liste:\n"):]
+    fin = min((i for i in (reste.find("\n        elif "), reste.find("\n        else:"))
+               if i != -1), default=len(reste))
+    branche = reste[:fin]
+    assert "/100" not in branche, branche
+    assert "📅" not in branche, branche
 
 
 def test_quand_tout_est_sommaire_le_bot_le_dit_sans_quon_le_lui_demande():
@@ -172,3 +174,90 @@ def test_quand_tout_est_sommaire_le_bot_le_dit_sans_quon_le_lui_demande():
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
     assert "_n_listes == len(opps)" in src
     assert "que des pages de recherche" in src
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# 3. LES QUATRE POINTS RELEVÉS PAR LE PROPRIÉTAIRE, le 16/12/2026
+#
+#   1. aucun filtrage sur le métier ;
+#   2. « le score note la qualité de la source, pas l'adéquation à la demande — donc il
+#      rassure à tort » ;
+#   3. « il ne le dit qu'une fois attrapé », et propose quand même de noter 👍/👎 ;
+#   4. « il a pris le demandeur pour le candidat ».
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+TIERS = [
+    ("J'ai quelqu'un qui a des notions en devops qui quitte Lomé", True),   # la phrase réelle
+    ("un ami cherche du travail", True),
+    ("ma sœur est aide-soignante", True),
+    ("mon candidat vise le Canada", True),
+    ("une personne qui veut se former en soudure", True),
+    ("je cherche du devops", False),
+    ("je suis maçon, il y a du travail ?", False),
+    ("quelles bourses en agronomie ?", False),
+    ("je veux une formation en couture", False),
+]
+
+
+def test_chercher_pour_quelquun_dautre_est_reconnu():
+    """Point 4, le plus sérieux. Le motif de la v3.91 existait déjà — et ratait justement
+    « j'ai quelqu'un qui », la formulation la plus naturelle de toutes."""
+    faux = [(t, main._pour_un_tiers(t), att) for t, att in TIERS if main._pour_un_tiers(t) != att]
+    assert not faux, faux
+
+
+def test_on_ne_reclame_pas_le_cv_du_demandeur_pour_un_tiers():
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    assert '"envoie-moi son CV" if _tiers else "envoie-moi ton CV"' in src
+    assert "Ne réclame jamais « ton CV » : dis « son CV »." in src
+
+
+def test_le_profil_du_demandeur_ne_sert_pas_dancre_pour_un_tiers():
+    """40 % du score mesurait la ressemblance au profil du DEMANDEUR. Sur « j'ai quelqu'un
+    qui fait du devops », ça note la mauvaise personne."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    assert '_ancre = cible if (terms.get("_source") == "demande" or _tiers) else profil_txt' in src
+
+
+def test_un_resultat_qui_ne_parle_pas_du_sujet_ne_porte_pas_de_note():
+    """Point 2. Un dessinateur-projeteur BIM à 76/100 pour une demande devops : le chiffre
+    ment, et il ment dans le sens qui rassure."""
+    assert not main._mentionne_le_sujet(
+        "devops", ["devops"], "Dessinateur-Projeteur BIM à Cotonou",
+        "Poste technique recherché localement dans le bâtiment.")
+    assert main._mentionne_le_sujet(
+        "devops", ["devops"], "Ingénieur DevOps (H/F) — Cotonou", "Docker, CI/CD, Kubernetes.")
+    # Le sujet peut n'apparaître que dans le corps du résultat, pas dans le titre.
+    assert main._mentionne_le_sujet(
+        "soudure", ["soudure"], "Offre technique", "Atelier cherche un ouvrier en soudure.")
+    # Insensible à la casse, aux accents et à la ponctuation interne.
+    assert main._mentionne_le_sujet("devops", [], "Dev-Ops Engineer", "")
+    assert main._mentionne_le_sujet("agronomie", [], "Bourse en AGRONOMIE tropicale", "")
+
+
+def test_la_note_disparait_dans_laffichage_quand_cest_hors_sujet():
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    deb = src.index('        elif opp.get("_hors_sujet"):\n')
+    reste = src[deb + len('        elif opp.get("_hors_sujet"):\n'):]
+    fin = min((i for i in (reste.find("\n        elif "), reste.find("\n        else:"))
+               if i != -1), default=len(reste))
+    branche = reste[:fin]
+    assert "/100" not in branche, branche
+    assert "ne parle pas de" in branche
+
+
+def test_le_bot_le_dit_avant_pas_une_fois_attrape():
+    """Point 3. « S'il peut le constater après, il pouvait le constater avant d'envoyer. »"""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    assert "Je te le dis tout de suite" in src
+    assert "_rien_sur_le_sujet" in src
+
+
+def test_pas_de_pouce_sur_une_liste_annoncee_hors_sujet():
+    """Un 👎 sur une liste hors sujet apprendrait au système à écarter un MÉTIER, alors que
+    c'est la RECHERCHE qui a échoué. Un retour mal cadré empoisonne la mémoire."""
+    sess = {"channel": "telegram"}
+    main._attach_feedback(sess, [{"titre": "x", "url": "https://a.b/1"}], hors_sujet=True)
+    assert "_feedback_kb" not in sess
+    main._attach_feedback(sess, [{"titre": "x", "url": "https://a.b/1"}], hors_sujet=False)
+    assert sess.get("_feedback_kb")

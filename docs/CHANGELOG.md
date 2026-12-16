@@ -2,6 +2,45 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.46 — Les quatre points du Propriétaire, un par un
+
+La v4.45 avait corrigé **la cause** (la demande n'entrait pas dans la recherche). Le Propriétaire a relevé que ça ne suffisait pas, et il avait raison sur les quatre points. Voici ce qui manquait.
+
+### 1. Aucun filtrage sur le métier
+
+La v4.45 posait la bonne **question** au web, mais rien ne vérifiait la **réponse** : le sélecteur pouvait toujours retenir un dessinateur-projeteur BIM pour une demande devops.
+
+`_mentionne_le_sujet()` répond à une question simple : *ce résultat parle-t-il de ce qu'on a demandé ?* Volontairement **lexical**, et c'est un choix assumé : il se mesure ici, sans clé ni modèle. Il rate un intitulé qui dit la même chose avec d'autres mots (« Ingénieur Cloud & CI/CD » pour du devops) — ce manque coûte **une note en moins sur un bon résultat**, pas une fausse promesse sur un mauvais. L'asymétrie va dans le bon sens.
+
+### 2. Le score rassurait à tort
+
+> « Le score note la qualité de la source, pas l'adéquation à la demande. »
+
+Exact, et pire que ça : 40 % du score venait de la ressemblance avec le **profil enregistré**. Sur « j'ai quelqu'un qui fait du devops », ces 40 % mesuraient la ressemblance au profil du **demandeur** — pas celui du candidat, pas la demande.
+
+- L'ancre du tri sémantique devient la **demande** dès qu'elle pilote la recherche, ou qu'on cherche pour un tiers.
+- Un résultat qui ne mentionne pas le sujet **ne porte plus de note du tout**. Il reste affiché — avec `↔️ ne parle pas de devops`. Une note dit « j'ai vérifié que ça te va » ; sur un hors-sujet, c'est faux.
+
+### 3. Il ne le disait qu'une fois attrapé
+
+> « S'il peut le constater après, il pouvait le constater avant d'envoyer. »
+
+Quand rien de ce qu'on a trouvé ne porte sur le sujet, le bot le dit **en première ligne**, avant la liste, sans qu'on le lui demande.
+
+Et il **cesse de réclamer 👍/👎** sur cette liste. Deux raisons : on fait perdre son temps à quelqu'un sur des résultats qu'on sait mauvais, et le 👎 qu'il donnerait apprendrait au système à écarter un **métier** alors que c'est la **recherche** qui a échoué. Un retour mal cadré empoisonne la mémoire plus qu'il ne l'enrichit.
+
+### 4. Il a pris le demandeur pour le candidat
+
+Le point le plus sérieux, et celui que la v4.45 n'avait **pas touché**. Le bot a répondu « envoie-moi **ton** CV ou tape /creercv » à quelqu'un qui demandait pour un tiers.
+
+Un détecteur existait pourtant depuis la v3.91 — mais seulement pour les **documents**, jamais pour la recherche. Et il ratait justement « **j'ai quelqu'un qui** », la formulation la plus naturelle de toutes.
+
+Étendu, et branché sur la recherche. Trois conséquences : le profil du demandeur ne sert plus d'ancre, le sélecteur est averti que le profil affiché n'est pas celui du candidat, et on dit « **son** CV ».
+
+**Mesuré : 9/9** sur neuf formulations, dont quatre à la première personne qui ne doivent surtout pas basculer en « tiers ».
+
+- 7 tests. **1419 au total.**
+
 ## v4.45 — Ce que la personne demande pilote la recherche
 
 **Trouvé sur un vrai besoin, pas dans un audit.** Le Propriétaire a écrit au bot, pour répondre à quelqu'un :

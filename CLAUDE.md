@@ -191,6 +191,17 @@ l'argent disponible ne sert à personne ici.
   sa liste était hors sujet ; il ne l'a dit qu'une fois interrogé. Ce qu'on n'a pas trouvé se
   dit en premier, sans qu'on le demande.
 
+- **Une note dit « j'ai vérifié que ça te va ».** Si on n'a pas vérifié, on ne met pas de
+  note. Un chiffre qui mesure la qualité de la source, ou la ressemblance à un profil qui
+  n'est pas celui du candidat, rassure à tort — et rassurer à tort est la faute la plus
+  coûteuse du produit. *Relevé par le Propriétaire le 16/12/2026.*
+- **Chercher POUR QUELQU'UN D'AUTRE est un usage de premier rang**, pas un cas limite : c'est
+  celui du conseiller, du recruteur, de l'intermédiaire, et de toute personne qui rend
+  service à un proche. « Ton CV » adressé à qui cherche pour un tiers révèle qu'on n'a pas
+  compris la demande.
+- **On ne demande pas de noter ce qu'on sait mauvais.** Un 👎 sur une liste hors sujet
+  apprend au système à écarter un métier, alors que c'est la recherche qui a échoué.
+
 ---
 
 ## 7. Quand demander

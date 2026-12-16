@@ -113,7 +113,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.45.0"
+VERSION         = "4.46.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -1808,8 +1808,28 @@ def _wants_create_cv(low: str, session: dict) -> bool:
 _DOC_TIERS_RE = re.compile(
     r"\b(lui|elle|son\s+(cv|profil|dossier)|sa\s+(candidature|lettre)|ma\s+candidate|mon\s+candidat|"
     r"mon\s+client|ma\s+cliente|mes\s+candidats|un\s+ami|une\s+amie|mon\s+fr[èe]re|ma\s+s(œ|oe)ur|mon\s+fils|"
-    r"ma\s+fille|en\s+tant\s+que\s+conseill\w*|pour\s+quelqu'un|d'un\s+(candidat|[ée]tudiant|ami)|"
+    r"ma\s+fille|en\s+tant\s+que\s+conseill\w*|pour\s+quelqu'?un|d'un\s+(candidat|[ée]tudiant|ami)|"
+    # Ajouts du 16/12/2026 : le motif ratait la formulation la plus naturelle de toutes,
+    # celle que le Propriétaire a employée — « J'AI QUELQU'UN QUI a des notions en devops ».
+    # Le bot a donc répondu « envoie-moi TON CV » à quelqu'un qui demandait pour un tiers.
+    r"j'?ai\s+(quelqu'?un|un\s+ami|une\s+amie|un\s+gars|un\s+jeune|un\s+pote|un\s+cousin)|"
+    r"quelqu'?un\s+(qui|que|dont)|une\s+personne\s+qui|un\s+jeune\s+qui|"
+    r"mon\s+(neveu|voisin|coll[èe]gue|stagiaire)|ma\s+(ni[èe]ce|voisine|coll[èe]gue)|"
     r"d'une\s+(candidate|[ée]tudiante|amie))\b", re.I)
+
+
+def _pour_un_tiers(texte: str) -> bool:
+    """Vrai quand la personne cherche POUR QUELQU'UN D'AUTRE.
+
+    Constaté le 16/12/2026. Le Propriétaire a écrit « J'ai quelqu'un qui a des notions en
+    devops… » et le bot a répondu « envoie-moi TON CV ou tape /creercv ». La recherche pour
+    un tiers n'existait pas dans son modèle — alors que c'est l'usage d'un conseiller, d'un
+    recruteur, d'un intermédiaire, et de toute personne qui rend service à un proche.
+
+    Deux conséquences, pas une : on ne dit plus « ton CV », ET on cesse de noter les offres
+    contre le profil du DEMANDEUR, qui n'est pas celui du candidat.
+    """
+    return bool(_DOC_TIERS_RE.search(str(texte or "")))
 
 def _doc_owner(caption: str) -> str:
     """'tiers' si la personne aide quelqu'un d'autre (conseiller, proche), sinon 'self'."""
@@ -9299,7 +9319,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                 if u:
                     seen.add(u)
             session["seen_urls"] = list(seen)[-60:]
-            _attach_feedback(session, opps)
+            _attach_feedback(session, opps, hors_sujet=bool(res.get("_rien_sur_le_sujet")))
         except Exception as e:
             logger.error(f"Erreur mobilite: {e}")
             msg = "😕 L'analyse mobilité a échoué, réessaie dans un instant."
@@ -9695,7 +9715,8 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
                         new += 1
                 msg = res.get("message") or "Aucune opportunité trouvée pour l'instant."
                 msg += f"\n\n🆕 {new} nouvelle(s) opportunité(s) ajoutée(s) à ta veille."
-                _attach_feedback(session, res.get("opportunites", []))
+                _attach_feedback(session, res.get("opportunites", []),
+                                 hors_sujet=bool(res.get("_rien_sur_le_sujet")))
             except Exception as e:
                 logger.error(f"Erreur veille: {e}")
                 msg = "😕 La veille a échoué, réessaie dans un instant."
@@ -13525,6 +13546,34 @@ search recherche rechercher resultats results accueil home index actualites news
 """.split())
 
 
+def _mentionne_le_sujet(sujet: str, mots_cles, titre: str, contenu: str = "") -> bool:
+    """Ce résultat parle-t-il de ce qu'on a demandé ?
+
+    Posé le 16/12/2026, sur le constat du Propriétaire : « le score note la qualité de la
+    source, pas l'adéquation à la demande — donc il rassure à tort ». Un poste de
+    dessinateur-projeteur BIM affiché 76/100 pour une demande devops, c'est un chiffre qui
+    ment, et il ment dans le sens le plus coûteux : il rassure.
+
+    On ne jette rien. On retire seulement le droit de porter une note de correspondance à ce
+    qui ne mentionne pas le sujet. Un résultat sans note reste visible ; un résultat noté 76
+    dit « j'ai vérifié que ça te va », et ce n'était pas vrai.
+
+    Volontairement LEXICAL, et c'est un choix assumé : on peut le mesurer ici, sans clé ni
+    modèle. Il rate un intitulé qui dit la même chose avec d'autres mots (« Ingénieur Cloud
+    & CI/CD » pour du devops) — et ce manque-là coûte une note en moins sur un bon résultat,
+    pas une fausse promesse sur un mauvais. L'asymétrie va dans le bon sens.
+    """
+    def _nu(x):
+        return re.sub(r"[^a-z0-9]+", "", rt._plie(str(x or "")))
+    # `_nu` retire déjà tout ce qui n'est pas alphanumérique : pas de séparateur à ajouter.
+    foin = _nu(titre) + _nu(contenu)
+    for mot in [sujet] + list(mots_cles or []):
+        m = _nu(mot)
+        if len(m) >= 4 and m in foin:
+            return True
+    return False
+
+
 def _est_page_de_liste(titre: str, url: str) -> bool:
     """Vrai si ce lien est un SOMMAIRE (accueil, rubrique, pagination) et non une annonce.
 
@@ -13675,8 +13724,19 @@ def _offer_signal(opp, domaine="") -> str:
     toks = [w for w in re.findall(r"[a-zàâçéèêëîïôûùüÿñ]{4,}", base) if w not in _STOP_SIG]
     return f"{typ}|{toks[0] if toks else 'general'}"
 
-def _attach_feedback(session, opps):
-    """Prépare les boutons 👍/👎 pour les offres affichées et mémorise leur signature."""
+def _attach_feedback(session, opps, hors_sujet: bool = False):
+    """Prépare les boutons 👍/👎 pour les offres affichées et mémorise leur signature.
+
+    `hors_sujet` : on vient d'annoncer que ces résultats ne répondent pas à la demande. Alors
+    on ne demande PAS de les noter. Relevé par le Propriétaire le 16/12/2026 : « il propose
+    quand même de noter 👍/👎 des offres qu'il sait hors sujet ». Deux raisons de s'abstenir —
+    on fait perdre son temps à quelqu'un sur une liste qu'on sait mauvaise, et le 👎 qu'il
+    donnerait apprendrait au système à écarter un MÉTIER alors que c'est la RECHERCHE qui a
+    échoué. Un retour mal cadré empoisonne la mémoire plus qu'il ne l'enrichit.
+    """
+    if hors_sujet:
+        session.pop("_feedback_kb", None)
+        return
     lo, kb = [], []
     for i, o in enumerate((opps or [])[:5]):
         lo.append({"sig": _offer_signal(o), "titre": (o.get("titre") or "")[:40]})
@@ -14061,6 +14121,9 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # au-dessus de _profil_search_terms : c'est ce défaut qui a renvoyé « opportunités Bénin »
     # à quelqu'un qui demandait du devops.
     cible = (cible or "").strip()
+    # Cherche-t-on pour quelqu'un d'autre ? Ça change deux choses : ce qu'on DIT (« son CV »,
+    # pas « ton CV ») et ce qu'on MESURE (le profil du demandeur n'est pas celui du candidat).
+    _tiers = _pour_un_tiers(cible)
     terms = _profil_search_terms(profil, cible)
     domaine = terms["domaine"]; mots_list = terms["mots_list"]
     type_emploi = prefs.get("type_emploi") or ""
@@ -14140,7 +14203,12 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
 
     if grounded:
         # Tri sémantique : les sources dont le SENS est le plus proche du profil passent en tête
-        sims = await semantic_scores(profil_txt, grounded, lambda s: f"{s.get('title','')} {(s.get('content','') or '')[:300]}")
+        # L'ancre du tri sémantique est la DEMANDE quand c'est elle qui pilote la recherche.
+        # Elle était TOUJOURS le profil : sur « j'ai quelqu'un qui fait du devops », 40 % du
+        # score mesurait donc la ressemblance avec le profil du DEMANDEUR — pas celui du
+        # candidat, et pas la demande. Relevé par le Propriétaire le 16/12/2026.
+        _ancre = cible if (terms.get("_source") == "demande" or _tiers) else profil_txt
+        sims = await semantic_scores(_ancre, grounded, lambda s: f"{s.get('title','')} {(s.get('content','') or '')[:300]}")
         if sims:
             for s, sim in zip(grounded, sims):
                 s["_sim"] = sim
@@ -14170,6 +14238,13 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         # voyait que le profil, et choisissait pour la mauvaise personne.
         demande_txt = (f"DEMANDE EXACTE (fais-y répondre ta sélection en priorité) : « {cible[:300]} »\n"
                        if terms.get("_source") == "demande" else "")
+        # La recherche pour un TIERS : le profil ci-dessous est celui du DEMANDEUR, pas du
+        # candidat. Sans cette ligne, le sélecteur choisit pour la mauvaise personne — et la
+        # réponse finit par dire « envoie-moi TON CV » à un conseiller.
+        if _tiers:
+            demande_txt += ("⚠️ La personne cherche POUR QUELQU'UN D'AUTRE. Le profil ci-dessous est "
+                            "celui du DEMANDEUR : ne t'en sers PAS pour juger la pertinence, fie-toi "
+                            "à la DEMANDE. Ne réclame jamais « ton CV » : dis « son CV ».\n")
         prompt = f"""{demande_txt}PROFIL CANDIDAT: {profil_txt}
 DOMAINE VISÉ: {domaine} · PAYS: {'TÉLÉTRAVAIL / à distance — AUCUNE restriction géographique (ne privilégie PAS le pays local)' if remote else (pays_detecte or pays_eff or (local_pays + ' (local) + international' if local_pays else 'indifférent'))}
 {diversite}{type_emploi_txt}{local_txt}{exclus_txt}DATE DU JOUR: {today}.
@@ -14205,6 +14280,14 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 d = opp_store.feedback_delta(user_id, _offer_signal(o, domaine))
                 if d:
                     o["score_composite"] = max(0, min(100, (o.get("score_composite") or 0) + d))
+        # Ce résultat parle-t-il de ce qu'on a demandé ? On le note sur l'offre, une fois,
+        # et l'affichage en tire les conséquences : pas de note de correspondance dessus.
+        if terms.get("_source") == "demande":
+            for o in clean:
+                _src_o = grounded[int(o.get("index", 0))] if 0 <= int(o.get("index", -1) or -1) < len(grounded) else {}
+                o["_hors_sujet"] = not _mentionne_le_sujet(
+                    domaine, terms.get("keywords"), o.get("titre", ""),
+                    str(_src_o.get("content", ""))[:400])
         clean.sort(key=lambda o: o.get("score_composite", 0), reverse=True)
         # Dé-doublonnage par domaine : on ne garde qu'UNE offre par site (la mieux notée et
         # la plus spécifique), pour éviter 3 liens du même portail de recherche.
@@ -14308,6 +14391,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
     if pays_detecte:
         msg += f"🗺️ Visa {pays_detecte} : {visa_info['facilite']}/100, ~{visa_info['delai']}j\n\n"
     _n_listes = 0          # combien de SOMMAIRES parmi ce qu'on montre (voir plus bas)
+    _n_hors = 0            # combien ne parlent PAS du sujet demandé
     for i, opp in enumerate(opps[:4], 1):
         score = opp.get("score_composite", 0)
         conf = conf_emoji.get(str(opp.get("confiance", "")).lower(), "")
@@ -14325,6 +14409,15 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
             _n_listes += 1
             emoji = "🗂️"
             meta = "   Page à explorer · ce n'est pas une offre précise"
+        elif opp.get("_hors_sujet"):
+            # Une note de correspondance dit « j'ai vérifié que ça te va ». Sur un résultat
+            # qui ne mentionne même pas le sujet demandé, c'est faux — et ça rassure à tort.
+            # On montre le résultat, on retire le chiffre, on dit pourquoi.
+            _n_hors += 1
+            emoji = "↔️"
+            meta = f"   {_type_label(opp.get('type',''))} · ne parle pas de {_md_clean(str(domaine))[:28]}"
+            if deadline:
+                meta += f" · 📅 {deadline}"
         else:
             emoji = "🔥" if score >= 75 else "✅" if score >= 55 else "⚠️"
             meta = f"   {_type_label(opp.get('type',''))} · {score}/100 {conf}".rstrip()
@@ -14351,7 +14444,18 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
     # trois sommaires comme des offres, et n'a reconnu que la liste était « générale, pas
     # ciblée devops » QUE lorsqu'on le lui a demandé. Une franchise qui attend d'être
     # provoquée n'est pas de la franchise.
-    if opps and _n_listes == len(opps):
+    _rien_sur_le_sujet = bool(opps) and (_n_listes + _n_hors) == len(opps)
+    result["_rien_sur_le_sujet"] = _rien_sur_le_sujet
+    if _rien_sur_le_sujet:
+        _quoi = _md_clean(str(domaine))[:40] if terms.get("_source") == "demande" else ""
+        msg += ("ℹ️ *Je te le dis tout de suite : "
+                + (f"aucun de ces résultats ne porte vraiment sur {_quoi}." if _quoi
+                   else "je n'ai trouvé que des pages de recherche, pas d'annonces précises.")
+                + "*\n_Je te les montre parce qu'ils peuvent servir de point de départ, pas "
+                  "parce qu'ils correspondent. Donne-moi le métier exact et la ville, ou "
+                  + ("envoie-moi son CV" if _tiers else "envoie-moi ton CV")
+                  + " : je relance une recherche ciblée._\n\n")
+    elif opps and _n_listes == len(opps):
         msg += ("ℹ️ _Je n'ai trouvé que des pages de recherche, pas d'annonces précises. "
                 "Dis-moi le métier et la ville en une phrase, ou envoie un CV : je relance "
                 "avec ça._\n\n")
