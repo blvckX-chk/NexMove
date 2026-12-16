@@ -2,6 +2,30 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.47 — Deux défauts vus sur la capture qui prouvait que ça marchait
+
+La v4.46 déployée, le Propriétaire a reposé la question devops. Cette fois le bot a renvoyé **trois vraies offres DevOps à Cotonou**, notées 90, 87 et 85, dont une avec une date limite réelle au 31 décembre. Le fond tenait.
+
+Deux choses clochaient encore, et elles se voyaient à l'œil nu sur la capture.
+
+### 1. Le conseil se terminait sur « …avant le 31 / 12 / 2026 pour l »
+
+`_trim_to_sentence` ramène un texte coupé à sa dernière phrase complète. Il était appelé **avant** un `[:260]` brut : la coupe défaisait le travail.
+
+Mais corriger l'ordre ne suffisait pas, et c'est le vrai enseignement : même dans le bon ordre, `_trim_to_sentence` ne faisait rien. Il ne se déclenche que si `_looks_truncated` dit « coupé » — et cette fonction ne reconnaît qu'une **ponctuation suspendue** ou une **parenthèse ouverte**. Un texte qui s'arrête simplement, elle ne le voit pas. C'est pourtant le cas le plus fréquent.
+
+**On ne l'a pas durcie** : elle sert aussi à décider des **relances de modèle**, et la rendre plus sévère ferait relancer des réponses parfaitement correctes qui ne finissent pas par un point. Le défaut est à l'affichage, la correction y reste : `_coupe_lisible()` rend la dernière phrase complète, sinon le dernier mot entier suivi d'une ellipse — jamais une syllabe orpheline.
+
+Appliqué aux deux endroits qui souffraient du même mal : le conseil (260) et la raison de chaque offre (160).
+
+### 2. « Mets à jour TON CV » à quelqu'un qui cherchait pour un tiers
+
+La « raison » de l'offre disait bien « correspond à **ses** compétences ». Le conseil, lui, disait « Mets à jour **ton** CV en soulignant **tes** compétences ».
+
+La cause est dans l'invite : « **TUTOIE** (jamais vous) » et « c'est pour quelqu'un d'autre » s'y contredisaient. Le modèle a tranché dans le bon sens une fois sur deux. **On ne laisse pas une contradiction arbitrer à notre place** : la règle devient conditionnelle — tutoyer la personne qui demande, parler du candidat à la 3e personne.
+
+- 7 tests. **1426 au total.**
+
 ## v4.46 — Les quatre points du Propriétaire, un par un
 
 La v4.45 avait corrigé **la cause** (la demande n'entrait pas dans la recherche). Le Propriétaire a relevé que ça ne suffisait pas, et il avait raison sur les quatre points. Voici ce qui manquait.

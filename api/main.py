@@ -113,7 +113,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.46.0"
+VERSION         = "4.47.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -4175,6 +4175,36 @@ def _looks_truncated(s: str) -> bool:
     if s.count("(") > s.count(")"):
         return True
     return False
+
+def _coupe_lisible(texte: str, n: int) -> str:
+    """Ramène un texte à `n` caractères SANS jamais le laisser finir au milieu d'un mot.
+
+    Posé le 16/12/2026, sur une capture de production : le conseil se terminait par
+    « …surtout avant le 31 / 12 / 2026 pour l ». La coupe à 260 caractères tombait en plein
+    mot, et `_trim_to_sentence` ne rattrapait rien — parce que `_looks_truncated` ne
+    reconnaît comme « coupé » qu'une ponctuation suspendue ou une parenthèse ouverte, pas
+    un texte qui s'arrête simplement.
+
+    On ne durcit pas `_looks_truncated` : il sert aussi à décider des RELANCES de modèle, et
+    le rendre plus sévère ferait relancer des réponses parfaitement correctes qui ne
+    finissent pas par un point. Le défaut est à l'AFFICHAGE, la correction y reste.
+
+    Par ordre de préférence : la dernière phrase complète, sinon le dernier mot entier
+    suivi d'une ellipse — jamais une syllabe orpheline.
+    """
+    t = (texte or "").strip()
+    if n <= 0 or len(t) <= n:
+        return t
+    tete = t[:n]
+    fins = [m.end() for m in re.finditer(r"[.!?…]", tete)]
+    # Une phrase complète, à condition qu'il en reste assez pour dire quelque chose.
+    if fins and fins[-1] >= n // 3:
+        return tete[:fins[-1]].strip()
+    espace = tete.rfind(" ")
+    if espace > 0:
+        return tete[:espace].rstrip(" ,;:-") + "…"
+    return tete.rstrip(" ,;:-") + "…"
+
 
 def _trim_to_sentence(s: str) -> str:
     """Si le texte est coupé, on le ramène à la dernière phrase complète (jamais de phrase coupée affichée).
@@ -14245,6 +14275,15 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
             demande_txt += ("⚠️ La personne cherche POUR QUELQU'UN D'AUTRE. Le profil ci-dessous est "
                             "celui du DEMANDEUR : ne t'en sers PAS pour juger la pertinence, fie-toi "
                             "à la DEMANDE. Ne réclame jamais « ton CV » : dis « son CV ».\n")
+        # « TUTOIE » et « c'est pour quelqu'un d'autre » se contredisaient : le modèle écrivait
+        # « Mets à jour TON CV en soulignant TES compétences » à un conseiller qui cherchait
+        # pour un tiers. Vu en production le 16/12/2026, après le déploiement de la v4.46 :
+        # la « raison » disait bien « ses compétences », le conseil non. On lève la
+        # contradiction au lieu d'espérer que le modèle la tranche dans le bon sens.
+        regle_personne = ("qui TUTOIENT la personne qui demande MAIS parlent du candidat à la "
+                          "3e personne (« son CV », « ses compétences », « il/elle ») — elle "
+                          "cherche POUR QUELQU'UN D'AUTRE, ne lui dis jamais « ton CV »"
+                          if _tiers else "qui TUTOIENT (jamais « vous »)")
         prompt = f"""{demande_txt}PROFIL CANDIDAT: {profil_txt}
 DOMAINE VISÉ: {domaine} · PAYS: {'TÉLÉTRAVAIL / à distance — AUCUNE restriction géographique (ne privilégie PAS le pays local)' if remote else (pays_detecte or pays_eff or (local_pays + ' (local) + international' if local_pays else 'indifférent'))}
 {diversite}{type_emploi_txt}{local_txt}{exclus_txt}DATE DU JOUR: {today}.
@@ -14253,7 +14292,7 @@ RÉSULTATS WEB (choisis par INDEX):
 {sources_txt}
 Sélectionne 3 à 5 résultats PERTINENTS pour CE profil. Donne l'index de chacun.
 RÈGLES DE RÉDACTION : "raison" = 1 phrase courte et COMPLÈTE (≤ 20 mots). "conseil_principal" = 1 à 2 phrases
-actionnables, qui TUTOIENT (jamais « vous »), SANS jamais mentionner un « index » ni un numéro de résultat
+actionnables, {regle_personne}, SANS jamais mentionner un « index » ni un numéro de résultat
 (l'utilisateur ne les voit pas), et uniquement sur des offres réellement sélectionnées.
 JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation","financement":"total|partiel|aucun","deadline":"","deadline_iso":"","confiance":"haute|moyenne|faible","score_composite":0,"raison":"pourquoi ça matche CE profil"}}],"conseil_principal":""}}"""
         result = await call_groq(system, prompt, temperature=0.1, max_tokens=2000)
@@ -14400,7 +14439,8 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         # 1 SEUL lien propre par offre : court maison pour les offres web, URL officielle directe pour les portails.
         lien = (_short(raw) if grounded else raw) if raw else ""
         deadline = _md_clean(opp.get("deadline", ""))
-        raison = _md_clean(_trim_to_sentence(_sanitize_doc_text(str(opp.get("raison", "") or ""))))[:160]
+        # Couper d'abord, remettre en phrase ensuite — voir le conseil plus bas.
+        raison = _md_clean(_coupe_lisible(_sanitize_doc_text(str(opp.get("raison", "") or "")), 160))
         # Un SOMMAIRE ne porte pas de note : on ne peut pas mesurer l'adéquation d'une page de
         # recherche à un profil. Et sa « date limite » est celle d'un élément pris au hasard
         # dans la liste — l'afficher serait inventer une échéance. Voir _est_page_de_liste.
@@ -14465,7 +14505,11 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         _cons = _trim_to_sentence(re.sub(r"\s{2,}", " ", _cons).strip())
         _cons = _sans_sites_morts(_cons)     # jamais vers une porte fermée · voir _SITES_MORTS
         if _cons:
-            msg += f"💡 *Conseil :* {_md_clean(_cons)[:260]}\n\n"
+            # L'ordre compte. On coupait à 260 caractères APRÈS avoir ramené le texte à
+            # une phrase complète : la coupe défaisait le travail, et le conseil se
+            # terminait sur « …avant le 31/12/2026 pour l ». Vu en production le 16/12/2026,
+            # capture du Propriétaire. On coupe d'abord, on remet en phrase ensuite.
+            msg += f"💡 *Conseil :* {_md_clean(_coupe_lisible(_cons, 260))}\n\n"
     if not opps:
         msg += "Aucune opportunité pertinente trouvée. Précise un domaine : /mobilite <pays> <domaine>.\n\n"
     # Si au moins une offre porte un signal, on explique une fois, en bas — pas à chaque
