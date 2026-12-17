@@ -102,6 +102,26 @@ d'exception hors portée que ma relecture avait manquée.*
 **Une PR = un sujet.** Branche `claude/<sujet>`, jamais de commit direct sur `main` (la règle
 le refuse de toute façon).
 
+**Une correction corrige la FAMILLE, pas l'exemplaire.** Un défaut trouvé est presque toujours
+le cas visible d'une erreur commise ailleurs. Avant de refermer, quatre gestes, dans cet ordre :
+
+1. **Nommer la famille** en une phrase : « de quoi ce défaut est-il un cas ? »
+2. **Chercher les autres cas par `grep`, jamais de mémoire.** La mémoire dit « je crois que
+   c'est le seul » ; le `grep` dit lesquels.
+3. **Les corriger** — ou nommer explicitement ceux qu'on laisse, et pourquoi.
+4. **Faire porter le test sur la famille**, pas sur la phrase exacte du jour. Un test qui ne
+   connaît qu'un exemplaire laisse repasser le suivant.
+
+*Quatre fois en deux jours : la lecture des dates écrite deux fois (une seule copie corrigée) ·
+`_trim_to_sentence` suivi d'une coupe brute à DEUX endroits (conseil et raison) · le piège des
+pages de liste revenu par deux chemins (sondage de sites, puis recherche web) · le détecteur de
+tiers qui existait depuis la v3.91 mais seulement pour les documents, pas pour la recherche.*
+
+**Et on vérifie qu'on n'a rien cassé.** La suite complète passe — et quand la correction change
+un comportement, on la **mesure avant/après sur des données réelles**, pas sur l'exemple qui a
+servi à la trouver. *Le filtre des pages de liste : 0 faux positif sur les 285 offres réelles.
+Sans cette mesure, je n'aurais eu qu'une intuition.*
+
 **Tout changement visible monte la version** (`api/main.py`), et met à jour `docs/CHANGELOG.md`
 et `docs/ETAT-ACTUEL.md`. Le garde-fou vérifie le numéro, les commandes documentées et les
 quotas — mais pas le reste : la vigilance reste nécessaire.

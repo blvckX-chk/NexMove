@@ -131,6 +131,13 @@ class OppStore:
             id TEXT PRIMARY KEY, user_id TEXT, titre TEXT, organisation TEXT, type TEXT,
             url TEXT, pays TEXT, financement TEXT, deadline TEXT, score INTEGER, raison TEXT,
             statut TEXT DEFAULT 'nouvelle', notified INTEGER DEFAULT 0, created_at TEXT)""")
+        # Même défaut, même correction — et ici c'est PIRE : ces offres partent en
+        # notification, donc sans qu'on les ait demandées. Une annonce close qu'on pousse
+        # fait perdre du temps à quelqu'un qui n'avait rien demandé.
+        try:
+            con.execute("ALTER TABLE offres ADD COLUMN deadline_iso TEXT DEFAULT ''")
+        except Exception:
+            pass
         con.execute("""CREATE TABLE IF NOT EXISTS candidatures (
             id TEXT PRIMARY KEY, user_id TEXT, cible TEXT, deadline TEXT,
             statut TEXT DEFAULT 'en_preparation', created_at TEXT)""")
@@ -145,12 +152,38 @@ class OppStore:
         con.execute("""CREATE TABLE IF NOT EXISTS sources_offres (
             id TEXT PRIMARY KEY, titre TEXT, url TEXT, resume TEXT, date TEXT, created_at TEXT)""")
         for ddl in ("ALTER TABLE sources_offres ADD COLUMN type TEXT DEFAULT 'bourse'",
-                    "ALTER TABLE sources_offres ADD COLUMN scope TEXT DEFAULT 'both'"):
+                    "ALTER TABLE sources_offres ADD COLUMN scope TEXT DEFAULT 'both'",
+                    # 17/12/2026 : l'échéance, calculée UNE FOIS à l'écriture par main.py
+                    # (lecteur unique de la v4.44). Vide = pas de date sûre = jamais retirée.
+                    "ALTER TABLE sources_offres ADD COLUMN deadline_iso TEXT DEFAULT ''"):
             try:
                 con.execute(ddl)
             except Exception:
                 pass
         con.commit(); con.close()
+
+    # ── L'échéance se calcule à UN SEUL endroit : ici ───────────────────────────────────
+    # Treize points d'écriture appellent ce magasin. Les envelopper un par un, c'est
+    # garantir qu'on oubliera le quatorzième — et c'est très exactement la famille de
+    # défauts qu'on vient de mettre en règle (CLAUDE.md § 3). Le lecteur de dates vit dans
+    # main.py et db.py ne peut pas l'importer : on le lui INJECTE au démarrage.
+    # Sans lecteur injecté (tests, scripts), l'échéance reste vide — donc rien n'est jamais
+    # retiré par erreur.
+    def set_echeance_fn(self, fn) -> None:
+        self._echeance_fn = fn
+
+    def _echeance(self, it: dict) -> str:
+        deja = str((it or {}).get("deadline_iso", "") or "").strip()[:10]
+        if deja:
+            return deja
+        fn = getattr(self, "_echeance_fn", None)
+        if not fn:
+            return ""
+        try:
+            return str(fn((it or {}).get("titre", ""),
+                          f"{(it or {}).get('resume', '')} {(it or {}).get('deadline', '')}") or "")[:10]
+        except Exception:
+            return ""
 
     # ---- sources (pool global de veille) ----
     def add_source(self, it) -> bool:
@@ -159,18 +192,46 @@ class OppStore:
         try:
             if con.execute("SELECT 1 FROM sources_offres WHERE id=?", (oid,)).fetchone():
                 return False
-            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at)"
+                        " VALUES(?,?,?,?,?,?,?,?,?)",
                         (oid, it.get("titre", ""), it.get("url", ""), it.get("resume", ""), it.get("date", ""),
-                         it.get("type", "bourse"), it.get("scope", "both"), datetime.now(timezone.utc).isoformat()))
+                         it.get("type", "bourse"), it.get("scope", "both"),
+                         self._echeance(it), datetime.now(timezone.utc).isoformat()))
             con.commit(); return True
         finally:
             con.close()
+
+    def purge_perimees(self, jours: int = 90) -> dict:
+        """Supprime ce qui est clos depuis plus de `jours`. Rend le compte par table.
+
+        Pourquoi si tard, et pourquoi pas dès l'échéance : une offre close reste une PREUVE
+        utile — elle dit que la source est vivante, et elle sert à mesurer le taux de
+        péremption par site. Elle n'est simplement plus SERVIE (voir les lectures ci-dessus).
+        La suppression est irréversible, une mauvaise lecture de date ne l'est pas : on laisse
+        donc un trimestre entre « on arrête de la montrer » et « on l'efface ».
+        """
+        limite = (datetime.now(timezone.utc) - timedelta(days=max(1, jours))).date().isoformat()
+        con = sqlite3.connect(self._path, timeout=10)
+        out = {}
+        for table in ("sources_offres", "offres"):
+            try:
+                cur = con.execute(f"DELETE FROM {table} WHERE deadline_iso!='' AND deadline_iso<?", (limite,))
+                out[table] = cur.rowcount or 0
+            except Exception:
+                out[table] = 0
+        con.commit(); con.close()
+        return out
 
     def search_sources(self, keywords, limit=80, prefer_scope=None):
         """Recherche par mots-clés dans le pool de veille.
         `prefer_scope` ('local'/'intl') fait remonter les sources du bon périmètre (filtrage adaptatif)."""
         con = sqlite3.connect(self._path, timeout=10)
-        rows = con.execute("SELECT titre,url,resume,type,scope FROM sources_offres ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        # On ne ressert JAMAIS une offre dont l'échéance est passée. Une échéance vide veut
+        # dire « aucune date sûre lue » : dans le doute on garde, on ne fait pas disparaître.
+        _auj = datetime.now(timezone.utc).date().isoformat()
+        rows = con.execute("SELECT titre,url,resume,type,scope FROM sources_offres"
+                           " WHERE deadline_iso='' OR deadline_iso>=?"
+                           " ORDER BY created_at DESC LIMIT ?", (_auj, limit)).fetchall()
         con.close()
         kws = [str(k).lower() for k in keywords if k and len(str(k)) > 2]
         scored = []
@@ -260,10 +321,11 @@ class OppStore:
         try:
             if con.execute("SELECT 1 FROM offres WHERE id=?", (oid,)).fetchone():
                 return False
-            con.execute("""INSERT INTO offres(id,user_id,titre,organisation,type,url,pays,financement,deadline,score,raison,statut,notified,created_at)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            con.execute("""INSERT INTO offres(id,user_id,titre,organisation,type,url,pays,financement,deadline,deadline_iso,score,raison,statut,notified,created_at)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (oid, str(user_id), opp.get("titre", ""), opp.get("organisation", ""), opp.get("type", ""),
                          url, opp.get("pays", ""), opp.get("financement", ""), opp.get("deadline", ""),
+                         self._echeance(opp),
                          int(opp.get("score_composite", 0) or 0), opp.get("raison", ""), "nouvelle", 0,
                          datetime.now(timezone.utc).isoformat()))
             con.commit(); return True
@@ -272,9 +334,13 @@ class OppStore:
 
     def pending(self, user_id, min_score: int = 60) -> list:
         con = sqlite3.connect(self._path, timeout=10)
+        # Jamais de notification sur une offre close : on pousse, la personne n'a rien demandé.
+        _auj = datetime.now(timezone.utc).date().isoformat()
         rows = con.execute("""SELECT id,titre,organisation,type,url,financement,deadline,score,raison
-                              FROM offres WHERE user_id=? AND notified=0 AND score>=? ORDER BY score DESC""",
-                           (str(user_id), min_score)).fetchall()
+                              FROM offres WHERE user_id=? AND notified=0 AND score>=?
+                                AND (deadline_iso IS NULL OR deadline_iso='' OR deadline_iso>=?)
+                              ORDER BY score DESC""",
+                           (str(user_id), min_score, _auj)).fetchall()
         con.close()
         return rows
 
@@ -287,7 +353,10 @@ class OppStore:
 
     def count_pending(self, min_score: int = 60) -> int:
         con = sqlite3.connect(self._path, timeout=10)
-        n = con.execute("SELECT COUNT(*) FROM offres WHERE notified=0 AND score>=?", (min_score,)).fetchone()[0]
+        _auj = datetime.now(timezone.utc).date().isoformat()
+        n = con.execute("SELECT COUNT(*) FROM offres WHERE notified=0 AND score>=?"
+                        " AND (deadline_iso IS NULL OR deadline_iso='' OR deadline_iso>=?)",
+                        (min_score, _auj)).fetchone()[0]
         con.close()
         return int(n)
 

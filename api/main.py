@@ -113,7 +113,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.47.0"
+VERSION         = "4.48.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -3820,6 +3820,50 @@ def _lit_dates_limite(text) -> list:
         if mois:
             _ajoute(int(m.group(3)), mois, int(m.group(1)) if m.group(1) else 31)
     return sorted(vues)
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# L'ÉCHÉANCE D'UNE OFFRE, FIGÉE À L'ENTRÉE · posé le 17/12/2026
+#
+# Le pool de veille garde les offres et les ressert plus tard. Rien ne les retirait : une
+# annonce close en juin était encore proposée en décembre. Même chose sur les offres déjà
+# appariées à quelqu'un — et celles-là sont POUSSÉES en notification, donc sans qu'on les ait
+# demandées. Deux tables, un seul défaut : on stocke une échéance et on la lit jamais.
+#
+# On calcule l'échéance UNE FOIS, à l'écriture, avec le lecteur unique de la v4.44, et la
+# base n'a plus qu'à comparer deux chaînes ISO. Le reste du code n'a rien à savoir.
+#
+# LA GARDE QUI COMPTE : on ne retient une date que si un mot d'échéance la précède. Sans ça,
+# « publié le 3 novembre 2026 » deviendrait une date limite, et on ferait disparaître une
+# offre parfaitement ouverte. C'est l'erreur chère — celle que personne ne voit.
+_MOTS_ECHEANCE = re.compile(
+    r"(date\s+limite|dernier\s+d[ée]lai|cl[ôo]ture|expire|avant\s+le|jusqu'au|au\s+plus\s+tard"
+    r"|deadline|closing\s+date|closes?\s+on|apply\s+(?:before|by)|application\s+deadline"
+    r"|last\s+date|due\s+(?:by|date))", re.I)
+_FENETRE_ECHEANCE = 120      # caractères lus APRÈS le mot d'échéance
+
+
+def _echeance_de_loffre(titre: str, resume: str = "") -> str:
+    """Rend la date limite d'une offre en ISO (AAAA-MM-JJ), ou "" si rien de sûr.
+
+    Quand plusieurs échéances sont annoncées, c'est la DERNIÈRE qui ferme l'offre — même
+    règle que `_deadline_is_past`, pour la même raison (les Sony Awards et leurs trois dates).
+    """
+    txt = f"{titre or ''} {resume or ''}"
+    if not txt.strip():
+        return ""
+    trouvees = []
+    for m in _MOTS_ECHEANCE.finditer(txt):
+        fenetre = txt[m.end():m.end() + _FENETRE_ECHEANCE]
+        trouvees += _lit_dates_limite(fenetre)
+    if not trouvees:
+        return ""
+    return max(trouvees).isoformat()
+
+
+# Le magasin calcule l'échéance lui-même, sur CHAQUE écriture, sans que les treize points
+# d'appel aient à y penser (voir le commentaire de `set_echeance_fn` dans db.py).
+opp_store.set_echeance_fn(_echeance_de_loffre)
 
 
 def _deadline_is_past(text, today):
@@ -14820,6 +14864,16 @@ async def api_banniere_refresh(_auth: bool = Depends(verify_api_key)):
 @app.post("/api/collect")
 async def collect(_auth: bool = Depends(verify_api_key)):
     ingested = await ingest_feeds() + await ingest_structured()
+    # Le pool se nettoie tout seul. Les offres closes ne sont plus SERVIES dès l'échéance
+    # (filtre en lecture, voir db.py) ; ici on efface seulement ce qui est clos depuis plus
+    # d'un trimestre, pour que la base ne grossisse pas sans fin. Jamais bloquant.
+    try:
+        purge = opp_store.purge_perimees()
+        if any(purge.values()):
+            logger.info(f"[collect] purge des périmées : {purge}")
+    except Exception as e:
+        logger.error(f"[collect] purge: {e}")
+        purge = {}
     users = session_manager.list_active()
     sem = asyncio.Semaphore(3)
     async def _one(s):
