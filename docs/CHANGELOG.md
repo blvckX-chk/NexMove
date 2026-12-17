@@ -2,6 +2,42 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.48 — Le pool se nettoie tout seul
+
+Demandé par le Propriétaire : *« un système automatique pour qu'il mette à jour les recherches et supprime les périmées, et garde en cache après recherche celles qui sont actives ? »*
+
+Le cache existait déjà — c'est le pool de veille, alimenté par le cron `collect`. Ce qui manquait, c'est qu'**rien n'en sortait jamais**.
+
+### La famille, cherchée par grep avant d'écrire une ligne
+
+*« Une table stocke une échéance, un chemin de lecture l'ignore. »* Trois membres :
+
+| Table | Lecture | État |
+|---|---|---|
+| `sources_offres` | `search_sources()` | aucun filtre de date — une annonce close en juin était proposée en décembre |
+| `offres` | `pending()` / `count_pending()` | aucun filtre non plus — **et celles-là partent en notification** |
+| `recruiter_offers` | listées à l'admin | **laissé tel quel**, et c'est un choix : un humain valide avant diffusion |
+
+Le deuxième est le plus nuisible : pousser une annonce close fait perdre son temps à quelqu'un **qui n'avait rien demandé**.
+
+### La garde qui compte
+
+L'échéance est calculée **une fois, à l'écriture**, avec le lecteur unique de la v4.44 — mais seulement si **un mot d'échéance précède la date** (`date limite`, `deadline`, `jusqu'au`, `apply before`…).
+
+Sans cette garde, « publié le 3 novembre 2026 » deviendrait une date limite et ferait disparaître une offre parfaitement ouverte. **C'est l'erreur chère : personne ne voit jamais celle-là.**
+
+**Mesuré sur 116 offres réelles**, relevées sur les flux du catalogue le 17/12 : 26 reçoivent une échéance, 90 aucune (pas d'indice → jamais retirées), et **8 seraient retirées**. J'ai lu les huit une par une : toutes portent un `Deadline:` explicite déjà passé. **Zéro offre valable écartée.**
+
+### Un seul endroit qui calcule
+
+Treize points d'écriture appellent le magasin. Les envelopper un par un, c'est garantir qu'on oubliera le quatorzième — exactement la famille qu'on vient de mettre en règle. Le magasin calcule donc lui-même, sur chaque écriture ; `main.py` lui **injecte** le lecteur de dates au démarrage, puisque `db.py` ne peut pas l'importer. Sans lecteur injecté (tests, scripts), l'échéance reste vide : on ne casse jamais par omission.
+
+### Supprimer tard, et seulement le très vieux
+
+Une offre close n'est **plus servie dès l'échéance**, mais elle n'est **effacée qu'au bout d'un trimestre**. Elle reste une preuve utile — elle dit que la source est vivante, et elle sert à mesurer le taux de péremption par site. Et une suppression est irréversible, là où une mauvaise lecture de date ne l'est pas.
+
+- 10 tests. **1436 au total.**
+
 ## v4.47 — Deux défauts vus sur la capture qui prouvait que ça marchait
 
 La v4.46 déployée, le Propriétaire a reposé la question devops. Cette fois le bot a renvoyé **trois vraies offres DevOps à Cotonou**, notées 90, 87 et 85, dont une avec une date limite réelle au 31 décembre. Le fond tenait.
