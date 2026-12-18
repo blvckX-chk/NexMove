@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.51.0** · 18 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.52.0** · 18 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -71,21 +71,34 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-24 sources dans `SOURCE_CATALOG` (`api/main.py`), dont 22 actives et 2 derrière une variable
+25 sources dans `SOURCE_CATALOG` (`api/main.py`), dont 23 actives et 2 derrière une variable
 d'environnement (`ENABLE_RELIEFWEB`, `ENABLE_MATCHWORKS`), plus Adzuna, Himalayas, The Muse, Arbeitnow,
 RemoteOK, Remotive, Jobicy et EURAXESS en API. Chaque entrée porte un `scope` — `local`,
 `intl` ou `both` — et `_sources_for_profile` écarte les sources 100 % internationales quand
 l'objectif déclaré est purement local.
 
-**Deux formats sont lus** : les flux RSS (`fetch_rss`) et, depuis la v4.16, les **pages de
-liste rendues par le serveur** (`fetch_html_listing`), parce que la plupart des sites d'emploi
-ouest-africains n'ont pas de flux. Une source HTML déclare `"kind": "html"` et un `"motif"`
-d'URL d'offre ; un test échoue si le motif manque.
+**Trois formats sont lus** :
 
-**Ce qu'on ne peut pas lire, et pourquoi** : les sites dont la liste est construite en
-JavaScript (`emploisbenin.bj`, `jobbenin.com` — vérifiés le 26/11/2026) n'exposent aucun lien
-d'offre dans leur HTML. Aucun lecteur côté serveur ne les voit. Ils ne sont **pas** déclarés :
-une source muette est pire qu'une source absente. Ils restent atteignables par la recherche web.
+| `kind` | Lecteur | Pour quoi |
+|---|---|---|
+| (absent) | `fetch_rss` | les flux RSS |
+| `html` | `fetch_html_listing` | les pages de liste **rendues par le serveur** (v4.16), parce que la plupart des sites d'emploi ouest-africains n'ont pas de flux. Déclare un `"motif"` d'URL d'offre ; un test échoue s'il manque. |
+| `json` | `fetch_json_listing` | l'**API publique** qu'une page en JavaScript interroge (v4.48 pour FUN-MOOC, v4.52 pour l'ANIP). Déclare `"chemin"` (la clé qui porte la liste) et `"champs"` (la correspondance, chemin pointé accepté : `media.0`). |
+
+**Une page en JavaScript n'est plus un refus définitif** (v4.52). Elle ne sert aucun lien
+d'offre dans son HTML, c'est vrai — mais elle interroge une API, et cette API répond en JSON.
+La méthode : ouvrir la page dans un navigateur sans tête, écouter les réponses JSON, garder
+celle qui porte la liste, la déclarer en `kind: "json"`. C'est ainsi que l'**ANIP** est entrée,
+avec ses recrutements séparés à la source des avis de marché.
+
+**Ce qui reste écarté, et pourquoi** : `jobbenin.com` et `jobivoire.ci` — pas de lien d'offre
+côté serveur, et **pas re-sondés par la voie JSON**. Écartés faute de mesure, pas faute de
+méthode. `anpe.bj` (503), `emploibenin.com` (403), `fr.indeed.com` (conditions d'utilisation).
+Tous restent atteignables par la recherche web. La liste complète des refus, chacun avec sa
+raison relevée, est dans `api/main.py`, juste après `SOURCE_CATALOG`.
+
+À ne pas confondre : **`emploisbenin.bj` est VIVANT et déclaré** depuis le 11/12/2026. Le refus
+de novembre portait sur `emploibenin.com`, un autre site.
 
 ## Dates : ne jamais servir une information périmée
 Une information datée qui ne porte pas sa date devient fausse toute seule, sans erreur, sans

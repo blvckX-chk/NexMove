@@ -2,6 +2,63 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.52 — Une page en JavaScript n'est plus une porte fermée
+
+Demandé par le Propriétaire : ajouter **https://anip.bj/nous-rejoindre** — les recrutements de
+l'Agence nationale d'identification des personnes.
+
+### Le problème, mesuré
+
+La page servie contient **19 liens, dont zéro offre** : des favicons et dix fragments
+JavaScript. C'est une application Angular. Sous l'ancienne règle, le site rejoignait la liste
+des refus, à côté de jobbenin.com et jobivoire.ci.
+
+### La solution, celle de FUN-MOOC en décembre
+
+On ne rend pas le JavaScript : **on demande à l'API que ce JavaScript interroge.** Relevée en
+écoutant les requêtes de la page : `apiportail.anip.bj/api/public/articles`, filtrée par type
+d'article.
+
+Et cette source est **meilleure que gouv.bj** : « Recrutement » et « Appel d'offres » y sont
+deux types distincts. Là où gouv.bj oblige à filtrer le mot « recrut » dans l'URL pour écarter
+les avis de marché, ici la séparation vient de la source.
+
+**Relevé le 18/12/2026** : 11 offres, 11 recrutements, 11 avec leur avis officiel en PDF,
+déposées la veille. `robots.txt` autorise tout sauf `/login` et `/dashboard`.
+
+### Trois élargissements, chacun imposé par une mesure
+
+| Ce qui manquait | Pourquoi |
+|---|---|
+| Chemin pointé dans les champs (`media.0`) | aucune offre n'a de page publique : le bouton ouvre le PDF. Le lien servi est l'avis lui-même — et c'est aussi ce qui distingue les offres. En pointant toutes sur `/nous-rejoindre`, le dédoublon par URL n'en aurait gardé **qu'une sur onze**. |
+| Longueur minimale du titre, par source | le seuil de 15 caractères vient du catalogue de formations, où les titres courts sont du bruit. Sur une source d'emplois officielle, « COMPTABLE » est un poste. |
+| Base des liens relatifs | l'API et le site public ne sont pas sur le même domaine. |
+
+### Deux défauts trouvés en chemin, et corrigés
+
+**Les entités HTML, famille entière.** Le texte de l'ANIP arrive en HTML : une offre
+s'affichait « Date&nbsp;limite&nbsp;pour&nbsp;postuler ». Recherche par `grep` des trois
+lecteurs de sources : RSS et HTML décodaient, **le lecteur JSON était le seul à ne pas le
+faire**. Les trois passent désormais par `_texte_de_flux`, et un test paramétré sur les trois
+échoue si l'un d'eux relâche.
+
+**Une date limite sans année.** 8 des 11 offres écrivent « dimanche 27 décembre à 23h59 mn
+(heure de Cotonou) », sans année. Aucune échéance n'était lue, donc **aucune ne pouvait
+expirer** : l'offre serait restée affichée en février. Le lecteur sait maintenant lire une
+date sans année, et retient l'occurrence **la plus proche du jour de lecture** — le 18
+décembre, « 27 décembre » est dans neuf jours ; le 2 janvier, c'est six jours plus tôt et
+l'offre est close.
+
+Ce mode est **désactivé par défaut**, et c'est la partie importante : sans année, « publié le
+3 novembre » deviendrait une date limite et ferait disparaître une offre ouverte. Il ne sert
+que dans `_echeance_de_loffre`, qui ne lit que la fenêtre suivant « date limite », « avant
+le », « deadline »…
+
+### Vérifié
+
+Sur les 11 offres réelles : échéance lue pour les 11, les 2 réellement closes (19 octobre,
+26 novembre) marquées comme telles, les 9 autres gardées. Suite complète : **1501 tests**.
+
 ## v4.51 — Le CV qu'on décrit, pas celui qu'on choisit dans une liste
 
 Demandé par le Propriétaire : fabriquer le modèle **d'après la description**, pas seulement le

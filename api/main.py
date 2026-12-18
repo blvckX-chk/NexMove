@@ -115,7 +115,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.51.0"
+VERSION         = "4.52.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -3929,7 +3929,7 @@ _SANS_ECHEANCE = ("rolling", "permanent", "en continu", "toute l'année", "toute
 _PEUT_ETRE_SANS_ECHEANCE = ("ouvert", "ouverte", "à venir", "a venir", "prochaine")
 
 
-def _lit_dates_limite(text) -> list:
+def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
     """Lit TOUTES les dates d'échéance d'un texte, triées. Liste vide si rien de datable.
 
     Pourquoi toutes, et pas la première : mesuré le 14/12/2026 sur 285 offres réelles, une
@@ -3943,6 +3943,18 @@ def _lit_dates_limite(text) -> list:
     (« 15 janvier 2026 », « 17 nov. 2026 »), l'anglais (« November 17, 2026 ») et le mois
     seul (« janvier 2026 »), pris à la fin du mois — sans date précise, on laisse
     sa chance à l'offre jusqu'au dernier jour.
+
+    `sans_annee` : lit aussi « 27 décembre », sans année. Ajouté le 18/12/2026 avec l'ANIP,
+    où 8 des 11 offres relevées écrivent « Date limite pour postuler : dimanche 27 décembre
+    à 23h59 mn (heure de Cotonou) » — sans année. Sans ce mode, aucune échéance n'était lue
+    et l'offre restait affichée indéfiniment après sa clôture.
+    L'année retenue est celle de l'occurrence la PLUS PROCHE du jour de lecture : le 18
+    décembre, « 27 décembre » est dans neuf jours et non dans un an ; le 2 janvier, c'est
+    six jours plus tôt et l'offre est bien close.
+    DÉFAUT À FAUX, ET C'EST VOLONTAIRE : sans année, « publié le 3 novembre » deviendrait
+    une date limite et ferait disparaître une offre ouverte. Ce mode ne s'emploie donc que
+    là où un mot d'échéance précède la date — c'est-à-dire dans `_echeance_de_loffre`, qui
+    ne lit que la fenêtre qui suit « date limite », « deadline », « avant le »…
     """
     t = str(text or "").lower().strip()
     if not t or any(k in t for k in _SANS_ECHEANCE):
@@ -3985,6 +3997,20 @@ def _lit_dates_limite(text) -> list:
         mois = _FR_MONTHS.get(m.group(2))
         if mois:
             _ajoute(int(m.group(3)), mois, int(m.group(1)) if m.group(1) else 31)
+    # « 27 décembre », sans année — uniquement sur demande (voir la docstring).
+    if sans_annee:
+        ref = aujourdhui or datetime.now(timezone.utc).date()
+        for m in re.finditer(r"\b(\d{1,2})(?:er)?\s+([a-zéûôà]{3,})\.?(?!\s*,?\s*20\d{2})", t):
+            mois = _FR_MONTHS.get(m.group(2))
+            if not mois:
+                continue
+            jour = int(m.group(1))
+            proches = []
+            for an in (ref.year - 1, ref.year, ref.year + 1):
+                fin = calendar.monthrange(an, mois)[1]
+                d = date(an, mois, min(max(jour, 1), fin))
+                proches.append((abs((d - ref).days), d))
+            vues.add(min(proches)[1])
     return sorted(vues)
 
 
@@ -4021,7 +4047,8 @@ def _echeance_de_loffre(titre: str, resume: str = "") -> str:
     trouvees = []
     for m in _MOTS_ECHEANCE.finditer(txt):
         fenetre = txt[m.end():m.end() + _FENETRE_ECHEANCE]
-        trouvees += _lit_dates_limite(fenetre)
+        # `sans_annee` est sûr ICI, et seulement ici : la fenêtre suit déjà un mot d'échéance.
+        trouvees += _lit_dates_limite(fenetre, sans_annee=True)
     if not trouvees:
         return ""
     return max(trouvees).isoformat()
@@ -13267,6 +13294,37 @@ SOURCE_CATALOG = [
     {"url": "https://matchworks.app/offres/categorie/emplois", "type": "emploi",     "scope": "local",
      "kind": "html", "motif": r"/offres/[a-z0-9][a-z0-9-]+-[0-9a-f]{8}$",
      "active_env": "ENABLE_MATCHWORKS"},
+    # 5) ANIP — Agence nationale d'identification des personnes, mesurée le 18/12/2026.
+    #    Demandée par le Propriétaire sur https://anip.bj/nous-rejoindre, et c'est le cas
+    #    d'école du refus « rendu en JavaScript » : la page servie contient 19 href, dont
+    #    zéro offre — rien que des favicons et dix fragments JS. Le site est une application
+    #    Angular.
+    #
+    #    LA SOLUTION, celle de FUN-MOOC en décembre : on ne rend pas le JavaScript, on
+    #    demande à l'API que ce JavaScript interroge. Relevé en écoutant les requêtes de la
+    #    page : apiportail.anip.bj/api/public/articles, paginé, filtré par type d'article.
+    #    Les types sont publiés sur /api/public/resources/types, et c'est ce qui rend cette
+    #    source MEILLEURE que gouv.bj : « Recrutement » et « Appel d'offres » y sont deux
+    #    types distincts. Là où gouv.bj oblige à filtrer « recrut » dans l'URL pour écarter
+    #    les avis de marché, ici la séparation est faite à la source. Le filtre `type=` du
+    #    lien ci-dessous est l'identifiant de « Recrutement ».
+    #
+    #    Relevé : 11 offres, 11 de type recrutement, 11 avec leur avis en PDF, une seule
+    #    page (perPage=50 suffit). Postes réels et datés (« INGENIEUR DevSecOps », date
+    #    limite au 27 décembre), déposés la veille de la mesure. robots.txt autorise tout
+    #    sauf /login et /dashboard — ni l'un ni l'autre n'est touché ici.
+    #
+    #    DEUX PARTICULARITÉS, qui ont demandé d'élargir le lecteur JSON :
+    #    · aucune offre n'a d'URL publique propre. Le bouton « En savoir plus » ouvre le
+    #      PDF, il n'y a pas de page par offre. Le lien servi est donc `media.0`, l'avis
+    #      officiel lui-même — et c'est aussi ce qui les distingue : les dix offres
+    #      pointeraient sinon toutes sur la même page et neuf seraient perdues au dédoublon.
+    #    · le texte arrive en HTML avec des entités (`Date&nbsp;limite`). D'où `_texte_de_flux`.
+    {"url": ("https://apiportail.anip.bj/api/public/articles"
+             "?page=1&perPage=50&type=a2f369b7-1806-4831-9889-762198fe7b0f"),
+     "type": "emploi", "scope": "local", "kind": "json", "chemin": "data",
+     "champs": {"titre": "name", "url": "media.0", "resume": "content"},
+     "base_liens": "https://anip.bj", "titre_min": 6},
     # ── FORMATIONS · le trou le plus large du catalogue, comblé le 13/12/2026 ────────────
     # Constat de l'audit du 12/12 : SOURCE_CATALOG ne contenait AUCUNE source de type
     # « formation ». Tout ce que `/formations` renvoyait venait de la recherche web, et
@@ -13308,6 +13366,13 @@ SOURCE_CATALOG = [
 #   · jobbenin.com — refus de v4.16 MAINTENU et revérifié : l'accueil ne sert que des
 #     href="/void(0);" et /offres ne contient aucun lien d'offre côté serveur.
 #   · jobivoire.ci — zéro lien d'offre extrait, quel que soit le motif essayé.
+#   RÉOUVERT LE 18/12/2026 — « rendu en JavaScript » n'est plus un refus définitif. Une page
+#   en JavaScript interroge une API, et cette API, elle, répond en JSON. C'est ainsi que
+#   FUN-MOOC est entré le 13/12 et l'ANIP le 18/12. La méthode, pour la prochaine fois :
+#   ouvrir la page dans un navigateur sans tête, écouter les réponses de type JSON, garder
+#   celle qui porte la liste, et la déclarer en `kind: "json"`. Les deux sites ci-dessus
+#   n'ont PAS été re-sondés de cette façon : ils restent écartés faute de mesure, pas faute
+#   de méthode.
 #
 # Accès refusé à un lecteur automatique (on ne contourne pas) :
 #   · anpe.bj — http 503 sur toutes les tentatives.
@@ -13425,6 +13490,21 @@ _euraxess_working = None  # mémorise le template qui a répondu (évite de re-s
 # on se présente avec un User-Agent de navigateur.
 _BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"
 
+def _texte_de_flux(brut) -> str:
+    """Le texte d'une source extérieure, rendu lisible : balises retirées, entités décodées,
+    espaces normalisés (l'espace insécable compris).
+
+    Posé le 18/12/2026. Les trois lecteurs (RSS, HTML, JSON) faisaient chacun leur part, et
+    `fetch_json_listing` était le seul à ne pas décoder les entités : l'API de l'ANIP rend son
+    texte en HTML, et une offre s'affichait « Date&nbsp;limite&nbsp;pour&nbsp;postuler ». Au
+    delà du laid, la lecture des dates limites ne retrouvait plus la date et l'offre périmée
+    repassait. Un seul endroit, désormais, pour les trois.
+    """
+    t = re.sub(r"<[^>]+>", " ", str(brut or ""))
+    t = _htmlmod.unescape(t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def _rss_regex(text: str) -> list:
     """Extraction RSS tolérante (feeds WordPress mal formés : & nus, CDATA). Renvoie [] si pas d'items."""
     def _tag(block, tag):
@@ -13432,9 +13512,9 @@ def _rss_regex(text: str) -> list:
         return m.group(1) if m else ""
     out = []
     for block in re.findall(r"<item[ >].*?</item>", text, re.S | re.I):
-        titre = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", _tag(block, "title"))).strip()
+        titre = _texte_de_flux(_tag(block, "title"))
         link = _htmlmod.unescape(_tag(block, "link")).strip()
-        desc = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", _tag(block, "description"))).strip()[:300]
+        desc = _texte_de_flux(_tag(block, "description"))[:300]
         if titre and link:
             out.append({"titre": titre, "url": link, "resume": desc, "date": ""})
     return out
@@ -13521,8 +13601,7 @@ async def fetch_html_listing(url: str, motif: str) -> list:
             if not re.search(motif, lien):
                 continue
             lien = lien if lien.startswith("http") else base + lien
-            titre = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", texte))
-            titre = re.sub(r"\s+", " ", titre).strip()
+            titre = _texte_de_flux(texte)
             # Un lien de catégorie ou de pagination n'a pas de titre d'offre : on l'écarte.
             if len(titre) < 15 or lien in vus:
                 continue
@@ -13536,15 +13615,42 @@ async def fetch_html_listing(url: str, motif: str) -> list:
         return []
 
 
-async def fetch_json_listing(url: str, chemin: str, champs: dict) -> list:
+def _json_champ(obj, chemin: str):
+    """Descend un chemin pointé dans un objet JSON : « media.0 », « type.name », « titre ».
+
+    Ajouté le 18/12/2026 pour l'ANIP, dont chaque offre porte son avis officiel dans
+    `media[0]` et non dans un champ plat. Une clé sans point se comporte exactement
+    comme avant — l'ancien appel reste l'ancien appel.
+    """
+    cur = obj
+    for part in str(chemin or "").split("."):
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            return None
+        if cur is None:
+            return None
+    return cur
+
+
+async def fetch_json_listing(url: str, chemin: str, champs: dict,
+                             base_liens: str = "", titre_min: int = 15) -> list:
     """Lit un catalogue exposé en JSON (API publique) et le ramène au format commun.
 
     Ajouté le 13/12/2026 pour FUN-MOOC, qui construit sa page en JavaScript mais publie
     une API ouverte. Sans ce lecteur, un catalogue entier de formations francophones
     gratuites restait invisible — alors qu'il suffisait de demander au bon endroit.
 
-    `chemin` : la clé qui porte la liste dans la réponse (« objects », « results »…).
-    `champs` : la correspondance {notre_champ: clé_de_la_source}.
+    `chemin` : la clé qui porte la liste dans la réponse (« objects », « results », « data »…).
+    `champs` : la correspondance {notre_champ: clé_de_la_source}, chemin pointé accepté.
+    `base_liens` : préfixe des liens RELATIFS quand l'API et le site public ne sont pas sur
+        le même domaine (apiportail.anip.bj sert les données, anip.bj reçoit les visiteurs).
+        Vide = l'hôte de l'API, comme avant.
+    `titre_min` : longueur minimale du titre. 15 par défaut, parce qu'un catalogue de
+        formations sert des libellés longs et que les titres courts y sont du bruit. Une
+        source d'EMPLOIS officielle n'a pas ce bruit : « COMPTABLE » est un vrai poste.
     """
     try:
         r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0,
@@ -13561,22 +13667,25 @@ async def fetch_json_listing(url: str, chemin: str, champs: dict) -> list:
     brut = data.get(chemin) if isinstance(data, dict) else data
     if not isinstance(brut, list):
         return []
-    base = re.match(r"https?://[^/]+", url)
-    base = base.group(0) if base else ""
+    if base_liens:
+        base = base_liens.rstrip("/")
+    else:
+        m = re.match(r"https?://[^/]+", url)
+        base = m.group(0) if m else ""
     out, vus = [], set()
     for o in brut[:40]:
         if not isinstance(o, dict):
             continue
-        titre = str(o.get(champs.get("titre", "title"), "") or "").strip()
-        lien = str(o.get(champs.get("url", "url"), "") or "").strip()
+        titre = _texte_de_flux(_json_champ(o, champs.get("titre", "title")))
+        lien = str(_json_champ(o, champs.get("url", "url")) or "").strip()
         if lien and not lien.startswith("http"):
-            lien = base + lien
-        if len(titre) < 15 or not lien or lien in vus:
+            lien = base + ("" if lien.startswith("/") else "/") + lien.lstrip("/")
+        if len(titre) < titre_min or not lien or lien in vus:
             continue
         vus.add(lien)
-        resume = str(o.get(champs.get("resume", "introduction"), "") or "")
+        resume = _texte_de_flux(_json_champ(o, champs.get("resume", "introduction")))
         out.append({"titre": titre[:160], "url": lien,
-                    "resume": re.sub(r"<[^>]+>", " ", resume)[:300].strip(), "date": ""})
+                    "resume": resume[:300].strip(), "date": ""})
     return out
 
 async def ingest_feeds() -> int:
@@ -13588,7 +13697,9 @@ async def ingest_feeds() -> int:
             items = await fetch_html_listing(url, meta["motif"])
         elif _kind == "json":
             items = await fetch_json_listing(url, meta.get("chemin", "objects"),
-                                             meta.get("champs", {}))
+                                             meta.get("champs", {}),
+                                             base_liens=meta.get("base_liens", ""),
+                                             titre_min=int(meta.get("titre_min", 15)))
         else:
             items = await fetch_rss(url)
         for it in items:
@@ -13845,7 +13956,7 @@ async def fetch_euraxess(query: str) -> list:
                 best = {}
                 for m in re.finditer(r'<a\s+[^>]*href="(/jobs/\d+)"[^>]*>(.*?)</a>', r.text, re.S | re.I):
                     href = m.group(1)
-                    titre = _htmlmod.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", m.group(2))).strip())
+                    titre = _texte_de_flux(m.group(2))
                     if len(titre) >= 6 and (href not in best or len(titre) > len(best[href])):
                         best[href] = titre
                 for href, titre in list(best.items())[:25]:

@@ -163,3 +163,53 @@ def test_la_purge_tourne_dans_le_cron_de_collecte():
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
     deb = src.index("async def collect(")
     assert "opp_store.purge_perimees()" in src[deb:deb + 900]
+
+
+# ── « 27 décembre », sans année · mesuré sur l'ANIP le 18/12/2026 ────────────────────────
+# 8 des 11 offres de l'ANIP écrivent leur date limite SANS année : « Date limite pour
+# postuler : dimanche 27 décembre à 23h59 mn (heure de Cotonou) ». Aucune échéance n'était
+# lue, donc aucune ne pouvait expirer : l'offre serait restée affichée en février.
+
+def test_une_date_limite_sans_annee_est_lue():
+    assert main._lit_dates_limite("dimanche 27 décembre à 23h59",
+                                  sans_annee=True, aujourdhui=date(2026, 12, 18)) == [date(2026, 12, 27)]
+
+
+def test_lannee_retenue_est_loccurrence_la_plus_proche():
+    """Le 18 décembre, « 27 décembre » est dans neuf jours, pas dans un an.
+    Le 2 janvier, le même texte désigne six jours PLUS TÔT : l'offre est close."""
+    lu = main._lit_dates_limite("avant le 27 décembre", sans_annee=True,
+                                aujourdhui=date(2026, 12, 18))
+    assert lu == [date(2026, 12, 27)]
+    lu = main._lit_dates_limite("avant le 27 décembre", sans_annee=True,
+                                aujourdhui=date(2027, 1, 2))
+    assert lu == [date(2026, 12, 27)]
+    lu = main._lit_dates_limite("avant le 15 janvier", sans_annee=True,
+                                aujourdhui=date(2026, 12, 18))
+    assert lu == [date(2027, 1, 15)]
+
+
+def test_sans_annee_est_desactive_par_defaut():
+    """Le défaut ne bouge pas : les appels existants lisent exactement comme avant."""
+    assert main._lit_dates_limite("dimanche 27 décembre à 23h59") == []
+    assert main._lit_dates_limite("27 décembre 2026") == [date(2026, 12, 26) + timedelta(days=1)]
+
+
+def test_une_date_sans_mot_decheance_ne_devient_pas_une_echeance():
+    """L'erreur chère, et la raison du défaut à faux : « publié le 3 novembre » n'est pas
+    une date limite. `_echeance_de_loffre` ne lit que la fenêtre qui suit un mot d'échéance."""
+    assert main._echeance_de_loffre("Chargé de projet",
+                                    "Publié le 3 novembre. Dossier en ligne.") == ""
+
+
+def test_lecheance_anip_est_calculee_a_lecriture():
+    """Le texte réel d'une offre ANIP, tel que l'API le rend une fois décodé."""
+    resume = ("Date limite pour postuler : dimanche 27 décembre à 23h59 mn (heure de Cotonou). "
+              "Employeur : Agence nationale d'identification des personnes.")
+    ech = main._echeance_de_loffre("INGENIEUR DevSecOps", resume)
+    assert ech.endswith("-12-27") and ech.startswith("20")
+
+
+def test_une_annee_explicite_reste_prioritaire():
+    """Quand l'année est écrite, c'est elle qui compte — pas l'occurrence la plus proche."""
+    assert main._echeance_de_loffre("Poste", "Date limite : 19 octobre 2026.") == "2026-10-19"

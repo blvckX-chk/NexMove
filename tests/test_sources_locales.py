@@ -584,3 +584,138 @@ def test_la_recherche_web_ne_dit_plus_en_ligne_par_defaut():
     Cotonou partait donc chercher des MOOC."""
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
     assert "meilleures formations certifications en ligne" not in src
+
+
+# ── ANIP · une page en JavaScript lue par son API (18/12/2026) ───────────────────────────
+# Le Propriétaire a demandé https://anip.bj/nous-rejoindre. La page servie ne contient AUCUN
+# lien d'offre : 19 href, dont dix fragments JavaScript. Mesuré, puis contourné par la voie
+# normale — l'API que cette page interroge. Les données ci-dessous sont la forme RÉELLE
+# relevée ce jour-là, réduite à quatre articles.
+
+def _anip():
+    return next(s for s in main.SOURCE_CATALOG if "anip" in s["url"])
+
+
+_ANIP_DATA = {
+    "data": [
+        {"uid": "a37bc4a9", "name": "ADMINISTRATEUR DE BASE DE DONNEES",
+         "slug": "administrateur_de_base_de_donnees",
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": ["https://apiportail.anip.bj/media/120/1797519757_a.pdf"],
+         "content": "<p><strong>Date&nbsp;limite&nbsp;pour&nbsp;postuler</strong>&nbsp;:"
+                    "&nbsp;dimanche&nbsp;27&nbsp;décembre&nbsp;2026.</p>"},
+        {"uid": "b1", "name": "INGENIEUR DevSecOps", "slug": "ingenieur-devsecops",
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": ["https://apiportail.anip.bj/media/121/b.pdf"],
+         "content": "<p>Date limite : 27 décembre 2026.</p>"},
+        {"uid": "c1", "name": "COMPTABLE", "slug": "comptable",          # titre court, vrai poste
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": ["https://apiportail.anip.bj/media/122/c.pdf"], "content": ""},
+        {"uid": "d1", "name": "POSTE SANS AVIS PUBLIE", "slug": "sans-avis",
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": [], "content": ""},                                    # pas de lien -> écarté
+    ]
+}
+
+
+def _lire_anip(monkeypatch, data=None):
+    src = _anip()
+
+    class _Client:
+        async def get(self, u, **k):
+            return _RepJson(data if data is not None else _ANIP_DATA)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    return _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"],
+                                        base_liens=src.get("base_liens", ""),
+                                        titre_min=int(src.get("titre_min", 15))))
+
+
+def test_anip_est_declaree_et_ne_demande_que_les_recrutements():
+    """gouv.bj mélange recrutements et avis de marché, et il faut filtrer l'URL. L'ANIP
+    sépare les deux à la source : on demande le type « Recrutement » et rien d'autre."""
+    src = _anip()
+    assert src["kind"] == "json" and src["type"] == "emploi" and src["scope"] == "local"
+    assert "type=a2f369b7-1806-4831-9889-762198fe7b0f" in src["url"]
+    assert src["chemin"] == "data"
+
+
+def test_anip_chaque_offre_porte_son_propre_avis(monkeypatch):
+    """Aucune offre n'a de page publique : le bouton ouvre le PDF. Si on pointait toutes les
+    offres sur /nous-rejoindre, le dédoublon par URL n'en garderait qu'une sur dix."""
+    items = _lire_anip(monkeypatch)
+    liens = [i["url"] for i in items]
+    assert len(liens) == len(set(liens)) == 3, items      # le poste sans avis est écarté
+    assert all(u.endswith(".pdf") for u in liens)
+
+
+def test_anip_un_titre_court_reste_une_offre(monkeypatch):
+    """« COMPTABLE » fait 9 caractères. Le seuil de 15 vient du catalogue de formations,
+    où les titres courts sont du bruit ; sur une source d'emplois officielle, c'est un poste."""
+    titres = [i["titre"] for i in _lire_anip(monkeypatch)]
+    assert "COMPTABLE" in titres
+
+
+def test_anip_le_texte_arrive_lisible_et_la_date_limite_reste_trouvable(monkeypatch):
+    """Le contenu est du HTML à entités. Sans décodage, l'utilisateur lisait
+    « Date&nbsp;limite&nbsp;pour&nbsp;postuler » — et la lecture des dates limites, qui
+    décide d'afficher ou non une offre périmée, ne retrouvait plus la date."""
+    premier = _lire_anip(monkeypatch)[0]
+    assert "&nbsp;" not in premier["resume"] and "<" not in premier["resume"]
+    assert "Date limite pour postuler : dimanche 27 décembre 2026." in premier["resume"]
+
+
+def test_anip_sans_api_aucune_invention(monkeypatch):
+    """Si l'API ne répond pas, on ne retombe pas sur la page publique : on ne sert rien."""
+    class _Client:
+        async def get(self, u, **k):
+            return _RepJson({}, code=503)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    src = _anip()
+    assert _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"])) == []
+
+
+# ── La famille : le texte venu d'une source extérieure ───────────────────────────────────
+
+def test_le_texte_de_flux_decode_les_entites_et_normalise():
+    f = main._texte_de_flux
+    assert f("<p>Date&nbsp;limite&nbsp;: 27&nbsp;d\u00e9cembre</p>") == "Date limite : 27 décembre"
+    assert f("Bac&nbsp;+&nbsp;3 &amp; plus") == "Bac + 3 & plus"
+    assert f("A &lt;b&gt;gras&lt;/b&gt;") == "A <b>gras</b>"       # entités rendues, pas interprétées
+    assert f(None) == "" and f("") == ""
+
+
+@pytest.mark.parametrize("lecteur", ["rss", "html", "json"])
+def test_aucun_lecteur_ne_laisse_passer_une_entite(monkeypatch, lecteur):
+    """La correction du 18/12 porte sur la FAMILLE : les trois lecteurs de sources passent
+    par le même nettoyage. Un seul d'entre eux l'oubliait, et c'était le lecteur JSON."""
+    if lecteur == "rss":
+        flux = ("<rss><channel><item><title>Chef&nbsp;de&nbsp;projet</title>"
+                "<link>https://x.test/1</link>"
+                "<description>Bac&nbsp;+&nbsp;5</description></item></channel></rss>")
+        items = main._rss_regex(flux)
+    elif lecteur == "html":
+        page = ('<a href="/offres/chef-de-projet-numerique-senior-a-cotonou">'
+                'Chef&nbsp;de&nbsp;projet&nbsp;num\u00e9rique senior</a>')
+
+        class _Client:
+            async def get(self, u, **k):
+                return _Rep(page)
+        monkeypatch.setattr(main, "http", lambda: _Client())
+        items = _run(main.fetch_html_listing("https://x.test/offres",
+                                             r"/offres/[a-z0-9][a-z0-9-]{12,}$"))
+    else:
+        items = _lire_anip(monkeypatch)
+    assert items, lecteur
+    for champ in ("titre", "resume"):
+        assert not any("&nbsp;" in (i.get(champ) or "") for i in items), (lecteur, items)
+
+
+def test_un_chemin_pointe_descend_dans_lobjet():
+    """`media.0`, `type.name`, et une clé simple comme avant."""
+    o = {"name": "X", "media": ["a.pdf", "b.pdf"], "type": {"name": "Recrutement"}}
+    assert main._json_champ(o, "name") == "X"
+    assert main._json_champ(o, "media.0") == "a.pdf"
+    assert main._json_champ(o, "type.name") == "Recrutement"
+    assert main._json_champ(o, "media.9") is None          # index hors liste
+    assert main._json_champ(o, "absent.x") is None         # chemin inexistant
+    assert main._json_champ(None, "name") is None
