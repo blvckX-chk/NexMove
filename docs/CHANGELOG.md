@@ -2,6 +2,60 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.50 — « Colle le texte à traduire » — à quelqu'un qui venait de le coller
+
+Demandé par le Propriétaire : *« vérifier la traduction »*. Vérifiée sur sept tournures
+naturelles. **Les sept étaient cassées.**
+
+### Ce que la mesure a donné
+
+| Message | Avant | Après |
+|---|---|---|
+| « traduis ce texte : Dear Sir, … » | `/traduire` **sans texte** | `/traduire` + le texte |
+| « traduis ceci en portugais : Bom dia » | traduit **en anglais**, annoncé « → anglais » | **portugais** |
+| « mets ça en anglais » | traduit le mot « ça » | le **message d'avant**, cité |
+| « traduis mon diplôme » | traduit le mot « diplôme » | **demande la pièce** |
+
+Le routeur ne rend qu'un **nom de commande** : le message d'origine était jeté en route. En
+production, cela donnait — pour un outil qui marchait très bien — quelqu'un qui colle sa
+lettre d'admission et s'entend répondre *« Colle le texte à traduire »*. **On réclame ce
+qu'on vient de recevoir.**
+
+### Quatre défauts, une seule famille
+
+1. **Le texte perdu par le routage.** Le routeur transmet désormais le message tel quel ; il
+   ne lit plus la demande. **Une seule fonction la lit** (`_lecture_demande_traduction`) —
+   deux lectures, c'est deux comportements qui divergent, et c'est exactement ce qui était
+   arrivé aux dates limites en v4.44.
+2. **La langue ignorée — et faussement annoncée.** « en espagnol » était reconnu par le
+   routeur ; le gestionnaire ne savait faire que FR↔EN, en affichant « → anglais ».
+   Accepter une demande qu'on n'honore pas est mauvais ; l'annoncer est pire. Sept langues
+   lues, et la langue se cherche dans la **tournure**, jamais dans le corps : une annonce
+   qui dit « cours dispensés en anglais » ne demande rien.
+3. **« ça », c'est le message d'avant.** Repris de la conversation — **et cité** dans la
+   réponse : si on s'est trompé de « ça », la personne doit pouvoir le voir.
+4. **Une pièce désignée se demande.** « traduis mon diplôme » pointe un document qu'on n'a
+   pas. On le demande (avec `/extraire` pour une photo) ; on ne traduit ni le mot
+   « diplôme », ni le message précédent à sa place.
+
+Et la coupe des textes longs est **annoncée** : au-delà de 3 000 caractères, on dit combien
+il reste. Traduire le début et le présenter comme « la traduction » fait déposer un dossier
+amputé.
+
+### La même famille, deux membres de plus (trouvés par grep, pas de mémoire)
+
+Le routeur jetait aussi le **chiffre** et les **pages** :
+
+- *« il faut le mettre à 500 ko »* → compressait vers **2 Mo**, le défaut. Le site refusait
+  de nouveau le fichier, et la personne en concluait que l'outil ne marche pas. Un poids
+  **actuel** (« mon pdf fait 8 Mo ») reste ignoré : ce n'est pas une cible.
+- *« découpe les pages 2-5 »* → s'entendait répondre « Indique les pages à garder ».
+
+Plus trois conjugaisons que les motifs ne couvraient pas, pour des outils qui existaient
+déjà : « trop lourd**e** » au féminin, « gard**e** » sans -r, « rédui**s** » sans -re — et
+*« le site refuse mon fichier »*, pourtant cité en exemple dans le code depuis le début.
+Un CV « trop long » reste un problème de contenu, pas de poids : vérifié par test.
+
 ## v4.49 — Les modèles de CV : de 10 à 61, et un qui était illisible
 
 Demandé par le Propriétaire : *« enchaîne sur les modèles graphiques des CV, niveau expert senior, en prenant en compte toutes les règles nécessaires et éventualités »* (au moins 50 modèles).
