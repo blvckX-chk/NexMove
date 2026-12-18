@@ -137,3 +137,99 @@ def test_le_cv_ats_reste_intact():
     buf = main.build_cv_pdf(PROFILS["normal"], titre="Aide-soignante", resume="Résumé",
                             competences=["Soins"], style="ats")
     assert len(buf.getvalue()) > 1000
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════
+# LES MODÈLES À LA DEMANDE · « un CV sobre en bleu marine avec une colonne à gauche »
+# Demandé par le Propriétaire. La règle qui tient tout : on honore la demande, ou on dit
+# exactement en quoi on s'en est écarté. Rendre du marine à quelqu'un qui a demandé du
+# turquoise, sans rien dire, c'est lui faire croire qu'il a choisi.
+# ══════════════════════════════════════════════════════════════════════════════════════
+
+def test_une_phrase_donne_la_forme_et_la_couleur():
+    tpl, _notes, inconnus = main._cv_depuis_description(
+        "un CV sobre en bleu marine avec une colonne à gauche")
+    assert tpl["layout"] == "sidebar"
+    assert tpl["accent"] == "#1A237E"
+    assert inconnus == [], inconnus
+
+
+def test_deux_mots_pour_une_couleur_ne_font_pas_une_erreur():
+    """« bleu marine » : le second mot précise le premier, il n'est pas incompris."""
+    for phrase in ("bleu marine", "vert émeraude, colonne latérale", "bleu nuit minimal"):
+        _tpl, _n, inconnus = main._cv_depuis_description(phrase)
+        assert inconnus == [], (phrase, inconnus)
+
+
+def test_une_couleur_hors_palette_est_fabriquee():
+    tpl, _notes, _i = main._cv_depuis_description("quelque chose de turquoise")
+    assert tpl.get("_sur_mesure") is True
+    assert main._contraste_sur_blanc(tpl["accent"]) >= main.CV_CONTRASTE_MIN
+
+
+def test_une_couleur_trop_claire_est_foncee_et_on_le_dit():
+    """Le turquoise demandé (#0D9488) vaut 3,74 : illisible imprimé. On le FONCE — on ne le
+    remplace pas par une autre couleur — et la note le dit."""
+    tpl, notes, _i = main._cv_depuis_description("turquoise")
+    assert main._contraste_sur_blanc(tpl["accent"]) >= main.CV_CONTRASTE_MIN
+    assert notes and "fonc" in notes[0].lower(), notes
+
+
+def test_un_fond_plein_quasi_noir_est_eclairci_et_on_le_dit():
+    tpl, notes, _i = main._cv_depuis_description("noir, bannière")
+    assert main._contraste_sur_blanc(tpl["accent"]) <= main.CV_ENCRE_LOURDE
+    assert notes and "clairci" in notes[0].lower(), notes
+
+
+def test_la_teinte_est_conservee_quand_on_corrige():
+    """On ajuste la CLARTÉ, jamais la teinte : du turquoise corrigé reste du turquoise."""
+    import colorsys
+    for depart in ("#0D9488", "#22C55E", "#F59E0B"):
+        for plein in (True, False):
+            arrivee, _note = main._ajuste_pour_impression(depart, plein)
+            t1 = colorsys.rgb_to_hls(*[int(depart.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)])[0]
+            t2 = colorsys.rgb_to_hls(*[int(arrivee.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)])[0]
+            assert abs(t1 - t2) < 0.02, (depart, arrivee, plein)
+
+
+def test_toute_description_donne_un_modele_imprimable():
+    """La garantie de fond : quoi qu'on demande, ce qui sort est lisible — et imprimable sur
+    un fond plein. Une description ne peut pas produire un CV illisible."""
+    mots = (list(main._CV_MOTS_COULEUR) + list(main._CV_MOTS_FORME) + list(main._CV_MOTS_AMBIANCE))
+    for mot in mots:
+        for forme in ("", " bannière", " colonne", " minimal", " centré", " bandeau"):
+            tpl, _n, _i = main._cv_depuis_description(mot + forme)
+            assert tpl, (mot, forme)
+            c = main._contraste_sur_blanc(tpl["accent"])
+            assert c >= main.CV_CONTRASTE_MIN, (mot, forme, c)
+            if main._CV_LAYOUTS[tpl["layout"]][2]:
+                assert c <= main.CV_ENCRE_LOURDE, (mot, forme, c)
+
+
+def test_rien_compris_ne_rend_pas_le_defaut_en_silence():
+    """Pire qu'une erreur annoncée : une personne qui croit avoir choisi."""
+    for phrase in ("je veux un truc joli", "fais-moi quelque chose", "stp"):
+        tpl, _n, _i = main._cv_depuis_description(phrase)
+        assert tpl is None, (phrase, tpl)
+
+
+def test_ce_quon_na_pas_compris_est_remonte():
+    _tpl, _n, inconnus = main._cv_depuis_description("bleu ciel pastel")
+    assert "pastel" in inconnus, inconnus
+
+
+def test_un_modele_sur_mesure_se_fabrique_vraiment():
+    """Le modèle à la demande n'est pas dans _CV_TEMPLATES : il doit traverser tout le
+    chemin de rendu comme les autres, y compris sur un profil hostile."""
+    for phrase in ("turquoise, bannière", "doré centré", "rose, colonne", "noir bannière"):
+        tpl, _n, _i = main._cv_depuis_description(phrase)
+        for nom_p, profil in PROFILS.items():
+            buf = main.build_cv_pdf(profil, titre="Titre", resume="Résumé « test » & <co>",
+                                    competences=[f"C{i}" for i in range(30)],
+                                    style="graphic", template=tpl)
+            assert len(buf.getvalue()) > 1000, (phrase, nom_p)
+
+
+def test_un_nom_de_modele_connu_passe_toujours_par_la_liste():
+    """La description ne doit pas court-circuiter les 61 : « bandeau-prune » reste exact."""
+    assert main._resolve_cv_template("bandeau-prune")["label"] == "Bandeau Prune"

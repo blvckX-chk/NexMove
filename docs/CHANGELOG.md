@@ -2,6 +2,51 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.51 — Le CV qu'on décrit, pas celui qu'on choisit dans une liste
+
+Demandé par le Propriétaire : fabriquer le modèle **d'après la description**, pas seulement le
+choisir. `/cv un CV sobre en bleu marine avec une colonne à gauche` fonctionne maintenant.
+
+### La règle qui tient tout
+
+**On honore la demande, ou on dit exactement en quoi on s'en est écarté.** Rendre du marine à
+quelqu'un qui a demandé du turquoise, sans rien dire, c'est lui faire croire qu'il a choisi.
+C'est pire qu'une erreur annoncée.
+
+### Ce que ça change
+
+| Demande | Avant | Après |
+|---|---|---|
+| « un CV sobre en bleu marine avec une colonne à gauche » | menu des formats | **Colonne Marine** |
+| « quelque chose de turquoise » | — | couleur **fabriquée**, foncée pour rester lisible, et on le dit |
+| « noir, bannière » | — | **éclaircie** : une bannière quasi noire sort baveuse et vide une cartouche |
+| « je veux un truc joli » | CV par défaut, en silence | « je n'ai pas compris », avec les mots qui marchent |
+
+### Les corrections sont annoncées, et la teinte est conservée
+
+Quand une couleur demandée ne passe pas, on **bouge sa clarté, jamais sa teinte** : du
+turquoise corrigé reste du turquoise. Deux contraintes, toutes deux mesurées :
+
+- contraste **≥ 4,5** sur blanc — sinon le texte de cette couleur devient illisible une fois
+  imprimé puis photocopié, et sur certaines mises en page c'est le **nom du candidat** ;
+- sur un **fond plein**, pas plus de **14** — une grande surface en quasi-noir sort baveuse,
+  coûte une cartouche, et se fait parfois refuser au tirage.
+
+### Et ce qu'on n'a pas compris se dit
+
+« bleu ciel pastel » rend du bleu, **et signale** qu'il n'a rien su faire de « pastel ». Les
+mots de liaison (« avec », « grande », « joli ») ne sont jamais comptés comme incompris, et
+« bleu marine » est bien une seule couleur, pas un mot suivi d'une erreur.
+
+### Vérifications
+
+`tests/test_cv_modeles.py` passe de 10 à 21 tests. Le plus utile boucle sur **tout le
+vocabulaire** — 70 couleurs, formes et ambiances × 6 formes — et vérifie que **toute**
+description produit un modèle lisible et imprimable. Les modèles sur mesure, qui ne sont pas
+dans les 61, sont rendus pour de vrai sur les trois profils, dont le profil hostile.
+
+**1485 tests** passent (1 ignoré).
+
 ## v4.50 — « Colle le texte à traduire » — à quelqu'un qui venait de le coller
 
 Demandé par le Propriétaire : *« vérifier la traduction »*. Vérifiée sur sept tournures

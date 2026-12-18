@@ -10,6 +10,7 @@ Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autre
 """
 import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re, shutil, unicodedata
 import calendar
+import colorsys
 import html as _htmlmod
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
@@ -114,7 +115,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.50.0"
+VERSION         = "4.51.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -7962,6 +7963,9 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                    f"*1. La forme* (tape l'une d'elles) :\n{_formes}\n\n"
                    f"*2. La couleur* — remplace la fin : `/cv bandeau-prune`\n_{_couleurs}_\n\n"
                    "Un seul mot suffit aussi : `/cv prune`, `/cv colonne`.\n\n"
+                   "*3. Ou décris-le* — `/cv un CV sobre en bleu marine avec une colonne à "
+                   "gauche`. Je fabrique la couleur même si elle n'est pas dans la liste, et "
+                   "je te dis si j'ai dû la corriger pour qu'elle reste lisible à l'impression.\n\n"
                    "_Rappel : pour *postuler en ligne*, garde le CV *ATS*. Le graphique est pour "
                    "un envoi direct ou LinkedIn._")
             session["_kb_options"] = [(lab, f"act:tpl_{lay}-marine")
@@ -7978,6 +7982,26 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         elif arg in ("deux", "les deux", "2", "tous", "both"):
             ok = await _deliver_cv(session, "deux")
             msg = "✅ Tes *deux CV* sont envoyés : **ATS** (robots de tri) + **graphique** (envoi direct)." if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
+        elif len(arg) >= 4 and (_tpl_demande := _cv_depuis_description(arg))[0]:
+            # LA DESCRIPTION, pas le nom du modèle. « un CV sobre en bleu marine avec une
+            # colonne à gauche » n'est dans aucune liste — et personne ne devrait avoir à
+            # apprendre nos noms de modèles pour obtenir ce qu'il décrit.
+            _tpl, _notes, _inconnus = _tpl_demande
+            ok = await _deliver_cv(session, "graphic", template=_tpl)
+            if ok:
+                msg = f"✅ *CV graphique · {_tpl['label']}* envoyé."
+                for _n in _notes:
+                    msg += f"\n\n⚠️ {_n}."
+                if _inconnus:
+                    # Ce qu'on n'a pas compris se dit. Laisser croire qu'on a tout pris en
+                    # compte, c'est laisser quelqu'un penser qu'il a choisi.
+                    msg += ("\n\n_Je n'ai pas su quoi faire de : "
+                            + ", ".join(f"« {x} »" for x in _inconnus[:4])
+                            + ". Dis-moi une forme (colonne, bannière, bandeau, minimal, centré) "
+                              "et une couleur, et je refais._")
+                msg += "\n\n_Autre essai ? Décris-le simplement, ou tape `/cv modeles`._"
+            else:
+                msg = _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
         else:
             msg = ("📄 *Quel format de CV veux-tu ?*\n\n"
                    + _ATS_INFO + "\n\n"
@@ -10633,7 +10657,11 @@ _CV_ALIAS = {
     "sidebar-marine": "sidebar-marine",  "sidebar-anthracite": "sidebar-ardoise",
 }
 
-def _resolve_cv_template(name: str) -> dict:
+def _resolve_cv_template(name) -> dict:
+    # Un modèle fabriqué à la demande arrive déjà sous forme de dictionnaire : on le rend tel
+    # quel, sinon la couleur demandée serait silencieusement remplacée par celle du défaut.
+    if isinstance(name, dict) and name.get("accent"):
+        return name
     key = (name or "").strip().lower().replace(" ", "-").replace("é", "e").replace("è", "e")
     key = _CV_ALIAS.get(key, key)
     if key in _CV_TEMPLATES:
@@ -10645,6 +10673,161 @@ def _resolve_cv_template(name: str) -> dict:
         if key and (k.startswith(key) or k.endswith(key)):
             return _CV_TEMPLATES[k]
     return _CV_TEMPLATES[_CV_TEMPLATE_DEFAULT]
+
+# ══════════════════════════════════════════════════════════════════════════════════════
+# MODÈLES DE CV À LA DEMANDE · « un CV sobre en bleu marine, avec une colonne à gauche »
+# ══════════════════════════════════════════════════════════════════════════════════════
+# Demandé par le Propriétaire : fabriquer le modèle d'après la DESCRIPTION, pas seulement
+# le choisir dans une liste. Les 61 modèles couvrent les demandes courantes ; ce qui manquait,
+# c'est la couleur que la palette n'a pas (« turquoise », « doré », « rose ») et le fait de
+# comprendre une phrase plutôt qu'un nom de modèle.
+#
+# LA RÈGLE QUI TIENT TOUT : on honore la demande, ou on dit exactement en quoi on s'en est
+# écarté. Rendre du marine à quelqu'un qui a demandé du turquoise, sans rien dire, c'est lui
+# faire croire qu'il a choisi. Et une couleur trop claire pour être lue reste refusée — mais
+# on la FONCE au lieu de la remplacer, parce que l'intention de couleur est respectable.
+_CV_MOTS_FORME = {
+    "colonne": "sidebar", "colonnes": "sidebar", "laterale": "sidebar", "latéral": "sidebar",
+    "laterale-gauche": "sidebar", "barre": "sidebar", "sidebar": "sidebar", "deux": "sidebar",
+    "banniere": "banniere", "bannière": "banniere", "bandeau-plein": "banniere",
+    "entete": "banniere", "en-tete": "banniere", "entête": "banniere", "header": "banniere",
+    "bandeau": "bandeau", "filet": "bandeau", "trait": "bandeau", "ligne": "bandeau",
+    "minimal": "minimal", "minimaliste": "minimal", "epure": "minimal", "épuré": "minimal",
+    "simple": "minimal", "depouille": "minimal", "dépouillé": "minimal", "clean": "minimal",
+    "centre": "centre", "centré": "centre", "symetrique": "centre", "symétrique": "centre",
+    "classique": "centre", "academique": "centre", "académique": "centre", "serif": "centre",
+}
+# Les mots d'AMBIANCE n'imposent rien : ils ne servent que si la forme n'est pas dite.
+_CV_MOTS_AMBIANCE = {
+    "sobre": ("minimal", "ardoise"), "discret": ("minimal", "ardoise"),
+    "professionnel": ("bandeau", "marine"), "corporate": ("bandeau", "ardoise"),
+    "moderne": ("banniere", "indigo"), "dynamique": ("banniere", "petrole"),
+    "elegant": ("centre", "terre"), "élégant": ("centre", "terre"),
+    "chaleureux": ("bandeau", "terre"), "creatif": ("banniere", "prune"),
+    "créatif": ("banniere", "prune"), "serieux": ("minimal", "encre"),
+    "sérieux": ("minimal", "encre"), "neutre": ("minimal", "ardoise"),
+}
+# Les couleurs qu'on sait nommer. Celles de la palette pointent vers elle ; les autres sont
+# fabriquées, puis corrigées pour l'impression si besoin.
+_CV_MOTS_COULEUR = {
+    "marine": "#1A237E", "bleu": "#1A237E", "bleu-marine": "#1A237E", "nuit": "#0B1326",
+    "bleu-nuit": "#0B1326", "indigo": "#3730A3", "petrole": "#155E75", "pétrole": "#155E75",
+    "canard": "#155E75", "turquoise": "#0D9488", "cyan": "#0E7490", "azur": "#1D4ED8",
+    "emeraude": "#0F766E", "émeraude": "#0F766E", "vert": "#166534", "foret": "#166534",
+    "forêt": "#166534", "sauge": "#3F6212", "olive": "#3F6212", "kaki": "#3F6212",
+    "terre": "#92400E", "ocre": "#92400E", "marron": "#78350F", "brun": "#78350F",
+    "brique": "#9A3412", "orange": "#9A3412", "rouge": "#991B1B", "bordeaux": "#7F1D1D",
+    "grenat": "#7F1D1D", "prune": "#6B21A8", "violet": "#6B21A8", "mauve": "#6B21A8",
+    "rose": "#9D174D", "fuchsia": "#9D174D", "magenta": "#9D174D",
+    "ardoise": "#334155", "gris": "#334155", "anthracite": "#1F2937", "acier": "#334155",
+    "encre": "#111418", "noir": "#111418", "dore": "#854D0E", "doré": "#854D0E",
+    "or": "#854D0E", "moutarde": "#854D0E", "jaune": "#854D0E",
+}
+
+# Mots de liaison d'une description : ni une forme, ni une couleur, et surtout pas une erreur.
+_CV_VIDES = frozenset("""avec sans dans pour quelque chose style modele modèle genre plutot
+plutôt graphique design cv curriculum vitae fait fais veux voudrais aimerais peux tape merci
+gauche droite haut bas cote côté couleur couleurs joli jolie beau belle truc version svp
+grand grande grands grandes petit petite large larges fine fines epais épais epaisse épaisse
+leger léger legere légère fonce foncé foncee foncée clair claire tres très assez """.split())
+
+def _hex_vers_hls(hexa: str) -> tuple:
+    h = str(hexa or "").lstrip("#")
+    r, v, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    return colorsys.rgb_to_hls(r, v, b)
+
+def _hls_vers_hex(t: float, lum: float, sat: float) -> str:
+    r, v, b = colorsys.hls_to_rgb(t, max(0.0, min(1.0, lum)), sat)
+    return "#%02X%02X%02X" % (round(r * 255), round(v * 255), round(b * 255))
+
+def _ajuste_pour_impression(hexa: str, fond_plein: bool) -> tuple:
+    """Rend (couleur, note). La TEINTE est conservée ; seule la clarté bouge.
+
+    Deux contraintes, toutes deux mesurées, jamais jugées à l'œil :
+      • contraste ≥ 4,5 sur blanc, sinon le texte de cette couleur est illisible une fois
+        imprimé puis photocopié — et sur certaines mises en page, c'est le NOM du candidat ;
+      • sur un fond plein (bannière, colonne), pas plus de 14 : une grande surface en
+        quasi-noir sort baveuse, vide une cartouche, et se fait parfois refuser au tirage.
+    """
+    teinte, lum, sat = _hex_vers_hls(hexa)
+    couleur, note = hexa, ""
+    # Trop claire pour être lue : on fonce, par pas de 2 %, jusqu'au seuil.
+    for _ in range(50):
+        if _contraste_sur_blanc(couleur) >= CV_CONTRASTE_MIN:
+            break
+        lum -= 0.02
+        couleur = _hls_vers_hex(teinte, lum, sat)
+        note = "foncée"
+    if fond_plein:
+        for _ in range(50):
+            if _contraste_sur_blanc(couleur) <= CV_ENCRE_LOURDE:
+                break
+            lum += 0.02
+            couleur = _hls_vers_hex(teinte, lum, sat)
+            note = "éclaircie"
+    return couleur, note
+
+def _cv_depuis_description(desc: str) -> tuple:
+    """Fabrique un modèle à partir d'une phrase. Rend (modèle, notes, mots_non_compris).
+
+    `modèle` vaut None quand RIEN n'a été reconnu : on ne rend pas le modèle par défaut en
+    silence, on dit quels mots fonctionnent. Une personne qui croit avoir choisi est plus mal
+    servie qu'une personne à qui on dit qu'on n'a pas compris.
+    """
+    brut = str(desc or "").strip().lower()
+    mots = [m for m in re.split(r"[^0-9a-zà-ÿ-]+", brut) if m]
+    forme = couleur = nom_couleur = ""
+    ambiance = ()
+    inconnus = []
+    for m in mots:
+        nu = m.replace("é", "e").replace("è", "e").replace("ê", "e")
+        if not forme and (m in _CV_MOTS_FORME or nu in _CV_MOTS_FORME):
+            forme = _CV_MOTS_FORME.get(m) or _CV_MOTS_FORME[nu]
+        elif m in _CV_MOTS_COULEUR or nu in _CV_MOTS_COULEUR:
+            # « bleu marine » : deux mots, une seule couleur. Le second n'est pas une erreur —
+            # le plus précis gagne, et on ne le compte jamais comme incompris.
+            if not couleur or m in _CV_ACCENTS or nu in _CV_ACCENTS:
+                couleur = _CV_MOTS_COULEUR.get(m) or _CV_MOTS_COULEUR[nu]
+                nom_couleur = m
+        elif m in _CV_MOTS_FORME or nu in _CV_MOTS_FORME:
+            pass                      # forme déjà choisie : un synonyme n'est pas une erreur
+        elif not ambiance and (m in _CV_MOTS_AMBIANCE or nu in _CV_MOTS_AMBIANCE):
+            ambiance = _CV_MOTS_AMBIANCE.get(m) or _CV_MOTS_AMBIANCE[nu]
+        elif len(m) >= 4 and m not in _CV_VIDES:
+            inconnus.append(m)
+    if not (forme or couleur or ambiance):
+        return None, [], inconnus
+    if ambiance:
+        forme = forme or ambiance[0]
+        if not couleur:
+            couleur, nom_couleur = _CV_ACCENTS[ambiance[1]][0], _CV_ACCENTS[ambiance[1]][1].lower()
+    forme = forme or _CV_TEMPLATES[_CV_TEMPLATE_DEFAULT]["layout"]
+    par_defaut = not couleur
+    if not couleur:
+        couleur, nom_couleur = _CV_ACCENTS["marine"]
+        nom_couleur = nom_couleur.lower()
+    lab_forme, police, fond_plein = _CV_LAYOUTS[forme]
+    ajustee, note = _ajuste_pour_impression(couleur, fond_plein)
+    notes = []
+    if note == "foncée":
+        notes.append(f"j'ai **foncé** le {nom_couleur} : tel quel, il passait sous le seuil de "
+                     "lisibilité une fois imprimé — et sur cette mise en page, c'est ton *nom* "
+                     "qui s'écrit dans cette couleur")
+    elif note == "éclaircie":
+        notes.append(f"j'ai **éclairci** le {nom_couleur} : une grande surface en quasi-noir "
+                     "sort baveuse à l'impression et vide une cartouche")
+    if par_defaut:
+        notes.append("tu n'as pas dit de couleur : j'ai pris le **marine**, et `/cv modeles` "
+                     "donne les douze autres")
+    cle = next((k for k, v in _CV_TEMPLATES.items()
+                if v["layout"] == forme and v["accent"].upper() == ajustee.upper()), "")
+    if cle:
+        tpl = dict(_CV_TEMPLATES[cle])
+    else:
+        suffixe = " ajusté" if note else ""
+        tpl = {"label": f"{lab_forme} {nom_couleur.capitalize()}{suffixe}", "accent": ajustee,
+               "layout": forme, "font": police, "_sur_mesure": True}
+    return tpl, notes, inconnus
 
 def _cv_experience_blocks(experience, s_body, s_bullet):
     out = []
@@ -10661,7 +10844,8 @@ def _cv_experience_blocks(experience, s_body, s_bullet):
 def build_cv_pdf(profil: dict, titre: str, resume: str, competences: list, style: str = "ats",
                  watermark: bool = False, template: str = None) -> io.BytesIO:
     """style='ats' : sobre, noir, une colonne -> lisible par les robots de tri (ATS).
-    style='graphic' : modèle graphique pro parmi _CV_TEMPLATES (param `template`)."""
+    style='graphic' : modèle graphique — une clé de _CV_TEMPLATES, ou un modèle fabriqué à la
+    demande (dictionnaire), passé dans `template`."""
     titre = _sanitize_doc_text(titre); resume = _sanitize_doc_text(resume)
     competences = [_sanitize_doc_text(c) for c in (competences or []) if _sanitize_doc_text(c)]
     graphic = (style == "graphic")
@@ -10883,9 +11067,12 @@ async def _send_docpack_word(session: dict) -> bool:
         logger.warning(f"[docx-ondemand] {e}")
         return False
 
-async def _deliver_cv(session: dict, style: str = "ats", template: str = None) -> bool:
+async def _deliver_cv(session: dict, style: str = "ats", template=None) -> bool:
     """Génère et envoie le CV dans le style demandé ('ats', 'graphic' ou 'deux'). Renvoie True si OK.
-    `template` : un des _CV_TEMPLATES pour le style graphique (défaut : moderne-bleu)."""
+
+    `template` : le NOM d'un modèle (une clé de `_CV_TEMPLATES`, un ancien nom, ou un nom
+    partiel), ou bien un modèle déjà fabriqué à la demande — un dictionnaire rendu par
+    `_cv_depuis_description()`. Défaut : `_CV_TEMPLATE_DEFAULT`."""
     profil = session.get("profil") or {}
     if not profil.get("identite"):
         return False
