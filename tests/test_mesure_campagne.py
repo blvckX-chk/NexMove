@@ -25,7 +25,7 @@ import pytest
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-import main  # noqa: E402
+import main
 
 WEB = RACINE / "web"
 LIEN_BOT = re.compile(r'href="https://t\.me/nex_move_bot(\?[^"]*)?"')

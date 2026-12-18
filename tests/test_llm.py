@@ -5,7 +5,7 @@ import os, sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 os.environ.setdefault("GEMINI_API_KEY", "")
 
-import llm  # noqa: E402
+import llm
 
 
 # ------------------ Parse JSON tolérant ------------------

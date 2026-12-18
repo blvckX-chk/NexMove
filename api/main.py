@@ -69,18 +69,12 @@ logger = logging.getLogger("forge-nex")
 logger.addHandler(handler)
 logger.setLevel(logging.INFO)
 
-GROQ_API_KEY    = os.getenv("GROQ_API_KEY", "")
-GROQ_URL        = "https://api.groq.com/openai/v1/chat/completions"
-CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY", "")
-GEMINI_API_KEY   = os.getenv("GEMINI_API_KEY", "")
-# Modèles LLM configurables par env : les fournisseurs déprécient régulièrement leurs modèles,
-# on peut donc les corriger sans toucher au code (juste .env + redémarrage).
-GROQ_MODEL       = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_MODEL_FAST  = os.getenv("GROQ_MODEL_FAST", "openai/gpt-oss-20b")
-CEREBRAS_MODEL   = os.getenv("CEREBRAS_MODEL", "gpt-oss-120b")
-CEREBRAS_MODEL_FAST = os.getenv("CEREBRAS_MODEL_FAST", "gemma-4-31b")
-GEMINI_MODEL     = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")   # gemini-2.0-flash déprécié
-GEMINI_MODEL_FAST = os.getenv("GEMINI_MODEL_FAST", "gemini-2.5-flash-lite")
+# ── Clés et modèles LLM : ILS APPARTIENNENT À `llm.py` ──────────────────────────────────
+# Retirés d'ici le 18/12/2026. Ils y étaient définis une première fois, puis RE-IMPORTÉS de
+# `llm.py` plus bas — et l'import gagne, toujours. Les copies d'ici ne servaient donc à rien,
+# sauf à mentir : `CEREBRAS_MODEL_FAST` valait « gemma-4-31b » ici et « llama3.1-8b » dans
+# `llm.py`. Personne ne lisait celle d'ici, donc personne ne l'a jamais vu.
+# Un seul propriétaire par constante. `main` les reçoit par l'import de `llm.py`.
 TRAD_MAX_CARACTERES = 3000   # au-delà, la coupe est ANNONCÉE (voir /traduire)
 OCR_LANG        = os.getenv("OCR_LANG", "fra+eng")   # packs tesseract requis: tesseract-ocr-fra tesseract-ocr-eng
 OCR_MAX_PAGES   = int(os.getenv("OCR_MAX_PAGES", "8"))
@@ -96,33 +90,21 @@ def _ocr_available() -> bool:
     except Exception:
         return False
 FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
-def _read_telegram_token():
-    tok = os.getenv("TELEGRAM_TOKEN", "") or os.getenv("TELEGRAM_BOT_TOKEN", "")
-    if tok:
-        return tok.strip()
-    for _p in ("data/telegram_token.txt", "/app/data/telegram_token.txt", "telegram_token.txt"):
-        try:
-            with open(_p) as _f:
-                _v = _f.read().strip()
-                if _v:
-                    return _v
-        except Exception:
-            pass
-    return ""
-
-TELEGRAM_TOKEN  = _read_telegram_token()
+# ── Jetons des canaux : ILS APPARTIENNENT À `channels.py` ───────────────────────────────
+# `TELEGRAM_TOKEN`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` et `MESSENGER_TOKEN` étaient
+# définis ici ET ré-importés de `channels.py` : l'import gagnait, et `_read_telegram_token`
+# existait en double, mot pour mot, dans les deux fichiers. Deux copies d'une lecture de
+# jeton, c'est deux endroits à corriger le jour où elle change — et un seul qu'on corrige.
+# Retirés le 18/12/2026 ; l'import de `channels.py` est désormais en haut, avec les autres.
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.52.0"
-WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
-WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
+VERSION         = "4.52.1"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
 META_APP_SECRET     = os.getenv("META_APP_SECRET", "")
-MESSENGER_TOKEN     = os.getenv("MESSENGER_TOKEN", "")
 MESSENGER_VERIFY_TOKEN = os.getenv("MESSENGER_VERIFY_TOKEN", "nexmove_verify")
 # --- Contact / support : où renvoyer les messages /contact ---
 ADMIN_CHAT_ID       = os.getenv("ADMIN_CHAT_ID", "")   # chat_id Telegram principal (forward /contact). Tape /id pour le connaître.
@@ -203,7 +185,7 @@ def _offre_apprentissage(offre: dict) -> bool:
                for m in _METIERS_MANUELS)
 
 
-def _diffusion_cost(n_targets: int, tous: bool = False, offre: dict = None) -> int:
+def _diffusion_cost(n_targets: int, tous: bool = False, offre: dict | None = None) -> int:
     """Crédits consommés par une diffusion. Barème simple et CONFIGURABLE (à affiner selon les
     critères business) : plancher + 1 crédit par tranche de destinataires + surcoût si « à tous ».
 
@@ -372,7 +354,7 @@ async def _rate_limit_mw(request: Request, call_next):
 # à chaque appel sortant (LLM, Tavily, Telegram, WhatsApp, Messenger). Le timeout est passé par requête.
 # ── Client HTTP partagé extrait dans http_client.py (PR-B) ──
 import httpx  # noqa: F401 — façade : des tests remplacent main.httpx
-from http_client import http, shutdown_http  # noqa: F401
+from http_client import http, shutdown_http
 
 @app.on_event("shutdown")
 async def _shutdown_http():
@@ -406,11 +388,31 @@ class MobilityRequest(BaseModel):
     contraintes: dict = Field(default={})
 
 # ── IA (LLM + embeddings + vision) extraite dans llm.py (PR-B) ──
-from llm import (call_groq, embed_text, semantic_scores, analyze_cv_image_vision, set_allow_premium,
+# Deux groupes, et la séparation n'est pas cosmétique : le premier est appelé par main, le
+# second ne l'est pas. Une exemption posée sur un import de douze lignes ne dit pas QUELS
+# noms elle couvre ; elle finit par couvrir un oubli. Chaque ré-export est sur sa ligne.
+# `GROQ_API_KEY` et `CEREBRAS_API_KEY` ont été retirés de cette liste le 18/12/2026 : ils
+# n'étaient ni appelés par main, ni lus par un test. Ils restent lisibles sous `llm.X`.
+from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_allow_premium,
                  build_profile_consensus, profile_source_hash,
-                 analyze_screenshot_vision, analyze_image_question, extract_text_vision, transcribe_audio,
-                 _embeddings_available, _LLM_PROVIDERS, GEMINI_API_KEY, GEMINI_MODEL,
-                 GROQ_API_KEY, CEREBRAS_API_KEY, TCHAVI_API_KEY)  # noqa: F401,F811
+                 analyze_screenshot_vision, analyze_image_question, extract_text_vision,
+                 transcribe_audio, _embeddings_available, _LLM_PROVIDERS,
+                 GEMINI_API_KEY, TCHAVI_API_KEY)
+# Ré-exportés seulement : main ne les appelle pas, les tests les atteignent sous `main.X`.
+from llm import embed_text      # noqa: F401 — façade (tests/test_units.py)
+from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête de fichier)
+
+# ── Canaux (Telegram/WhatsApp/Messenger) extraits dans channels.py (PR-C) ──
+# Remonté ici le 18/12/2026 : l'import vivait 10 700 lignes plus bas, si bien que les jetons
+# qu'il apporte n'existaient qu'à partir de ce point-là. `channels.py` ne dépend que de
+# `http_client`, donc rien n'imposait cette place. `_mime_for` et `edit_message` ne sont pas
+# appelés par main : ils sont RÉ-EXPORTÉS (voir la note sur les imports, en tête de fichier).
+from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
+    TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
+    _mime_for, send_message, edit_message, answer_callback, _send_telegram_document,
+    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
+    fb_text, fb_menu, fb_document, tg_get_file,
+)
 
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
@@ -9687,7 +9689,6 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                 cv_buf = await asyncio.to_thread(build_cv_pdf, profil, pack.get("titre_poste") or cible_desc, pack.get("resume_professionnel", ""), competences, watermark=not _is_premium(session))
                 lm_buf = await asyncio.to_thread(build_letter_pdf, profil, pack.get("lettre_objet") or f"Candidature · {cible_desc}", pack.get("lettre_corps", ""), watermark=not _is_premium(session))
                 nom = _slug(profil.get("identite", {}).get("nom", "candidat"))
-                chat_id = session.get("chat_id")
                 ok_cv = await deliver_file(session, f"CV_ATS_{nom}.pdf", cv_buf.getvalue(), f"📄 CV *ATS* adapté · {cible_desc[:50]}")
                 ok_lm = await deliver_file(session,f"LM_{nom}.pdf", lm_buf.getvalue(), f"✉️ Lettre de motivation · {cible_desc[:50]}")
                 # On garde le contenu généré pour fournir le Word À LA DEMANDE (moins d'encombrement) et
@@ -9961,7 +9962,6 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
                 cv_buf = await asyncio.to_thread(build_cv_pdf, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
                 lm_buf = await asyncio.to_thread(build_letter_pdf, profil, r.get("objet") or f"Projet d'études · {cible_desc}", r.get("corps", ""), watermark=not _is_premium(session))
                 nom = _slug(ident.get("nom", "candidat"))
-                chat_id = session.get("chat_id")
                 await deliver_file(session,f"CV_{nom}.pdf", cv_buf.getvalue(), "📄 CV")
                 await deliver_file(session,f"Projet_{nom}.pdf", lm_buf.getvalue(), "✍️ Lettre / projet d'études")
                 if _DOCX_OK:
@@ -10304,7 +10304,9 @@ def extract_text_pdf(pdf_bytes: bytes) -> str:
         doc.close()
         text = text.strip()
     except Exception as e:
-        raise HTTPException(422, f"Lecture PDF impossible: {e}")
+        # `from e` : la cause d'origine reste dans la trace du serveur. Sans elle, le
+        # journal ne montre que le 422 et on ne sait plus POURQUOI le PDF a résisté.
+        raise HTTPException(422, f"Lecture PDF impossible: {e}") from e
     # PDF scanné / image : le texte embarqué est vide ou trop court -> bascule OCR
     if len(text) < 50:
         ocr_text = _ocr_pdf(pdf_bytes)
@@ -10326,7 +10328,7 @@ def extract_text_docx(data: bytes) -> str:
                         parts.append(cell.text)
         return "\n".join(parts).strip()
     except Exception as e:
-        raise HTTPException(422, f"Lecture DOCX impossible: {e}")
+        raise HTTPException(422, f"Lecture DOCX impossible: {e}") from e
 
 def extract_text_image(img_bytes: bytes) -> str:
     """OCR d'une image (JPG/PNG/HEIC…) via tesseract."""
@@ -10869,7 +10871,7 @@ def _cv_experience_blocks(experience, s_body, s_bullet):
     return out
 
 def build_cv_pdf(profil: dict, titre: str, resume: str, competences: list, style: str = "ats",
-                 watermark: bool = False, template: str = None) -> io.BytesIO:
+                 watermark: bool = False, template: str | dict | None = None) -> io.BytesIO:
     """style='ats' : sobre, noir, une colonne -> lisible par les robots de tri (ATS).
     style='graphic' : modèle graphique — une clé de _CV_TEMPLATES, ou un modèle fabriqué à la
     demande (dictionnaire), passé dans `template`."""
@@ -11146,13 +11148,6 @@ def build_letter_docx(profil: dict, objet: str, corps: str, watermark: bool = Fa
         _docx_watermark_footer(d)
     buf = io.BytesIO(); d.save(buf); return buf
 
-# ── Canaux (Telegram/WhatsApp/Messenger) extraits dans channels.py (PR-C) ──
-from channels import (
-    TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
-    _mime_for, send_message, edit_message, answer_callback, _send_telegram_document,
-    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
-    fb_text, fb_menu, fb_document, tg_get_file,
-)
 
 def get_menu(session, key):
     if key == "find":
@@ -12374,7 +12369,7 @@ def _invention_issues(corps: str, profil_blob: str) -> list:
             break
     return issues
 
-def _projet_issues(corps: str, facts: list = None, target_terms=None) -> list:
+def _projet_issues(corps: str, facts: list | None = None, target_terms=None) -> list:
     """QC d'un projet d'études / lettre (hors generate_pack, ex. /dossier) : longueur, placeholder,
     clichés d'IA, ancrage profil, et SPÉCIFICITÉ au programme visé."""
     issues = []
@@ -12396,7 +12391,8 @@ def _projet_issues(corps: str, facts: list = None, target_terms=None) -> list:
         issues.append("non spécifique au programme visé")
     return issues
 
-def _pack_quality_issues(pack: dict, cible_desc: str = "", facts: list = None, target_terms=None) -> list:
+def _pack_quality_issues(pack: dict, cible_desc: str = "", facts: list | None = None,
+                         target_terms=None) -> list:
     """Vérification de sortie GÉNÉRIQUE d'un pack CV+lettre avant envoi.
     Retourne la liste des problèmes détectés (vide = sortie saine).
     `facts` = éléments CONCRETS du profil (orgs, diplômes, compétences) ; si fourni, on vérifie
@@ -12451,7 +12447,8 @@ def _offer_ctx_txt(offer_ctx: dict) -> str:
         bits.append("exigences clés: " + " ; ".join(crit))
     return " | ".join(bits)
 
-async def generate_pack(profil: dict, cible_desc: str, type_cible: str = "emploi", offer_ctx: dict = None,
+async def generate_pack(profil: dict, cible_desc: str, type_cible: str = "emploi",
+                        offer_ctx: dict | None = None,
                         correction: str = "") -> dict:
     ident = profil.get("identite", {})
     competences = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:12]
@@ -13029,7 +13026,6 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         _push(session, "user", url); _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
         return msg, session
     profil = session.get("profil", {}) or {}
-    ident = profil.get("identite", {}) or {}
     prefs = profil.get("preferences", {}) or {}
     comp = profil.get("competences", {}) or {}
     skills = ", ".join((comp.get("techniques", []) + comp.get("outils", []))[:8])
@@ -14743,8 +14739,8 @@ def _requested_type(cible: str, objectif: str) -> str:
     return ""
 
 async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_urls=None, alertes=None,
-                    tier: str = "free", n_queries: int = None, channel: str = "telegram",
-                    session: dict = None) -> dict:
+                    tier: str = "free", n_queries: int | None = None, channel: str = "telegram",
+                    session: dict | None = None) -> dict:
     profil = profil or {}
     exclude_urls = set(exclude_urls or set())
     # Latence perçue : on montre « en train d'écrire… » pendant la recherche (2-4 s).
@@ -14883,7 +14879,10 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         _ancre = cible if (terms.get("_source") == "demande" or _tiers) else profil_txt
         sims = await semantic_scores(_ancre, grounded, lambda s: f"{s.get('title','')} {(s.get('content','') or '')[:300]}")
         if sims:
-            for s, sim in zip(grounded, sims):
+            # strict=True : `semantic_scores` rend une note par élément, par construction
+            # (un `gather` sur la même liste). Un décalage collerait la note d'une offre sur
+            # une autre, et le classement serait faux sans que rien ne le signale.
+            for s, sim in zip(grounded, sims, strict=True):
                 s["_sim"] = sim
             grounded = sorted(grounded, key=lambda s: s.get("_sim", 0.0), reverse=True)
         # Fenêtre de sélection élargie selon le tier (plus de requêtes -> plus de candidats à trier).

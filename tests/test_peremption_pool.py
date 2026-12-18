@@ -22,8 +22,8 @@ from datetime import date, timedelta
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-import main  # noqa: E402
-import db as dbmod  # noqa: E402
+import main
+import db as dbmod
 
 HIER = (date.today() - timedelta(days=1)).isoformat()
 DEMAIN = (date.today() + timedelta(days=1)).isoformat()

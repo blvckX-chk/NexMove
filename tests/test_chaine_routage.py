@@ -27,8 +27,8 @@ import pytest
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-import main  # noqa: E402
-import routage as rt  # noqa: E402
+import main
+import routage as rt
 
 JEU_CHAINE = RACINE / "tests" / "jeu_chaine.jsonl"
 JEU_ROUTAGE = RACINE / "tests" / "jeu_routage.jsonl"

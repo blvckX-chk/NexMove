@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.52.0** · 18 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.52.1** · 18 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -59,6 +59,7 @@ API      api-nexmove.blvckunlimited.space
 | Déployer l'API | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
 | Déployer la vitrine | Automatique (Cloudflare) à chaque fusion sur `main` |
 | Modifier le test d'orientation | Éditer **`api/orientation.py`** uniquement, puis `python3 scripts/gen-orientation-web.py`. `web/orientation-data.js` est **généré** : la page web et le bot doivent poser le même test, et la CI échoue sinon. |
+| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Relevé du 18/12/2026 : 20 servent, 1 vide, **3 cassées** (`scholarshipsads` et `armacad` en 404, `oxfordscholarships` en 502). |
 | Sauvegarder | `./scripts/backup.sh` — voir [SAUVEGARDE.md](SAUVEGARDE.md) |
 | Restaurer | `./scripts/restore.sh` |
 | Secrets | `.env` du dossier de déploiement, **jamais dans le dépôt** — voir [SECURITE.md](SECURITE.md) |

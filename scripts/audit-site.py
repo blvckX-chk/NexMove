@@ -122,9 +122,17 @@ class Parser(HTMLParser):
 
 
 def fetch(url, timeout):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr,en;q=0.8",
-                                               "Accept": "text/html,application/xhtml+xml"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    # `urlopen` ouvre aussi `file:`, `ftp:` et les schémas enregistrés par une extension. Ce
+    # script suit les liens d'une page : une page auditée qui pointe vers `file:///etc/passwd`
+    # ferait lire ce fichier à la machine qui audite, et le contenu finirait dans le rapport.
+    # On n'audite que le web — donc on le dit, au lieu de faire confiance à l'entrée.
+    schema = (urlparse(url).scheme or "").lower()
+    if schema not in ("http", "https"):
+        raise ValueError(f"schéma non autorisé ({schema or 'aucun'}) : seuls http et https sont audités")
+    req = urllib.request.Request(  # noqa: S310 — schéma vérifié juste au-dessus
+        url, headers={"User-Agent": UA, "Accept-Language": "fr,en;q=0.8",
+                      "Accept": "text/html,application/xhtml+xml"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 — schéma vérifié juste au-dessus
         ct = (r.headers.get_content_type() or "")
         if "html" not in ct and "xml" not in ct:
             raise ValueError(f"type non-HTML ({ct})")

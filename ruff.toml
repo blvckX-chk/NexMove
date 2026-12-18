@@ -10,6 +10,13 @@
 # correction utile de la correction cosmétique. On procède donc par paliers :
 #   · PALIER 1 (ici, actif) — les familles qui trouvent de VRAIS bugs. Mesuré : 134
 #     signalements, dont 6 corrigés le 12/12 et le reste documenté comme accepté.
+#     **À ZÉRO depuis le 18/12/2026**, sur `api/`, `scripts/` ET `tests/`, et la CI le
+#     vérifie désormais sur les trois (elle ne gardait qu'un sous-ensemble de `api/`).
+#     Les 34 derniers signalements ont été traités un par un, jamais par `--fix` à l'aveugle :
+#     deux d'entre eux cachaient un vrai défaut (une constante LLM en double qui ne disait pas
+#     la même chose dans les deux fichiers, et un test écrasé par un homonyme, donc jamais
+#     exécuté). C'est la raison d'être du palier.
+#     Le palier 2 peut donc s'ouvrir — c'est une décision du Propriétaire, pas un acquis.
 #   · PALIER 2 (à venir) — la simplification et la modernisation (SIM, UP, C4, RET, PTH).
 #   · PALIER 3 (sans doute jamais) — les docstrings et la longueur de ligne : 4 121
 #     signalements pour E501 seul, sur un code dont les lignes portent des commentaires
@@ -65,6 +72,36 @@ ignore = [
     "DTZ001", "DTZ007",
 ]
 
+[lint.flake8-bugbear]
+# B008 interdit un APPEL dans une valeur par défaut — le piège classique étant l'objet mutable
+# partagé entre deux appels. Mais c'est EXACTEMENT la façon dont FastAPI se déclare :
+# `fichier: UploadFile = File(...)`, `corps: dict = Body(...)`. Ces appels ne construisent pas
+# une valeur, ils décrivent le paramètre au framework ; les écrire dans le corps de la fonction
+# est impossible. Trois signalements, tous de cette forme, vérifiés le 18/12/2026.
+# On déclare donc ces constructeurs comme sûrs, au lieu de poser trois exemptions à la main :
+# le jour où un quatrième endpoint est écrit, il n'y aura rien à faire.
+extend-immutable-calls = [
+    "fastapi.File", "fastapi.Form", "fastapi.Body", "fastapi.Query",
+    "fastapi.Path", "fastapi.Header", "fastapi.Cookie", "fastapi.Depends", "fastapi.Security",
+]
+
 [lint.per-file-ignores]
 # Les tests ont le droit d'asserter, de nommer large et d'écrire des données factices.
-"tests/*" = ["S101", "S105", "S106", "F841"]
+# Complété le 18/12/2026, quand `tests/` est entré dans le périmètre vérifié par la CI.
+# Chaque code ci-dessous a été relu sur ses occurrences réelles, pas ajouté par confort.
+"tests/*" = [
+    "S101", "S105", "S106", "F841",
+    # `subprocess` sans shell et sans chemin absolu : les tests lancent `python`, `node` et
+    # `git` depuis le PATH de la CI. Un chemin absolu rendrait la suite dépendante de la
+    # machine — c'est exactement ce qu'on ne veut pas. Aucune de ces commandes ne prend une
+    # entrée d'utilisateur : les arguments sont des constantes du test.
+    "S603", "S607",
+    # `date.today()` : dans un test d'échéance, « aujourd'hui » EST la donnée. Les fonctions
+    # testées reçoivent la date en paramètre, donc rien ne dépend du fuseau de la machine.
+    "DTZ011",
+    # `random` : tirage d'un parcours de test d'orientation, pas de la cryptographie.
+    "S311",
+    # « 0.0.0.0 » : une chaîne attendue dans une configuration vérifiée par le test, pas une
+    # écoute réseau ouverte par le test lui-même.
+    "S104",
+]

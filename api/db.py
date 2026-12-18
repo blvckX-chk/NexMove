@@ -428,7 +428,10 @@ class OppStore:
         rows = con.execute("SELECT ts,uid,canal,kind,etape,text FROM misses ORDER BY id DESC LIMIT ?",
                            (int(limit),)).fetchall()
         con.close()
-        return [dict(zip(("ts", "uid", "canal", "kind", "etape", "text"), r)) for r in rows]
+        # strict=True : les noms viennent du SELECT juste au-dessus. S'ils cessent de
+        # correspondre, la colonne en trop disparaissait en silence et le journal mentait.
+        return [dict(zip(("ts", "uid", "canal", "kind", "etape", "text"), r, strict=True))
+                for r in rows]
 
     # ---- journal des REGROUPEMENTS entre sources (v4.43) ----
     # Pourquoi ce journal existe, et pourquoi il n'y a pas d'apprentissage automatique
@@ -473,7 +476,8 @@ class OppStore:
         except sqlite3.OperationalError:
             rows = []
         con.close()
-        return [dict(zip(("ts", "garde", "fusionnes", "domaines", "proximite", "seuil", "n"), r))
+        return [dict(zip(("ts", "garde", "fusionnes", "domaines", "proximite", "seuil", "n"),
+                         r, strict=True))                      # voir list_misses
                 for r in rows]
 
     def stats_recoupements(self) -> dict:

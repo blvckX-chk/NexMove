@@ -8,7 +8,7 @@ Le test clé est `test_aucune_trace_dans_aucune_table` : il balaie TOUTES les ta
 les colonnes texte de la base. C'est le seul moyen de garantir qu'une table ajoutée plus tard
 sans être câblée à l'effacement fera échouer la CI au lieu de passer inaperçue.
 """
-import os, sys, json, sqlite3, pathlib
+import os, sys, sqlite3, pathlib
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))

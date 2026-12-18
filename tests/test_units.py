@@ -639,7 +639,7 @@ def test_premium_expire_retombe_en_free():
     assert main._user_tier(s) == "free" and not main._is_premium(s)
 
 def test_premium_prolonge_sur_temps_restant():
-    from datetime import datetime, timezone
+    from datetime import datetime
     s = {"user_id": "prem3"}
     exp1 = main._apply_premium(s, "premium", 30)
     exp2 = main._apply_premium(s, "premium", 30)   # empile
@@ -740,12 +740,6 @@ def test_local_sources_txt_benin():
 def test_local_sources_txt_pays_inconnu_garde_regional():
     txt = main._local_sources_txt("Atlantide")
     assert "Jooble" in txt or "Talent2Africa" in txt   # régional toujours présent
-
-def test_local_sources_extra_env(monkeypatch):
-    monkeypatch.setenv("LOCAL_SOURCES_EXTRA_BENIN", "monsupersite.bj,autre.bj")
-    txt = main._local_sources_txt("Bénin")
-    assert "monsupersite.bj" in txt and "autre.bj" in txt
-
 
 # ------------------ Robustesse chat_id (bug "chat not found" sur CV) ------------------
 def test_chatid_fallback_logic():
@@ -2430,7 +2424,7 @@ def test_coherence_continue_sur_edition_objectif():
 
 # ── v3.74 : urgence -> tri par échéance proche (#2 de la 2e passe) ──
 def test_deadline_days_left():
-    from datetime import date, timedelta
+    from datetime import date
     today = date(2026, 10, 30)
     assert main._deadline_days_left("avant le 10/11/2026", today) == 11
     assert main._deadline_days_left("2026-11-05", today) == 6
@@ -2609,7 +2603,6 @@ def test_correction_pending_relance_postuler(monkeypatch):
          "profil": {"identite": {"nom": "X"}, "preferences": {}},
          "doc_correct_pending": True, "_docpack": {"cible": "Analyste SOC"}}
     # On remplace process_text_message par un capteur APRÈS la 1re entrée (récursion) :
-    import types
     orig = main.process_text_message
     async def wrapper(session, text):
         if text.startswith("/postuler"):
@@ -2715,7 +2708,7 @@ def test_run_osint_multirequete_integration(monkeypatch, tmp_path):
         # 2 résultats par requête, URLs distinctes
         i = len(calls["queries"])
         return [{"title": f"Offre {i}a", "url": f"https://site{i}.com/offre/{i}01", "content": "dev python"},
-                {"title": f"Offre {i}b", "url": f"https://jooble.org/emploi-benin", "content": "recherche"}]
+                {"title": f"Offre {i}b", "url": "https://jooble.org/emploi-benin", "content": "recherche"}]
     async def fake_sem(txt, items, fn):
         return [0.9 - 0.01*k for k in range(len(items))]
     async def fake_groq(system, prompt, **kw):
@@ -3561,7 +3554,7 @@ def test_mem_vide_pas_de_bruit():
 
 # ------------------ #4 Proactivité ciblée revenu : /api/nudge (v3.4) ------------------
 def test_nudge_cible_recruteur_sans_credits(monkeypatch):
-    import db as _db, tempfile, os as _os, asyncio as _aio
+    import db as _db, tempfile, os as _os
     # Base isolée
     path = _os.path.join(tempfile.mkdtemp(), "n.db")
     rstore = _db.RecruiterOfferStore(path)

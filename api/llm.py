@@ -521,7 +521,9 @@ async def build_profile_consensus(system_prompt: str, user_prompt: str, *, sourc
     results = await asyncio.gather(
         *[_extract_on(n, system_prompt, user_prompt, temperature, max_tokens) for n in panel],
         return_exceptions=True)
-    cands = [(n, r) for n, r in zip(panel, results) if isinstance(r, dict) and r]
+    # strict=True : `gather` rend une réponse par modèle du panel, toujours. Si ce n'était
+    # plus vrai, les résultats seraient attribués au mauvais modèle — en silence.
+    cands = [(n, r) for n, r in zip(panel, results, strict=True) if isinstance(r, dict) and r]
     if not cands:
         # tous les modèles forcés ont échoué -> extraction standard avec repli interne
         profil = await call_groq(system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens)
@@ -590,7 +592,15 @@ async def embed_text(text: str):
 def _cosine(a, b) -> float:
     if not a or not b:
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
+    # Deux vecteurs de tailles différentes ne sont pas comparables. Ça n'arrive pas par bug
+    # mais par CACHE : un embedding calculé avec un ancien modèle, relu après un changement
+    # de modèle. `zip` tronquait sur le plus court et rendait un nombre — un score de
+    # similarité inventé, qui classait des offres. Mieux vaut pas de score qu'un faux score.
+    if len(a) != len(b):
+        logger.warning("[embed] vecteurs de tailles différentes (%d vs %d) : similarité ignorée",
+                       len(a), len(b))
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     if na == 0 or nb == 0:

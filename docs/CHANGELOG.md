@@ -2,6 +2,67 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.52.1 — Les 34 signalements de ruff, un par un
+
+Demandé par le Propriétaire : tout régler, à la bonne façon. Aucun `--fix` à l'aveugle : chaque
+signalement a été lu sur son site réel, et deux d'entre eux cachaient un vrai défaut.
+
+### Les deux vrais défauts
+
+**Une constante en double qui ne disait pas la même chose.** `main.py` définissait dix
+constantes LLM (clés, URL, modèles) puis les ré-importait de `llm.py` — et l'import gagne,
+toujours. Les copies de `main.py` n'étaient donc jamais lues. Sauf que `CEREBRAS_MODEL_FAST`
+valait `gemma-4-31b` dans l'une et `llama3.1-8b` dans l'autre. Personne ne pouvait le voir.
+Même histoire pour les jetons des canaux, avec `_read_telegram_token` recopié mot pour mot
+dans `main.py` et `channels.py` : deux endroits à corriger, un seul qu'on corrige.
+Un seul propriétaire par constante, désormais, et l'import de `channels.py` est remonté en
+tête de fichier — il vivait 10 700 lignes plus bas.
+
+**Un test qui n'a jamais été exécuté.** `test_local_sources_extra_env` était défini deux fois
+dans `test_units.py`. Python garde le dernier : le premier n'a jamais tourné. Les deux
+testaient la même chose, le doublon est parti.
+
+### Le reste, traité et non masqué
+
+| Famille | Ce qui a été fait |
+|---|---|
+| `B905` (8) | `strict=` posé partout, avec la raison. Les colonnes d'un `SELECT`, les réponses d'un `gather`, un fichier web comparé à sa source Python : un décalage est un bug, pas une troncature. |
+| `_cosine` | Deux vecteurs de tailles différentes rendaient un score tronqué — un chiffre inventé qui classait des offres. Ils rendent 0 et le journal le dit. |
+| `RUF013` (8) | `x: dict = None` devient `x: dict \| None = None`. L'annotation ne ment plus. |
+| `B904` (2) | `raise ... from e` : la cause d'origine reste dans la trace du serveur. |
+| `B008` (3) | C'est la syntaxe normale de FastAPI. Déclaré une fois dans `ruff.toml`, plutôt que trois exemptions à la main. |
+| `S310` (2) | `urlopen` ouvre aussi `file:`. Le script d'audit suit les liens d'une page : il vérifie maintenant le schéma avant d'ouvrir. |
+| `F841`, `F401`, `RUF100` | Lignes mortes retirées, ré-exports mis chacun sur sa ligne avec le nom qu'ils couvrent, 42 exemptions périmées supprimées dans `tests/`. |
+
+### Et pendant qu'on y était : trois sources mortes depuis un temps inconnu
+
+À la question « toutes les sources sont-elles accessibles ? », personne ne pouvait répondre.
+Sondage réel des 24 sources actives :
+
+| | |
+|---|---|
+| **20** | servent des éléments |
+| **1** | répond 200 sans rien offrir (le flux Bénin de Novojob ; celui de Côte d'Ivoire, même site, en sert vingt) |
+| **3** | **ne répondent plus** : `scholarshipsads.com/feed/` et `armacad.info/feed` en **404**, `oxfordscholarships.com/feed/` en **502** |
+
+Un flux mort rend une liste vide — **exactement comme un flux calme**. Les lecteurs avalent le
+404 et rendent `[]` dans les deux cas. Ces trois-là étaient donc interrogées à chaque cycle,
+rendaient zéro, et rien ne le signalait.
+
+`scripts/sonde-sources.py` fait désormais la différence : quand un lecteur ne rend rien, la
+sonde redemande le statut HTTP et distingue « rien à offrir aujourd'hui » de « le flux ne
+répond plus ». Aucune écriture, aucun test réseau ajouté à la CI (elle doit rester
+déterministe) — c'est un outil qu'on lance, pas une barrière.
+
+**Les trois sources n'ont pas été retirées** : c'est une décision du Propriétaire, et un 502
+peut être passager.
+
+### Et la barrière tient maintenant le résultat
+
+La CI ne vérifiait que `E9,F63,F7,F82` sur `api/` — autrement dit, elle laissait repasser tout
+ce qui venait d'être corrigé. Elle lance désormais **le palier 1 complet sur `api/`, `scripts/`
+et `tests/`**. Zéro signalement, 1503 tests.
+
 ## v4.52 — Une page en JavaScript n'est plus une porte fermée
 
 Demandé par le Propriétaire : ajouter **https://anip.bj/nous-rejoindre** — les recrutements de
