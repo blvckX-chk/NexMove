@@ -113,7 +113,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.48.0"
+VERSION         = "4.49.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -7786,10 +7786,21 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             ok = await _deliver_cv(session, "ats")
             msg = "✅ *CV ATS* envoyé · sobre, une colonne, lisible par les logiciels de tri des recruteurs." if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
         elif arg in ("modeles", "modèles", "templates", "modele", "modèle", "gabarits"):
-            msg = ("🎨 *10 modèles de CV graphiques* · choisis-en un (tape `/cv <modèle>`) :\n\n"
-                   + "\n".join(f"• *{v['label']}* → `/cv {k}`" for k, v in _CV_TEMPLATES.items())
-                   + "\n\n_Rappel : pour *postuler en ligne*, garde le CV *ATS*. Le graphique est pour un envoi direct._")
-            session["_kb_options"] = [(v["label"], f"act:tpl_{k}") for k, v in list(_CV_TEMPLATES.items())[:8]]
+            # 61 modèles ne se listent pas : une liste qu'on ne peut pas lire ne sert à rien,
+            # et on ne choisit pas une couleur sans savoir la FORME qu'elle habille. On donne
+            # donc la forme d'abord, la couleur ensuite — deux listes courtes au lieu d'une
+            # illisible. Le bot accepte aussi un nom partiel : « prune » suffit.
+            _formes = "\n".join(
+                f"• *{lab}* — `/cv {lay}-marine`" for lay, (lab, _f, _p) in _CV_LAYOUTS.items())
+            _couleurs = " · ".join(lab for _h, lab in _CV_ACCENTS.values())
+            msg = (f"🎨 *{len(_CV_TEMPLATES)} modèles de CV graphiques.*\n\n"
+                   f"*1. La forme* (tape l'une d'elles) :\n{_formes}\n\n"
+                   f"*2. La couleur* — remplace la fin : `/cv bandeau-prune`\n_{_couleurs}_\n\n"
+                   "Un seul mot suffit aussi : `/cv prune`, `/cv colonne`.\n\n"
+                   "_Rappel : pour *postuler en ligne*, garde le CV *ATS*. Le graphique est pour "
+                   "un envoi direct ou LinkedIn._")
+            session["_kb_options"] = [(lab, f"act:tpl_{lay}-marine")
+                                      for lay, (lab, _f, _p) in _CV_LAYOUTS.items()]
         elif arg.replace(" ", "-") in _CV_TEMPLATES:
             tk = arg.replace(" ", "-")
             ok = await _deliver_cv(session, "graphic", template=tk)
@@ -7798,7 +7809,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         elif arg in ("graphique", "graphic", "design", "designe", "designé", "joli"):
             ok = await _deliver_cv(session, "graphic")
             msg = ("✅ *CV graphique* envoyé (modèle par défaut).\n"
-                   "🎨 *10 modèles au choix* : tape `/cv modeles`.") if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
+                   f"🎨 *{len(_CV_TEMPLATES)} modèles au choix* : tape `/cv modeles`.") if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
         elif arg in ("deux", "les deux", "2", "tous", "both"):
             ok = await _deliver_cv(session, "deux")
             msg = "✅ Tes *deux CV* sont envoyés : **ATS** (robots de tri) + **graphique** (envoi direct)." if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
@@ -10325,25 +10336,115 @@ def _pdf_build(doc, els, watermark: bool, footer_only: bool = False):
     fn = _draw_wm_footer if footer_only else _draw_watermark
     doc.build(els, onFirstPage=fn, onLaterPages=fn)
 
-# ── Templates de CV GRAPHIQUES (10 modèles pro) · 5 mises en page × couleurs ──
-# layout : banniere | bandeau | minimal | centre | sidebar.  accent = couleur principale (hex).
-_CV_TEMPLATES = {
-    "moderne-bleu":       {"label": "Moderne Bleu",       "accent": "#1a237e", "layout": "banniere", "font": "Helvetica"},
-    "emeraude":           {"label": "Émeraude",           "accent": "#0f766e", "layout": "banniere", "font": "Helvetica"},
-    "bordeaux":           {"label": "Bordeaux",           "accent": "#7f1d1d", "layout": "banniere", "font": "Helvetica"},
-    "corporate-ardoise":  {"label": "Corporate Ardoise",  "accent": "#334155", "layout": "bandeau",  "font": "Helvetica"},
-    "teal":               {"label": "Teal",               "accent": "#0d9488", "layout": "bandeau",  "font": "Helvetica"},
-    "indigo-minimal":     {"label": "Indigo Minimal",     "accent": "#3730a3", "layout": "minimal",  "font": "Helvetica"},
-    "noir-minimal":       {"label": "Noir Minimal",       "accent": "#111418", "layout": "minimal",  "font": "Helvetica"},
-    "elegant":            {"label": "Élégant (serif)",    "accent": "#92400e", "layout": "centre",   "font": "Times-Roman"},
-    "sidebar-marine":     {"label": "Sidebar Marine",     "accent": "#1e3a5f", "layout": "sidebar",  "font": "Helvetica"},
-    "sidebar-anthracite": {"label": "Sidebar Anthracite", "accent": "#262626", "layout": "sidebar",  "font": "Helvetica"},
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# MODÈLES DE CV GRAPHIQUES · refondu le 18/12/2026
+#
+# Il y en avait dix, écrits un par un. En passant à cinquante, les écrire un par un aurait
+# donné cinquante lignes qui divergent — on a vu ce que ça donne quatre fois cette semaine.
+# Ils sont donc ENGENDRÉS : une palette, des mises en page, et la combinaison des deux.
+#
+# CE QUE LA MESURE A TROUVÉ DANS L'EXISTANT
+# Le modèle « Teal » (#0D9488) avait un contraste de 3,74 sur blanc, sous le seuil lisible
+# de 4,5 (WCAG AA). Sur la mise en page « bandeau », c'est le NOM DU CANDIDAT qui s'écrit
+# dans cette couleur. Il partait comme ça depuis le début, et personne ne pouvait le voir à
+# l'œil : 3,74 et 4,5 se ressemblent sur un écran neuf, pas sur un CV imprimé.
+#
+# LA CONTRAINTE, ET POURQUOI UNE SEULE SUFFIT
+# L'accent sert de DEUX façons : texte blanc POSÉ dessus (bannière, sidebar), et texte de
+# cette couleur SUR blanc (bandeau, centré, minimal). Le rapport de contraste étant
+# symétrique, la même exigence — ≥ 4,5 contre le blanc — couvre les deux usages.
+#
+# L'AUTRE ÉVENTUALITÉ : L'ENCRE
+# Beaucoup de CV s'impriment ici dans un cybercafé, sur une imprimante fatiguée. Une bannière
+# pleine teinte en quasi-noir sort baveuse et coûte cher. Les accents les plus sombres sont
+# donc exclus des mises en page À FOND PLEIN, et proposés uniquement là où la couleur ne sert
+# qu'au trait et au titre. Ce n'est pas un détail esthétique : c'est un CV refusé à l'impression.
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+def _contraste_sur_blanc(hexa: str) -> float:
+    """Rapport de contraste WCAG entre cette couleur et le blanc. 4,5 = seuil de lisibilité."""
+    h = str(hexa or "").lstrip("#")
+    try:
+        canaux = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    except Exception:
+        return 0.0
+    lin = [(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4) for c in canaux]
+    lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    return round(1.05 / (lum + 0.05), 2)
+
+
+CV_CONTRASTE_MIN = 4.5       # WCAG AA pour du texte — en dessous, on ne propose pas
+CV_ENCRE_LOURDE = 14.0       # au-delà, pas de fond plein : l'impression bave et coûte
+
+# Treize accents, choisis pour être DISTINGUABLES les uns des autres (teintes réparties),
+# tous mesurés. « petrole » remplace l'ancien « teal », trop clair.
+_CV_ACCENTS = {
+    "nuit":      ("#0B1326", "Nuit"),        # l'encre de la marque
+    "marine":    ("#1A237E", "Marine"),
+    "indigo":    ("#3730A3", "Indigo"),
+    "petrole":   ("#155E75", "Pétrole"),
+    "emeraude":  ("#0F766E", "Émeraude"),
+    "foret":     ("#166534", "Forêt"),
+    "sauge":     ("#3F6212", "Sauge"),
+    "terre":     ("#92400E", "Terre"),
+    "brique":    ("#9A3412", "Brique"),
+    "bordeaux":  ("#7F1D1D", "Bordeaux"),
+    "prune":     ("#6B21A8", "Prune"),
+    "ardoise":   ("#334155", "Ardoise"),
+    "encre":     ("#111418", "Encre"),
 }
-_CV_TEMPLATE_DEFAULT = "moderne-bleu"
+
+# `fond_plein` : la couleur couvre une large surface imprimée (bannière, colonne latérale).
+_CV_LAYOUTS = {
+    "banniere": ("Bannière", "Helvetica",    True),
+    "sidebar":  ("Colonne",  "Helvetica",    True),
+    "bandeau":  ("Bandeau",  "Helvetica",    False),
+    "minimal":  ("Minimal",  "Helvetica",    False),
+    "centre":   ("Centré",   "Times-Roman",  False),
+}
+
+
+def _engendre_cv_templates() -> dict:
+    """Croise les mises en page et la palette, en écartant ce qui ne doit pas être proposé."""
+    out = {}
+    for lay, (lab_l, police, fond_plein) in _CV_LAYOUTS.items():
+        for acc, (hexa, lab_a) in _CV_ACCENTS.items():
+            if _contraste_sur_blanc(hexa) < CV_CONTRASTE_MIN:
+                continue                       # illisible : on ne le propose pas du tout
+            if fond_plein and _contraste_sur_blanc(hexa) > CV_ENCRE_LOURDE:
+                continue                       # fond plein quasi noir : refusé à l'impression
+            out[f"{lay}-{acc}"] = {"label": f"{lab_l} {lab_a}", "accent": hexa,
+                                   "layout": lay, "font": police}
+    return out
+
+
+_CV_TEMPLATES = _engendre_cv_templates()
+_CV_TEMPLATE_DEFAULT = "banniere-marine"
+
+# Les dix noms d'origine restent valides : quelqu'un les a mémorisés, ou les a notés quelque
+# part. On ne casse jamais ce qu'un utilisateur a appris — on le fait pointer au bon endroit.
+# « teal » menait à un accent sous le seuil : il mène maintenant au pétrole, le plus proche
+# qui soit lisible.
+_CV_ALIAS = {
+    "moderne-bleu": "banniere-marine",   "emeraude": "banniere-emeraude",
+    "bordeaux": "banniere-bordeaux",     "corporate-ardoise": "bandeau-ardoise",
+    "teal": "bandeau-petrole",           "indigo-minimal": "minimal-indigo",
+    "noir-minimal": "minimal-encre",     "elegant": "centre-terre",
+    "sidebar-marine": "sidebar-marine",  "sidebar-anthracite": "sidebar-ardoise",
+}
 
 def _resolve_cv_template(name: str) -> dict:
-    key = (name or "").strip().lower().replace(" ", "-")
-    return _CV_TEMPLATES.get(key) or _CV_TEMPLATES[_CV_TEMPLATE_DEFAULT]
+    key = (name or "").strip().lower().replace(" ", "-").replace("é", "e").replace("è", "e")
+    key = _CV_ALIAS.get(key, key)
+    if key in _CV_TEMPLATES:
+        return _CV_TEMPLATES[key]
+    # Nom partiel : « marine » seul, ou « bannière » seule. On rend le premier qui colle,
+    # plutôt que de retomber muettement sur le défaut — quelqu'un qui tape « prune » veut
+    # du prune, pas du marine.
+    for k in _CV_TEMPLATES:
+        if key and (k.startswith(key) or k.endswith(key)):
+            return _CV_TEMPLATES[k]
+    return _CV_TEMPLATES[_CV_TEMPLATE_DEFAULT]
 
 def _cv_experience_blocks(experience, s_body, s_bullet):
     out = []

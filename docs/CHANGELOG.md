@@ -2,6 +2,57 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.49 — Les modèles de CV : de 10 à 61, et un qui était illisible
+
+Demandé par le Propriétaire : *« enchaîne sur les modèles graphiques des CV, niveau expert senior, en prenant en compte toutes les règles nécessaires et éventualités »* (au moins 50 modèles).
+
+### Ce que la mesure a trouvé avant d'ajouter quoi que ce soit
+
+Les dix modèles livrés étaient écrits à la main, une entrée par modèle. L'un d'eux, « Teal »
+(`#0D9488`), a un contraste de **3,74 sur blanc** — sous le seuil lisible de 4,5 (WCAG AA).
+Sur la mise en page `bandeau`, cette couleur porte **le nom du candidat**.
+
+Invisible à l'œil : 3,74 et 4,5 se ressemblent sur un écran neuf. Pas sur un CV imprimé dans
+un cybercafé, puis photocopié par un service RH. On ne l'a pas vu, on l'a **mesuré** — sur les
+18 couleurs candidates, avant d'en retenir une seule.
+
+### Engendrés, plus écrits à la main
+
+| | Avant | Après |
+|---|---|---|
+| Modèles | 10, écrits un par un | **61**, engendrés |
+| Accents | 10 couleurs, non vérifiées | 13, **toutes mesurées ≥ 4,5** |
+| Mises en page | 5 | 5 |
+| Contraste minimum | **3,74** | **5,47** |
+
+`_CV_ACCENTS` × `_CV_LAYOUTS` via `_engendre_cv_templates()` : bannière 11, colonne 11,
+bandeau 13, minimal 13, centré 13. Un accent trop lourd en encre (> 14 de contraste, donc
+quasi-noir) est **exclu des mises en page à fond plein** — une bannière pleine teinte en
+quasi-noir sort baveuse, coûte cher en cartouche, et se fait parfois refuser à l'impression.
+Ce n'est pas une préférence esthétique : c'est un CV qui ne sort pas.
+
+### Les dix anciens noms marchent toujours
+
+Quelqu'un a pu mémoriser `/cv graphique teal`. `_CV_ALIAS` garde les dix clés d'origine
+valides ; `teal` mène maintenant au **pétrole**, l'accent lisible le plus proche. Et un nom
+partiel rend ce qu'on a demandé : « prune » donne du prune, pas un retour muet au bleu par
+défaut — croire qu'on a choisi est pire qu'une erreur annoncée.
+
+### Les éventualités, rendues pour de vrai
+
+`tests/test_cv_modeles.py` **fabrique les 61 PDF**, sur trois profils : creux (un nom, rien
+d'autre), normal, et hostile — nom long à accents et apostrophes, 10 postes, 6 diplômes, 30
+compétences, chevrons et esperluettes dans le texte. 183 rendus par exécution ; aucun ne doit
+lever, aucun ne doit sortir vide. Un modèle qui plante au moment où quelqu'un en a besoin ne
+se rattrape pas.
+
+Plus : le garde-fou nommé — si quelqu'un remet `#0D9488`, le test tombe.
+
+### Aussi dans cette version
+- **Variante sombre du logo** (`brand/assets/mark-sombre.svg` + `.png`), validée par le
+  Propriétaire : mêmes tracés, encre `#0B1326` et or `#B57A00`, pour les fonds clairs.
+  Couverte par `tests/test_logo_variantes.py`.
+
 ## v4.48 — Le pool se nettoie tout seul
 
 Demandé par le Propriétaire : *« un système automatique pour qu'il mette à jour les recherches et supprime les périmées, et garde en cache après recherche celles qui sont actives ? »*
