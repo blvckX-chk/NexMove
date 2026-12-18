@@ -80,6 +80,7 @@ CEREBRAS_MODEL   = os.getenv("CEREBRAS_MODEL", "gpt-oss-120b")
 CEREBRAS_MODEL_FAST = os.getenv("CEREBRAS_MODEL_FAST", "gemma-4-31b")
 GEMINI_MODEL     = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")   # gemini-2.0-flash déprécié
 GEMINI_MODEL_FAST = os.getenv("GEMINI_MODEL_FAST", "gemini-2.5-flash-lite")
+TRAD_MAX_CARACTERES = 3000   # au-delà, la coupe est ANNONCÉE (voir /traduire)
 OCR_LANG        = os.getenv("OCR_LANG", "fra+eng")   # packs tesseract requis: tesseract-ocr-fra tesseract-ocr-eng
 OCR_MAX_PAGES   = int(os.getenv("OCR_MAX_PAGES", "8"))
 OCR_ZOOM        = float(os.getenv("OCR_ZOOM", "2.5")) # facteur de rendu (≈216 dpi) pour une meilleure reconnaissance
@@ -113,7 +114,7 @@ TELEGRAM_TOKEN  = _read_telegram_token()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.49.0"
+VERSION         = "4.50.0"
 WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
@@ -2276,7 +2277,153 @@ def _nl_intent_route(low: str, t: str) -> str:
         return (cmd + " " + cible).strip()
     return ""
 
-def _outil_depuis_probleme(low: str) -> str:
+# ── TRADUCTION · ce que la mesure du 18/12/2026 a trouvé ────────────────────────────────
+# Les sept tournures naturelles testées partaient toutes en « /traduire » SANS ARGUMENT :
+# le routeur ne rend qu'un nom de commande, et le message d'origine était jeté. En
+# production : quelqu'un colle sa lettre d'admission, et le bot répond « Colle le texte à
+# traduire ». On réclame ce qu'on vient de recevoir — et l'outil, lui, marchait.
+#
+# Quatre défauts de la même famille, corrigés ensemble :
+#   1. le texte jeté par le routage ;
+#   2. la langue demandée ignorée — « traduis en espagnol » est reconnu par le routeur, et
+#      le gestionnaire ne savait faire que FR↔EN, en ANNONÇANT « → anglais ». Accepter une
+#      demande qu'on n'honore pas est déjà mauvais ; l'annoncer faussement est pire ;
+#   3. « mets ça en anglais » : « ça », c'est le message d'avant, pas le mot « ça » ;
+#   4. « traduis mon diplôme » DÉSIGNE une pièce qu'on n'a pas — on la demande, on ne
+#      traduit pas le mot « diplôme », et on ne traduit surtout pas la réponse d'avant à
+#      sa place.
+#
+# UN SEUL endroit lit la demande (`_lecture_demande_traduction`) : le routeur se contente
+# de transmettre le message tel quel. Deux lectures, c'est deux comportements qui divergent
+# — c'est exactement ce qui était arrivé aux dates limites.
+_TRAD_LANGUES = {
+    "anglais": "anglais", "english": "anglais", "en": "anglais",
+    "français": "français", "francais": "français", "french": "français", "fr": "français",
+    "espagnol": "espagnol", "spanish": "espagnol", "allemand": "allemand", "german": "allemand",
+    "portugais": "portugais", "italien": "italien", "arabe": "arabe",
+}
+_TRAD_CIBLE_RE = re.compile(
+    r"\ben\s+(anglais|english|fran[çc]ais|french|espagnol|spanish|allemand|german|portugais|italien|arabe)\b",
+    re.I)
+_TRAD_VERBE_RE = re.compile(r"\b(tradui\w*|traduction)\b", re.I)
+# La tournure de demande, en tête du message.
+_TRAD_AMORCE_RE = re.compile(
+    r"^\s*(?:(?:est[- ]ce\s+que\s+)?(?:tu\s+)?(?:peux|pourrais|saurais)[- ]?(?:tu)?\s+)?"
+    r"(?:me\s+|m'\s*)?"
+    r"(?:tradui\w*|traduction\s+de|faire\s+la\s+traduction\s+de|mets?|mettre|passe[rz]?|convertis?)"
+    r"\s*", re.I)
+# La même, placée en FIN de message (« <texte>. mets ça en français »).
+_TRAD_QUEUE_RE = re.compile(
+    r"[,.;:]?\s*(?:tu\s+peux\s+)?(?:me\s+)?"
+    r"(?:tradui\w*|mets?|mettre|passe[rz]?|convertis?)\s*(?:-?moi)?\s*"
+    r"(?:ça|ca|cela|ceci|le|la|les)?\s*\??\s*$", re.I)
+# Ce qui DÉSIGNE le texte au lieu de le porter. Deux sortes, qui n'appellent pas la même
+# réponse : ce qui pointe la CONVERSATION (on l'a), et ce qui pointe une PIÈCE (on ne l'a
+# pas, et traduire le dernier message à sa place serait une erreur muette).
+_TRAD_DEICT_CONV_RE = re.compile(
+    r"^\s*(?:ça|ca|cela|ceci|le|la|les|tout\s+ça|ton\s+message|ta\s+r[ée]ponse"
+    r"|ce\s+(?:texte|message|passage|paragraphe|truc)|cette\s+(?:phrase|r[ée]ponse))\s*$", re.I)
+_TRAD_PIECES = (r"(?:lettre|annonce|offre|dipl[oô]me|acte|relev[ée]|attestation|certificat|"
+                r"document|cv|mail|e-?mail|courriel|dossier|contrat|r[ée]sum[ée]|description|"
+                r"texte|message|fichier|page|scan)")
+_TRAD_DEICT_PIECE_RE = re.compile(
+    r"^\s*(?:ce|cet|cette|ces|mon|ma|mes|ton|ta|tes|un|une|des|du|de\s+la|le|la|les)\s+" + _TRAD_PIECES +
+    r"(?:\s+(?:de|d'|du|en)\s+[\w'À-ÿ-]+){0,2}\s*$", re.I)
+
+def _lecture_demande_traduction(t: str) -> tuple:
+    """Lit une demande de traduction. Rend (texte, langue_cible, désignation).
+
+    `désignation` vaut « conversation » quand la phrase pointe le message d'avant,
+    « piece » quand elle pointe un document qu'on n'a pas, et « » sinon.
+    """
+    brut = str(t or "").strip()
+    # La commande peut arriver doublée (« /traduire /traduire Hello ») selon le chemin :
+    # on la retire, plutôt que de traduire le mot « /traduire ».
+    brut = re.sub(r"^(?:/(?:traduire|translate|traduction)\b\s*)+", "", brut, flags=re.I).strip()
+    demande = bool(_TRAD_VERBE_RE.search(brut) or _TRAD_CIBLE_RE.search(brut))
+    # La langue est cherchée dans la TOURNURE, jamais dans le corps : une annonce qui dit
+    # « cours dispensés en anglais » ne demande pas de traduction vers l'anglais.
+    tete = brut
+    coupe = brut.find(":")
+    if 0 <= coupe <= 80:
+        tete = brut[:coupe]
+    mc = _TRAD_CIBLE_RE.search(tete)
+    cible = _TRAD_LANGUES.get(mc.group(1).lower(), "") if mc else ""
+
+    if 0 <= coupe <= 80 and brut[coupe + 1:].strip():       # « traduis ce texte : ... »
+        return brut[coupe + 1:].strip(), cible, ""
+
+    reste = brut
+    if demande:   # sans tournure de demande, on ne rabote rien : le texte peut commencer
+        reste = _TRAD_AMORCE_RE.sub("", reste, count=1)     # par « Mets du sel… »
+        reste = _TRAD_CIBLE_RE.sub("", reste, count=1)
+        reste = _TRAD_QUEUE_RE.sub("", reste)
+    reste = reste.strip(" ,.;:!?\u2026\"«»")
+    reste = re.sub(r"^(?:-?moi|me|m')\s+", "", reste, flags=re.I).strip()
+
+    if not reste:
+        return "", cible, ("conversation" if cible or demande else "")
+    if _TRAD_DEICT_CONV_RE.match(reste):
+        return "", cible, "conversation"
+    if _TRAD_DEICT_PIECE_RE.match(reste):
+        return "", cible, "piece"
+    # « j'ai besoin d'une traduction de mon diplôme » NOMME le besoin sans apporter la pièce.
+    if re.search(r"\bbesoin\b|\bil\s+(me\s+)?faut\b|\bcomment\b", reste, flags=re.I) and len(reste.split()) <= 9:
+        return "", cible, "piece"
+    return reste, cible, ""
+
+def _texte_a_traduire(t: str) -> str:
+    return _lecture_demande_traduction(t)[0]
+
+def _cible_de_traduction(t: str) -> str:
+    return _lecture_demande_traduction(t)[1]
+
+def _dernier_a_traduire(session: dict) -> str:
+    """« ça » = le dernier contenu réel de la conversation. La réponse du bot d'abord —
+    c'est ce qu'on désigne neuf fois sur dix après « mets ça en anglais » — sinon le
+    message de la personne juste avant."""
+    hist = [h for h in (session.get("historique") or []) if str(h.get("content") or "").strip()]
+    for role in ("assistant", "user"):
+        for h in reversed(hist):
+            if h.get("role") == role:
+                c = _md_clean(h["content"])
+                if len(c) >= 15:
+                    return c
+    return ""
+
+# ── La même famille, deux membres de plus (grep du 18/12/2026) ──────────────────────────
+# Le routeur jetait aussi le CHIFFRE et les PAGES. « Il faut le mettre à 500 ko » partait en
+# /compresser sans taille : on compressait vers 2 Mo par défaut, le site refusait de nouveau
+# le fichier, et la personne concluait que l'outil ne marche pas. « Découpe les pages 2-5 »
+# s'entendait répondre « Indique les pages à garder ».
+_POIDS_CIBLE_RE = re.compile(
+    r"\b(?:[àa]|sous|max(?:imum)?|moins\s+de|en\s+dessous\s+de|pas\s+plus\s+de)\s*"
+    r"(\d{1,5})\s*(ko|kb|mo|mb|m|k)\b", re.I)
+_PAGES_RE = re.compile(
+    r"\bpages?\s*(?:n[o°]\s*)?((?:\d{1,4}\s*(?:-|\u2013|[àa]|to)\s*\d{1,4}|\d{1,4})"
+    r"(?:\s*(?:,|et|\+)\s*(?:\d{1,4}\s*(?:-|\u2013|[àa]|to)\s*\d{1,4}|\d{1,4}))*)", re.I)
+
+def _poids_cible_ko(t: str) -> str:
+    """La taille VISÉE, en Ko, telle que la personne l'a dite — « » si elle n'a dit qu'un
+    poids ACTUEL (« mon pdf fait 8 Mo »), qui n'est pas une cible : compresser vers 8 Mo ne
+    ferait rien du tout."""
+    m = _POIDS_CIBLE_RE.search(str(t or ""))
+    if not m:
+        return ""
+    n, unite = int(m.group(1)), m.group(2).lower()
+    ko = n * 1000 if unite in ("mo", "mb", "m") else n
+    return str(max(100, min(20000, ko)))
+
+def _pages_demandees(t: str) -> str:
+    """« les pages 1 à 3 et 7 » -> « 1-3,7 », la forme que /decouper attend."""
+    m = _PAGES_RE.search(str(t or ""))
+    if not m:
+        return ""
+    spec = re.sub(r"\s*(?:-|\u2013|[àa]|to)\s*", "-", m.group(1), flags=re.I)
+    spec = re.sub(r"\s*(?:,|et|\+)\s*", ",", spec, flags=re.I)
+    return re.sub(r"\s+", "", spec)
+
+def _outil_depuis_probleme(low: str, t: str = "") -> str:
     """Quel outil résout le problème décrit ?
 
     Les gens ne demandent pas « /compresser » : ils disent « mon pdf est trop lourd » ou
@@ -2287,9 +2434,16 @@ def _outil_depuis_probleme(low: str) -> str:
     fichier = r"(pdf|fichier|document|doc|scan|image|photo|capture)"
     regles = (
         # Alléger : le besoin est dit par le poids, pas par le verbe.
-        (rf"\b{fichier}\b[^.?!]{{0,30}}\b(trop\s+(lourd|gros|volumineux)|d[ée]passe|refus[ée]|"
-         rf"accepte\s+pas|passe\s+pas|r[ée]duire|all[ée]ger|compress\w*)\b"
-         rf"|\b(trop\s+(lourd|gros|volumineux)|r[ée]duire\s+la\s+taille|all[ée]ger|compress\w*)\b[^.?!]{{0,30}}\b{fichier}\b", None),
+        (rf"\b{fichier}\b[^.?!]{{0,30}}\b(trop\s+(lourd\w*|gros\w*|volumineu\w*)|d[ée]passe|refus[ée]|"
+         rf"accepte\s+pas|passe\s+pas|r[ée]dui\w*|all[ée]g\w*|compress\w*)\b"
+         rf"|\b(trop\s+(lourd\w*|gros\w*|volumineu\w*)|r[ée]dui\w*\s+(la\s+taille|le\s+poids)|all[ée]g\w*|compress\w*)\b[^.?!]{{0,30}}\b{fichier}\b"
+         # Le verbe AVANT le fichier (« réduis mon pdf à 2 Mo », « allège ce document ») :
+         # cet ordre-là n'avait aucune règle, et c'est le plus naturel à l'oral.
+         rf"|\b(r[ée]dui\w*|all[ée]g\w*|compress\w*|refus\w*|accepte\s+pas|veut\s+pas|passe\s+pas|bloqu\w*)\b[^.?!]{{0,25}}\b{fichier}\b"
+         # Un POIDS VISÉ dit explicitement, sur une pièce de dossier (« mon cv pèse 8 Mo,
+         # le site veut moins de 2 Mo »). L'unité lève toute ambiguïté avec « raccourcir ».
+         rf"|\b(cv|curriculum|lettre|relev[ée]|attestation|dipl[oô]me|{fichier})\b[^.?!]{{0,60}}"
+         rf"\b([àa]|sous|max(imum)?|moins\s+de|pas\s+plus\s+de)\s*\d{{1,5}}\s*(ko|kb|mo|mb)\b", None),
         # Assembler : « mettre mes diplômes scannés dans un seul document » ne contient
         # ni « fusionner » ni « pdf ». C'est « un seul » qui porte le sens.
         (r"\b(fusionn\w*|regroup\w*|assembl\w*|r[ée]uni\w*|joindre|mettre\s+ensemble|combin\w*)\b"
@@ -2307,7 +2461,7 @@ def _outil_depuis_probleme(low: str) -> str:
          r"|\b(lire|d[ée]chiffrer|savoir)\b[^.?!]{0,30}\b(ce\s+qui\s+est\s+[ée]crit|ce\s+qu'?il\s+y\s+a\s+[ée]crit)\b"
          r"|\bce\s+qui\s+est\s+[ée]crit\b[^.?!]{0,20}\b(photo|image|capture|scan|document|pdf)\b", "/extraire"),
         # Découper
-        (r"\b(d[ée]coup\w*|extrai\w*|s[ée]par\w*|garder)\b[^.?!]{0,25}\b(pages?)\b", "/decouper"),
+        (r"\b(d[ée]coup\w*|extrai\w*|s[ée]par\w*|gard\w*)\b[^.?!]{0,25}\b(pages?)\b", "/decouper"),
         # Traduire. « mets ça en anglais » ne contient pas le mot « traduire ».
         (r"\b(tradui\w*|traduction)\b"
          r"|\b(mets?|mettre|passe[rz]?|convertis?)\b[^.?!]{0,20}\ben\s+(anglais|fran[çc]ais|espagnol|allemand|portugais)\b"
@@ -2315,10 +2469,21 @@ def _outil_depuis_probleme(low: str) -> str:
     )
     for motif, cmd in regles:
         if re.search(motif, low):
+            if cmd == "/decouper":
+                return ("/decouper " + _pages_demandees(t or low)).strip()
+            if cmd == "/compresser":
+                return ("/compresser " + _poids_cible_ko(t or low)).strip()
+            if cmd == "/traduire":
+                # Le message voyage AVEC la commande, tel quel : le routeur ne lit pas la
+                # demande, il la transmet. Sans ça, le texte ET la langue sont perdus, et
+                # on réclame à quelqu'un ce qu'il vient de donner.
+                return ("/traduire " + (t or low)).strip()
             if cmd:
                 return cmd
             # Alléger : image ou document ?
-            return "/compresserimage" if re.search(r"\b(image|photo|capture)s?\b", low) else "/compresser"
+            if re.search(r"\b(image|photo|capture)s?\b", low):
+                return "/compresserimage"
+            return ("/compresser " + _poids_cible_ko(t or low)).strip()
     return ""
 
 
@@ -2516,7 +2681,7 @@ def _free_text_to_command(low: str, t: str) -> str:
     # parce qu'un poids ou un format ne laisse aucun doute.
     if re.search(r"\bdossiers?\b", low) and re.search(
             r"\b(\d+\s*(mo|ko|mb|kb|go)|trop\s+(lourd|gros|volumineux)|taille|poids|octets?)\b", low):
-        return _outil_depuis_probleme(low) or "/compresser"
+        return _outil_depuis_probleme(low, t) or "/compresser"
     # « je suis où dans mon dossier » demande un état d'avancement, pas d'ouvrir un dossier.
     if re.search(r"\b(ou|où)\s+j'?en\s+suis\b|\bj'?en\s+suis\s+(ou|où)\b"
                  r"|\bje\s+suis\s+(ou|où)\s+(dans|avec|sur)\b|\bmon\s+avancement\b", low):
@@ -2597,7 +2762,7 @@ def _free_text_to_command(low: str, t: str) -> str:
         return "/version"
     # BOÎTE À OUTILS : les gens décrivent le PROBLÈME, pas l'outil (« mon pdf est trop lourd »,
     # « le site refuse mon fichier »). Ces messages partaient tous à l'IA faute de mot-clé.
-    _outil = _outil_depuis_probleme(low)
+    _outil = _outil_depuis_probleme(low, t)
     if _outil:
         return _outil
     # « joindre » appartenait à /contact, donc « joindre deux pdf en un seul » demandait un rendez-vous.
@@ -7918,19 +8083,54 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
 
     if low.startswith("/traduire") or low.startswith("/translate") or low.startswith("/traduction"):
         parts = t.split(maxsplit=1)
-        texte = parts[1].strip() if len(parts) > 1 else ""
+        argument = parts[1].strip() if len(parts) > 1 else ""
+        texte, cible, designe = _lecture_demande_traduction(argument)
+        rappelle = ""
+        if not texte and designe == "conversation":
+            # « mets ça en anglais » : « ça » est le message d'avant. On le prend, ET on dit
+            # lequel — si on s'est trompé de « ça », la personne doit pouvoir le voir.
+            texte = _dernier_a_traduire(session)
+            if texte:
+                rappelle = _coupe_lisible(texte, 90)
         if not texte:
-            msg = ("🌐 *Traduction (informative).*\nColle le texte à traduire : */traduire <texte>*\n\n"
-                   "⚠️ Pour un DOSSIER officiel (diplômes, actes de naissance…), les institutions exigent une "
-                   "*traduction assermentée* (traducteur agréé). Ma traduction sert à COMPRENDRE, pas à soumettre.")
+            vers = f" en {cible}" if cible else ""
+            if designe == "piece":
+                # On ne traduit pas le mot « diplôme », et on ne traduit pas le message
+                # d'avant à sa place : on demande la pièce.
+                msg = (f"🌐 *Traduction{vers}.* Je ne vois pas encore le texte.\n\n"
+                       "Colle-le ici, ou envoie la photo / le PDF du document : j'en sors le texte "
+                       "(*/extraire*) et je le traduis.\n\n"
+                       "⚠️ Pour un DOSSIER officiel (diplômes, actes de naissance…), les institutions exigent "
+                       "une *traduction assermentée* (traducteur agréé). La mienne sert à COMPRENDRE, pas à soumettre.")
+            else:
+                msg = ("🌐 *Traduction (informative).*\nColle le texte à traduire : */traduire <texte>*\n\n"
+                       "Tu peux préciser la langue : « traduis en espagnol : … ». Sans précision, je passe du "
+                       "français à l'anglais et de l'anglais au français.\n\n"
+                       "⚠️ Pour un DOSSIER officiel (diplômes, actes de naissance…), les institutions exigent une "
+                       "*traduction assermentée* (traducteur agréé). Ma traduction sert à COMPRENDRE, pas à soumettre.")
         else:
+            # Coupe annoncée, jamais muette : traduire les 3 000 premiers caractères et
+            # présenter ça comme « la traduction » fait soumettre un dossier amputé.
+            reste = max(0, len(texte) - TRAD_MAX_CARACTERES)
+            envoi = _coupe_lisible(texte, TRAD_MAX_CARACTERES)
             try:
+                consigne = (f"Traduis en {cible}." if cible else
+                            "Si le texte est en anglais traduis en français, sinon en anglais.")
                 r = await call_groq(
-                    "Tu es traducteur professionnel. Traduis fidèlement : si le texte est en anglais traduis en français, sinon en anglais. Conserve le sens exact. JSON uniquement.",
-                    f'Texte: """{texte[:3000]}"""\nJSON: {{"traduction":"","langue_source":"","langue_cible":""}}',
+                    f"Tu es traducteur professionnel. Traduis fidèlement. {consigne} Conserve le sens exact. JSON uniquement.",
+                    f'Texte: """{envoi}"""\nJSON: {{"traduction":"","langue_source":"","langue_cible":""}}',
                     temperature=0.1, max_tokens=1300)
-                msg = (f"🌐 *Traduction* ({r.get('langue_source','?')} → {r.get('langue_cible','?')})\n\n"
-                       f"{r.get('traduction','')}\n\n⚠️ _Informatif. Un dossier officiel exige un traducteur assermenté._")
+                trad = _md_clean(r.get("traduction", ""))
+                src = _md_clean(r.get("langue_source", "")) or "?"
+                dst = cible or _md_clean(r.get("langue_cible", "")) or "?"
+                msg = f"🌐 *Traduction* ({src} → {dst})\n\n"
+                if rappelle:
+                    msg += f"_Texte traduit : « {rappelle} »_\n\n"
+                msg += trad
+                if reste:
+                    msg += (f"\n\n✂️ *Je n'ai traduit que le début* — il reste {reste} caractères. "
+                            "Renvoie la suite dans un second message pour l'avoir en entier.")
+                msg += "\n\n⚠️ _Informatif. Un dossier officiel exige un traducteur assermenté._"
             except Exception as e:
                 logger.error(f"traduire: {e}"); msg = _err("traduire ce texte", e, ["Si le texte est long, coupe-le en deux morceaux et renvoie-les."])
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
