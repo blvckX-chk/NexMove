@@ -57,7 +57,12 @@ le », « deadline »…
 ### Vérifié
 
 Sur les 11 offres réelles : échéance lue pour les 11, les 2 réellement closes (19 octobre,
-26 novembre) marquées comme telles, les 9 autres gardées. Suite complète : **1501 tests**.
+26 novembre) marquées comme telles, les 9 autres gardées. Suite complète : **1503 tests**.
+
+Deux tests de plus verrouillent la page de référence : son compte de sources doit être
+celui du catalogue, et aucune source active ne peut y figurer parmi les refus. Elle
+annonçait 24 sources pour 28, et disait `emploisbenin.bj` illisible alors que le code le
+lit depuis le 11/12.
 
 ## v4.51 — Le CV qu'on décrit, pas celui qu'on choisit dans une liste
 

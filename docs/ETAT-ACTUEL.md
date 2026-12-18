@@ -71,8 +71,10 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-25 sources dans `SOURCE_CATALOG` (`api/main.py`), dont 23 actives et 2 derrière une variable
-d'environnement (`ENABLE_RELIEFWEB`, `ENABLE_MATCHWORKS`), plus Adzuna, Himalayas, The Muse, Arbeitnow,
+**28 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **24 actives** et 4 derrière une
+variable d'environnement (`ENABLE_YOUTHOP`, `ENABLE_SCHOLARSHIP_POSITIONS`, `ENABLE_RELIEFWEB`,
+`ENABLE_MATCHWORKS`). Par type : 11 emplois, 11 bourses, 3 formations, 2 fellowships, 1 ONG.
+Par portée : 6 locales, 17 mixtes, 5 purement internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow,
 RemoteOK, Remotive, Jobicy et EURAXESS en API. Chaque entrée porte un `scope` — `local`,
 `intl` ou `both` — et `_sources_for_profile` écarte les sources 100 % internationales quand
 l'objectif déclaré est purement local.
