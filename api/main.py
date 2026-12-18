@@ -100,7 +100,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.52.1"
+VERSION         = "4.53"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -13171,9 +13171,23 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
 # `active_env` (optionnel) : la source n'est active que si la variable d'env correspondante est vraie.
 SOURCE_CATALOG = [
     {"url": "https://www.scholars4dev.com/feed/",              "type": "bourse",     "scope": "intl"},
-    {"url": "https://opportunitydesk.org/feed/",               "type": "bourse",     "scope": "both"},
+    # CINQUIÈME SOURCE ÉCARTÉE le 18/12/2026, et la plus coûteuse : trois mesures, trois
+    # délais d'attente dépassés (35 s mesurées). Un flux qui ne répond pas fait patienter
+    # CHAQUE recherche jusqu'au bout du délai, comme youthop en décembre. Sa rubrique
+    # « fellowships », elle, répond en 1 s et sert dix éléments : elle est déclarée plus bas,
+    # et c'est elle qui porte désormais Opportunity Desk dans le catalogue.
+    {"url": "https://opportunitydesk.org/feed/",               "type": "bourse",     "scope": "both",
+     "active_env": "ENABLE_OPPORTUNITYDESK"},         # délai dépassé le 18/12/2026
     {"url": "https://www.opportunitiesforafricans.com/feed/",  "type": "bourse",     "scope": "both"},
-    {"url": "https://afterschoolafrica.com/feed/",             "type": "bourse",     "scope": "both"},
+    # QUATRIÈME SOURCE MORTE, trouvée le 18/12/2026 — et celle-ci ne ressemblait pas à une
+    # morte : HTTP 200, flux RSS valide, un élément servi. sonde-sources.py l'affichait « OK ».
+    # Ce qui l'a démasquée, c'est le TITRE : « Hello world! ». C'est l'article par défaut de
+    # WordPress. Le site a été réinstallé ou vidé, et son flux ne sert plus que le billet
+    # d'exemple. Leçon pour la sonde, et pourquoi elle imprime deux titres d'exemple : un
+    # compte d'éléments ne dit pas si ce sont des opportunités. « 1 élément » aurait pu être
+    # une journée calme ; « Hello world! » ne peut être qu'une source vidée.
+    {"url": "https://afterschoolafrica.com/feed/",             "type": "bourse",     "scope": "both",
+     "active_env": "ENABLE_AFTERSCHOOLAFRICA"},       # ne sert que « Hello world! » le 18/12/2026
     {"url": "https://www.opportunitiesforyouth.org/feed/",     "type": "fellowship", "scope": "both"},
     # Mesuré le 13/12/2026, deux essais : délai d'attente dépassé à chaque fois. Un flux mort
     # ne coûte pas rien — il fait patienter CHAQUE recherche jusqu'au bout du délai de 15 s
@@ -13189,10 +13203,22 @@ SOURCE_CATALOG = [
     {"url": "https://scholarship-positions.com/feed/",         "type": "bourse",     "scope": "intl",
      "active_env": "ENABLE_SCHOLARSHIP_POSITIONS"},
     {"url": "https://www.opportunitiescircle.com/feed/",       "type": "bourse",     "scope": "both"},
-    {"url": "https://www.scholarshipsads.com/feed/",           "type": "bourse",     "scope": "both"},
+    # ── TROIS FLUX MORTS, désactivés le 18/12/2026 ────────────────────────────────────────
+    # Mesurés par scripts/sonde-sources.py, qui existe précisément parce que personne ne
+    # savait répondre à « est-ce que nos sources répondent ? ». Elles étaient déclarées,
+    # interrogées à chaque cycle, et rendaient zéro depuis un temps inconnu. Un flux mort ne
+    # fait pas de bruit : il rend une liste vide, exactement comme un flux calme.
+    # Les chemins de remplacement ont été sondés avant de renoncer (/rss, /feed, /rss.xml,
+    # /feed.xml) : tous en 404 aussi. Ce n'est pas le chemin qui a bougé, c'est le flux qui
+    # n'existe plus. On désactive plutôt que de supprimer, comme pour youthop : si le site
+    # remet un flux en ligne, il suffit de la variable d'environnement.
+    {"url": "https://www.scholarshipsads.com/feed/",           "type": "bourse",     "scope": "both",
+     "active_env": "ENABLE_SCHOLARSHIPSADS"},        # HTTP 404 le 18/12/2026
     {"url": "https://oyaop.com/feed/",                         "type": "bourse",     "scope": "both"},
-    {"url": "https://www.oxfordscholarships.com/feed/",        "type": "bourse",     "scope": "intl"},
-    {"url": "https://armacad.info/feed",                       "type": "bourse",     "scope": "intl"},
+    {"url": "https://www.oxfordscholarships.com/feed/",        "type": "bourse",     "scope": "intl",
+     "active_env": "ENABLE_OXFORDSCHOLARSHIPS"},     # HTTP 502 le 18/12/2026
+    {"url": "https://armacad.info/feed",                       "type": "bourse",     "scope": "intl",
+     "active_env": "ENABLE_ARMACAD"},                # HTTP 404 le 18/12/2026
     # Emplois (télétravail international, sans clé)
     {"url": "https://weworkremotely.com/remote-jobs.rss",     "type": "emploi",     "scope": "both"},
     {"url": "https://remotive.com/remote-jobs/feed",          "type": "emploi",     "scope": "both"},
@@ -13352,6 +13378,157 @@ SOURCE_CATALOG = [
     {"url": "https://www.fun-mooc.fr/api/v1.0/courses/?limit=50", "type": "formation", "scope": "both",
      "kind": "json", "chemin": "objects",
      "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}},
+    # ══ ÉLARGISSEMENT DU 18/12/2026 ═══════════════════════════════════════════════════════
+    # Demande du Propriétaire : « complète au moins 50 sources fonctionnelles dans chaque
+    # domaine ». Ce qui suit est ce que la MESURE a validé, pas ce qu'on espérait trouver.
+    # 260 candidates sondées par scripts/sonde-candidats.py, sept passes. Ce qui s'est passé,
+    # pour que personne ne recommence à l'aveugle :
+    #   · le RSS a largement disparu du web. Sur 260 candidates, la majorité rend un 404, un
+    #     403, ou pire : une page HTML servie en 200 à l'adresse /feed (un faux 404, que seul
+    #     un lecteur attentif distingue d'un flux calme) ;
+    #   · une vingtaine de noms de domaine essayés n'existent tout simplement pas — vérifié au
+    #     DNS, pas déduit d'un code HTTP ;
+    #   · DEUX sources ont été écartées sur la seule lecture de leurs titres, après avoir
+    #     passé toutes les vérifications techniques : jobwebethiopia.com ne sert plus que du
+    #     spam de casino, youthvillage.co.za sert de l'actualité people. HTTP 200, flux
+    #     valide, dix éléments : la technique disait oui, le contenu disait non.
+    # D'où la règle désormais outillée : la sonde imprime deux TITRES, pas seulement un compte.
+    #
+    # ── 1) Jobicy · 19 flux par métier (télétravail international) ────────────────────────
+    # Pourquoi des flux par métier et pas seulement le générique : MESURÉ. Le flux générique
+    # sert 30 offres ; chaque flux de métier en sert 30 AUTRES. Recouvrement relevé avec le
+    # générique : 0 % à 36 % selon le métier. Ce ne sont donc pas des doublons, c'est la même
+    # plateforme vue par dix-neuf fenêtres au lieu d'une — environ 570 offres au lieu de 30.
+    # Onze autres libellés de métier ont été essayés et rendent un flux vide : ils ne sont pas
+    # dans la liste ci-dessous, et c'est voulu, une source muette coûte une requête pour rien.
+    # Le télétravail compte DOUBLE pour ce public : c'est le seul type de poste qu'on peut
+    # prendre depuis Cotonou sans visa ni billet d'avion.
+    *[{"url": f"https://jobicy.com/?feed=job_feed&job_categories={_m}", "type": "emploi",
+       "scope": "both"}
+      for _m in ("accounting-finance", "business", "copywriting", "data-science",
+                 "design-multimedia", "dev", "education", "engineering", "healthcare", "hr",
+                 "legal", "management", "project-management", "seller", "smm", "supporting",
+                 "technical-support", "admin")],
+    {"url": "https://jobicy.com/?feed=job_feed", "type": "emploi", "scope": "both"},
+    # ── 2) We Work Remotely · 11 flux par catégorie ───────────────────────────────────────
+    # Même mesure, même conclusion : le générique sert 30 offres, les catégories en servent
+    # 30 autres chacune, recouvrement de 0 % à 33 %. Les trois sous-catégories de
+    # développement (full-stack, back-end, front-end) ne recoupent PAS « programming » :
+    # 1, 0 et 0 offre en commun sur 30. La plateforme range, elle ne duplique pas.
+    # C'est aussi ce flux qui a révélé que la garde de taille était trop serrée : « Sales and
+    # Marketing » pèse 5,17 Mo et était refusé en silence (voir _FLUX_MAX_OCTETS).
+    *[{"url": f"https://weworkremotely.com/categories/{_c}.rss", "type": "emploi",
+       "scope": "both"}
+      for _c in ("remote-programming-jobs", "remote-full-stack-programming-jobs",
+                 "remote-back-end-programming-jobs", "remote-front-end-programming-jobs",
+                 "remote-design-jobs", "remote-customer-support-jobs",
+                 "remote-devops-sysadmin-jobs", "remote-product-jobs",
+                 "remote-sales-and-marketing-jobs", "remote-management-and-finance-jobs",
+                 "all-other-remote-jobs")],
+    # ── 3) Deux API ouvertes, sans clé ────────────────────────────────────────────────────
+    # RemoteOK : son flux RSS historique (/index.rss) répond 410 — supprimé pour de bon. Son
+    # API, elle, répond. C'est le même enseignement qu'à l'ANIP, pris par l'autre bout : quand
+    # la porte RSS se ferme, l'API reste souvent ouverte. Le premier élément du tableau est un
+    # avis légal, pas une offre, mais il n'a pas de titre et le lecteur l'écarte seul.
+    {"url": "https://remoteok.com/api", "type": "emploi", "scope": "both",
+     "kind": "json", "chemin": "", "champs": {"titre": "position", "url": "url",
+                                              "resume": "description"}},
+    # Arbeitnow : offres européennes, souvent en allemand, avec une part de télétravail.
+    # scope "intl" assumé — ce n'est pertinent que pour qui vise l'Europe, et le faire passer
+    # pour une source locale fausserait le tri.
+    {"url": "https://www.arbeitnow.com/api/job-board-api", "type": "emploi", "scope": "intl",
+     "kind": "json", "chemin": "data", "champs": {"titre": "title", "url": "url",
+                                                  "resume": "description"}},
+    # ── 4) Afrique · la famille « jobweb » et les boards nationaux ────────────────────────
+    # Cinq pays, cinq flux, tous mesurés le 18/12/2026 avec de vraies offres nommées
+    # (« Environment Assistants at Danish Refugee Council », « Medical Doctor at MSI
+    # Tanzania »). Le sixième de la famille, jobwebethiopia.com, est écarté : son flux ne
+    # sert plus que du spam de casino. Un nom de famille rassurant ne vaut pas une mesure.
+    {"url": "https://www.jobwebghana.com/feed/",                "type": "emploi", "scope": "both"},
+    {"url": "https://www.jobwebkenya.com/feed/",                "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebuganda.com/feed/",                   "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebtanzania.com/feed/",                 "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebrwanda.com/feed/",                   "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebzambia.com/feed/",                   "type": "emploi", "scope": "both"},
+    {"url": "https://www.jobsinnigeria.careers/feed/",          "type": "emploi", "scope": "both"},
+    # Emploi Togo : le voisin immédiat, et le seul board d'Afrique de l'Ouest francophone de
+    # ce lot dont le flux répond. Ses titres portent la date limite (« recrute-26/12/2026 »),
+    # ce que la lecture des échéances exploite directement.
+    {"url": "https://www.emploitogo.info/feed/",                "type": "emploi", "scope": "both"},
+    # Concours N : recrutements humanitaires et ONG en français (« MDM recrute 01 Psychologue
+    # Clinicien.ne »). Registre francophone, intitulés précis, format « 01 poste » familier
+    # au Bénin.
+    {"url": "https://www.concoursn.com/feed/",                  "type": "emploi", "scope": "both"},
+    # TanitJobs (Tunisie) : francophone, postes nommés en clair (« Coordinateur Logistique
+    # Export », « Directeur Comptable »). Maghreb, donc scope "both" et pas "local".
+    {"url": "https://www.tanitjobs.com/rss",                    "type": "emploi", "scope": "both"},
+    # ── 5) Blogs d'opportunités · les RUBRIQUES, mesurées une par une ─────────────────────
+    # Un flux de rubrique n'est utile que s'il sert autre chose que le flux général. On a donc
+    # comparé les URL, rubrique par rubrique, et on n'a gardé que ce qui apporte :
+    #   · gardées : 0 à 4 éléments en commun sur 10 ;
+    #   · ÉCARTÉES pour doublon : scholarshiproar.com/category/scholarships (9 sur 10 en
+    #     commun avec son flux général) et scholarshipregion.com/category/scholarships (8
+    #     sur 10). Techniquement « retenues » par la sonde, inutiles en pratique.
+    # Également écartées parce que leur contenu date de 2019 à 2024 : les rubriques « jobs »
+    # et « grants » d'opportunitiesforafricans. Une source périmée fait postuler dans le vide.
+    {"url": "https://www.opportunitiesforafricans.com/category/scholarships/feed/",
+     "type": "bourse", "scope": "both"},
+    {"url": "https://www.opportunitiesforafricans.com/category/fellowships/feed/",
+     "type": "fellowship", "scope": "both"},
+    {"url": "https://www.opportunitiesforafricans.com/category/internships/feed/",
+     "type": "emploi", "scope": "both"},
+    {"url": "https://opportunitydesk.org/category/fellowships/feed/",
+     "type": "fellowship", "scope": "both"},
+    {"url": "https://scholarshipunion.com/category/scholarships/feed/",
+     "type": "bourse", "scope": "intl"},
+    {"url": "https://scholarshipunion.com/category/fellowships/feed/",
+     "type": "fellowship", "scope": "intl"},
+    {"url": "https://opportunitiescorners.info/category/fellowships/feed/",
+     "type": "fellowship", "scope": "intl"},
+    {"url": "https://youthopportunitieshub.com/category/scholarships/feed/",
+     "type": "bourse", "scope": "both"},
+    {"url": "https://youthopportunitieshub.com/category/fellowships/feed/",
+     "type": "fellowship", "scope": "both"},
+    {"url": "https://youthopportunitieshub.com/category/jobs/feed/",
+     "type": "emploi", "scope": "both"},
+    # ── 6) Bourses · quatre nouveaux sites qui répondent ──────────────────────────────────
+    {"url": "https://www.scholarshipregion.com/feed/",          "type": "bourse", "scope": "both"},
+    {"url": "https://www.scholarshiproar.com/feed/",            "type": "bourse", "scope": "intl"},
+    {"url": "https://scholarshipunion.com/feed/",               "type": "bourse", "scope": "intl"},
+    {"url": "https://youthopportunitieshub.com/feed/",          "type": "bourse", "scope": "both"},
+    {"url": "https://opportunitiescorners.info/feed/",          "type": "bourse", "scope": "intl"},
+    # Opportunities for Youth : la MÊME source que celle déclarée plus haut, mais sans le
+    # « www ». Le sous-domaine www répond 403 depuis le 18/12/2026, le domaine nu répond 200
+    # et sert dix opportunités. Les deux sont déclarées : si l'un des deux retombe, l'autre
+    # tient. Le dédoublonnage par titre, en aval, empêche de compter deux fois la même offre.
+    {"url": "https://opportunitiesforyouth.org/feed/",          "type": "fellowship", "scope": "both"},
+    # ProFellow : blog spécialisé bourses doctorales et fellowships. RÉSERVE ASSUMÉE — ses
+    # titres sont souvent des récapitulatifs (« Upcoming Fellowship Deadlines: January 2027 »)
+    # et non des annonces unitaires, et une partie vise les citoyens américains. Gardé parce
+    # que les récapitulatifs de dates limites sont précisément ce qui manque ailleurs.
+    {"url": "https://www.profellow.com/feed/",                  "type": "fellowship", "scope": "intl"},
+    # ── 7) ONG & financements ─────────────────────────────────────────────────────────────
+    # fundsforngos a DEUX adresses, et elles ne servent pas la même chose : le domaine
+    # principal publie du contenu de démarchage (« A Sample Grant Proposal on… »), www2
+    # publie les appels réels (« Applications Open for COLOURS Cultural Heritage… »). Seul
+    # www2 est déclaré. Mesuré, pas supposé — et c'est le genre d'écart qu'un compte
+    # d'éléments ne montre jamais.
+    {"url": "https://www2.fundsforngos.org/feed/",              "type": "ong", "scope": "both"},
+    {"url": "https://fundsforcompanies.fundsforngos.org/feed/", "type": "ong", "scope": "both"},
+    {"url": "https://ngojobsinafrica.com/feed/",                "type": "ong", "scope": "both"},
+    {"url": "https://ngojobsite.com/feed/",                     "type": "ong", "scope": "intl"},
+    # ── 8) FUN-MOOC · le catalogue entier, et non ses cinquante premiers cours ────────────
+    # L'API déclare 574 cours ; une seule page en servait cinquante. Le lecteur JSON s'arrête
+    # à 40 éléments par source, donc demander limit=500 ne servirait à rien : c'est la
+    # PAGINATION qui ouvre le catalogue. Onze pages de plus, soit ~420 formations
+    # francophones gratuites au lieu de 39 — et c'est le domaine le plus pauvre du catalogue,
+    # celui qui concerne la couturière et le soudeur autant que le développeur.
+    # Ce ne sont pas onze sources : c'est UNE plateforme lue en entier. Le décompte par
+    # domaine, dans docs/ETAT-ACTUEL.md, le dit ainsi et ne gonfle pas le chiffre.
+    *[{"url": f"https://www.fun-mooc.fr/api/v1.0/courses/?limit=50&offset={_o}",
+       "type": "formation", "scope": "both", "kind": "json", "chemin": "objects",
+       "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}}
+      for _o in range(50, 600, 50)],
 ]
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
@@ -13390,6 +13567,83 @@ SOURCE_CATALOG = [
 #   · emploi.bsmgroupe.com
 #
 # opportunitiesforafricans.com : DÉJÀ présent plus haut dans ce catalogue (type bourse).
+#
+# ── REFUS DU 18/12/2026, sur 260 candidates sondées ───────────────────────────────────────
+# Même discipline : on écrit pourquoi, pour ne pas redemander deux fois la même chose.
+#
+# robots.txt INTERDIT le chemin — c'est un non, pas un obstacle :
+#   · api.coursera.org — l'API du catalogue répond parfaitement, et robots.txt l'interdit.
+#     On ne la déclare pas. C'est la règle du projet, pas une appréciation : un refus écrit
+#     se respecte même quand la porte n'est pas fermée à clé.
+#   · unjobs.org · jobs.undp.org — mêmes raisons, mêmes conséquences.
+#
+# Accès refusé à un lecteur automatique (403, 503, ou un mur anti-robot) :
+#   · coordinationsud.org et charityjob.co.uk répondent 200… avec « Just a moment… », la page
+#     d'attente de Cloudflare. HTTP 200 ne veut pas dire « servi » : il faut lire le corps.
+#   · scholarshiptab.com · scholarshipscorner.website · classcentral.com · futurelearn.com
+#   · open.edu/openlearn · auf.org · afdb.org · academicpositions.com · findaphd.com
+#   · infobourses.com · youthhubafrica.org · opportunitiesforyoungkenyans.co.ke
+#   · devjobsmail.com · devex.com · careers.un.org · daad.de (503)
+#   Essayés aussi sans le « www » : même refus, sauf opportunitiesforyouth.org, où le domaine
+#   nu répond là où le sous-domaine www échoue. Vérifier les deux formes coûte une requête.
+#
+# L'API existe mais demande une inscription — à demander, pas à contourner :
+#   · api.reliefweb.int — la v1 est hors service, la v2 exige un « appname » approuvé.
+#     Ce serait la meilleure source ONG du catalogue : elle filtre par PAYS, donc par Bénin.
+#     Les flux RSS de ReliefWeb (emplois, formations) restent déclarés en attendant.
+#
+# Le flux RSS a disparu, l'adresse ne répond plus (404, 410, 500) :
+#   · remoteok.com/index.rss (410 — mais son API répond, elle est déclarée plus haut)
+#   · nodesk.co · myjobmag.com · joblistghana.com · jobsinghana.com · brightermonday.co.ke
+#   · jobberman.com · fuzu.com · rekrute.com · impactpool.org · idealist.org · globaljobs.org
+#   · unicef.org · wfp.org · ilo.org · unv.org · alison.com · oercommons.org
+#   · unevoc.unesco.org · campusfrance.org · mooc-francophone.com (410) · wemakescholars.com
+#   · etudionsaletranger.fr · boursesetudiants.com · jeunesafricains.com · freeeducator.com
+#   · jobs.ac.uk (500) · remotive.com (ses flux par métier ; le générique marche)
+#
+# Une page HTML servie en 200 à l'adresse d'un flux — le faux 404, le plus trompeur de tous,
+# parce que rien dans le code HTTP ne le signale :
+#   · minajobs.net · ngcareers.com · senjob.com · justremote.co · hotnigerianjobs.com
+#   · emploidakar.com · emploi.educarriere.ci · emploisenegal.com
+#
+# Le nom de domaine n'existe pas — vérifié au DNS, pas déduit d'une erreur de proxy :
+#   · bourses-afrique.com · ngojobs.africa · humanitarian.careers · opportunitiesnest.com
+#   · scholarshipsinafrica.com · opportunitiesbox.org · africanjobboard.com · jobsinafrica.com
+#   · scholarshipsgrantsloan.com · talents2africa.com · nigerianjobsonline.com
+#   Ces noms venaient de MES suppositions, pas d'une source. Ils sont listés pour qu'on ne
+#   les ressuppose pas.
+#
+# Le flux répond et sert de VRAIS éléments, mais pas ce qu'on cherche — écarté sur LECTURE
+# des titres, après avoir passé toute la vérification technique. C'est la catégorie la plus
+# importante de cette liste, parce que c'est la seule qu'un automate ne voit pas :
+#   · jobwebethiopia.com — ne sert plus que du spam de casino (« Fixbet Giriş Kılavuzu »).
+#     Les cinq autres sites de la même famille « jobweb » sont sains et déclarés.
+#   · youthvillage.co.za — actualité people (« Kwaito Star Msawawa Passes Away »).
+#   · fundsforngos.org (domaine principal) — contenu de démarchage (« A Sample Grant
+#     Proposal on… »), pas des appels. Son www2 publie les vrais appels : c'est lui qu'on a
+#     déclaré.
+#   · euremotejobs.com, atingi.org, studyabroadnations.com, profellow.com — des ARTICLES de
+#     blog, pas des annonces. ProFellow est quand même gardé, pour ses récapitulatifs de
+#     dates limites ; les trois autres non.
+#   · reliefweb.int/updates — des rapports de situation, pas des opportunités.
+#   · erasmus-plus.ec.europa.eu et topuniversities.com — de l'actualité institutionnelle et
+#     des fiches d'université.
+#   · les rubriques « jobs » et « grants » d'opportunitiesforafricans, et la rubrique
+#     « scholarships » de mladiinfo — contenu de 2019 à 2024, donc périmé.
+#
+# Doublon mesuré : la rubrique sert la même chose que le flux général (URL comparées) :
+#   · scholarshiproar.com/category/scholarships (9 éléments sur 10 en commun)
+#   · scholarshipregion.com/category/scholarships (8 sur 10)
+#   · les variantes /feed/atom/ des sites déjà déclarés · himalayas.app/jobs/api (son RSS
+#     sert plus d'offres) · reliefweb.int/training?legacy-river-page=2 (identique à la page 1)
+#
+# Flux valide mais VIDE le jour de la mesure — ni mort ni utile, donc non déclaré :
+#   · novojob.com pour le Togo, le Burkina, le Mali, le Niger, la Guinée, le Gabon, le Congo
+#     et le Cameroun. Seule la Côte d'Ivoire sert des offres ; le Bénin reste déclaré et vide,
+#     par choix assumé depuis la v4.16. Ajouter huit flux vides, c'est huit requêtes par cycle
+#     pour rien.
+#   · onze libellés de métier de Jobicy et quatre de We Work Remotely, sur les trente-cinq
+#     essayés. Les dix-neuf et onze qui servent des offres sont déclarés.
 
 # ── IRCC Entrée express : rondes d'invitations en TEMPS RÉEL (open data officiel, cache 6 h) ──
 IRCC_ROUNDS_URL = os.getenv("IRCC_ROUNDS_URL",
@@ -13502,18 +13756,82 @@ def _texte_de_flux(brut) -> str:
 
 
 def _rss_regex(text: str) -> list:
-    """Extraction RSS tolérante (feeds WordPress mal formés : & nus, CDATA). Renvoie [] si pas d'items."""
+    """Extraction tolérante RSS **et Atom** (flux mal formés : & nus, CDATA). [] si rien.
+
+    Le bloc `<entry>` est traité comme `<item>` : voir la note de `_entrees_de_flux`. Dans un
+    `<entry>`, le lien n'est pas le texte de la balise mais son attribut `href` — d'où la
+    seconde tentative ci-dessous. Sans elle, un flux Atom mal formé rendrait des titres sans
+    URL, donc zéro élément retenu, ce qui est exactement le silence qu'on cherche à lever.
+    """
     def _tag(block, tag):
         m = re.search(rf"<{tag}[^>]*>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</{tag}>", block, re.S | re.I)
         return m.group(1) if m else ""
     out = []
-    for block in re.findall(r"<item[ >].*?</item>", text, re.S | re.I):
+    for block in re.findall(r"<(?:item|entry)[ >].*?</(?:item|entry)>", text, re.S | re.I):
         titre = _texte_de_flux(_tag(block, "title"))
         link = _htmlmod.unescape(_tag(block, "link")).strip()
-        desc = _texte_de_flux(_tag(block, "description"))[:300]
+        if not link:                                   # Atom : <link rel="alternate" href="…"/>
+            m = re.search(r"<link\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*>", block, re.I)
+            link = _htmlmod.unescape(m.group(1)).strip() if m else ""
+        desc = _texte_de_flux(_tag(block, "description") or _tag(block, "summary")
+                              or _tag(block, "content"))[:300]
         if titre and link:
             out.append({"titre": titre, "url": link, "resume": desc, "date": ""})
     return out
+
+
+# ── ATOM : le silence qu'on ne voyait pas, levé le 18/12/2026 ─────────────────────────────
+# Découvert en sondant des candidates : `opportunitiesforafricans.com/feed/atom/` répond 200,
+# sert 25 Ko de flux VALIDE… et `fetch_rss` en extrayait ZÉRO élément. La cause tient en une
+# ligne : `root.iter("item")`. RSS 2.0 nomme ses entrées `<item>`, Atom les nomme `<entry>`,
+# dans l'espace de noms `http://www.w3.org/2005/Atom`. Tout flux Atom se lisait donc
+# « source calme, rien aujourd'hui » — le même défaut muet que les trois flux morts, mais
+# côté lecteur cette fois, et pas sur une source : sur TOUTES les sources Atom du monde.
+# C'est une famille, pas un exemplaire : on corrige le lecteur, pas la source.
+_ATOM_NS = "{http://www.w3.org/2005/Atom}"
+
+
+def _entrees_de_flux(root) -> list:
+    """Les entrées d'un flux, qu'il soit RSS 2.0 (`item`) ou Atom (`entry`, namespacé)."""
+    entrees = list(root.iter("item"))
+    if entrees:
+        return entrees
+    # `iter()` compare le tag COMPLET : en Atom il vaut « {http://www.w3.org/2005/Atom}entry ».
+    # On essaie les deux formes — certains flux Atom sont servis sans espace de noms.
+    return list(root.iter(f"{_ATOM_NS}entry")) or list(root.iter("entry"))
+
+
+def _champ_de_flux(entree, *noms) -> str:
+    """Le premier champ non vide parmi `noms`, avec ou sans l'espace de noms Atom."""
+    for nom in noms:
+        for cle in (nom, f"{_ATOM_NS}{nom}"):
+            val = entree.findtext(cle)
+            if val and val.strip():
+                return val.strip()
+    return ""
+
+
+def _lien_de_flux(entree) -> str:
+    """L'URL d'une entrée. RSS la met dans le texte de `<link>`, Atom dans son attribut `href`.
+
+    Atom autorise PLUSIEURS `<link>` par entrée : `alternate` est la page lisible par un
+    humain, `self`, `replies` ou `enclosure` ne le sont pas. On prend `alternate` en premier,
+    et seulement à défaut le premier lien venu — servir un lien `replies` enverrait le
+    candidat vers le fil de commentaires de l'annonce au lieu de l'annonce.
+    """
+    direct = _champ_de_flux(entree, "link")
+    if direct:
+        return direct
+    secours = ""
+    for lien in list(entree.iter(f"{_ATOM_NS}link")) + list(entree.iter("link")):
+        href = (lien.get("href") or "").strip()
+        if not href:
+            continue
+        rel = (lien.get("rel") or "alternate").strip().lower()
+        if rel == "alternate":
+            return href
+        secours = secours or href
+    return secours
 
 # ── Garde-fou sur les flux EXTERNES, posé le 12/12/2026 après audit outillé ──────────────
 # Le bot interroge seul 22 flux qu'il ne contrôle pas. `ET.fromstring(r.content)` lisait la
@@ -13522,7 +13840,16 @@ def _rss_regex(text: str) -> list:
 # qui n'arrive jamais pendant des mois, puis prend toute la production un dimanche.
 # bandit le signalait aussi pour une autre raison (expansion d'entités XML) ; la limite de
 # taille traite les deux, et sans dépendance nouvelle.
-_FLUX_MAX_OCTETS = 4 * 1024 * 1024        # 4 Mo : le plus gros flux réel mesuré fait ~900 Ko
+# RELEVÉ LE 18/12/2026 : la limite était posée sur une estimation (« le plus gros flux réel
+# mesuré fait ~900 Ko »), et la réalité l'a dépassée. Le flux « Sales and Marketing » de We
+# Work Remotely pèse 5,17 Mo — un flux parfaitement légitime, servi en 200, avec trente offres
+# réelles, et que la garde REFUSAIT en silence. On ne découvre pas ce genre de chose en
+# relisant le code : on le découvre en sondant, et en lisant le journal.
+# Pourquoi 8 Mo et pas « plus de garde du tout » : httpx a de toute façon déjà chargé le corps
+# en mémoire quand cette ligne s'exécute. La garde ne protège donc pas le téléchargement, elle
+# protège l'ANALYSE XML, dont le coût mémoire est un multiple de la taille du document. 8 Mo
+# laisse passer le plus gros flux mesuré avec de la marge, et refuse toujours l'absurde.
+_FLUX_MAX_OCTETS = 8 * 1024 * 1024        # 8 Mo · plus gros flux réel mesuré : 5,17 Mo (WWR)
 
 
 def _xml_sur(contenu: bytes, url: str):
@@ -13553,9 +13880,9 @@ async def fetch_rss(url: str) -> list:
             if root is None:
                 return []
             _titres_vus = set()
-            for it in root.iter("item"):
-                titre = (it.findtext("title") or "").strip()
-                link = (it.findtext("link") or "").strip()
+            for it in _entrees_de_flux(root):
+                titre = _champ_de_flux(it, "title")
+                link = _lien_de_flux(it)
                 # Un même cours proposé à six dates différentes rend la liste illisible :
                 # ReliefWeb · formations sert « Refresher Course » six fois, avec six URL
                 # distinctes. Mesuré le 13/12/2026 sur les sept flux vivants du catalogue :
@@ -13565,13 +13892,18 @@ async def fetch_rss(url: str) -> list:
                 if _cle in _titres_vus:
                     continue
                 _titres_vus.add(_cle)
-                desc = re.sub("<[^>]+>", " ", (it.findtext("description") or ""))
-                desc = re.sub(r"\s+", " ", desc).strip()[:300]
-                pub = (it.findtext("pubDate") or "").strip()
+                # Atom appelle le résumé `summary` (ou `content`) et la date `updated`.
+                desc = _texte_de_flux(_champ_de_flux(it, "description", "summary", "content"))[:300]
+                pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
                     items.append({"titre": titre, "url": link, "resume": desc, "date": pub})
         except Exception:
             items = _rss_regex(r.text)   # feed mal formé -> parseur tolérant
+        # Un XML VALIDE mais dont on n'a su tirer aucune entrée mérite le parseur tolérant
+        # aussi : c'est précisément le cas qui a caché Atom pendant des semaines — pas une
+        # exception levée, pas un corps illisible, juste une liste vide rendue sans un mot.
+        if not items:
+            items = _rss_regex(r.text)
         return items[:30]
     except Exception as e:
         logger.warning(f"RSS {url}: {e}")

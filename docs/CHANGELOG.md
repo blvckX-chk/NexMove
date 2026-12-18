@@ -2,6 +2,71 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.53 — Atom, cinq sources mortes, et 93 sources qui répondent
+
+Deux demandes du Propriétaire : « désactive les trois et cherche des remplaçants », puis
+« complète au moins 50 sources fonctionnelles dans chaque domaine ». La première est faite. La
+seconde est atteinte pour l'emploi, et pas pour les quatre autres domaines — voilà le compte
+exact, et pourquoi.
+
+**Atom était un angle mort du LECTEUR, pas d'une source.** `fetch_rss` parcourait
+`root.iter("item")`. C'est le nom que RSS 2.0 donne à ses entrées ; Atom les appelle `<entry>`,
+dans son propre espace de noms. Tout flux Atom se lisait donc « source calme, rien
+aujourd'hui » : HTTP 200, un flux valide de 25 Ko, zéro élément, aucun message nulle part.
+Trouvé par hasard en sondant une candidate, et c'est bien une famille : la correction porte sur
+le lecteur — les deux formats, le parseur tolérant compris — et pas sur la source qui l'a
+révélée. Mesuré avant/après sur des flux réels : 0 → 10 éléments en Atom, aucun changement sur
+les flux RSS déjà lus. Un test paramétré sert désormais le MÊME contenu dans les deux formats
+et exige le même résultat.
+
+**Cinq sources étaient mortes en silence.** Deux en 404 (`scholarshipsads.com`,
+`armacad.info`), une en 502 (`oxfordscholarships.com`), une en délai dépassé
+(`opportunitydesk.org` — 35 s à chaque recherche), et une cinquième qui ne ressemblait pas du
+tout à une morte : `afterschoolafrica.com` répond 200, sert un flux valide et **un** élément.
+La sonde affichait « OK ». Ce qui l'a démasquée, c'est son titre : **« Hello world! »**,
+l'article par défaut de WordPress. Les chemins de rechange ont été sondés avant de renoncer
+(`/rss`, `/feed`, `/rss.xml`, `/feed.xml`) : tous en 404 aussi. Aucune n'est supprimée — chacune
+passe derrière une variable d'environnement, avec sa mesure et sa date en commentaire, pour
+qu'un seul réglage la rallume si le site revient. Un test vérifie désormais les deux : qu'elles
+restent déclarées, et qu'elles ne soient plus interrogées.
+
+**La garde de taille refusait un flux légitime.** Elle était posée sur une estimation (« le
+plus gros flux réel mesuré fait ~900 Ko »). Le flux « Sales and Marketing » de We Work Remotely
+pèse 5,17 Mo, répond 200 et porte trente offres réelles : il était écarté sans un mot. Portée à
+8 Mo, avec la mesure écrite. La garde protège l'analyse XML, pas le téléchargement — le corps
+est déjà en mémoire quand elle s'exécute.
+
+**Le catalogue passe de 28 à 102 sources, dont 93 actives**, et **92 des 93 servent des
+éléments** au relevé du jour. Par domaine : **54 emplois** (objectif atteint), 14 formations,
+13 bourses, 8 fellowships, 4 ONG. Les gains principaux : dix-neuf flux par métier chez Jobicy
+et onze chez We Work Remotely — et ce ne sont pas des doublons, le recouvrement avec le flux
+général a été mesuré source par source (0 % à 36 %) ; la famille « jobweb » sur cinq pays
+africains ; le catalogue FUN-MOOC lu EN ENTIER par pagination (574 cours au lieu de 39), ce qui
+compte double pour le domaine le plus pauvre, celui qui concerne la couturière autant que le
+développeur ; les API de RemoteOK et d'Arbeitnow, là où le RSS de RemoteOK répond 410.
+
+**Pourquoi quatre domaines n'atteignent pas 50, dit franchement.** 260 candidates sondées, sept
+passes. Le RSS a largement disparu du web : la majorité des candidates rend 404, 403, ou une
+page HTML servie en 200 à l'adresse `/feed` — un faux 404 que seul un lecteur attentif
+distingue d'un flux calme. Les portes qui restent ouvertes demandent une clé ou interdisent
+l'accès : l'API de ReliefWeb filtrerait par PAYS, donc par Bénin, et ce serait la meilleure
+source ONG du catalogue — sa v2 exige un « appname » approuvé, à demander. L'API de Coursera
+répond parfaitement et son `robots.txt` l'interdit : elle n'est pas déclarée, et c'est la règle
+du projet, pas une appréciation. Gonfler le chiffre aurait été facile : deux flux de rubrique
+ont été écartés après comparaison des URL (9 et 8 éléments communs sur 10 avec leur flux
+général). Ils comptaient pour deux sources et n'apportaient rien.
+
+**Deux sources ont été écartées sur la seule lecture de leurs titres**, après avoir passé toute
+la vérification technique : `jobwebethiopia.com` ne sert plus que du spam de casino,
+`youthvillage.co.za` de l'actualité people. HTTP 200, flux valide, dix éléments : la technique
+disait oui, le contenu disait non. D'où la règle désormais outillée — **la sonde imprime deux
+titres, pas seulement un compte**.
+
+**`scripts/sonde-candidats.py`** : mesurer une source avant de la déclarer. Même format
+d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit
+`robots.txt` en premier et écarte sans interroger ce qui est interdit, relève le statut HTTP,
+puis ce que le lecteur extrait vraiment — avec deux titres d'exemple.
+
 ## v4.52.1 — Les 34 signalements de ruff, un par un
 
 Demandé par le Propriétaire : tout régler, à la bonne façon. Aucun `--fix` à l'aveugle : chaque

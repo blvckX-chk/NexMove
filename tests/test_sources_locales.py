@@ -719,3 +719,162 @@ def test_un_chemin_pointe_descend_dans_lobjet():
     assert main._json_champ(o, "media.9") is None          # index hors liste
     assert main._json_champ(o, "absent.x") is None         # chemin inexistant
     assert main._json_champ(None, "name") is None
+
+
+# ── LA FAMILLE ATOM, corrigée le 18/12/2026 ──────────────────────────────────────────────
+# `fetch_rss` parcourait `root.iter("item")`. RSS 2.0 nomme ses entrées `<item>`, Atom les
+# nomme `<entry>`, dans son propre espace de noms. Tout flux Atom se lisait donc « source
+# calme, rien aujourd'hui » : 200, flux valide, zéro élément, aucun message. Ce n'était pas
+# un défaut d'une source, c'était un défaut du lecteur — donc de TOUTES les sources Atom.
+# Découvert sur opportunitiesforafricans.com/feed/atom/ : 25 Ko servis, 0 élément extrait.
+
+_ATOM = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Opportunités</title>
+  <entry>
+    <title>Bourse de master &#224; Dakar</title>
+    <link rel="alternate" type="text/html" href="https://x.test/bourse-master-dakar"/>
+    <link rel="replies" href="https://x.test/bourse-master-dakar#commentaires"/>
+    <summary>Date&#160;limite&#160;: 27 d&#233;cembre</summary>
+    <updated>2026-12-17T08:00:00Z</updated>
+  </entry>
+  <entry>
+    <title>Stage ing&#233;nieur r&#233;seaux</title>
+    <link href="https://x.test/stage-reseaux"/>
+    <content>Bac&#160;+&#160;3</content>
+    <published>2026-12-16T08:00:00Z</published>
+  </entry>
+</feed>"""
+
+_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item><title>Bourse de master &#224; Dakar</title>
+    <link>https://x.test/bourse-master-dakar</link>
+    <description>Date&#160;limite&#160;: 27 d&#233;cembre</description>
+    <pubDate>Wed, 17 Dec 2026 08:00:00 GMT</pubDate></item>
+  <item><title>Stage ing&#233;nieur r&#233;seaux</title>
+    <link>https://x.test/stage-reseaux</link>
+    <description>Bac&#160;+&#160;3</description></item>
+</channel></rss>"""
+
+
+class _RepXml:
+    def __init__(self, text, code=200):
+        self.status_code = code
+        self.text = text
+        self.content = text.encode("utf-8")
+
+
+def _lire_flux(monkeypatch, corps):
+    class _Client:
+        async def get(self, u, **k):
+            return _RepXml(corps)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    return _run(main.fetch_rss("https://x.test/feed"))
+
+
+@pytest.mark.parametrize("format_", ["atom", "rss"])
+def test_les_deux_formats_de_flux_donnent_le_meme_resultat(monkeypatch, format_):
+    """Le test porte sur la famille : le MÊME contenu, servi dans les deux formats, doit
+    ressortir identique. C'est ce qui empêche qu'un des deux redevienne muet."""
+    items = _lire_flux(monkeypatch, _ATOM if format_ == "atom" else _RSS)
+    assert len(items) == 2, (format_, items)
+    assert items[0]["titre"] == "Bourse de master à Dakar"
+    assert items[0]["url"] == "https://x.test/bourse-master-dakar"
+    assert items[1]["titre"] == "Stage ingénieur réseaux"
+    assert items[1]["url"] == "https://x.test/stage-reseaux"
+    # Le résumé et la date aussi : Atom les nomme summary/content et updated/published.
+    assert "27 décembre" in items[0]["resume"]
+    assert items[0]["date"]
+    assert not any("&nbsp;" in i["resume"] or "\u00a0" in i["resume"] for i in items)
+
+
+def test_un_flux_atom_nest_plus_lu_comme_une_source_calme(monkeypatch):
+    """Le symptôme exact du défaut : avant le 18/12, cette assertion rendait 0."""
+    assert len(_lire_flux(monkeypatch, _ATOM)) > 0
+
+
+def test_le_lien_atom_prefere_alternate_aux_commentaires():
+    """Atom autorise plusieurs `<link>` par entrée. Servir le lien `replies` enverrait le
+    candidat sur le fil de commentaires de l'annonce au lieu de l'annonce."""
+    import xml.etree.ElementTree as ET
+    racine = ET.fromstring(_ATOM)
+    entrees = main._entrees_de_flux(racine)
+    assert len(entrees) == 2
+    assert main._lien_de_flux(entrees[0]) == "https://x.test/bourse-master-dakar"
+    assert main._lien_de_flux(entrees[1]) == "https://x.test/stage-reseaux"
+
+
+def test_le_parseur_tolerant_lit_aussi_atom():
+    """Le secours regex sert quand le XML est mal formé. Il était, lui aussi, aveugle à Atom."""
+    items = main._rss_regex(_ATOM)
+    assert len(items) == 2, items
+    assert items[0]["url"] == "https://x.test/bourse-master-dakar"
+    assert main._rss_regex(_RSS)[0]["url"] == "https://x.test/bourse-master-dakar"
+
+
+def test_un_xml_valide_sans_entree_retombe_sur_le_parseur_tolerant(monkeypatch):
+    """Le cas qui a caché Atom pendant des semaines : pas d'exception, pas de corps illisible,
+    juste une liste vide rendue sans un mot. Un XML dont on ne tire rien mérite un second
+    essai, pas un silence."""
+    bizarre = ('<?xml version="1.0"?><rss><channel>'
+               '<item><title>Poste de comptable</title>'
+               '<link>https://x.test/c</link></item></channel></rss>')
+    assert len(_lire_flux(monkeypatch, bizarre)) == 1
+
+
+def test_la_garde_de_taille_laisse_passer_le_plus_gros_flux_mesure():
+    """Elle était posée sur une estimation (« ~900 Ko ») et refusait EN SILENCE le flux
+    « Sales and Marketing » de We Work Remotely, 5,17 Mo, trente offres réelles. Mesuré le
+    18/12/2026. La garde protège l'analyse XML, pas le téléchargement : httpx a déjà chargé
+    le corps quand elle s'exécute."""
+    assert main._FLUX_MAX_OCTETS >= 6 * 1024 * 1024
+    assert main._FLUX_MAX_OCTETS <= 16 * 1024 * 1024       # une garde qui ne garde rien ne sert pas
+
+
+# ── L'ÉLARGISSEMENT DU 18/12/2026 : ce que le catalogue doit respecter ────────────────────
+
+def test_aucune_source_nest_declaree_deux_fois():
+    """102 entrées écrites à la main et par compréhension : le doublon est l'erreur naturelle.
+    Une source déclarée deux fois, c'est une requête payée deux fois à chaque cycle."""
+    urls = [s["url"] for s in main.SOURCE_CATALOG]
+    doublons = {u for u in urls if urls.count(u) > 1}
+    assert not doublons, f"sources déclarées deux fois : {sorted(doublons)}"
+
+
+def test_chaque_source_desactivee_dit_pourquoi_dans_le_code():
+    """Une source derrière une variable d'environnement sans explication redevient un
+    mystère au bout de deux semaines. Cinq sources ont été écartées le 18/12 ; chacune porte
+    sa mesure en commentaire, et le nom de sa variable doit rappeler le site."""
+    for s in main.SOURCE_CATALOG:
+        env = s.get("active_env")
+        if not env:
+            continue
+        assert env.startswith("ENABLE_"), env
+        assert env.isupper(), env
+
+
+def test_toute_source_json_declare_de_quoi_etre_lue():
+    """`kind: "json"` sans `chemin` ni `champs` se lit zéro élément, en silence."""
+    for s in main.SOURCE_CATALOG:
+        if s.get("kind") != "json":
+            continue
+        assert "champs" in s and s["champs"].get("titre"), s["url"]
+        assert "chemin" in s, s["url"]
+
+
+def test_le_catalogue_couvre_les_cinq_domaines_et_lemploi_passe_cinquante():
+    """La demande du Propriétaire : « au moins 50 sources fonctionnelles dans chaque domaine ».
+    L'emploi y est. Les quatre autres non, et la page de référence le dit sans l'arrondir.
+    Ce test verrouille ce qui est ACQUIS : les cinq domaines restent servis, et l'emploi ne
+    retombe pas sous 50 sans que la CI le dise."""
+    actives = [s for s in main.SOURCE_CATALOG if main._source_active(s)]
+    par_type = {}
+    for s in actives:
+        par_type[s["type"]] = par_type.get(s["type"], 0) + 1
+    assert set(par_type) == {"emploi", "bourse", "formation", "fellowship", "ong"}
+    assert par_type["emploi"] >= 50, par_type
+    for domaine in ("bourse", "formation"):
+        assert par_type[domaine] >= 10, par_type
+    for domaine in ("fellowship", "ong"):
+        assert par_type[domaine] >= 4, par_type

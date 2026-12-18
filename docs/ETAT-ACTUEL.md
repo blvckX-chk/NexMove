@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.52.1** · 18 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.53** · 18 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -59,7 +59,8 @@ API      api-nexmove.blvckunlimited.space
 | Déployer l'API | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
 | Déployer la vitrine | Automatique (Cloudflare) à chaque fusion sur `main` |
 | Modifier le test d'orientation | Éditer **`api/orientation.py`** uniquement, puis `python3 scripts/gen-orientation-web.py`. `web/orientation-data.js` est **généré** : la page web et le bot doivent poser le même test, et la CI échoue sinon. |
-| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Relevé du 18/12/2026 : 20 servent, 1 vide, **3 cassées** (`scholarshipsads` et `armacad` en 404, `oxfordscholarships` en 502). |
+| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Relevé du 18/12/2026 : **92 des 93 sources actives servent des éléments**. |
+| Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment. `--retenues` n'imprime que ce qui passe. |
 | Sauvegarder | `./scripts/backup.sh` — voir [SAUVEGARDE.md](SAUVEGARDE.md) |
 | Restaurer | `./scripts/restore.sh` |
 | Secrets | `.env` du dossier de déploiement, **jamais dans le dépôt** — voir [SECURITE.md](SECURITE.md) |
@@ -72,13 +73,49 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**28 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **24 actives** et 4 derrière une
-variable d'environnement (`ENABLE_YOUTHOP`, `ENABLE_SCHOLARSHIP_POSITIONS`, `ENABLE_RELIEFWEB`,
-`ENABLE_MATCHWORKS`). Par type : 11 emplois, 11 bourses, 3 formations, 2 fellowships, 1 ONG.
-Par portée : 6 locales, 17 mixtes, 5 purement internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow,
-RemoteOK, Remotive, Jobicy et EURAXESS en API. Chaque entrée porte un `scope` — `local`,
-`intl` ou `both` — et `_sources_for_profile` écarte les sources 100 % internationales quand
-l'objectif déclaré est purement local.
+**102 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **93 actives** et 9 derrière une
+variable d'environnement. Par type, **sources actives** : **54 emplois**, 14 formations,
+13 bourses, 8 fellowships, 4 ONG. Par portée : 5 locales, 77 mixtes, 11 purement
+internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
+EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
+`_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
+purement local.
+
+**Sondé le 18/12/2026 : 92 des 93 sources actives servent des éléments.** La seule qui n'en
+sert pas répond 200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par
+choix assumé depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
+
+**Le compte par domaine, honnêtement.** La demande du Propriétaire était « au moins
+50 sources fonctionnelles dans chaque domaine ». L'emploi y est (54). Les quatre autres non,
+et ce n'est pas faute d'avoir cherché : **260 candidates ont été sondées**, et voici ce que la
+mesure dit du web tel qu'il est aujourd'hui.
+
+| Domaine | Actives | Objectif | Ce qui bloque |
+|---|---|---|---|
+| emploi | **54** | 50 | atteint |
+| bourse | 13 | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
+| formation | 14 | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
+| fellowship | 8 | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
+| ong | 4 | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
+
+Les trois raisons de fond, mesurées et non supposées :
+1. **Le RSS a largement disparu.** Sur 260 candidates, la majorité rend 404, 403, ou une page
+   HTML servie en 200 à l'adresse `/feed` — un faux 404, que seul un lecteur attentif
+   distingue d'un flux calme.
+2. **Les portes qui restent ouvertes demandent une clé ou interdisent l'accès.** L'API de
+   ReliefWeb filtrerait par PAYS, donc par Bénin : ce serait la meilleure source ONG du
+   catalogue. Sa v2 exige un « appname » approuvé — **à demander**, c'est une démarche, pas un
+   obstacle technique. L'API de Coursera, elle, répond parfaitement et son `robots.txt`
+   l'interdit : on ne la déclare pas.
+3. **Gonfler le chiffre serait facile et malhonnête.** Un flux de rubrique qui sert la même
+   chose que le flux général compte pour une source et n'apporte rien : deux ont été écartées
+   sur ce motif, après comparaison des URL (9 et 8 éléments communs sur 10).
+
+**La suite, pour franchir les 50 ailleurs qu'en emploi**, n'est pas « trouver d'autres flux » :
+c'est lire les listes **rendues par le serveur** (`kind: "html"`) et les **API derrière le
+JavaScript** (`kind: "json"`), site par site, avec un motif écrit à la main — la méthode qui a
+fait entrer `jobsbenin.org`, `gouv.bj`, `emploisbenin.bj`, FUN-MOOC et l'ANIP. C'est du travail
+à l'unité, une source à la fois, et c'est le seul chemin qui reste.
 
 **Trois formats sont lus** :
 
@@ -93,6 +130,29 @@ d'offre dans son HTML, c'est vrai — mais elle interroge une API, et cette API 
 La méthode : ouvrir la page dans un navigateur sans tête, écouter les réponses JSON, garder
 celle qui porte la liste, la déclarer en `kind: "json"`. C'est ainsi que l'**ANIP** est entrée,
 avec ses recrutements séparés à la source des avis de marché.
+
+**Atom était un angle mort du lecteur** (v4.53). `fetch_rss` parcourait `root.iter("item")` :
+c'est le nom que RSS 2.0 donne à ses entrées. Atom les appelle `<entry>`, dans son propre
+espace de noms. **Tout flux Atom se lisait donc « source calme, rien aujourd'hui »** — 200, un
+flux valide de 25 Ko, zéro élément, aucun message. Trouvé en sondant une candidate, corrigé
+pour les deux formats, mesuré avant/après sur des flux réels (0 → 10 éléments sur Atom, aucun
+changement sur les flux RSS). C'était une famille, pas un exemplaire : la correction porte sur
+le lecteur, pas sur une source.
+
+**Cinq sources sont mortes en silence, et c'est le vrai enseignement du 18/12.** Elles étaient
+déclarées, interrogées à chaque cycle, et rendaient zéro depuis un temps que personne ne
+savait dire. Deux en 404 (`scholarshipsads.com`, `armacad.info`), une en 502
+(`oxfordscholarships.com`), une en délai dépassé (`opportunitydesk.org`, 35 s à chaque
+recherche) — et une cinquième qui ne ressemblait pas du tout à une morte :
+`afterschoolafrica.com` répond 200, sert un flux RSS valide et **un** élément. La sonde
+affichait « OK ». Ce qui l'a démasquée, c'est son titre : **« Hello world! »**, l'article par
+défaut de WordPress. D'où la règle désormais outillée : **la sonde imprime deux titres, pas
+seulement un compte.** Un compte d'éléments ne dit pas si ce sont des opportunités.
+
+Deux sources ont d'ailleurs été écartées sur cette seule lecture, après avoir passé toute la
+vérification technique : `jobwebethiopia.com` ne sert plus que du spam de casino, et
+`youthvillage.co.za` de l'actualité people. HTTP 200, flux valide, dix éléments : la technique
+disait oui, le contenu disait non.
 
 **Ce qui reste écarté, et pourquoi** : `jobbenin.com` et `jobivoire.ci` — pas de lien d'offre
 côté serveur, et **pas re-sondés par la voie JSON**. Écartés faute de mesure, pas faute de
