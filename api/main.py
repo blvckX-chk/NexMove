@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.55"
+VERSION         = "4.56"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -8741,7 +8741,10 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         champs = [c.strip() for c in raw.split("|")]
         if raw and len(champs) >= 3:
             typ_in = champs[0].lower()
-            typ = next((x for x in ("emploi", "stage", "bourse", "fellowship", "formation", "ong") if x in typ_in), "emploi")
+            # « financement » et « benevolat » ajoutés le 19/12/2026 avec la séparation du type
+            # « ong ». L'ordre compte : on teste par inclusion, donc le mot le plus long d'abord
+            # quand l'un contient l'autre. Ici aucun ne contient l'autre, mais la règle reste.
+            typ = next((x for x in TYPES_DE_SOURCE if x in typ_in), "emploi")
             titre = champs[1]
             url = champs[2]
             resume = champs[3] if len(champs) > 3 else ""
@@ -8762,7 +8765,8 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         else:
             msg = ("➕ *Ajouter une offre manuellement*\n"
                    "`/offre <type> | <titre> | <url> | <description> | <local|intl>`\n\n"
-                   "Types : emploi, stage, bourse, fellowship, formation, ong.\n"
+                   "Types : emploi, stage, bourse, fellowship, formation, ong, financement, benevolat.\n"
+                   "_ong_ = un poste DANS une ONG · _financement_ = une subvention pour un projet · _benevolat_ = un engagement non rémunéré.\n"
                    "Exemple :\n"
                    "`/offre emploi | Développeur PHP · Cotonou | https://exemple.com/offre | CDI, 2 ans d'XP | local`\n\n"
                    "L'offre rejoint la veille et est proposée aux profils qui correspondent.")
@@ -12644,7 +12648,12 @@ async def generate_documents(request: GenerateDocumentsRequest, _auth: bool = De
     profil, offre = request.profil, request.offre
     titre = offre.get("title", offre.get("titre", "Poste"))
     entreprise = offre.get("company", offre.get("entreprise", "Organisation"))
-    type_cible = "bourse" if str(offre.get("type", "")).lower() in ("bourse", "fellowship", "scholarship") else "emploi"
+    # « financement » rejoint la cible « bourse » (ajouté le 19/12/2026 avec la séparation du
+    # type « ong ») : un dossier de subvention se défend par une lettre de motivation et un
+    # projet, pas par un CV d'embauche. « benevolat » reste en « emploi » : on y postule à un
+    # poste, même non rémunéré. Les deux tombaient en « emploi » tant qu'ils s'appelaient « ong ».
+    type_cible = ("bourse" if str(offre.get("type", "")).lower()
+                  in ("bourse", "fellowship", "scholarship", "financement") else "emploi")
     cible_desc = f"{titre} · {entreprise}"
     _oc = {"titre": titre, "organisation": entreprise,
            "criteres": [str(c) for c in (offre.get("criteres") or offre.get("requirements") or []) if str(c).strip()][:5],
@@ -13168,8 +13177,23 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
     return msg, session
 
 # Flux RSS de bourses / opportunités (sources réelles, sans clé API)
-# ── Catalogue de sources STRUCTURÉ (scope: local/intl/both, type: bourse/emploi/fellowship/ong) ──
+# ── Catalogue de sources STRUCTURÉ (scope: local/intl/both, type: voir TYPES_DE_SOURCE) ──
 # `active_env` (optionnel) : la source n'est active que si la variable d'env correspondante est vraie.
+
+# La NOMENCLATURE vit ici, en un seul endroit. Posée le 19/12/2026 en séparant « ong » : la
+# liste des types était recopiée à la main dans trois tests et deux branches de code, et une
+# faute de frappe ou un type nouveau obligeait à retrouver chaque copie — exactement la famille
+# que le CLAUDE.md interdit. Les tests lisent désormais CETTE liste.
+#   emploi      un poste salarié                      ong          un poste DANS une ONG
+#   stage       un stage                              benevolat    un engagement non rémunéré
+#   bourse      un financement d'ÉTUDES               financement  une subvention de PROJET
+#   fellowship  un programme de recherche ou de leadership, souvent financé
+#   formation   un cours, un MOOC, une école d'été
+# Pourquoi « bourse » et « fellowship » restent séparés alors qu'ils se recouvrent : c'est un
+# arbitrage du Propriétaire, pas une mesure. Noté dans docs/ETAT-ACTUEL.md.
+TYPES_DE_SOURCE = ("emploi", "stage", "bourse", "fellowship", "formation",
+                   "ong", "financement", "benevolat")
+
 SOURCE_CATALOG = [
     {"url": "https://www.scholars4dev.com/feed/",              "type": "bourse",     "scope": "intl"},
     # CINQUIÈME SOURCE ÉCARTÉE le 18/12/2026, et la plus coûteuse : trois mesures, trois
@@ -13527,8 +13551,16 @@ SOURCE_CATALOG = [
     # publie les appels réels (« Applications Open for COLOURS Cultural Heritage… »). Seul
     # www2 est déclaré. Mesuré, pas supposé — et c'est le genre d'écart qu'un compte
     # d'éléments ne montre jamais.
-    {"url": "https://www2.fundsforngos.org/feed/",              "type": "ong", "scope": "both"},
-    {"url": "https://fundsforcompanies.fundsforngos.org/feed/", "type": "ong", "scope": "both"},
+    # TYPES SÉPARÉS le 19/12/2026, sur décision du Propriétaire et mesure des titres : « ong »
+    # recouvrait trois choses qui ne s'adressent pas aux mêmes personnes. Voir le bloc
+    # « CE QUE « ONG » VOULAIT DIRE » plus bas.
+    {"url": "https://www2.fundsforngos.org/feed/",              "type": "financement", "scope": "both"},
+    {"url": "https://fundsforcompanies.fundsforngos.org/feed/", "type": "financement", "scope": "both"},
+    # ngojobsinafrica RESTE « ong », avec une réserve écrite : sur dix titres mesurés le 19/12,
+    # la moitié sont de vrais postes (« Nurse Manager – Niger ») et l'autre des programmes et
+    # des bourses (PTDF Master's Scholarship, Airtel Fellowship). Son nom annonce de l'emploi et
+    # c'est sa part dominante, mais si le rapport s'inverse elle changera de type — pas de
+    # catalogue. Elle est déjà sous surveillance pour sa fraîcheur (4 récents sur 10 le 19/12).
     {"url": "https://ngojobsinafrica.com/feed/",                "type": "ong", "scope": "both"},
     {"url": "https://ngojobsite.com/feed/",                     "type": "ong", "scope": "intl"},
     # ── 8) FUN-MOOC · le catalogue entier, et non ses cinquante premiers cours ────────────
@@ -13626,7 +13658,7 @@ SOURCE_CATALOG = [
         ("https://opportunitydesk.org/category/fellowships-and-scholarships/masters-postgraduate/feed/",
          "bourse"),
         ("https://opportunitydesk.org/category/training-and-conference/feed/", "formation"),
-        ("https://opportunitydesk.org/category/jobs-and-internships/volunteering/feed/", "ong"),
+        ("https://opportunitydesk.org/category/jobs-and-internships/volunteering/feed/", "benevolat"),
         # oyaop — ses rubriques ne portent pas de préfixe /category/, d'où l'échec des slugs
         # devinés le 18/12. Chemins relevés dans son sitemap.
         ("https://oyaop.com/opportunities/competitions-and-awards/feed/", "bourse"),
@@ -13647,7 +13679,7 @@ SOURCE_CATALOG = [
         ("https://opportunitiesforyouth.org/category/short-courses/feed/", "formation"),
         ("https://opportunitiesforyouth.org/category/conferences/feed/", "formation"),
         ("https://opportunitiesforyouth.org/category/fellowship/feed/", "fellowship"),
-        ("https://opportunitiesforyouth.org/category/volunteering/feed/", "ong"),
+        ("https://opportunitiesforyouth.org/category/volunteering/feed/", "benevolat"),
         # youthopportunitieshub — déjà quatre flux déclarés, donc deux places restantes sous
         # le plafond. RÉSERVE ÉCRITE : /entrepreneurship/ mêle un vrai prix (« Africa AiPreneur
         # Prize 2027 ») et un billet de blog (« What business can I start with R500 »). Gardée
@@ -13700,7 +13732,7 @@ SOURCE_CATALOG = [
     # Réserve écrite : 3 des 10 éléments sont les propres annonces du site (« ODIC 2026 »,
     # « 100 Global Scholarships… Closing Soon »). Sept offres réelles sur dix, c'est au-dessus
     # de ce qu'on exige, mais si la part d'auto-promotion monte, elle part.
-    {"url": "https://opportunitydesk.org/category/grants/feed/", "type": "ong", "scope": "both"},
+    {"url": "https://opportunitydesk.org/category/grants/feed/", "type": "financement", "scope": "both"},
 ]
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
@@ -13864,6 +13896,33 @@ SOURCE_CATALOG = [
 # Les 62 sont listées dans l'historique de suivi du 19/12/2026, avec le nombre d'éléments
 # relevé pour chacune : c'est le vivier à re-mesurer si le plafond est relevé un jour.
 #
+# ── CE QUE « ONG » VOULAIT DIRE — séparation du 19/12/2026 ────────────────────────────────
+# Le type « ong » ne nommait pas un domaine, il nommait un SECTEUR, et sous ce mot vivaient
+# trois offres qui ne s'adressent pas aux mêmes personnes et n'appellent pas le même dossier :
+#
+#   · « ong »         — un POSTE dans une ONG. On y postule avec un CV.
+#                       ngojobsite.com (10 titres sur 10 : « Accountant at DRDI-DAG »,
+#                       « M&E Officer at DRDI-DAG »…), reliefweb.int/jobs.
+#   · « financement »  — une SUBVENTION pour un projet, une organisation, une startup. On n'y
+#                       postule pas avec un CV mais avec un projet et un budget.
+#                       fundsforngos (« COLOURS Cultural Heritage Pilot Projects »),
+#                       fundsforcompanies (« ELEVATE UNNATI Startup Grant »),
+#                       opportunitydesk/grants (« ETH4D Grant », « GSMA Innovation Fund »).
+#   · « benevolat »   — un ENGAGEMENT non rémunéré : ambassadeur, mentor, conseil de jeunes.
+#                       Les deux rubriques « volunteering » (« Parliament Youth Ambassador »,
+#                       « Open Call for Volunteer Mentors », « Youth Policy Board »).
+#
+# POURQUOI CE N'EST PAS QU'UNE QUESTION DE COMPTE. « ong » était rangé AVEC « emploi » dans le
+# filtre de `_feed_candidates` : quelqu'un qui demandait un emploi recevait donc des subventions
+# pour ONG et des appels à bénévoles. Un jeune à qui l'on répond « voici un emploi » en lui
+# servant un appel à mentors bénévoles perd son temps, et nous perdons sa confiance. La
+# séparation corrige d'abord cela ; le compte par domaine n'en est que la conséquence.
+#
+# CE QUE LA SÉPARATION NE RÈGLE PAS. Elle ne crée pas de sources : 7 sources deviennent
+# 2 « ong » + 3 « financement » + 2 « benevolat ». Aucun des trois n'approche 50. Un domaine
+# découpé en trois n'est pas un domaine trois fois mieux pourvu, et il ne faut pas lire la
+# table d'ETAT-ACTUEL autrement.
+
 # ── REFUS DU 19/12/2026 (2e passe), sur les places libres ─────────────────────────────────
 # Cette passe visait les deux domaines les plus pauvres. Trois places libres sont restées
 # VIDES, et c'est un résultat, pas un abandon : on ne remplit pas un quota avec une source
@@ -15286,6 +15345,11 @@ def _feed_candidates(kws: list, type_mot: str, prefer_scope) -> list:
     out = []
     for s in srcs:
         st = (s.get("type") or "").lower()
+        # SÉPARATION DU 19/12/2026 : « ong » reste ici — un poste dans une ONG EST un emploi.
+        # « financement » (subvention de projet) et « benevolat » (engagement non rémunéré) en
+        # sortent : ils y entraient tant qu'ils s'appelaient « ong », et quelqu'un qui demandait
+        # un emploi recevait des appels à projets et des appels à bénévoles. Ils ne rejoignent
+        # pas « bourse » non plus : une subvention de projet n'est pas une bourse d'études.
         if type_mot == "emploi" and st and st not in ("emploi", "ong", "both"):
             continue
         if type_mot == "bourse" and st and st not in ("bourse", "fellowship", "both"):

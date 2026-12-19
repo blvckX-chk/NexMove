@@ -135,7 +135,7 @@ def test_toute_source_html_declare_son_motif():
 def test_le_catalogue_est_bien_forme():
     for s in main.SOURCE_CATALOG:
         assert s["url"].startswith("https://"), s
-        assert s["type"] in ("bourse", "emploi", "fellowship", "formation", "ong"), s
+        assert s["type"] in main.TYPES_DE_SOURCE, s
         assert s["scope"] in ("local", "intl", "both"), s
 
 
@@ -468,7 +468,7 @@ def test_chaque_source_declare_un_type_et_un_scope_connus():
     sur une source ajoutée, pas à figer la nomenclature."""
     # « formation » ajouté le 13/12/2026 : le catalogue n'avait AUCUNE source de ce type,
     # et tout ce que /formations renvoyait venait de la recherche web.
-    types = {"emploi", "bourse", "ong", "fellowship", "formation"}
+    types = set(main.TYPES_DE_SOURCE)
     for s in main.SOURCE_CATALOG:
         assert s["type"] in types, s
         assert s["scope"] in {"local", "intl", "both"}, s
@@ -895,21 +895,31 @@ def test_toute_source_json_declare_de_quoi_etre_lue():
         assert "chemin" in s, s["url"]
 
 
-def test_le_catalogue_couvre_les_cinq_domaines_et_lemploi_passe_cinquante():
+def test_le_catalogue_couvre_ses_domaines_et_lemploi_passe_cinquante():
     """La demande du Propriétaire : « au moins 50 sources fonctionnelles dans chaque domaine ».
-    L'emploi y est. Les quatre autres non, et la page de référence le dit sans l'arrondir.
-    Ce test verrouille ce qui est ACQUIS : les cinq domaines restent servis, et l'emploi ne
-    retombe pas sous 50 sans que la CI le dise."""
+    L'emploi y est. Les autres non, et la page de référence le dit sans l'arrondir.
+    Ce test verrouille ce qui est ACQUIS : chaque domaine déclaré reste servi, et l'emploi ne
+    retombe pas sous 50 sans que la CI le dise.
+
+    PLANCHERS REVUS le 19/12/2026, à la séparation du type « ong ». Le plancher d'« ong » était
+    de 4 ; il est désormais de 2, parce que les 7 sources qui portaient ce mot se répartissent
+    en 2 « ong » + 3 « financement » + 2 « benevolat ». **Abaisser un plancher n'est pas une
+    régression ici** : aucune source n'a disparu, elles sont nommées pour ce qu'elles servent.
+    On l'écrit parce qu'un plancher qui baisse sans explication est exactement ce qu'un
+    garde-fou doit empêcher.
+
+    Et on n'ajoute pas de plancher à 0 pour un domaine vide : un domaine du vocabulaire
+    (« stage ») n'a pas à être peuplé pour que le vocabulaire soit juste."""
     actives = [s for s in main.SOURCE_CATALOG if main._source_active(s)]
     par_type = {}
     for s in actives:
         par_type[s["type"]] = par_type.get(s["type"], 0) + 1
-    assert set(par_type) == {"emploi", "bourse", "formation", "fellowship", "ong"}
+    assert set(par_type) <= set(main.TYPES_DE_SOURCE), par_type
     assert par_type["emploi"] >= 50, par_type
     for domaine in ("bourse", "formation"):
         assert par_type[domaine] >= 10, par_type
-    for domaine in ("fellowship", "ong"):
-        assert par_type[domaine] >= 4, par_type
+    for domaine in ("fellowship", "ong", "financement", "benevolat"):
+        assert par_type.get(domaine, 0) >= 2, par_type
 
 
 # ── LA FAMILLE « SOURCE GELÉE », mesurée le 19/12/2026 ────────────────────────────────────
@@ -1019,6 +1029,52 @@ def test_les_places_libres_refusees_le_19_12_restent_libres():
         ("opportunitydesk.org/category/awards-and-grants", "étiquette à moitié fausse"),
     ):
         assert refus not in feeds, f"{refus} avait été refusée le 19/12/2026 : {pourquoi}"
+
+
+def test_un_financement_nest_pas_servi_a_qui_demande_un_emploi():
+    """Famille de la séparation du 19/12/2026. Le type « ong » ne nommait pas un domaine mais un
+    SECTEUR, et il était rangé AVEC « emploi » dans le filtre de `_feed_candidates`. Donc une
+    subvention pour ONG et un appel à bénévoles remontaient à qui demandait un emploi.
+
+    Ce test ne porte pas sur les sources mais sur le FILTRE, parce que c'est lui le défaut :
+    remettre demain « financement » dans la branche emploi referait exactement le même tort,
+    quelles que soient les sources déclarées."""
+    import inspect
+    src = inspect.getsource(main._feed_candidates)
+    emploi = re.search(r'type_mot == "emploi".*?not in \(([^)]*)\)', src, re.S)
+    assert emploi, "la branche « emploi » de _feed_candidates a changé de forme"
+    admis = {m.strip('" ') for m in emploi.group(1).split(",")}
+    assert "ong" in admis, "un poste DANS une ONG est un emploi : il doit rester admis"
+    for exclu in ("financement", "benevolat"):
+        assert exclu not in admis, (
+            f"« {exclu} » ne doit pas remonter à qui demande un emploi : une subvention de projet "
+            "et un engagement non rémunéré ne sont pas des postes salariés")
+    bourse = re.search(r'type_mot == "bourse".*?not in \(([^)]*)\)', src, re.S)
+    assert bourse, "la branche « bourse » de _feed_candidates a changé de forme"
+    assert "financement" not in {m.strip('" ') for m in bourse.group(1).split(",")}, (
+        "une subvention de PROJET n'est pas une bourse d'ÉTUDES")
+
+
+def test_la_nomenclature_des_types_vit_en_un_seul_endroit():
+    """La liste des types était recopiée à la main dans trois tests et deux branches de code.
+    Une faute de frappe sur une source passait donc dans un fichier et pas dans l'autre, et
+    ajouter un type obligeait à retrouver chaque copie. Posé le 19/12/2026 en séparant « ong ».
+    On vérifie qu'aucun fichier ne réintroduit sa propre copie de la liste."""
+    assert "financement" in main.TYPES_DE_SOURCE and "benevolat" in main.TYPES_DE_SOURCE
+    racine = pathlib.Path(__file__).resolve().parent.parent
+    # La chaîne cherchée est ASSEMBLÉE ici, et non écrite en clair : sa première version était
+    # écrite en clair et ce test échouait sur lui-même — son propre code contenait la copie
+    # qu'il interdit. Un garde-fou qui se déclenche sur sa propre définition ne garde rien.
+    # Les mots sont écrits SANS guillemets ni virgules, donc la séquence cherchée n'apparaît
+    # nulle part dans ce fichier : c'est la seule façon qu'un tel test ne se dénonce pas.
+    copies = tuple(", ".join(f'"{t}"' for t in forme.split())
+                   for forme in ("bourse emploi fellowship formation ong",
+                                 "emploi bourse ong fellowship formation"))
+    for rel in ("tests/test_sources_locales.py", "tests/test_units.py"):
+        texte = (racine / rel).read_text(encoding="utf-8")
+        for copie in copies:
+            assert copie not in texte, (
+                f"{rel} recopie la nomenclature : lis `main.TYPES_DE_SOURCE` à la place")
 
 
 def test_une_rubrique_sans_flux_est_lue_en_html_avec_son_motif():

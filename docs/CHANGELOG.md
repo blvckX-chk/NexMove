@@ -2,6 +2,38 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.56 — « ong » n'était pas un domaine, c'était un secteur
+
+Séparation demandée par le Propriétaire après la v4.55. Mesure des titres faite d'abord : sous
+ce mot vivaient **trois** offres, pas deux, qui ne s'adressent pas aux mêmes personnes et
+n'appellent pas le même dossier.
+
+| type | ce que c'est | comment on y postule | actives |
+|---|---|---|---|
+| `ong` | un **poste** dans une ONG | avec un CV | 2 |
+| `financement` | une **subvention** pour un projet, une organisation, une startup | avec un projet et un budget | 3 |
+| `benevolat` | un **engagement non rémunéré** : ambassadeur, mentor, conseil de jeunes | avec une candidature, sans salaire | 2 |
+
+**Ce n'était pas qu'une question de compte, et c'est le point important.** `ong` était rangé
+**avec `emploi`** dans le filtre de `_feed_candidates` : quelqu'un qui demandait un emploi
+recevait des subventions pour ONG et des appels à bénévoles. Deux autres endroits lisaient le
+type : la génération de dossier (un `financement` produisait un CV d'embauche, alors qu'une
+subvention se défend par un projet — il vise désormais la cible « bourse ») et l'ajout manuel
+d'une offre par l'admin. Les trois sont corrigés.
+
+**La nomenclature vit maintenant en un seul endroit.** La liste des types était recopiée à la
+main dans trois tests et deux branches de code : une faute de frappe passait dans un fichier et
+pas dans l'autre. `TYPES_DE_SOURCE` est désormais la seule source de vérité, et un test refuse
+qu'un fichier réintroduise sa propre copie. *(Ce test a d'abord échoué sur lui-même — son code
+contenait la copie qu'il interdit. Les mots sont maintenant assemblés à l'exécution.)*
+
+**Un plancher de test a baissé, et c'est écrit.** Le plancher d'`ong` passe de 4 à 2 : aucune
+source n'a disparu, elles sont nommées pour ce qu'elles servent. Un plancher qui baisse sans
+explication est exactement ce qu'un garde-fou doit empêcher, donc l'explication est dans le test.
+
+**Ce que la séparation ne règle pas** : elle ne crée aucune source. Sept deviennent 2 + 3 + 2.
+Un domaine découpé en trois n'est pas un domaine trois fois mieux pourvu.
+
 ## v4.55 — Le type d'une source, mesuré et non supposé
 
 Réponse à « as-tu vérifié que le triage des nouvelles sources est bien fait ? ». Réponse

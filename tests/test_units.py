@@ -382,7 +382,7 @@ def test_guide_screenshot_vide_garde_fou(monkeypatch):
 def test_catalog_integrite():
     for s in main.SOURCE_CATALOG:
         assert s["scope"] in ("local", "intl", "both")
-        assert s["type"] in ("bourse", "emploi", "fellowship", "formation", "ong")
+        assert s["type"] in main.TYPES_DE_SOURCE
         assert s["url"].startswith("http")
 
 def test_source_active_flag(monkeypatch):

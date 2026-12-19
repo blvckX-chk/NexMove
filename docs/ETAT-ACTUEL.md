@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.55** · 19 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.56** · 19 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1526**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **1528**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 36, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -75,7 +75,8 @@ API      api-nexmove.blvckunlimited.space
 ## Sources d'opportunités
 **134 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **125 actives** et 9 derrière une
 variable d'environnement. Par type, **sources actives** : **62 emplois**, 25 bourses,
-22 formations, 9 fellowships, 7 ONG. Par portée : 5 locales, 109 mixtes, 11 purement
+22 formations, 9 fellowships, 3 financements, 2 ONG, 2 bénévolat.
+Par portée : 5 locales, 109 mixtes, 11 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
@@ -105,21 +106,38 @@ journées, et voici ce que la mesure dit du web tel qu'il est aujourd'hui.
 | bourse | 6 | 13 | 25 | **25** | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
 | formation | 4 | 14 | 19 | **22** | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
 | fellowship | 1 | 8 | 10 | **9** | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
-| ong | 1 | 4 | 6 | **7** | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
+| ong *(postes en ONG)* | 1 | 4 | 6 | **2** | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
+| financement *(subventions)* | — | — | — | **3** | 50 | séparé d'« ong » le 19/12 au soir |
+| bénévolat | — | — | — | **2** | 50 | séparé d'« ong » le 19/12 au soir |
 
 **Fellowship recule de 10 à 9, et c'est une correction, pas une perte** : la source retirée
 était un doublon mal typé, pas une source de plus. Un chiffre qui monte parce qu'on compte deux
 fois la même chose ne sert personne.
 
-**Deux questions de définition restent ouvertes, et elles sont du ressort du Propriétaire.**
-Elles décident ce que « 50 par domaine » veut dire, donc aucune mesure ne peut y répondre :
-1. **`bourse` et `fellowship` se recouvrent.** Mesuré sur les titres : une « Fellowship (Fully
-   Funded) » est un financement d'études, c'est-à-dire une bourse. Tant que les deux domaines
-   existent séparément, le même site compte dans l'un ou dans l'autre selon son étiquette.
-2. **`ong` mélange deux choses** : les emplois DANS les ONG (`ngojobsite.com`,
-   `ngojobsinafrica.com`) et les financements POUR les ONG et les personnes
-   (`www2.fundsforngos.org`, `opportunitydesk.org/category/grants`). Ce ne sont pas les mêmes
-   destinataires. Séparer les deux changerait les deux comptes.
+**`ong` a été SÉPARÉ** (v4.56, sur décision du Propriétaire). Ce mot ne nommait pas un domaine
+mais un **secteur**, et il couvrait trois offres qui ne s'adressent pas aux mêmes personnes et
+n'appellent pas le même dossier :
+
+| type | ce que c'est | comment on y postule | actives |
+|---|---|---|---|
+| `ong` | un **poste** dans une ONG | avec un CV | 2 |
+| `financement` | une **subvention** pour un projet, une organisation, une startup | avec un projet et un budget | 3 |
+| `benevolat` | un **engagement non rémunéré** : ambassadeur, mentor, conseil de jeunes | avec une candidature, sans salaire | 2 |
+
+**Ce n'était pas qu'une question de compte.** `ong` était rangé **avec `emploi`** dans le filtre
+de `_feed_candidates` : quelqu'un qui demandait un emploi recevait donc des subventions pour ONG
+et des appels à bénévoles. Un jeune à qui l'on répond « voici un emploi » en lui servant un appel
+à mentors bénévoles perd son temps, et nous perdons sa confiance. C'est ce tort-là que la
+séparation corrige d'abord ; le compte n'en est que la conséquence. Un test porte désormais sur
+le **filtre** et non sur les sources, parce que c'est lui le défaut.
+
+**Ce que la séparation ne règle pas** : elle ne crée aucune source. Sept deviennent 2 + 3 + 2.
+Un domaine découpé en trois n'est pas un domaine trois fois mieux pourvu.
+
+**Une question de définition reste ouverte, et elle est du ressort du Propriétaire.**
+**`bourse` et `fellowship` se recouvrent.** Mesuré sur les titres : une « Fellowship (Fully
+Funded) » est un financement d'études, c'est-à-dire une bourse. Tant que les deux domaines
+existent séparément, le même site compte dans l'un ou dans l'autre selon son étiquette.
 
 Les quatre raisons de fond, mesurées et non supposées :
 1. **Le RSS a largement disparu.** Sur les 260 candidates du 18/12, la majorité rend 404, 403,
