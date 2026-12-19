@@ -31,13 +31,14 @@ déclaré publie dans dix à vingt rubriques, chacune avec son propre flux. Les 
 devinent pas — l'essai du 18/12 a échoué et deux sites n'utilisent aucun préfixe
 `/category/` — alors on lit le `category-sitemap.xml` de chaque site. 118 rubriques relevées
 ainsi, **24 retenues**, apport mesuré : **+221 URL distinctes** au-dessus des 82 que ces hôtes
-servaient déjà. Les 94 autres ont été écartées, et pour des raisons écrites : 33 pour apport
-propre insuffisant (elles recopient le flux général), 30 par le plafond de requêtes, 10 parce
-qu'elles sont gelées, 18 vides, 1 doublon mesuré.
+servaient déjà. Les 94 autres ont été écartées, et pour des raisons écrites : **62 mises de
+côté** pour apport propre insuffisant ou par le plafond de six requêtes par hôte — elles
+servent du récent et sont listées au suivi comme vivier —, **10 parce qu'elles sont gelées**,
+18 vides, 1 doublon mesuré.
 
 **On ne frappe pas un site plus de six fois par cycle.** La cadence du cron vit dans la crontab
-du VPS, pas dans le dépôt : on ignore combien de fois par jour on frapperait. Trente rubriques
-valides ont été écartées pour cette seule raison. Le premier calcul du plafond **oubliait les
+du VPS, pas dans le dépôt : on ignore combien de fois par jour on frapperait. Des rubriques
+parfaitement valides sont écartées pour cette seule raison. Le premier calcul du plafond **oubliait les
 flux déjà déclarés** et trois hôtes passaient à sept ; un test compte désormais le catalogue
 entier, et deux exceptions (Jobicy, We Work Remotely) y sont nommées avec leur justification.
 

@@ -13583,12 +13583,13 @@ SOURCE_CATALOG = [
     #
     # CE QUI LES A ÉCARTÉES, dans l'ordre où la mesure est tombée :
     #   118 candidates sondées -> 100 retenues, 18 vides.
-    #   -33 : apport propre inférieur à 4 URL face aux flux déjà déclarés. Une rubrique qui
-    #         recopie le flux général coûte une requête par cycle et n'apporte rien.
-    #   -30 : plafond de SIX requêtes par hôte et par cycle, flux déjà déclarés COMPRIS. La
-    #         cadence du cron n'est pas dans le dépôt (elle vit dans la crontab du VPS) : on ne
-    #         sait donc pas combien de fois par jour on frapperait. Dix-sept requêtes par cycle
-    #         sur un petit WordPress, c'est se comporter comme ce qu'on prétend ne pas être.
+    #   -62 : apport propre insuffisant (moins de 4 URL que les flux déjà déclarés ne servent
+    #         pas) OU plafond de SIX requêtes par hôte et par cycle, flux déjà déclarés
+    #         COMPRIS. Mesurés à 33 et 30 au moment du tri ; la frontière entre les deux a
+    #         bougé ensuite, voir les MISES DE CÔTÉ plus bas. La cadence du cron n'est pas dans
+    #         le dépôt (elle vit dans la crontab du VPS) : on ne sait pas combien de fois par
+    #         jour on frapperait, et dix-sept requêtes par cycle sur un petit WordPress, c'est
+    #         se comporter comme ce qu'on prétend ne pas être.
     #   -10 : GELÉES. Elles répondent 200, rendent dix à douze éléments, et ces éléments sont
     #         de vraies opportunités — closes. mladiinfo.eu sert du 2026 dans son flux général
     #         et du 2019-2025 dans ses six rubriques : ses archives ne sont plus alimentées.
@@ -13797,13 +13798,17 @@ SOURCE_CATALOG = [
 #   · oyaop.com/opportunities/entrepreneurship-events (4/10)
 # La mesure est désormais faite à CHAQUE passage des deux sondes, pas une seule fois ici.
 #
-# APPORT PROPRE INSUFFISANT (moins de 4 URL que les flux déjà déclarés ne servent pas) : 33
-# rubriques. Une rubrique qui recopie le flux général coûte une requête par cycle pour rien.
-#
-# PLAFOND DE SIX REQUÊTES PAR HÔTE ET PAR CYCLE, flux déjà déclarés compris : 30 rubriques
-# écartées alors qu'elles passaient tous les contrôles. La cadence du cron n'est pas dans le
-# dépôt — elle vit dans la crontab du VPS — donc on ignore combien de fois par jour on
-# frapperait. Elles sont listées dans l'historique de suivi, prêtes si le plafond est relevé.
+# MISES DE CÔTÉ, ni mortes ni gelées : 62 rubriques qui servent des éléments récents et que
+# l'on n'a PAS déclarées. Deux motifs, mesurés à 33 et 30 au moment du tri — la frontière
+# entre les deux a bougé quand la mesure de fraîcheur a retiré six candidates de plus, donc on
+# ne prétend pas ici dire laquelle relève de quel motif :
+#   · APPORT PROPRE INSUFFISANT — moins de 4 URL que les flux déjà déclarés ne servent pas.
+#     Une rubrique qui recopie le flux général coûte une requête par cycle pour rien.
+#   · PLAFOND DE SIX REQUÊTES PAR HÔTE ET PAR CYCLE, flux déjà déclarés compris. La cadence du
+#     cron n'est pas dans le dépôt — elle vit dans la crontab du VPS — donc on ignore combien
+#     de fois par jour on frapperait.
+# Les 62 sont listées dans l'historique de suivi du 19/12/2026, avec le nombre d'éléments
+# relevé pour chacune : c'est le vivier à re-mesurer si le plafond est relevé un jour.
 
 # ── IRCC Entrée express : rondes d'invitations en TEMPS RÉEL (open data officiel, cache 6 h) ──
 IRCC_ROUNDS_URL = os.getenv("IRCC_ROUNDS_URL",

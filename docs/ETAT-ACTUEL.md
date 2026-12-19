@@ -109,12 +109,16 @@ Les quatre raisons de fond, mesurées et non supposées :
    attend une information que seul le Propriétaire a. L'API de Coursera, elle, répond
    parfaitement et son `robots.txt` l'interdit : on ne la déclare pas.
 3. **Gonfler le chiffre serait facile et malhonnête.** Le 19/12, sur 118 rubriques sondées,
-   33 ont été écartées pour apport propre insuffisant : elles recopient le flux général du même
-   site, coûtent une requête par cycle et n'apportent rien.
-4. **On ne frappe pas un site plus de six fois par cycle.** 30 rubriques valides ont été
-   écartées pour cette seule raison. La cadence du cron vit dans la crontab du VPS, pas dans le
-   dépôt : on ignore combien de fois par jour on frapperait. Dix-sept requêtes par cycle sur un
-   petit WordPress, ce serait se comporter comme ce qu'on prétend ne pas être.
+   **62 ont été mises de côté** alors qu'elles servent des éléments récents : soit elles
+   recopient le flux général du même site — une requête par cycle pour rien — soit elles
+   tombaient sous le plafond ci-dessous. Elles sont listées au suivi, avec leur compte
+   d'éléments : c'est un vivier à re-mesurer, pas une liste de refus.
+4. **On ne frappe pas un site plus de six fois par cycle**, flux déjà déclarés compris. La
+   cadence du cron vit dans la crontab du VPS, pas dans le dépôt : on ignore combien de fois par
+   jour on frapperait. Dix-sept requêtes par cycle sur un petit WordPress, ce serait se
+   comporter comme ce qu'on prétend ne pas être. Deux exceptions nommées et justifiées : Jobicy
+   et We Work Remotely, gros sites dont les libellés de métier ne se recouvrent pas (0 à 36 %
+   mesuré le 18/12).
 
 **La suite, pour franchir les 50 ailleurs qu'en emploi**, n'est pas « trouver d'autres flux » :
 c'est lire les listes **rendues par le serveur** (`kind: "html"`) et les **API derrière le
