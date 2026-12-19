@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import pathlib
+import re
 import sys
 
 import pytest
@@ -414,12 +415,24 @@ def test_novojob_deux_flux_pays_distincts():
 
 # ── 6. Garde-fous sur l'ensemble ─────────────────────────────────────────────────────────
 def test_les_sites_refuses_restent_hors_du_catalogue():
-    """Un refus mesuré ne doit pas réapparaître par distraction. jobbenin.com rend sa liste
-    en JavaScript, indeed l'interdit dans ses conditions, les autres renvoient 403/503."""
+    """Un refus mesuré ne doit pas réapparaître par distraction. indeed l'interdit dans ses
+    conditions, setondji.org dans son robots.txt, les autres renvoient 403/503.
+
+    `jobivoire.ci` a QUITTÉ cette liste le 18/12/2026, et c'est la bonne façon d'en sortir :
+    par une mesure, pas par un oubli. Son refus portait sur sa page de liste, et il était
+    exact ; c'est son PLAN DU SITE qui l'a ouvert. `jobbenin.com` reste ici — re-sondé le
+    même jour en navigateur sans tête, la page se rend entièrement et ne contient aucune
+    offre, dans aucune catégorie. `setondji.org` reste ici aussi, mais la raison a changé :
+    ses offres existent (186 dans son sitemap), et son robots.txt interdit ce chemin."""
     urls = " ".join(s["url"] for s in main.SOURCE_CATALOG)
-    for refuse in ("jobbenin.com", "jobivoire.ci", "anpe.bj", "emploibenin.com",
+    for refuse in ("jobbenin.com", "anpe.bj", "emploibenin.com",
                    "indeed.com", "jooble.org", "devex.com", "setondji.org",
-                   "careers.au.int", "ecowas.int", "gdiz-benin.com", "optioncarriere.bj"):
+                   "careers.au.int", "ecowas.int", "gdiz-benin.com", "optioncarriere.bj",
+                   # Interdits par robots.txt, mesurés le 18/12/2026. L'API de Coursera
+                   # répond parfaitement : c'est bien pour cela que ce garde-fou existe.
+                   "api.coursera.org", "unjobs.org", "jobs.undp.org",
+                   # Flux vivants, contenu hors sujet (spam de casino, actualité people).
+                   "jobwebethiopia.com", "youthvillage.co.za"):
         assert refuse not in urls, refuse
 
 
@@ -435,9 +448,15 @@ def test_tout_motif_html_exige_une_marque_doffre_individuelle():
         # « formation- » et « .html » ajoutés le 13/12 : la marque d'une fiche individuelle
         # n'est pas toujours un identifiant numérique. Ce qui compte est qu'elle distingue
         # une FICHE d'une rubrique — ici le préfixe du chemin et l'extension le font.
-        assert any(marque in m for marque in (r"\d", "0-9a-f", "{1", "emploi-", "recrut",
-                                              "formation-", r"\.html")), \
-            (s["url"], m)
+        #
+        # Corrigé le 18/12/2026, et c'est la FAMILLE qui était mal décrite : la liste
+        # cherchait la chaîne littérale « {1 », qui ne vaut que pour « {12,} » et « {14,} ».
+        # Le motif de jobivoire exige un identifiant de neuf signes — « {9} » — ce qui est
+        # exactement la même garantie, en plus strict, et le test le refusait. On cherche
+        # désormais N'IMPORTE QUEL quantificateur de longueur, pas deux caractères choisis.
+        assert re.search(r"\{\d", m) or any(
+            marque in m for marque in (r"\d", "0-9a-f", "emploi-", "recrut",
+                                       "formation-", r"\.html")), (s["url"], m)
 
 
 def test_chaque_source_declare_un_type_et_un_scope_connus():

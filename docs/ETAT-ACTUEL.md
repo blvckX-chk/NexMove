@@ -59,7 +59,7 @@ API      api-nexmove.blvckunlimited.space
 | Déployer l'API | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
 | Déployer la vitrine | Automatique (Cloudflare) à chaque fusion sur `main` |
 | Modifier le test d'orientation | Éditer **`api/orientation.py`** uniquement, puis `python3 scripts/gen-orientation-web.py`. `web/orientation-data.js` est **généré** : la page web et le bot doivent poser le même test, et la CI échoue sinon. |
-| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Relevé du 18/12/2026 : **92 des 93 sources actives servent des éléments**. |
+| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Relevé du 18/12/2026 : **95 des 96 sources actives servent des éléments**. |
 | Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment. `--retenues` n'imprime que ce qui passe. |
 | Sauvegarder | `./scripts/backup.sh` — voir [SAUVEGARDE.md](SAUVEGARDE.md) |
 | Restaurer | `./scripts/restore.sh` |
@@ -73,15 +73,15 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**102 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **93 actives** et 9 derrière une
-variable d'environnement. Par type, **sources actives** : **54 emplois**, 14 formations,
-13 bourses, 8 fellowships, 4 ONG. Par portée : 5 locales, 77 mixtes, 11 purement
+**105 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **96 actives** et 9 derrière une
+variable d'environnement. Par type, **sources actives** : **57 emplois**, 14 formations,
+13 bourses, 8 fellowships, 4 ONG. Par portée : 5 locales, 80 mixtes, 11 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
 purement local.
 
-**Sondé le 18/12/2026 : 92 des 93 sources actives servent des éléments.** La seule qui n'en
+**Sondé le 18/12/2026 : 95 des 96 sources actives servent des éléments.** La seule qui n'en
 sert pas répond 200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par
 choix assumé depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
 
@@ -92,7 +92,7 @@ mesure dit du web tel qu'il est aujourd'hui.
 
 | Domaine | Actives | Objectif | Ce qui bloque |
 |---|---|---|---|
-| emploi | **54** | 50 | atteint |
+| emploi | **57** | 50 | atteint |
 | bourse | 13 | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
 | formation | 14 | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
 | fellowship | 8 | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
@@ -154,9 +154,24 @@ vérification technique : `jobwebethiopia.com` ne sert plus que du spam de casin
 `youthvillage.co.za` de l'actualité people. HTTP 200, flux valide, dix éléments : la technique
 disait oui, le contenu disait non.
 
-**Ce qui reste écarté, et pourquoi** : `jobbenin.com` et `jobivoire.ci` — pas de lien d'offre
-côté serveur, et **pas re-sondés par la voie JSON**. Écartés faute de mesure, pas faute de
-méthode. `anpe.bj` (503), `emploibenin.com` (403), `fr.indeed.com` (conditions d'utilisation).
+**Une troisième porte : le PLAN DU SITE** (v4.53). `jobivoire.ci` avait été refusé deux fois —
+« zéro lien d'offre extrait, quel que soit le motif essayé » — et c'était exact de sa page de
+liste. Ouvert dans un navigateur sans tête, on y voit vingt offres apparaître après coup, mais
+**aucune réponse JSON n'est échangée** : les données arrivent inscrites dans la page. Ni la voie
+HTML ni la voie JSON ne l'ouvraient. Son `/plan-du-site`, lui, est rendu par le serveur, avec de
+vraies ancres et de vrais intitulés : 536 offres listées, 30 lues sans une ligne de code
+nouvelle. Attention — cela ne vaut que pour un plan du site **en HTML** : un `sitemap.xml` ne
+porte que des URL, sans intitulé, et le lecteur n'en tire rien (vérifié sur `yaemploi-ici.com`,
+`emploisbenin.bj` et `matchworks.app`). La même porte a fait entrer `minajobs.net` et
+`jobberman.com`, deux sites dont le `/feed` rendait une page HTML en 200.
+
+**Ce qui reste écarté, et pourquoi** : `jobbenin.com` — et la raison a changé le 18/12/2026,
+ce n'était pas le JavaScript. Le site se rend entièrement en navigateur sans tête, 66 liens, et
+ne contient **aucune offre**, dans aucune catégorie. Il est vivant et ne publie rien.
+`setondji.org` : ses offres existent (186 dans son sitemap), et son `robots.txt` **interdit** ce
+chemin — un non, pas un obstacle. `api.coursera.org` : l'API répond parfaitement, et son
+`robots.txt` l'interdit aussi. `anpe.bj` (503), `emploibenin.com` (403), `fr.indeed.com`
+(conditions d'utilisation).
 Tous restent atteignables par la recherche web. La liste complète des refus, chacun avec sa
 raison relevée, est dans `api/main.py`, juste après `SOURCE_CATALOG`.
 

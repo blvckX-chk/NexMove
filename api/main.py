@@ -13477,6 +13477,10 @@ SOURCE_CATALOG = [
      "type": "fellowship", "scope": "both"},
     {"url": "https://www.opportunitiesforafricans.com/category/internships/feed/",
      "type": "emploi", "scope": "both"},
+    # RÉSERVE À SURVEILLER : la rubrique répond en 1 s à la plupart des mesures, mais une
+    # passe sur trois l'a vue mettre 16 s — au delà du délai de 15 s du lecteur, donc rendue
+    # vide ce tour-là. Le domaine entier est lent, c'est ce qui a condamné son flux général.
+    # Gardée parce qu'elle sert dix fellowships réels, à re-sonder si elle se met à traîner.
     {"url": "https://opportunitydesk.org/category/fellowships/feed/",
      "type": "fellowship", "scope": "both"},
     {"url": "https://scholarshipunion.com/category/scholarships/feed/",
@@ -13529,6 +13533,41 @@ SOURCE_CATALOG = [
        "type": "formation", "scope": "both", "kind": "json", "chemin": "objects",
        "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}}
       for _o in range(50, 600, 50)],
+    # ── 9) LE PLAN DU SITE : une troisième porte, trouvée le 18/12/2026 ───────────────────
+    # jobivoire.ci avait été refusé DEUX FOIS (v4.16, puis le 11/12) : « zéro lien d'offre
+    # extrait, quel que soit le motif essayé ». C'était vrai de sa page de liste. En
+    # l'ouvrant dans un navigateur sans tête, on voit vingt offres apparaître après coup,
+    # mais AUCUNE réponse JSON n'est échangée : les données arrivent inscrites dans la page,
+    # pas par une API. Ni la voie HTML ni la voie JSON ne l'ouvraient, donc.
+    #
+    # La porte, c'était son PLAN DU SITE. /plan-du-site est une page rendue par le serveur,
+    # avec de vraies ancres `<a href>` et de vrais intitulés : 536 offres listées, 30 lues
+    # par `fetch_html_listing` sans une ligne de code nouvelle. La méthode se range donc à
+    # côté des deux autres : liste rendue par le serveur, API derrière le JavaScript, et
+    # maintenant plan du site.
+    # Attention — cela ne vaut QUE pour un plan du site en HTML. Un sitemap.xml ne porte que
+    # des URL, sans intitulé : `yaemploi-ici.com/sitemap.xml` en aligne 140 et le lecteur
+    # n'en tire rien, faute de titre. Vérifié aussi sur emploisbenin.bj (sitemap-jobs.xml) et
+    # matchworks.app (6 944 offres en XML) : même limite.
+    # robots.txt de jobivoire n'interdit que /manager, /mon-compte, /paiement et /mes-achats.
+    {"url": "https://www.jobivoire.ci/plan-du-site",           "type": "emploi", "scope": "both",
+     "kind": "html", "motif": r"/job/[A-Za-z0-9_-]{9}$"},
+    # MinaJobs (Cameroun) : son /feed rend une page HTML en 200 — le faux 404 habituel, qui
+    # l'avait fait écarter quelques heures plus tôt. Sa page /emplois, elle, est rendue par
+    # le serveur : 17 offres lues, employeurs nommés. RÉSERVE ASSUMÉE : les intitulés portent
+    # le bandeau du site en préfixe (« À la une Nouveau Temps complet 02 Intégrateurs… »).
+    # C'est laid et ça reste exact : le poste et son nombre y sont, et on ne réécrit pas le
+    # titre d'une source, sous peine de lui faire dire ce qu'elle ne dit pas.
+    # Le motif est ANCRÉ sur $, comme l'exige le garde-fou de tests/test_sources_locales.py —
+    # et c'est lui qui l'a rattrapé : la première version ne l'était pas et aurait happé les
+    # sous-pages. Vérifié après correction : les mêmes 17 offres, aucune perte. Exiger en plus
+    # l'identifiant numérique final ferait tomber à 10 : plusieurs offres n'en portent pas.
+    {"url": "https://minajobs.net/emplois",                    "type": "emploi", "scope": "both",
+     "kind": "html", "motif": r"/emploi[s]?/[a-z0-9][a-z0-9-]{8,}$"},
+    # Jobberman (Nigeria) : /feed répond 404, la page de liste est rendue par le serveur.
+    # 16 offres, intitulés nets (« Customer Support & Software Implementation Officer »).
+    {"url": "https://www.jobberman.com/jobs",                  "type": "emploi", "scope": "both",
+     "kind": "html", "motif": r"/listings/[a-z0-9][a-z0-9-]{8,}$"},
 ]
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
@@ -13538,14 +13577,23 @@ SOURCE_CATALOG = [
 # Liste rendue en JavaScript — aucun lien d'offre dans le HTML servi :
 #   · jobbenin.com — refus de v4.16 MAINTENU et revérifié : l'accueil ne sert que des
 #     href="/void(0);" et /offres ne contient aucun lien d'offre côté serveur.
-#   · jobivoire.ci — zéro lien d'offre extrait, quel que soit le motif essayé.
+#   · jobivoire.ci — REFUS LEVÉ LE 18/12/2026, par son PLAN DU SITE : voir l'entrée du
+#     catalogue. Le refus portait sur sa page de liste, et il était exact.
 #   RÉOUVERT LE 18/12/2026 — « rendu en JavaScript » n'est plus un refus définitif. Une page
 #   en JavaScript interroge une API, et cette API, elle, répond en JSON. C'est ainsi que
 #   FUN-MOOC est entré le 13/12 et l'ANIP le 18/12. La méthode, pour la prochaine fois :
 #   ouvrir la page dans un navigateur sans tête, écouter les réponses de type JSON, garder
 #   celle qui porte la liste, et la déclarer en `kind: "json"`. Les deux sites ci-dessus
-#   n'ont PAS été re-sondés de cette façon : ils restent écartés faute de mesure, pas faute
-#   de méthode.
+#   RE-SONDÉS DE CETTE FAÇON LE 18/12/2026, les deux. Résultat :
+#   · jobivoire.ci n'échange AUCUNE réponse JSON — ses données arrivent inscrites dans la
+#     page. Ni la voie HTML ni la voie JSON ne l'ouvraient. C'est son plan du site qui l'a
+#     ouvert, et il est désormais déclaré.
+#   · jobbenin.com répond 403 à toute lecture automatique depuis le 18/12 (sa page de liste
+#     comme son plan du site), là où elle répondait 200 le 11/12. Et quand on l'ouvre dans un
+#     navigateur sans tête, la page se rend entièrement — 66 liens — SANS la moindre offre :
+#     rien que des rubriques, dans toutes les catégories essayées. Le site est vivant et ne
+#     publie rien. Ce n'était donc jamais une affaire de JavaScript.
+#   La dette de mesure est soldée pour ces deux-là.
 #
 # Accès refusé à un lecteur automatique (on ne contourne pas) :
 #   · anpe.bj — http 503 sur toutes les tentatives.
@@ -13556,7 +13604,11 @@ SOURCE_CATALOG = [
 #
 # Pas d'offre individuelle au motif testé — la page ne sert que de la navigation, des rubriques
 # ou des pages d'institution :
-#   · setondji.org (/explore/opportunites/types/… = des types, pas des offres)
+#   · setondji.org — RAISON CORRIGÉE le 18/12/2026, et c'est une correction qui compte : son
+#     sitemap aligne 186 pages /explore/opportunites/<id>, donc les offres existent bel et
+#     bien, contrairement à ce qu'on avait écrit. Mais son robots.txt INTERDIT ce chemin.
+#     C'est un non, pas un obstacle : on ne le contourne pas. La raison de novembre (« des
+#     types, pas des offres ») était fausse ; celle-ci est définitive.
 #   · careers.au.int et ecowas.int/careers (pages d'institution ; les flux trouvés sont des
 #     fils d'actualité, pas des vacances de poste)
 #   · gdiz-benin.com/careers et /fr/nous-rejoindre (pages corporate, pas de liste de postes)
@@ -14443,9 +14495,14 @@ def _domaines_des_sources(grounded) -> set:
 # Cette liste est le reflet des refus mesurés au-dessus de SOURCE_CATALOG. Quand un site
 # redevient exploitable, on le retire des DEUX endroits.
 _SITES_MORTS = (
-    "jobbenin",          # liste rendue en JavaScript, aucun lien d'offre servi
+    # Raison CORRIGÉE le 18/12/2026 : ce n'était pas le JavaScript. Ouvert dans un navigateur
+    # sans tête, le site se rend entièrement — 66 liens — et ne contient AUCUNE offre, dans
+    # aucune catégorie. Il répond en plus 403 à toute lecture automatique depuis ce jour-là.
+    "jobbenin",          # site vivant qui ne publie aucune offre · http 403
     "emploibenin.com",   # http 403
-    "jobivoire",         # aucun lien d'offre extractible
+    # « jobivoire » RETIRÉ le 18/12/2026, des deux endroits comme le dit la note ci-dessus :
+    # il est désormais déclaré au catalogue, par son plan du site. C'était un refus exact sur
+    # sa page de liste, levé par une mesure — pas par un oubli.
     "anpe.bj",           # http 503
     "emploibougebenin",  # pas d'offre individuelle
     "optioncarriere",    # pas d'offre individuelle

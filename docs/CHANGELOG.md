@@ -2,7 +2,7 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
-## v4.53 — Atom, cinq sources mortes, et 93 sources qui répondent
+## v4.53 — Atom, cinq sources mortes, et 96 sources qui répondent
 
 Deux demandes du Propriétaire : « désactive les trois et cherche des remplaçants », puis
 « complète au moins 50 sources fonctionnelles dans chaque domaine ». La première est faite. La
@@ -36,9 +36,10 @@ pèse 5,17 Mo, répond 200 et porte trente offres réelles : il était écarté 
 8 Mo, avec la mesure écrite. La garde protège l'analyse XML, pas le téléchargement — le corps
 est déjà en mémoire quand elle s'exécute.
 
-**Le catalogue passe de 28 à 102 sources, dont 93 actives**, et **92 des 93 servent des
-éléments** au relevé du jour. Par domaine : **54 emplois** (objectif atteint), 14 formations,
-13 bourses, 8 fellowships, 4 ONG. Les gains principaux : dix-neuf flux par métier chez Jobicy
+**Le catalogue passe de 28 à 105 sources, dont 96 actives**, et **95 des 96 servent des
+éléments** au relevé du jour — la seule qui n'en sert pas est `novojob.com/benin`, vide depuis
+novembre et déclarée par choix assumé. Par domaine : **57 emplois** (objectif atteint),
+14 formations, 13 bourses, 8 fellowships, 4 ONG. Les gains principaux : dix-neuf flux par métier chez Jobicy
 et onze chez We Work Remotely — et ce ne sont pas des doublons, le recouvrement avec le flux
 général a été mesuré source par source (0 % à 36 %) ; la famille « jobweb » sur cinq pays
 africains ; le catalogue FUN-MOOC lu EN ENTIER par pagination (574 cours au lieu de 39), ce qui
@@ -61,6 +62,32 @@ la vérification technique : `jobwebethiopia.com` ne sert plus que du spam de ca
 `youthvillage.co.za` de l'actualité people. HTTP 200, flux valide, dix éléments : la technique
 disait oui, le contenu disait non. D'où la règle désormais outillée — **la sonde imprime deux
 titres, pas seulement un compte**.
+
+**Une TROISIÈME porte, trouvée le même jour : le plan du site.** `jobivoire.ci` avait été
+refusé deux fois — « zéro lien d'offre extrait, quel que soit le motif essayé » — et c'était
+exact de sa page de liste. Ouvert dans un navigateur sans tête, on y voit vingt offres
+apparaître après coup, mais **aucune réponse JSON n'est échangée** : les données arrivent
+inscrites dans la page. Ni la voie HTML ni la voie JSON ne l'ouvraient. Son `/plan-du-site`,
+lui, est rendu par le serveur, avec de vraies ancres et de vrais intitulés : 536 offres
+listées, 30 lues sans une ligne de code nouvelle. Cela ne vaut que pour un plan du site **en
+HTML** — un `sitemap.xml` ne porte que des URL, sans intitulé, et le lecteur n'en tire rien.
+La même porte a fait entrer `minajobs.net` et `jobberman.com`, deux sites dont le `/feed`
+rendait une page HTML en 200.
+
+**Deux refus revus, dans les deux sens.** `jobivoire.ci` sort de la liste des refus et de
+`_SITES_MORTS` — par une mesure, pas par un oubli, comme la note de cette liste le demandait
+depuis le 12/12. `jobbenin.com` y reste, mais sa raison était FAUSSE : ce n'était pas le
+JavaScript. Le site se rend entièrement, 66 liens, et ne contient aucune offre, dans aucune
+catégorie. Il est vivant et ne publie rien. `setondji.org` reste écarté lui aussi, et sa
+raison change également : ses offres existent — 186 dans son sitemap — et son `robots.txt`
+interdit ce chemin.
+
+**Deux garde-fous de tests corrigés sur la FAMILLE, pas sur l'exemplaire.** Celui qui exige
+qu'un motif HTML marque une offre individuelle cherchait la chaîne littérale « {1 », qui ne
+vaut que pour « {12,} » et « {14,} » : il refusait « {9} », qui donne la même garantie en plus
+strict. Il cherche désormais n'importe quel quantificateur de longueur. Et c'est l'autre moitié
+du même garde-fou qui a rattrapé une vraie erreur de ma part : le motif de MinaJobs n'était pas
+ancré sur `$` et aurait happé des sous-pages. Corrigé, puis remesuré — les mêmes 17 offres.
 
 **`scripts/sonde-candidats.py`** : mesurer une source avant de la déclarer. Même format
 d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit
