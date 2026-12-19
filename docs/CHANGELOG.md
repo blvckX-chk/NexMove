@@ -2,6 +2,52 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.55 — Le type d'une source, mesuré et non supposé
+
+Réponse à « as-tu vérifié que le triage des nouvelles sources est bien fait ? ». Réponse
+honnête : **non**. Chaque source avait été vérifiée sur trois points — elle répond, elle sert
+du récent, ses titres sont de vraies opportunités — mais pas sur un quatrième : une source
+classée « ong » sert-elle vraiment de l'ONG ? Elles avaient été typées d'après le **nom** de
+leur rubrique. Mesure faite depuis, en classant les titres que chaque source sert réellement.
+
+**Ce que le contrôle a trouvé.**
+- **Un type faux.** Le flux général d'Opportunities for Youth, déclaré `fellowship`, sert 56 %
+  d'emploi, 33 % de bourse et 11 % de fellowship. Passé en `emploi`.
+- **Un vrai doublon.** Ce même flux était déclaré **deux fois**, avec et sans `www.`, les deux
+  actives, les deux servant les mêmes titres. Il avait été gardé le 18/12 comme redondance
+  contre un 403 qui n'existe plus. Il portait en silence cet hôte à **sept** requêtes par cycle,
+  au-dessus de notre propre plafond de six, parce que ni la sélection ni le test ne
+  normalisaient l'hôte. **Les deux gardes le normalisent désormais**, et un second test refuse
+  qu'un même flux soit déclaré sous deux adresses.
+- Le reste des écarts relevés n'est pas une erreur mais **le recouvrement structurel de
+  « bourse » et « fellowship »** : une « Fellowship (Fully Funded) » est un financement
+  d'études. Deux questions de définition, posées au Propriétaire, sont inscrites dans
+  `docs/ETAT-ACTUEL.md`.
+
+**Un chiffre qui baisse et c'est mieux ainsi.** Fellowship passe de 10 à 9 : la source retirée
+était un doublon, pas une source. Un compte gonflé par un doublon ne sert personne.
+
+**Puis les places libres** — six sources ajoutées, en partant du compte et non d'une liste de
+sites : où reste-t-il de la place sous le plafond de six requêtes par hôte, et que peut-elle
+rendre aux deux domaines les plus pauvres ? **125 actives** (contre 119), dont 25 bourses,
+**22 formations**, **9 fellowships**, **7 ONG** et 62 emplois.
+
+**Une rubrique peut exister sans avoir de flux.** Les 23 rubriques d'`opportunitiescircle.com`
+sont réelles, mais `/<rubrique>/feed/` y répond **200 en servant du HTML** : les flux par
+rubrique sont coupés, alors que le flux général est bien du RSS. Une sonde qui s'arrête au
+format conclut « 12 rubriques vides ». La page de rubrique, elle, est rendue par le serveur :
+cinq sont entrées en `kind: "html"`. Le motif exige un slug d'au moins 20 caractères, sans quoi
+les liens de rubrique — eux aussi des slugs à la racine — entreraient comme des offres ;
+vérifié en faisant tourner le vrai lecteur sur dix pages. Prix écrit au code : **~460 Ko** par
+page contre quelques Ko pour un flux.
+
+**Trois places libres laissées vides, exprès.** On ne remplit pas un quota avec une source qu'il
+faudrait mal étiqueter. `scholars4dev.com/non-degree-scholarships` sert dix éléments réels, mais
+ce sont des bourses et non des formations : l'ajouter en formation aurait refait l'erreur
+corrigée le matin même. `opportunitiescircle.com/jobs` ne sert que les recrutements du site
+lui-même. Et entre deux rubriques d'Opportunity Desk, on a pris celle qui apportait **un
+élément de moins** (7 contre 8) parce que son étiquette était vraie.
+
 ## v4.54 — Une source peut mourir sans cesser de répondre
 
 Suite de « complète les sources des autres domaines ». **120 sources actives** (contre 96),

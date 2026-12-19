@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.54"
+VERSION         = "4.55"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -13189,7 +13189,9 @@ SOURCE_CATALOG = [
     # une journée calme ; « Hello world! » ne peut être qu'une source vidée.
     {"url": "https://afterschoolafrica.com/feed/",             "type": "bourse",     "scope": "both",
      "active_env": "ENABLE_AFTERSCHOOLAFRICA"},       # ne sert que « Hello world! » le 18/12/2026
-    {"url": "https://www.opportunitiesforyouth.org/feed/",     "type": "fellowship", "scope": "both"},
+    # « https://www.opportunitiesforyouth.org/feed/ » RETIRÉE ICI le 19/12/2026 : c'était le
+    # MÊME flux que le domaine nu, déclaré plus bas, et les deux étaient interrogés à chaque
+    # cycle. Voir l'explication complète à l'endroit où le domaine nu est déclaré.
     # Mesuré le 13/12/2026, deux essais : délai d'attente dépassé à chaque fois. Un flux mort
     # ne coûte pas rien — il fait patienter CHAQUE recherche jusqu'au bout du délai de 15 s
     # avant de rendre une liste vide. On le désactive plutôt que de le supprimer : si le site
@@ -13502,11 +13504,18 @@ SOURCE_CATALOG = [
     {"url": "https://scholarshipunion.com/feed/",               "type": "bourse", "scope": "intl"},
     {"url": "https://youthopportunitieshub.com/feed/",          "type": "bourse", "scope": "both"},
     {"url": "https://opportunitiescorners.info/feed/",          "type": "bourse", "scope": "intl"},
-    # Opportunities for Youth : la MÊME source que celle déclarée plus haut, mais sans le
-    # « www ». Le sous-domaine www répond 403 depuis le 18/12/2026, le domaine nu répond 200
-    # et sert dix opportunités. Les deux sont déclarées : si l'un des deux retombe, l'autre
-    # tient. Le dédoublonnage par titre, en aval, empêche de compter deux fois la même offre.
-    {"url": "https://opportunitiesforyouth.org/feed/",          "type": "fellowship", "scope": "both"},
+    # Opportunities for Youth, flux général. La variante « www. » a été RETIRÉE le 19/12/2026 :
+    # elle avait été gardée le 18/12 comme redondance (« si l'un des deux retombe, l'autre
+    # tient »), parce que www répondait alors 403. Mesure du 19/12 : les DEUX répondent, et
+    # servent les mêmes titres. La redondance ne protégeait donc plus rien, et elle coûtait
+    # cher : l'hôte était à SEPT requêtes par cycle, au-dessus de notre propre plafond de six,
+    # sans que rien ne le signale — le test comptait « www.opportunitiesforyouth.org » et
+    # « opportunitiesforyouth.org » comme deux hôtes distincts. Les deux gardes normalisent
+    # désormais l'hôte.
+    # TYPE CORRIGÉ le 19/12/2026, sur mesure des titres : déclaré « fellowship », ce flux
+    # général sert en réalité 56 % d'emploi, 33 % de bourse et 11 % de fellowship. Les vraies
+    # rubriques fellowship et bourse de ce site sont déclarées à part, plus bas.
+    {"url": "https://opportunitiesforyouth.org/feed/",          "type": "emploi", "scope": "both"},
     # ProFellow : blog spécialisé bourses doctorales et fellowships. RÉSERVE ASSUMÉE — ses
     # titres sont souvent des récapitulatifs (« Upcoming Fellowship Deadlines: January 2027 »)
     # et non des annonces unitaires, et une partie vise les citoyens américains. Gardé parce
@@ -13647,6 +13656,51 @@ SOURCE_CATALOG = [
         ("https://youthopportunitieshub.com/category/entrepreneurship/feed/", "formation"),
         ("https://youthopportunitieshub.com/category/internships/feed/", "emploi"),
     )],
+
+    # ── ÉLARGISSEMENT DU 19/12/2026 (2e passe) · LES PLACES LIBRES ────────────────────────
+    # Celle-ci ne part pas d'une liste de sites, mais d'un COMPTE : après la 1re passe, le
+    # catalogue servait fellowship 8 et ong 6. On a cherché où il restait de la place SOUS le
+    # plafond de six requêtes par hôte, et ce que cette place pouvait rendre aux deux domaines
+    # les plus pauvres. Cinq places sur opportunitiescircle.com, une sur opportunitydesk.org,
+    # une sur scholars4dev.com, une sur oyaop.com.
+    #
+    # LE SITE AVAIT COUPÉ SES FLUX PAR RUBRIQUE. Les 23 rubriques d'opportunitiescircle sont
+    # réelles — son category-sitemap.xml les donne — mais /<rubrique>/feed/ y répond 200 en
+    # servant du HTML, pas du XML : les flux par rubrique sont désactivés, alors que le flux
+    # GÉNÉRAL, lui, est bien du RSS. La 1re passe aurait conclu « 12 rubriques vides » et serait
+    # passée à autre chose. C'est la deuxième porte qui ouvre ici : la page de rubrique est
+    # rendue par le serveur et porte ses offres dans un <h3> propre. D'où `kind: html`.
+    #
+    # CE QUE LE MOTIF DOIT ÉVITER. Le lecteur HTML fait porter le motif sur l'URL du lien et
+    # prend le TEXTE du lien comme titre. Or ici les liens de rubrique sont, comme les offres,
+    # des slugs à la racine : un motif large rendrait « Exchange Programs » comme une offre.
+    # Le motif exige donc un slug d'au moins 20 caractères, ce que les rubriques n'ont pas et
+    # que les offres ont toutes. Vérifié en faisant tourner le vrai lecteur sur les dix pages :
+    # aucune rubrique n'a fuité, 2027 partout.
+    #
+    # CE QUE CES PAGES COÛTENT. Une page de rubrique pèse ~460 Ko, contre quelques Ko pour un
+    # flux. Cinq rubriques, c'est ~2,3 Mo par cycle sur ce seul hôte. C'est le prix d'un site
+    # qui a coupé ses flux ; on l'écrit pour que ce soit le premier endroit où regarder si le
+    # temps de collecte se dégrade.
+    *[{"url": _u, "type": _t, "kind": "html",
+       "motif": r"opportunitiescircle\.com/[a-z0-9-]{20,}/$", "scope": "both"} for _u, _t in (
+        ("https://www.opportunitiescircle.com/fellowships/",    "fellowship"),
+        ("https://www.opportunitiescircle.com/training/",       "formation"),
+        ("https://www.opportunitiescircle.com/online-courses/",  "formation"),
+        ("https://www.opportunitiescircle.com/internships/",     "emploi"),
+        ("https://www.opportunitiescircle.com/summer-course/",   "formation"),
+    )],
+    # Opportunity Desk, rubrique « grants » : la DERNIÈRE place libre de cet hôte. On lui a
+    # préféré « awards-and-grants », qui apportait pourtant un élément de plus (8 nouveaux
+    # contre 7), parce que ses titres mélangent prix d'étudiants et financements d'organisation :
+    # elle serait entrée sous une étiquette à moitié fausse. « grants » sert vraiment du
+    # financement (fonds ETH4D, Canada Fund for Local Initiatives, GSMA Innovation Fund). Un
+    # élément de moins et un type vrai valent mieux qu'un élément de plus et un type approximatif
+    # — c'est la correction qu'on venait de faire sur le flux général d'Opportunities for Youth.
+    # Réserve écrite : 3 des 10 éléments sont les propres annonces du site (« ODIC 2026 »,
+    # « 100 Global Scholarships… Closing Soon »). Sept offres réelles sur dix, c'est au-dessus
+    # de ce qu'on exige, mais si la part d'auto-promotion monte, elle part.
+    {"url": "https://opportunitydesk.org/category/grants/feed/", "type": "ong", "scope": "both"},
 ]
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
@@ -13809,6 +13863,35 @@ SOURCE_CATALOG = [
 #     de fois par jour on frapperait.
 # Les 62 sont listées dans l'historique de suivi du 19/12/2026, avec le nombre d'éléments
 # relevé pour chacune : c'est le vivier à re-mesurer si le plafond est relevé un jour.
+#
+# ── REFUS DU 19/12/2026 (2e passe), sur les places libres ─────────────────────────────────
+# Cette passe visait les deux domaines les plus pauvres. Trois places libres sont restées
+# VIDES, et c'est un résultat, pas un abandon : on ne remplit pas un quota avec une source
+# qu'il faudrait mal étiqueter.
+#   · scholars4dev.com/fellowship — 3 éléments, dont un billet collant sans année (UNICAF),
+#     un article de liste (« Top 8 International Fellowships ») et une offre de 2023. Le
+#     domaine fellowship est le plus pauvre du catalogue, et cette rubrique l'aurait rempli
+#     d'un chiffre sans le remplir d'offres. La place de cet hôte reste libre.
+#   · scholars4dev.com/non-degree-scholarships — 10 éléments, 9 nouveaux, titres réels. Refusée
+#     sur son TYPE : sondée en « formation », elle sert en fait des bourses d'études nommées
+#     (Marshal Papworth, Global UGRAD, Gilman, DAAD). L'ajouter en formation aurait refait
+#     exactement l'erreur corrigée le matin même sur le flux général d'Opportunities for Youth.
+#     En « bourse », son apport réel tombe dans le domaine le mieux pourvu.
+#   · oyaop.com/opportunities/scholarships-and-fellowships — 10 éléments mais 3 nouveaux
+#     seulement : les cinq flux déjà déclarés de cet hôte servent déjà le reste.
+#   · opportunitiescircle.com/jobs — 3 éléments, tous les RECRUTEMENTS DU SITE LUI-MÊME
+#     (« Join Our Team », « Hiring Operation Manager at Opportunities Circle »). Même défaut
+#     que la rubrique volunteering de MladiInfo, relevé plus haut.
+#   · opportunitiescircle.com/grants (1 élément) et /phd-fellowships (1 élément) — vérifié sur
+#     le HTML brut : le site n'y a réellement qu'un article. Une page de 460 Ko par cycle pour
+#     une offre, dans les deux domaines les plus pauvres, ne se justifie pas.
+#   · opportunitiescircle.com/awards (4 nouveaux) — écartée au profit de /summer-course
+#     (3 nouveaux) pour le 5e et dernier créneau de l'hôte : un élément de moins, mais en
+#     formation (19 sources) plutôt qu'en bourse (25). Même arbitrage qu'en 1re passe.
+#     /conferences est tombée d'elle-même : 4 éléments, mais 2 seulement que les quatre autres
+#     rubriques retenues ne servaient pas déjà.
+#   · opportunitiescircle.com/expire-opportunities — une rubrique que le site consacre aux
+#     offres EXPIRÉES. Nommée ici pour qu'elle ne soit jamais sondée par erreur.
 
 # ── IRCC Entrée express : rondes d'invitations en TEMPS RÉEL (open data officiel, cache 6 h) ──
 IRCC_ROUNDS_URL = os.getenv("IRCC_ROUNDS_URL",

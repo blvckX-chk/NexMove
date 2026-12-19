@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.54** · 19 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.55** · 19 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1436**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
+| Tests | **1526**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 36, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -73,31 +73,53 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**129 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **120 actives** et 9 derrière une
-variable d'environnement. Par type, **sources actives** : **60 emplois**, 25 bourses,
-19 formations, 10 fellowships, 6 ONG. Par portée : 5 locales, 104 mixtes, 11 purement
+**134 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **125 actives** et 9 derrière une
+variable d'environnement. Par type, **sources actives** : **62 emplois**, 25 bourses,
+22 formations, 9 fellowships, 7 ONG. Par portée : 5 locales, 109 mixtes, 11 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
 purement local.
 
-**Sondé le 19/12/2026 : les 24 rubriques ajoutées ce jour-là servent toutes des éléments
+**Sondé le 19/12/2026 : les 30 rubriques ajoutées ce jour-là servent toutes des éléments
 RÉCENTS**, et aucune source active du catalogue n'est gelée. La seule qui ne sert rien répond
 200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par choix assumé
 depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
 
+**Le type déclaré d'une source est désormais mesuré, pas supposé** (v4.55). Jusqu'au 19/12 au
+soir, chaque source était typée d'après le NOM de sa rubrique. Le contrôle — classer les titres
+que chaque source sert vraiment — a trouvé un faux : le flux général d'Opportunities for Youth,
+déclaré `fellowship`, servait 56 % d'emploi. Il est passé en `emploi`. Le même contrôle a
+trouvé un vrai doublon (ce flux était déclaré deux fois, avec et sans `www.`), qui portait en
+silence cet hôte à SEPT requêtes par cycle au-dessus de notre propre plafond de six : les deux
+gardes normalisent désormais l'hôte avant de compter.
+
 **Le compte par domaine, honnêtement.** La demande du Propriétaire était « au moins
 50 sources fonctionnelles dans chaque domaine ». L'emploi y est. Les quatre autres progressent
-sans y être, et ce n'est pas faute d'avoir cherché : **378 candidates ont été sondées** en deux
+sans y être, et ce n'est pas faute d'avoir cherché : **396 candidates ont été sondées** en deux
 journées, et voici ce que la mesure dit du web tel qu'il est aujourd'hui.
 
-| Domaine | 17/12 | 18/12 | **19/12** | Objectif | Ce qui bloque |
-|---|---|---|---|---|---|
-| emploi | 16 | 57 | **60** | 50 | atteint |
-| bourse | 6 | 13 | **25** | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
-| formation | 4 | 14 | **19** | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
-| fellowship | 1 | 8 | **10** | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
-| ong | 1 | 4 | **6** | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
+| Domaine | 17/12 | 18/12 | 19/12 | **19/12 soir** | Objectif | Ce qui bloque |
+|---|---|---|---|---|---|---|
+| emploi | 16 | 57 | 60 | **62** | 50 | atteint |
+| bourse | 6 | 13 | 25 | **25** | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
+| formation | 4 | 14 | 19 | **22** | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
+| fellowship | 1 | 8 | 10 | **9** | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
+| ong | 1 | 4 | 6 | **7** | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
+
+**Fellowship recule de 10 à 9, et c'est une correction, pas une perte** : la source retirée
+était un doublon mal typé, pas une source de plus. Un chiffre qui monte parce qu'on compte deux
+fois la même chose ne sert personne.
+
+**Deux questions de définition restent ouvertes, et elles sont du ressort du Propriétaire.**
+Elles décident ce que « 50 par domaine » veut dire, donc aucune mesure ne peut y répondre :
+1. **`bourse` et `fellowship` se recouvrent.** Mesuré sur les titres : une « Fellowship (Fully
+   Funded) » est un financement d'études, c'est-à-dire une bourse. Tant que les deux domaines
+   existent séparément, le même site compte dans l'un ou dans l'autre selon son étiquette.
+2. **`ong` mélange deux choses** : les emplois DANS les ONG (`ngojobsite.com`,
+   `ngojobsinafrica.com`) et les financements POUR les ONG et les personnes
+   (`www2.fundsforngos.org`, `opportunitydesk.org/category/grants`). Ce ne sont pas les mêmes
+   destinataires. Séparer les deux changerait les deux comptes.
 
 Les quatre raisons de fond, mesurées et non supposées :
 1. **Le RSS a largement disparu.** Sur les 260 candidates du 18/12, la majorité rend 404, 403,
@@ -146,6 +168,26 @@ devinent pas — l'essai du 18/12 a échoué, et deux sites n'utilisent aucun pr
 servaient déjà. Un détail qui a failli passer : le plafond de six requêtes avait d'abord été
 calculé **en oubliant les flux déjà déclarés**, et trois hôtes passaient à sept. Un test
 compte désormais le catalogue entier.
+
+**Une rubrique peut exister sans avoir de flux** (v4.55). Deuxième passe, partie du COMPTE et
+non d'une liste de sites : où reste-t-il de la place sous le plafond, et que peut-elle rendre
+aux domaines les plus pauvres ? Les 23 rubriques d'`opportunitiescircle.com` sont réelles — son
+`category-sitemap.xml` les donne — mais `/<rubrique>/feed/` y répond **200 en servant du HTML**.
+Les flux par rubrique sont coupés ; le flux général, lui, est bien du RSS. Une sonde qui
+s'arrête là conclut « 12 rubriques vides ». La page de rubrique, elle, est rendue par le serveur
+et porte ses offres : cinq sont entrées en `kind: "html"`, avec un motif qui exige un slug d'au
+moins 20 caractères — sans quoi les liens de rubrique, eux aussi des slugs à la racine,
+entreraient comme des offres. Prix à connaître : une page de rubrique pèse **~460 Ko** contre
+quelques Ko pour un flux, soit ~2,3 Mo par cycle sur ce seul hôte — le premier endroit où
+regarder si la collecte ralentit.
+
+**Trois places libres sont restées vides, et c'est un résultat.** On ne remplit pas un quota
+avec une source qu'il faudrait mal étiqueter : `scholars4dev.com/non-degree-scholarships` sert
+10 éléments réels mais ce sont des **bourses**, pas des formations ; la déclarer en formation
+aurait refait l'erreur corrigée le matin même. `scholars4dev.com/fellowship` n'a que trois
+éléments, dont une offre de 2023 et un article de liste. `opportunitiescircle.com/jobs` ne sert
+que les recrutements du site lui-même. Les raisons sont écrites source par source dans
+`api/main.py`.
 
 **Trois formats sont lus** :
 

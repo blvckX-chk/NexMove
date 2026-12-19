@@ -861,6 +861,17 @@ def test_aucune_source_nest_declaree_deux_fois():
     urls = [s["url"] for s in main.SOURCE_CATALOG]
     doublons = {u for u in urls if urls.count(u) > 1}
     assert not doublons, f"sources déclarées deux fois : {sorted(doublons)}"
+    # RENFORCÉ le 19/12/2026. Comparer les URL au caractère près laissait passer un doublon
+    # réel : opportunitiesforyouth.org était déclarée DEUX fois, en « www. » et sans, et les
+    # deux étaient interrogées à chaque cycle. Une redondance posée le 18/12 quand www
+    # répondait 403 — et jamais retirée quand il s'est remis à répondre.
+    vus = {}
+    for u in urls:
+        p = urlparse(u)
+        cle = (p.netloc.lower().removeprefix("www."), p.path.rstrip("/"), p.query)
+        vus.setdefault(cle, []).append(u)
+    jumeaux = {k: v for k, v in vus.items() if len(v) > 1}
+    assert not jumeaux, f"même flux déclaré sous deux adresses : {list(jumeaux.values())}"
 
 
 def test_chaque_source_desactivee_dit_pourquoi_dans_le_code():
@@ -980,15 +991,72 @@ def test_les_rubriques_gelees_mesurees_restent_hors_du_catalogue():
     assert "https://mladiinfo.eu/feed/" in feeds
 
 
+def test_aucune_source_ne_sert_les_offres_expirees_dun_site():
+    """Famille de la source gelée, vue de l'autre bout : certains sites RANGENT eux-mêmes leurs
+    offres closes dans une rubrique dédiée. `opportunitiescircle.com/expire-opportunities` est
+    la première rencontrée (relevée le 19/12/2026 dans son category-sitemap.xml). Elle passerait
+    toutes les sondes : elle répond, elle sert de vraies offres, et une page de rubrique n'a pas
+    de date lisible — donc `flux_gele()` ne la condamnerait même pas. Rien d'autre que ce test
+    ne l'arrête. On refuse le mot, pas seulement l'adresse : un autre site le nommera autrement,
+    mais celui qui le nomme ainsi sera arrêté."""
+    for url in main.SOURCE_FEEDS:
+        bas = url.lower()
+        assert "expire" not in bas, f"{url} pointe une rubrique d'offres EXPIRÉES"
+
+
+def test_les_places_libres_refusees_le_19_12_restent_libres():
+    """Trois places sous le plafond ont été laissées vides par DÉCISION, pas par oubli, et une
+    place vide est muette : rien ne rappelle pourquoi, et la passe suivante la remplira.
+    Chacune est refusée pour une raison qui ne se mesure pas automatiquement — un type faux,
+    un site qui recrute pour lui-même, une rubrique à trois éléments dont une offre de 2023.
+    Ce test porte la décision, le code en porte le motif détaillé."""
+    feeds = " ".join(main.SOURCE_FEEDS)
+    for refus, pourquoi in (
+        ("scholars4dev.com/non-degree-scholarships", "sert des BOURSES, pas des formations"),
+        ("scholars4dev.com/fellowship/", "3 éléments, dont une offre de 2023 et un article de liste"),
+        ("opportunitiescircle.com/jobs", "ne sert que les recrutements du site lui-même"),
+        ("opportunitiescircle.com/awards", "écartée au profit de summer-course : domaine plus pauvre"),
+        ("opportunitydesk.org/category/awards-and-grants", "étiquette à moitié fausse"),
+    ):
+        assert refus not in feeds, f"{refus} avait été refusée le 19/12/2026 : {pourquoi}"
+
+
+def test_une_rubrique_sans_flux_est_lue_en_html_avec_son_motif():
+    """`opportunitiescircle.com` a COUPÉ ses flux par rubrique : `/<rubrique>/feed/` y répond 200
+    en servant du HTML, alors que son flux général est bien du RSS. Ces rubriques sont donc
+    déclarées en `kind: "html"`, et leur motif exige un slug d'au moins 20 caractères — sans
+    quoi les liens de rubrique, qui sont eux aussi des slugs à la racine, entreraient comme des
+    offres (« Exchange Programs » fait 17 caractères et passerait le seuil de titre du lecteur).
+    Le seuil est le garde-fou : ce test interdit qu'on l'abaisse sans le voir."""
+    vues = 0
+    for s in main.SOURCE_CATALOG:
+        if "opportunitiescircle.com" not in s["url"]:
+            continue
+        if s["url"].endswith("/feed/"):
+            assert s.get("kind") in (None, "rss"), "le flux général de ce site est du vrai RSS"
+            continue
+        vues += 1
+        assert s.get("kind") == "html", f"{s['url']} : ce site n'a plus de flux par rubrique"
+        assert "{20,}" in s.get("motif", ""), (
+            f"{s['url']} : le motif doit exiger un slug long, sinon les rubriques entrent "
+            "comme des offres")
+    assert vues == 5, f"5 rubriques attendues en HTML sur cet hôte, {vues} trouvées"
+
+
 def test_aucun_hote_ne_depasse_six_requetes_par_cycle():
     """Plafond posé le 19/12. La cadence du cron vit dans la crontab du VPS, pas dans le dépôt :
     on ignore combien de fois par jour chaque hôte serait frappé. Dix-sept requêtes par cycle
     sur un petit WordPress, c'est se comporter comme ce qu'on prétend ne pas être.
     Le 19/12, le calcul avait d'abord OUBLIÉ les flux déjà déclarés et trois hôtes passaient à
-    sept : ce test compte le catalogue entier, flux déjà déclarés compris."""
+    sept : ce test compte le catalogue entier, flux déjà déclarés compris.
+
+    RENFORCÉ le même jour : la première version de ce test ne normalisait pas l'hôte, donc
+    « www.opportunitiesforyouth.org » et « opportunitiesforyouth.org » comptaient pour deux
+    hôtes. Le test passait au vert pendant que la charge réelle sur ce site était de SEPT.
+    Un garde-fou qui se laisse contourner par un « www. » ne garde rien."""
     par_hote = {}
     for url in main.SOURCE_FEEDS:
-        hote = urlparse(url).netloc
+        hote = urlparse(url).netloc.lower().removeprefix("www.")
         par_hote[hote] = par_hote.get(hote, 0) + 1
     trop = {h: n for h, n in par_hote.items() if n > 6}
     # Jobicy et We Work Remotely sont au-dessus par décision ÉCRITE du 18/12 : ce sont de gros
