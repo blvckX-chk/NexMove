@@ -12,11 +12,13 @@ pas, et on ne les déclare pas en prétendant le contraire.
 Aucun test ici ne touche au réseau : la CI doit rester déterministe.
 """
 import asyncio
+import datetime as _dt
 import json
 import os
 import pathlib
 import re
 import sys
+from urllib.parse import urlparse
 
 import pytest
 
@@ -897,3 +899,100 @@ def test_le_catalogue_couvre_les_cinq_domaines_et_lemploi_passe_cinquante():
         assert par_type[domaine] >= 10, par_type
     for domaine in ("fellowship", "ong"):
         assert par_type[domaine] >= 4, par_type
+
+
+# ── LA FAMILLE « SOURCE GELÉE », mesurée le 19/12/2026 ────────────────────────────────────
+# Une source peut passer TOUS les contrôles existants et rester nuisible : répondre 200,
+# rendre douze éléments, et ne servir que des offres closes. C'est le cas mesuré sur les six
+# rubriques de mladiinfo.eu (2019-2025 alors que son flux général est à jour). Les tests qui
+# suivent portent sur la MESURE, pas sur mladiinfo : c'est elle qui doit tenir.
+
+def test_une_date_de_flux_se_lit_en_rfc822_et_en_iso():
+    """RSS date en RFC 822, Atom en ISO 8601. Un seul des deux formats lu, c'est la moitié du
+    catalogue déclarée « sans date » — donc jamais jugée sur sa fraîcheur."""
+    rfc = main.date_de_flux("Tue, 16 Dec 2026 08:30:00 +0000")
+    iso = main.date_de_flux("2026-12-16T08:30:00Z")
+    assert rfc is not None and iso is not None
+    assert rfc.year == iso.year == 2026 and rfc.month == iso.month == 12
+    assert rfc.tzinfo is not None and iso.tzinfo is not None   # jamais de datetime naïf
+    assert main.date_de_flux("") is None
+    assert main.date_de_flux("la semaine prochaine") is None
+
+
+def test_un_flux_dont_les_offres_sont_closes_est_declare_gele():
+    """Le cas mladiinfo, réduit à sa mesure : de vrais titres, de vraies dates, toutes vieilles."""
+    vieux = [{"titre": "Emerging Voices Journalism Fellowship 2024",
+              "date": "Mon, 15 Apr 2024 09:00:00 +0000"}] * 10
+    assert main.flux_gele(vieux)
+    datables, recents, annees = main.fraicheur_de_flux(vieux)
+    assert (datables, recents, annees) == (10, 0, [2024])
+
+
+def test_un_flux_a_jour_nest_pas_declare_gele():
+    frais = [{"titre": "Bourse 2027", "date": _dt.datetime.now(
+        _dt.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")}] * 10
+    assert not main.flux_gele(frais)
+
+
+def test_la_fenetre_de_fraicheur_est_glissante_et_non_calendaire():
+    """Au 2 janvier, un flux sain ne contient que du mois précédent. Une règle « année en
+    cours » le déclarerait gelé à tort et désactiverait des sources vivantes chaque 1er janvier.
+    La fenêtre doit donc dépasser l'année : 400 jours couvrent le pire cas."""
+    assert main.FLUX_FRAICHEUR_JOURS > 366
+    hier = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=20)
+    veille = [{"titre": "Appel de décembre",
+               "date": hier.strftime("%a, %d %b %Y %H:%M:%S +0000")}] * 10
+    assert not main.flux_gele(veille)
+
+
+def test_un_flux_sans_aucune_date_nest_pas_condamne():
+    """On ne déclare pas morte une source sur une mesure qu'on n'a pas pu faire. Plusieurs
+    lecteurs HTML ne rendent aucune date : ils doivent rester jugés sur les autres critères."""
+    sans_date = [{"titre": "Offre sans date", "date": ""}] * 10
+    assert not main.flux_gele(sans_date)
+    assert main.fraicheur_de_flux(sans_date) == (0, 0, [])
+    assert not main.flux_gele([])
+
+
+def test_les_deux_sondes_partagent_la_mesure_de_fraicheur():
+    """Si chaque sonde avait sa copie du seuil, les deux divergeraient le jour où il bouge.
+    Elles doivent lire celle de main, et la sonde du catalogue doit savoir dire « gelée »."""
+    cand = (RACINE / "scripts" / "sonde-candidats.py").read_text(encoding="utf-8")
+    srcs = (RACINE / "scripts" / "sonde-sources.py").read_text(encoding="utf-8")
+    assert "main.FLUX_FRAICHEUR_JOURS" in cand and "main.fraicheur_de_flux" in cand
+    assert "main.flux_gele" in srcs
+    for texte in (cand, srcs):
+        assert "gelee" in texte
+
+
+def test_les_rubriques_gelees_mesurees_restent_hors_du_catalogue():
+    """Elles passent robots.txt, le statut et la lecture des titres. Seule la date les écarte.
+    Leur présence au catalogue ferait postuler dans le vide ; la mesure du 19/12 est écrite
+    dans le code, et ce test interdit qu'on les rajoute par inadvertance."""
+    feeds = " ".join(main.SOURCE_FEEDS)
+    for gelee in ("mladiinfo.eu/category/",
+                  "scholars4dev.com/germany-scholarships",
+                  "scholars4dev.com/training-scholarships",
+                  "oyaop.com/opportunities/entrepreneurship-events",
+                  "fellowships-and-scholarships/study-abroad"):
+        assert gelee not in feeds, f"{gelee} est GELÉE : mesurée 2019-2025 le 19/12/2026"
+    # Le flux GÉNÉRAL de mladiinfo, lui, est à jour : on ne jette pas le site avec sa rubrique.
+    assert "https://mladiinfo.eu/feed/" in feeds
+
+
+def test_aucun_hote_ne_depasse_six_requetes_par_cycle():
+    """Plafond posé le 19/12. La cadence du cron vit dans la crontab du VPS, pas dans le dépôt :
+    on ignore combien de fois par jour chaque hôte serait frappé. Dix-sept requêtes par cycle
+    sur un petit WordPress, c'est se comporter comme ce qu'on prétend ne pas être.
+    Le 19/12, le calcul avait d'abord OUBLIÉ les flux déjà déclarés et trois hôtes passaient à
+    sept : ce test compte le catalogue entier, flux déjà déclarés compris."""
+    par_hote = {}
+    for url in main.SOURCE_FEEDS:
+        hote = urlparse(url).netloc
+        par_hote[hote] = par_hote.get(hote, 0) + 1
+    trop = {h: n for h, n in par_hote.items() if n > 6}
+    # Jobicy et We Work Remotely sont au-dessus par décision ÉCRITE du 18/12 : ce sont de gros
+    # sites d'emploi dont les libellés de métier ne se recouvrent pas (0 à 36 % mesuré).
+    trop = {h: n for h, n in trop.items() if not any(
+        g in h for g in ("jobicy.com", "weworkremotely.com", "fun-mooc.fr"))}
+    assert not trop, f"hôtes au-dessus du plafond de 6 requêtes par cycle : {trop}"

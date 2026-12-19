@@ -2,6 +2,55 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.54 — Une source peut mourir sans cesser de répondre
+
+Suite de « complète les sources des autres domaines ». **120 sources actives** (contre 96),
+dont **25 bourses, 19 formations, 10 fellowships, 6 ONG** et 60 emplois. Sondé le 19/12 :
+**119 des 120 servent des éléments récents, aucune n'est gelée, aucune en erreur.**
+
+**Le défaut que les contrôles ne voyaient pas.** `mladiinfo.eu` sert du 2026 dans son flux
+général et du **2019 à 2025 dans ses six rubriques**. Ces rubriques répondent 200, rendent
+douze éléments, et leurs titres sont de vraies opportunités — closes. « Emerging Voices
+Journalism Fellowship 2024 » est une offre, et elle est fermée depuis deux ans. Trois contrôles
+existaient (robots.txt, statut HTTP, lecture des titres) ; les trois la laissaient passer.
+**Une source gelée est pire qu'une source absente : elle fait postuler dans le vide** — la
+raison exacte pour laquelle `matchworks.app` reste derrière son drapeau depuis des semaines.
+
+**La correction porte sur la famille, pas sur mladiinfo.** `fraicheur_de_flux()` et
+`flux_gele()` vivent dans `api/main.py`, aux côtés des lecteurs de flux, et les **deux** sondes
+les partagent au lieu d'en avoir chacune une copie : le jour où le seuil bouge, il bouge à un
+seul endroit. La fenêtre est **glissante** (400 jours) et non « l'année en cours » : au
+2 janvier, un flux sain ne contient que du mois précédent et une règle calendaire
+désactiverait des sources vivantes chaque 1er janvier. Un flux dont aucune entrée n'est datable
+n'est **pas** condamné : on ne déclare pas morte une source sur une mesure qu'on n'a pas pu
+faire. Puis la famille a été cherchée là où elle pouvait se cacher : **les 72 flux actifs du
+catalogue ont été mesurés**. Aucun n'est gelé. Sept tests portent sur la mesure elle-même.
+
+**Les rubriques : un même site, dix portes.** Les sites neufs manquent, mais un site déjà
+déclaré publie dans dix à vingt rubriques, chacune avec son propre flux. Les slugs ne se
+devinent pas — l'essai du 18/12 a échoué et deux sites n'utilisent aucun préfixe
+`/category/` — alors on lit le `category-sitemap.xml` de chaque site. 118 rubriques relevées
+ainsi, **24 retenues**, apport mesuré : **+221 URL distinctes** au-dessus des 82 que ces hôtes
+servaient déjà. Les 94 autres ont été écartées, et pour des raisons écrites : 33 pour apport
+propre insuffisant (elles recopient le flux général), 30 par le plafond de requêtes, 10 parce
+qu'elles sont gelées, 18 vides, 1 doublon mesuré.
+
+**On ne frappe pas un site plus de six fois par cycle.** La cadence du cron vit dans la crontab
+du VPS, pas dans le dépôt : on ignore combien de fois par jour on frapperait. Trente rubriques
+valides ont été écartées pour cette seule raison. Le premier calcul du plafond **oubliait les
+flux déjà déclarés** et trois hôtes passaient à sept ; un test compte désormais le catalogue
+entier, et deux exceptions (Jobicy, We Work Remotely) y sont nommées avec leur justification.
+
+**Un plafond se paie là où le catalogue est riche.** Sur `scholarshipregion.com` il fallait
+retirer une rubrique ; le classement par apport brut désignait « fellowships » (8 URL propres).
+C'est une **bourse** qui a été retirée à la place : fellowship est le domaine le plus pauvre,
+bourse le mieux servi. Un tri par volume seul coupe exactement là où ça manque.
+
+**Réserve écrite.** `youthopportunitieshub.com/category/entrepreneurship/` mêle un vrai prix
+(« Africa AiPreneur Prize 2027 ») et un billet de blog (« What business can I start with
+R500 »). Gardée avec la même réserve que `profellow.com` : le bruit se voit, il ne fait pas
+postuler dans le vide. Si le ratio se dégrade, elle part.
+
 ## v4.53 — Atom, cinq sources mortes, et 96 sources qui répondent
 
 Deux demandes du Propriétaire : « désactive les trois et cherche des remplaçants », puis

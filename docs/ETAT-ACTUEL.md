@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.53** · 18 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.54** · 19 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -59,8 +59,8 @@ API      api-nexmove.blvckunlimited.space
 | Déployer l'API | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
 | Déployer la vitrine | Automatique (Cloudflare) à chaque fusion sur `main` |
 | Modifier le test d'orientation | Éditer **`api/orientation.py`** uniquement, puis `python3 scripts/gen-orientation-web.py`. `web/orientation-data.js` est **généré** : la page web et le bot doivent poser le même test, et la CI échoue sinon. |
-| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Relevé du 18/12/2026 : **95 des 96 sources actives servent des éléments**. |
-| Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment. `--retenues` n'imprime que ce qui passe. |
+| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Depuis la v4.54 elle dit aussi **GELÉE** : une source qui répond 200 et ne sert que des offres closes. |
+| Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment — **et la DATE de ce qu'il extrait** (v4.54), parce qu'une source peut rendre dix vraies opportunités toutes expirées. `--retenues` n'imprime que ce qui passe. |
 | Sauvegarder | `./scripts/backup.sh` — voir [SAUVEGARDE.md](SAUVEGARDE.md) |
 | Restaurer | `./scripts/restore.sh` |
 | Secrets | `.env` du dossier de déploiement, **jamais dans le dépôt** — voir [SECURITE.md](SECURITE.md) |
@@ -73,49 +73,75 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**105 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **96 actives** et 9 derrière une
-variable d'environnement. Par type, **sources actives** : **57 emplois**, 14 formations,
-13 bourses, 8 fellowships, 4 ONG. Par portée : 5 locales, 80 mixtes, 11 purement
+**129 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **120 actives** et 9 derrière une
+variable d'environnement. Par type, **sources actives** : **60 emplois**, 25 bourses,
+19 formations, 10 fellowships, 6 ONG. Par portée : 5 locales, 104 mixtes, 11 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
 purement local.
 
-**Sondé le 18/12/2026 : 95 des 96 sources actives servent des éléments.** La seule qui n'en
-sert pas répond 200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par
-choix assumé depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
+**Sondé le 19/12/2026 : les 24 rubriques ajoutées ce jour-là servent toutes des éléments
+RÉCENTS**, et aucune source active du catalogue n'est gelée. La seule qui ne sert rien répond
+200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par choix assumé
+depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
 
 **Le compte par domaine, honnêtement.** La demande du Propriétaire était « au moins
-50 sources fonctionnelles dans chaque domaine ». L'emploi y est (54). Les quatre autres non,
-et ce n'est pas faute d'avoir cherché : **260 candidates ont été sondées**, et voici ce que la
-mesure dit du web tel qu'il est aujourd'hui.
+50 sources fonctionnelles dans chaque domaine ». L'emploi y est. Les quatre autres progressent
+sans y être, et ce n'est pas faute d'avoir cherché : **378 candidates ont été sondées** en deux
+journées, et voici ce que la mesure dit du web tel qu'il est aujourd'hui.
 
-| Domaine | Actives | Objectif | Ce qui bloque |
-|---|---|---|---|
-| emploi | **57** | 50 | atteint |
-| bourse | 13 | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
-| formation | 14 | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
-| fellowship | 8 | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
-| ong | 4 | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
+| Domaine | 17/12 | 18/12 | **19/12** | Objectif | Ce qui bloque |
+|---|---|---|---|---|---|
+| emploi | 16 | 57 | **60** | 50 | atteint |
+| bourse | 6 | 13 | **25** | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
+| formation | 4 | 14 | **19** | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
+| fellowship | 1 | 8 | **10** | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
+| ong | 1 | 4 | **6** | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
 
-Les trois raisons de fond, mesurées et non supposées :
-1. **Le RSS a largement disparu.** Sur 260 candidates, la majorité rend 404, 403, ou une page
-   HTML servie en 200 à l'adresse `/feed` — un faux 404, que seul un lecteur attentif
-   distingue d'un flux calme.
+Les quatre raisons de fond, mesurées et non supposées :
+1. **Le RSS a largement disparu.** Sur les 260 candidates du 18/12, la majorité rend 404, 403,
+   ou une page HTML servie en 200 à l'adresse `/feed` — un faux 404, que seul un lecteur
+   attentif distingue d'un flux calme.
 2. **Les portes qui restent ouvertes demandent une clé ou interdisent l'accès.** L'API de
    ReliefWeb filtrerait par PAYS, donc par Bénin : ce serait la meilleure source ONG du
-   catalogue. Sa v2 exige un « appname » approuvé — **à demander**, c'est une démarche, pas un
-   obstacle technique. L'API de Coursera, elle, répond parfaitement et son `robots.txt`
-   l'interdit : on ne la déclare pas.
-3. **Gonfler le chiffre serait facile et malhonnête.** Un flux de rubrique qui sert la même
-   chose que le flux général compte pour une source et n'apporte rien : deux ont été écartées
-   sur ce motif, après comparaison des URL (9 et 8 éléments communs sur 10).
+   catalogue. Sa v2 exige un « appname » approuvé — la démarche est détaillée plus bas, et elle
+   attend une information que seul le Propriétaire a. L'API de Coursera, elle, répond
+   parfaitement et son `robots.txt` l'interdit : on ne la déclare pas.
+3. **Gonfler le chiffre serait facile et malhonnête.** Le 19/12, sur 118 rubriques sondées,
+   33 ont été écartées pour apport propre insuffisant : elles recopient le flux général du même
+   site, coûtent une requête par cycle et n'apportent rien.
+4. **On ne frappe pas un site plus de six fois par cycle.** 30 rubriques valides ont été
+   écartées pour cette seule raison. La cadence du cron vit dans la crontab du VPS, pas dans le
+   dépôt : on ignore combien de fois par jour on frapperait. Dix-sept requêtes par cycle sur un
+   petit WordPress, ce serait se comporter comme ce qu'on prétend ne pas être.
 
 **La suite, pour franchir les 50 ailleurs qu'en emploi**, n'est pas « trouver d'autres flux » :
 c'est lire les listes **rendues par le serveur** (`kind: "html"`) et les **API derrière le
 JavaScript** (`kind: "json"`), site par site, avec un motif écrit à la main — la méthode qui a
 fait entrer `jobsbenin.org`, `gouv.bj`, `emploisbenin.bj`, FUN-MOOC et l'ANIP. C'est du travail
 à l'unité, une source à la fois, et c'est le seul chemin qui reste.
+
+**Une source peut mourir sans cesser de répondre** (v4.54). C'est le défaut que les contrôles
+n'attrapaient pas, et il est plus grave que les autres. Mesure du 19/12 : `mladiinfo.eu` sert
+du 2026 dans son flux général et du **2019-2025 dans ses six rubriques**. Celles-ci répondent
+200, rendent douze éléments, et leurs titres sont de vraies opportunités — closes. « Emerging
+Voices Journalism Fellowship 2024 » est une offre, et elle est fermée depuis deux ans. Dix
+rubriques ont été écartées sur ce seul motif. **Une source gelée est pire qu'une source
+absente : elle fait postuler dans le vide** — la raison exacte pour laquelle `matchworks.app`
+reste derrière son drapeau. La mesure vit désormais dans `fraicheur_de_flux()`, partagée par
+les **deux** sondes, avec une fenêtre **glissante** de 400 jours et non « l'année en cours » :
+au 2 janvier, un flux sain ne contient que du mois précédent et serait condamné à tort.
+Vérification faite sur les 72 flux actifs du catalogue : **aucun n'est gelé**.
+
+**Les rubriques : un même site, dix portes** (v4.54). Les sites neufs manquent, mais un site
+déjà déclaré publie dans dix à vingt rubriques, chacune avec son flux. Les slugs ne se
+devinent pas — l'essai du 18/12 a échoué, et deux sites n'utilisent aucun préfixe
+`/category/` — alors on lit le `category-sitemap.xml` de chaque site, qui liste les vraies.
+118 relevées ainsi, 24 retenues, **+221 URL distinctes** au-dessus des 82 que ces hôtes
+servaient déjà. Un détail qui a failli passer : le plafond de six requêtes avait d'abord été
+calculé **en oubliant les flux déjà déclarés**, et trois hôtes passaient à sept. Un test
+compte désormais le catalogue entier.
 
 **Trois formats sont lus** :
 

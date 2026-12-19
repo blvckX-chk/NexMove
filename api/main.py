@@ -12,6 +12,7 @@ import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re,
 import calendar
 import colorsys
 import html as _htmlmod
+import email.utils as _eut
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlparse, urljoin
@@ -100,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.53"
+VERSION         = "4.54"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -13568,6 +13569,83 @@ SOURCE_CATALOG = [
     # 16 offres, intitulés nets (« Customer Support & Software Implementation Officer »).
     {"url": "https://www.jobberman.com/jobs",                  "type": "emploi", "scope": "both",
      "kind": "html", "motif": r"/listings/[a-z0-9][a-z0-9-]{8,}$"},
+
+    # ══ ÉLARGISSEMENT DU 19/12/2026 · LES RUBRIQUES ════════════════════════════════════════
+    # OBJECTIF : les quatre domaines autres que l'emploi. Au 18/12 : bourse 13, formation 14,
+    # fellowship 8, ONG 4 — contre un objectif de 50. Les sites neufs manquent, mais les sites
+    # DÉJÀ au catalogue publient chacun dans dix à vingt rubriques, et chaque rubrique a son
+    # propre flux. Un même site rend donc dix offres par flux au lieu de dix en tout.
+    #
+    # COMMENT LES RUBRIQUES ONT ÉTÉ TROUVÉES. Pas devinées : lues. Deviner les slugs a échoué
+    # le 18/12 (/category/scholarships/feed/ vide sur l'un, 404 sur l'autre, et deux sites
+    # n'utilisent aucun préfixe /category/). On lit maintenant le category-sitemap.xml de
+    # chaque site, qui liste ses rubriques réelles. 118 candidates relevées ainsi.
+    #
+    # CE QUI LES A ÉCARTÉES, dans l'ordre où la mesure est tombée :
+    #   118 candidates sondées -> 100 retenues, 18 vides.
+    #   -33 : apport propre inférieur à 4 URL face aux flux déjà déclarés. Une rubrique qui
+    #         recopie le flux général coûte une requête par cycle et n'apporte rien.
+    #   -30 : plafond de SIX requêtes par hôte et par cycle, flux déjà déclarés COMPRIS. La
+    #         cadence du cron n'est pas dans le dépôt (elle vit dans la crontab du VPS) : on ne
+    #         sait donc pas combien de fois par jour on frapperait. Dix-sept requêtes par cycle
+    #         sur un petit WordPress, c'est se comporter comme ce qu'on prétend ne pas être.
+    #   -10 : GELÉES. Elles répondent 200, rendent dix à douze éléments, et ces éléments sont
+    #         de vraies opportunités — closes. mladiinfo.eu sert du 2026 dans son flux général
+    #         et du 2019-2025 dans ses six rubriques : ses archives ne sont plus alimentées.
+    #         Voir fraicheur_de_flux() : c'est la mesure que les contrôles n'avaient pas, et
+    #         la raison pour laquelle les deux sondes la font désormais à chaque passage.
+    #   -1  : youthopportunitieshub /category/jobs/ — doublon mesuré du flux général.
+    # Restent 24, toutes vérifiées le 19/12 : robots.txt, statut, titres, fraîcheur.
+    # Apport global MESURÉ : +221 URL distinctes au-dessus des 82 que ces hôtes servaient déjà.
+    #
+    # LE PLAFOND SE PAIE OÙ LE CATALOGUE EST RICHE. Sur scholarshipregion.com il fallait en
+    # retirer une ; l'apport brut désignait la rubrique « fellowships » (8 URL propres). On a
+    # retiré une BOURSE à la place (phd-scholarships, 9) : fellowship est le domaine le plus
+    # pauvre, bourse le mieux servi. Un classement par volume seul coupe là où ça manque.
+    *[{"url": _u, "type": _t, "scope": "both"} for _u, _t in (
+        # scholars4dev — quatre axes qui ne se recouvrent pas : un pays, une discipline, une
+        # éligibilité, une échéance. 8 à 9 URL propres chacune.
+        ("https://www.scholars4dev.com/canada-scholarships/feed/", "bourse"),
+        ("https://www.scholars4dev.com/engineering-scholarships/feed/", "bourse"),
+        ("https://www.scholars4dev.com/any-developing-country-scholarships/feed/", "bourse"),
+        ("https://www.scholars4dev.com/april-june-deadline/feed/", "bourse"),
+        # opportunitydesk — le flux général a été désactivé le 18/12 (35 s de délai) ; ses
+        # rubriques, elles, répondent en une seconde. Trois niveaux d'études séparés.
+        ("https://opportunitydesk.org/category/fellowships-and-scholarships/undergraduate/feed/",
+         "bourse"),
+        ("https://opportunitydesk.org/category/fellowships-and-scholarships/masters-postgraduate/feed/",
+         "bourse"),
+        ("https://opportunitydesk.org/category/training-and-conference/feed/", "formation"),
+        ("https://opportunitydesk.org/category/jobs-and-internships/volunteering/feed/", "ong"),
+        # oyaop — ses rubriques ne portent pas de préfixe /category/, d'où l'échec des slugs
+        # devinés le 18/12. Chemins relevés dans son sitemap.
+        ("https://oyaop.com/opportunities/competitions-and-awards/feed/", "bourse"),
+        ("https://oyaop.com/opportunities/exchange-programs/feed/", "bourse"),
+        ("https://oyaop.com/opportunities/internships/feed/", "emploi"),
+        ("https://oyaop.com/opportunities/conferences/feed/", "formation"),
+        # scholarshipregion — les rubriques par public (femmes, Nigéria) sont celles qui
+        # apportent le plus de propre : 10 sur 10 hors socle.
+        ("https://www.scholarshipregion.com/category/scholarships-for-women/feed/", "bourse"),
+        ("https://www.scholarshipregion.com/category/scholarships-for-nigerians/feed/", "bourse"),
+        ("https://www.scholarshipregion.com/category/competitions/feed/", "bourse"),
+        ("https://www.scholarshipregion.com/category/internships/feed/", "emploi"),
+        ("https://www.scholarshipregion.com/category/scholarships/fellowships/feed/",
+         "fellowship"),
+        # opportunitiesforyouth — six rubriques, dont les deux seules sources « ONG » et
+        # « fellowship » gagnées ce jour-là en dehors de scholarshipregion.
+        ("https://opportunitiesforyouth.org/category/scholarships/phd/feed/", "bourse"),
+        ("https://opportunitiesforyouth.org/category/short-courses/feed/", "formation"),
+        ("https://opportunitiesforyouth.org/category/conferences/feed/", "formation"),
+        ("https://opportunitiesforyouth.org/category/fellowship/feed/", "fellowship"),
+        ("https://opportunitiesforyouth.org/category/volunteering/feed/", "ong"),
+        # youthopportunitieshub — déjà quatre flux déclarés, donc deux places restantes sous
+        # le plafond. RÉSERVE ÉCRITE : /entrepreneurship/ mêle un vrai prix (« Africa AiPreneur
+        # Prize 2027 ») et un billet de blog (« What business can I start with R500 »). Gardée
+        # avec la même réserve que profellow.com : le bruit se voit, il ne fait pas postuler
+        # dans le vide. Si le ratio se dégrade, elle part.
+        ("https://youthopportunitieshub.com/category/entrepreneurship/feed/", "formation"),
+        ("https://youthopportunitieshub.com/category/internships/feed/", "emploi"),
+    )],
 ]
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
@@ -13681,7 +13759,9 @@ SOURCE_CATALOG = [
 #   · erasmus-plus.ec.europa.eu et topuniversities.com — de l'actualité institutionnelle et
 #     des fiches d'université.
 #   · les rubriques « jobs » et « grants » d'opportunitiesforafricans, et la rubrique
-#     « scholarships » de mladiinfo — contenu de 2019 à 2024, donc périmé.
+#     « scholarships » de mladiinfo — contenu périmé. Relevé ÉTENDU le 19/12/2026 : ce ne
+#     sont pas une ou deux rubriques de mladiinfo mais les SIX, de 2019 à 2025. Voir les
+#     « GELÉES » plus bas, où la mesure complète est écrite.
 #
 # Doublon mesuré : la rubrique sert la même chose que le flux général (URL comparées) :
 #   · scholarshiproar.com/category/scholarships (9 éléments sur 10 en commun)
@@ -13696,6 +13776,34 @@ SOURCE_CATALOG = [
 #     pour rien.
 #   · onze libellés de métier de Jobicy et quatre de We Work Remotely, sur les trente-cinq
 #     essayés. Les dix-neuf et onze qui servent des offres sont déclarés.
+#
+# ── REFUS DU 19/12/2026, sur 118 rubriques sondées ────────────────────────────────────────
+# Une rubrique de site déjà déclaré a son propre flux. 118 relevées dans les
+# category-sitemap.xml (lues, pas devinées : voir le bloc du 19/12 plus haut), 24 retenues.
+#
+# GELÉES — le refus NEUF de cette journée, et le seul qu'aucun contrôle précédent n'attrapait.
+# Elles répondent 200, rendent dix à douze éléments, leurs titres sont de vraies opportunités.
+# Ces opportunités sont closes. Une source gelée est pire qu'une source absente : elle fait
+# postuler dans le vide. Même raison que matchworks.app derrière ENABLE_MATCHWORKS.
+#   · mladiinfo.eu — SIX rubriques (scholarships, scholarships/fellowship, grants,
+#     volunteering, trainings-conferences, jobs-internships) : 2019 à 2025. Son flux GÉNÉRAL,
+#     lui, ne sert que du 2026 et reste déclaré. Le site vit ; ses archives de rubrique ne sont
+#     plus alimentées. C'est précisément ce qui rend le défaut invisible.
+#     Sa rubrique « volunteering » avait de surcroît un second défaut : elle sert le
+#     recrutement interne de MladiInfo, pas des opportunités ouvertes à tous.
+#   · opportunitydesk.org/category/fellowships-and-scholarships/study-abroad (2 récents sur 10)
+#   · scholars4dev.com/germany-scholarships (3/11) et /training-scholarships (4/11) — deux
+#     rubriques dormantes d'un site par ailleurs à jour : quatre de ses rubriques sont gardées.
+#   · oyaop.com/opportunities/entrepreneurship-events (4/10)
+# La mesure est désormais faite à CHAQUE passage des deux sondes, pas une seule fois ici.
+#
+# APPORT PROPRE INSUFFISANT (moins de 4 URL que les flux déjà déclarés ne servent pas) : 33
+# rubriques. Une rubrique qui recopie le flux général coûte une requête par cycle pour rien.
+#
+# PLAFOND DE SIX REQUÊTES PAR HÔTE ET PAR CYCLE, flux déjà déclarés compris : 30 rubriques
+# écartées alors qu'elles passaient tous les contrôles. La cadence du cron n'est pas dans le
+# dépôt — elle vit dans la crontab du VPS — donc on ignore combien de fois par jour on
+# frapperait. Elles sont listées dans l'historique de suivi, prêtes si le plafond est relevé.
 
 # ── IRCC Entrée express : rondes d'invitations en TEMPS RÉEL (open data officiel, cache 6 h) ──
 IRCC_ROUNDS_URL = os.getenv("IRCC_ROUNDS_URL",
@@ -13884,6 +13992,64 @@ def _lien_de_flux(entree) -> str:
             return href
         secours = secours or href
     return secours
+
+
+# ── FRAÎCHEUR D'UN FLUX, mesurée le 19/12/2026 ──────────────────────────────────────────
+# Une source peut passer TOUS les contrôles qu'on avait et rester nuisible. Mesure du
+# 19/12/2026 sur mladiinfo.eu : son flux général ne sert que du 2026, et ses quatre flux de
+# rubrique servent du 2019 à 2025. Les archives de rubrique sont gelées. Une source gelée
+# répond 200, rend douze éléments, et ses titres sont de VRAIES opportunités — expirées.
+# « Emerging Voices Journalism Fellowship 2024 » est une offre, et elle est close.
+# C'est pire qu'une source absente : elle fait postuler dans le vide. Même raison que
+# matchworks.app derrière ENABLE_MATCHWORKS.
+# Les deux sondes partagent CES fonctions-ci, et pas une copie chacune : le jour où le seuil
+# bouge, il bouge à un seul endroit.
+FLUX_FRAICHEUR_JOURS = 400     # fenêtre GLISSANTE, pas « année en cours » : au 2 janvier, un
+FLUX_FRAICHEUR_PART = 0.5      # flux sain n'a que du mois précédent et serait jugé gelé.
+
+
+def date_de_flux(brut: str):
+    """Date d'une entrée de flux : RFC 822 (RSS) puis ISO 8601 (Atom). None si illisible."""
+    brut = (brut or "").strip()
+    if not brut:
+        return None
+    try:
+        d = _eut.parsedate_to_datetime(brut)
+        if d is not None:
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        pass
+    try:
+        d = datetime.fromisoformat(brut.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def fraicheur_de_flux(items: list) -> tuple:
+    """(datables, récents, années triées).
+
+    Un flux dont AUCUNE entrée n'est datable n'est pas « gelé » : il est non jugeable sur
+    ce critère. On ne condamne pas une source sur une mesure qu'on n'a pas pu faire.
+    """
+    maintenant = datetime.now(timezone.utc)
+    datables, recents, annees = 0, 0, set()
+    for i in items:
+        d = date_de_flux(str(i.get("date", "")))
+        if d is None:
+            continue
+        datables += 1
+        annees.add(d.year)
+        if (maintenant - d).days <= FLUX_FRAICHEUR_JOURS:
+            recents += 1
+    return datables, recents, sorted(annees)
+
+
+def flux_gele(items: list) -> bool:
+    """Vrai si le flux sert surtout des éléments périmés. Faux si on n'a pas pu mesurer."""
+    datables, recents, _ = fraicheur_de_flux(items)
+    return bool(items) and datables > 0 and recents / datables < FLUX_FRAICHEUR_PART
+
 
 # ── Garde-fou sur les flux EXTERNES, posé le 12/12/2026 après audit outillé ──────────────
 # Le bot interroge seul 22 flux qu'il ne contrôle pas. `ET.fromstring(r.content)` lisait la

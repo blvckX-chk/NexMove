@@ -17,6 +17,13 @@ USAGE
     python scripts/sonde-sources.py --json       # pour un cron ou un tableau de bord
     python scripts/sonde-sources.py --tout       # inclut les sources derrière une variable
 
+AJOUTÉ LE 19/12/2026 — L'ÉTAT « GELÉE »
+Une source peut mourir sans jamais cesser de répondre. Mesure du 19/12 : mladiinfo.eu sert
+du 2026 dans son flux général et du 2019-2025 dans toutes ses rubriques. Elle répond 200,
+rend douze éléments, et ses titres sont de vraies opportunités — closes depuis deux ans.
+Avant ce contrôle, elle comptait « OK » ici. Une source gelée est à désactiver, pas à
+surveiller : faire postuler dans le vide est pire que ne rien proposer.
+
 Le code de sortie vaut 1 si au moins une source est en ERREUR (réseau, HTTP non-200, parsing).
 Une source qui répond correctement mais n'a rien à offrir ce jour-là n'est PAS une erreur :
 le flux Bénin de Novojob était vide le 18/12 alors que celui de Côte d'Ivoire servait vingt
@@ -55,7 +62,16 @@ async def _sonde(source: dict) -> dict:
             items = await main.fetch_rss(url)
         n = len(items)
         detail = ""
-        if items:
+        if items and main.flux_gele(items):
+            # AJOUTÉ LE 19/12/2026. Une source déclarée peut GELER après son entrée : le site
+            # vit, son flux de rubrique n'est plus alimenté, et il continue de servir ses
+            # archives. Elle compte alors « ok » dans toutes les mesures précédentes tout en
+            # faisant postuler dans le vide. Mesurée ici, elle ne peut plus se cacher.
+            datables, recents, annees = main.fraicheur_de_flux(items)
+            etat = "gelee"
+            detail = (f"{recents}/{datables} de moins de {main.FLUX_FRAICHEUR_JOURS} jours "
+                      f"· années {annees} — sert des offres EXPIRÉES")
+        elif items:
             etat = "ok"
         else:
             # ZÉRO ÉLÉMENT NE DIT PAS POURQUOI, et c'est tout l'enjeu : les lecteurs avalent
@@ -94,20 +110,24 @@ def main_cli() -> int:
     if args.json:
         print(json.dumps(resultats, ensure_ascii=False, indent=1))
     else:
-        marque = {"ok": "OK   ", "vide": "VIDE ", "erreur": "ERREUR"}
-        for r in sorted(resultats, key=lambda x: (x["etat"] != "erreur", x["etat"] != "vide",
-                                                  -x["elements"])):
+        marque = {"ok": "OK   ", "vide": "VIDE ", "gelee": "GELÉE", "erreur": "ERREUR"}
+        for r in sorted(resultats, key=lambda x: (x["etat"] != "erreur", x["etat"] != "gelee",
+                                                  x["etat"] != "vide", -x["elements"])):
             print(f"{marque[r['etat']]} {str(r['elements']).rjust(3)} éléments · "
                   f"{r['type'][:9].ljust(9)} · {str(r['secondes']).rjust(4)}s · "
                   f"{r['url'][:70]} {r['detail']}")
         n_ok = sum(1 for r in resultats if r["etat"] == "ok")
         n_vide = sum(1 for r in resultats if r["etat"] == "vide")
+        n_gel = sum(1 for r in resultats if r["etat"] == "gelee")
         n_err = sum(1 for r in resultats if r["etat"] == "erreur")
-        print(f"\n{n_ok} servent des éléments · {n_vide} répondent sans rien offrir · "
-              f"{n_err} en erreur · {len(resultats)} sondées")
+        print(f"\n{n_ok} servent des éléments récents · {n_vide} répondent sans rien offrir · "
+              f"{n_gel} gelées · {n_err} en erreur · {len(resultats)} sondées")
         if n_vide:
             print("Une source vide n'est pas forcément cassée : elle peut n'avoir rien publié "
                   "aujourd'hui. Deux jours de suite, en revanche, méritent un coup d'œil.")
+        if n_gel:
+            print("Une source GELÉE, elle, est à désactiver : elle sert de vraies offres déjà "
+                  "closes. Faire postuler dans le vide est pire que ne rien proposer.")
     return 1 if any(r["etat"] == "erreur" for r in resultats) else 0
 
 

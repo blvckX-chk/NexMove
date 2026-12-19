@@ -17,6 +17,15 @@ CE QU'IL VÉRIFIE, DANS CET ORDRE
        titres d'exemple. Le piège de décembre reste le même : un motif trop large rend
        des dizaines de « liens » qui sont des RUBRIQUES, pas des offres. Un compte seul
        ne le dit pas ; deux titres, si.
+    4. La DATE de ce qu'elle sert. Ajouté le 19/12/2026, après une mesure : mladiinfo.eu
+       sert du 2026 dans son flux général et du 2019-2025 dans TOUTES ses rubriques —
+       ses archives de rubrique sont gelées. Une source gelée passe les trois contrôles
+       ci-dessus sans broncher : elle répond 200, elle rend des éléments, et ses titres
+       sont de vraies opportunités. Ce sont de vraies opportunités EXPIRÉES. C'est pire
+       qu'une source absente : elle fait postuler dans le vide. Même raison que
+       matchworks.app derrière son drapeau.
+       Mesure glissante sur 400 jours, pas « année en cours » : au 2 janvier, un flux
+       sain ne contient que du mois précédent et serait déclaré gelé à tort.
 
 USAGE
     python scripts/sonde-candidats.py candidats.json
@@ -130,6 +139,13 @@ async def _lit(source: dict) -> list:
     return await main.fetch_rss(source["url"])
 
 
+# La mesure de fraîcheur vit dans api/main.py, aux côtés des lecteurs de flux : les DEUX
+# sondes la partagent, pour que le seuil ne puisse pas diverger entre elles.
+_FRAICHEUR_JOURS = main.FLUX_FRAICHEUR_JOURS
+_FRAICHEUR_PART = main.FLUX_FRAICHEUR_PART
+_fraicheur = main.fraicheur_de_flux
+
+
 async def _sonde(source: dict, agent: str) -> dict:
     url = source["url"]
     debut = time.time()
@@ -158,8 +174,17 @@ async def _sonde(source: dict, agent: str) -> dict:
         items = await _lit(source)
         res["elements"] = len(items)
         res["exemples"] = [str(i.get("titre", ""))[:72] for i in items[:2]]
-        if items:
+        datables, recents, annees = _fraicheur(items)
+        res["datables"], res["recents"], res["annees"] = datables, recents, annees
+        if items and datables and recents / datables < _FRAICHEUR_PART:
+            # Elle répond, elle rend des offres, et ces offres sont expirées.
+            res["verdict"] = "gelee"
+            res["detail"] = (f"{recents}/{datables} éléments de moins de "
+                             f"{_FRAICHEUR_JOURS} jours · années {annees}")
+        elif items:
             res["verdict"] = "retenue"
+            if not datables:
+                res["detail"] = "aucune date lisible : fraîcheur NON mesurée"
         elif res["http"] != "200":
             res["verdict"], res["detail"] = "erreur", f"HTTP {res['http']}"
         else:
@@ -208,8 +233,9 @@ def main_cli() -> int:
         print(json.dumps(resultats, ensure_ascii=False, indent=1))
         return 0
 
-    marque = {"retenue": "RETENUE", "vide": "VIDE   ", "erreur": "ERREUR ", "refus": "REFUS  "}
-    ordre = {"retenue": 0, "vide": 1, "erreur": 2, "refus": 3}
+    marque = {"retenue": "RETENUE", "gelee": "GELÉE  ", "vide": "VIDE   ",
+              "erreur": "ERREUR ", "refus": "REFUS  "}
+    ordre = {"retenue": 0, "gelee": 1, "vide": 2, "erreur": 3, "refus": 4}
     for r in sorted(resultats, key=lambda x: (ordre[x["verdict"]], -x["elements"])):
         print(f"{marque[r['verdict']]} {str(r['elements']).rjust(3)} · "
               f"{r['type'][:10].ljust(10)} · http {r['http'][:12].ljust(12)} · {r['url'][:62]}")
@@ -218,11 +244,15 @@ def main_cli() -> int:
         if r["detail"]:
             print(f"         ↳ {r['detail']}")
     n = {v: sum(1 for r in resultats if r["verdict"] == v) for v in marque}
-    print(f"\n{n['retenue']} retenues · {n['vide']} vides · {n['erreur']} en erreur · "
-          f"{n['refus']} refusées par robots.txt · {len(resultats)} sondées")
-    print("« Retenue » veut dire : le lecteur en extrait des éléments aujourd'hui. "
+    print(f"\n{n['retenue']} retenues · {n['gelee']} gelées · {n['vide']} vides · "
+          f"{n['erreur']} en erreur · {n['refus']} refusées par robots.txt · "
+          f"{len(resultats)} sondées")
+    print("« Retenue » veut dire : le lecteur en extrait des éléments RÉCENTS aujourd'hui. "
           "Avant d'ajouter, LIRE les titres d'exemple — un motif trop large rend des "
           "rubriques, pas des offres.")
+    print("« Gelée » veut dire : elle répond, elle rend de vraies offres, et ces offres "
+          "sont expirées. On ne l'ajoute pas : faire postuler dans le vide est pire que "
+          "ne rien proposer.")
     return 0
 
 
