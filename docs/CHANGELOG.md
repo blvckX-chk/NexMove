@@ -2,6 +2,56 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.60 — Le lexique connaissait le secteur, pas la personne
+
+**Trouvé en vérifiant la promesse d'un post au lieu de la croire.** Le post « Maçon, couturière,
+aide-soignante » affirme « il connaît le métier et il sait où regarder ». Contrôle fait sur les
+métiers qu'il nomme, un par un, contre `_METIERS_ET_DOMAINES` :
+
+> **« couturière » n'était pas dans le lexique. « éleveur » non plus.**
+
+Seules « couture » et « élevage » y étaient. Le lexique connaissait **l'activité** et ignorait
+**la personne qui l'exerce** — or on se présente par son métier. Une couturière écrit « je suis
+couturière », un pêcheur écrit « je suis pêcheur ». Personne n'écrit « je fais de la couture ».
+
+Et quand le métier n'est pas reconnu, la phrase tombe sur le conseiller, **qui a interdiction de
+nommer des opportunités** (c'est le défaut exact que la v4.37 avait corrigé pour « comptable » et
+« travail de sécurité »). La personne reçoit donc des conseils là où elle demandait des offres.
+
+**Ce n'était pas deux cas isolés.** Audit de 26 paires activité/agent : **13 trous**.
+
+| L'activité connue | La personne, absente |
+| --- | --- |
+| couture | couturier, couturière |
+| elevage | éleveur, éleveuse |
+| peche | pêcheur, pêcheuse |
+| agriculture | agriculteur, agricultrice |
+| patisserie | pâtissier, pâtissière |
+| boulangerie | boulanger, boulangère |
+| restauration | restaurateur, restauratrice |
+| transport | transporteur, transporteuse |
+| carrelage | carreleur |
+| teinture | teinturier, teinturière |
+| broderie | brodeur, brodeuse |
+
+Le lexique le faisait déjà correctement ailleurs : « vendeur / vendeuse », « coiffeur / coiffeuse »,
+« serveur / serveuse », « cuisinier » y figurent depuis le début. La convention existait ; elle
+avait été appliquée de façon inégale, sur les filières les plus manuelles.
+
+**Mesure avant/après : 279 mots → 322.** Les agents manquants sont ajoutés au masculin et au
+féminin, avec et sans accent, comme le reste du fichier.
+
+**Pourquoi le test existant ne l'a pas vu.** `test_le_lexique_couvre_bien_autre_chose_que_l'informatique`
+existait et passait au vert : il vérifiait « couture », « elevage », « peche », « patisserie »…
+c'est-à-dire **uniquement le côté activité**. Un test qui ne regarde qu'un côté d'une famille
+certifie la moitié du travail, et la moitié non regardée est précisément celle qui manquait.
+
+`test_le_lexique_connait_la_personne_autant_que_le_metier` tient maintenant les deux côtés, sur
+24 paires. Deuxième fois de la journée qu'un test de famille se révèle n'en couvrir qu'une moitié
+(voir v4.59 et les portes d'envoi) — la leçon n'est pas sur le lexique, elle est sur les tests.
+
+**Rien à corriger dans le post** : sa promesse est maintenant vraie. C'est le produit qui a bougé.
+
 ## v4.59 — Une promesse non tenue coûte plus qu'un refus clair
 
 Trouvé par un testeur, pas par nous, et vu en public : il a envoyé son CV sur WhatsApp le

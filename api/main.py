@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.59"
+VERSION         = "4.60"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -2178,22 +2178,29 @@ kinesitherapeute dentaire dentiste ambulancier hopital hôpital clinique secouri
 droit juridique juriste avocat notaire huissier greffe justice contentieux fiscalite fiscalité
 comptabilite comptabilité comptable gestion finance financier audit paie fiscal tresorerie
 banque bancaire microfinance assurance credit crédit guichet caisse caissier caissiere
-btp batiment bâtiment maconnerie maçonnerie macon maçon coffrage ferraillage carrelage
+btp batiment bâtiment maconnerie maçonnerie macon maçon coffrage ferraillage carrelage carreleur
 peinture plomberie plombier electricite électricité electricien électricien menuiserie
 menuisier soudure soudeur metallerie serrurerie charpente couverture topographie geometre
 géomètre genie génie travaux chantier conducteur
 mecanique mécanique mecanicien mécanicien automobile moto tolerie tôlerie carrosserie
 frigoriste climatisation froid maintenance industriel industrielle usinage chaudronnerie
-agriculture agricole agronomie agronome elevage élevage volaille aviculture pisciculture
-peche pêche maraichage maraîchage semence irrigation agroalimentaire agro transformation
+agriculture agricole agriculteur agricultrice agronomie agronome elevage élevage eleveur éleveur
+eleveuse éleveuse volaille aviculture aviculteur pisciculture piscicultrice
+peche pêche pecheur pêcheur pecheuse pêcheuse maraicher maraîcher maraichere maraîchère
+maraichage maraîchage semence irrigation agroalimentaire agro transformation
 veterinaire vétérinaire foresterie environnement assainissement eau
-logistique transport chauffeur conduite magasinier magasinage stock entrepot entrepôt
+logistique transport transporteur transporteuse chauffeur chauffeuse conduite magasinier
+magasiniere magasinière magasinage stock entrepot entrepôt
 approvisionnement achat achats douane transit dedouanement dédouanement fret manutention
 commerce vente vendeur vendeuse commercial marchandisage caisse boutique distribution
 marketing communication publicite publicité relation clientele clientèle
-hotellerie hôtellerie restauration cuisine cuisinier patisserie pâtisserie boulangerie
+hotellerie hôtellerie restauration restaurateur restauratrice cuisine cuisinier cuisiniere
+cuisinière patisserie pâtisserie patissier pâtissier patissiere pâtissière boulangerie
+boulanger boulangere boulangère
 serveur serveuse reception réception tourisme guide evenementiel événementiel traiteur
-couture mode stylisme styliste modelisme broderie textile tissage teinture maroquinerie
+couture couturier couturiere couturière mode stylisme styliste modelisme
+broderie brodeur brodeuse textile tissage tisserand teinture teinturier teinturiere
+teinturière maroquinerie maroquinier
 coiffure coiffeur coiffeuse esthetique esthétique beaute beauté cosmetique cosmétique
 manucure barbier
 securite sécurité surveillance gardiennage protection incendie

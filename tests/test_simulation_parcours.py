@@ -102,6 +102,66 @@ def test_le_lexique_couvre_bien_autre_chose_que_linformatique():
         assert domaine in main._METIERS_ET_DOMAINES, domaine
 
 
+# Une ACTIVITÉ et la PERSONNE qui l'exerce. Le lexique doit connaître les deux : on se présente
+# par son métier (« je suis couturière »), pas par son secteur (« je fais de la couture »).
+METIER_ET_ACTIVITE = [
+    ("couture", ("couturier", "couturiere")),
+    ("elevage", ("eleveur", "eleveuse")),
+    ("maconnerie", ("macon",)),
+    ("coiffure", ("coiffeur", "coiffeuse")),
+    ("menuiserie", ("menuisier",)),
+    ("plomberie", ("plombier",)),
+    ("soudure", ("soudeur",)),
+    ("carrelage", ("carreleur",)),
+    ("patisserie", ("patissier", "patissiere")),
+    ("boulangerie", ("boulanger", "boulangere")),
+    ("peche", ("pecheur", "pecheuse")),
+    ("agriculture", ("agriculteur", "agricultrice")),
+    ("aviculture", ("aviculteur",)),
+    ("restauration", ("restaurateur", "restauratrice")),
+    ("cuisine", ("cuisinier", "cuisiniere")),
+    ("transport", ("transporteur", "transporteuse")),
+    ("magasinage", ("magasinier", "magasiniere")),
+    ("broderie", ("brodeur", "brodeuse")),
+    ("teinture", ("teinturier", "teinturiere")),
+    ("maraichage", ("maraicher", "maraichere")),
+    ("vente", ("vendeur", "vendeuse")),
+    ("mecanique", ("mecanicien",)),
+    ("electricite", ("electricien",)),
+    ("comptabilite", ("comptable",)),
+]
+
+
+def test_le_lexique_connait_la_personne_autant_que_le_metier():
+    """Mesuré le 20/12/2026, en vérifiant la promesse d'un post plutôt qu'en la croyant.
+
+    Le post « Maçon, couturière, aide-soignante » affirme « il connaît le métier ». Contrôle fait
+    sur les métiers qu'il nomme : **« couturière » et « éleveur » n'étaient pas dans le lexique**.
+    Seules « couture » et « élevage » y étaient. Un audit de 26 paires activité/agent a trouvé
+    13 trous du même genre : pêcheur, agriculteur, pâtissier, boulanger, restaurateur,
+    transporteur, carreleur, teinturier, brodeuse…
+
+    Le test au-dessus passait au vert pendant tout ce temps : il ne vérifiait **que les
+    activités**. Un test qui ne regarde qu'un côté d'une famille certifie la moitié du travail.
+
+    Ça comptait précisément pour le public visé : une couturière écrit « je suis couturière »,
+    un pêcheur écrit « je suis pêcheur ». Personne n'écrit « je fais de la couture ».
+    Mesure après correction : 279 mots → 322.
+    """
+    manquants = []
+    for activite, agents in METIER_ET_ACTIVITE:
+        if activite not in main._METIERS_ET_DOMAINES:
+            manquants.append(f"l'activité « {activite} » a disparu du lexique")
+        for agent in agents:
+            if agent not in main._METIERS_ET_DOMAINES:
+                manquants.append(
+                    f"« {activite} » est connue mais pas « {agent} », la personne qui l'exerce")
+    assert not manquants, (
+        "Le lexique connaît le secteur sans connaître le métier :\n  " + "\n  ".join(manquants)
+        + "\n\nQuelqu'un qui se présente par son métier n'est alors pas reconnu, et sa phrase "
+          "tombe sur le conseiller, qui a interdiction de nommer des opportunités.")
+
+
 # ── Procédures pays ─────────────────────────────────────────────────────────────────────
 def test_les_etudes_en_france_sont_reconnues_quelle_que_soit_la_matiere():
     """« mes études de DROIT en France » ne contenait pas la chaîne exacte « études en
