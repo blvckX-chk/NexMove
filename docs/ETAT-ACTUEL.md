@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.56** · 19 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.57** · 19 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1528**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **1539**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 36, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -61,6 +61,7 @@ API      api-nexmove.blvckunlimited.space
 | Modifier le test d'orientation | Éditer **`api/orientation.py`** uniquement, puis `python3 scripts/gen-orientation-web.py`. `web/orientation-data.js` est **généré** : la page web et le bot doivent poser le même test, et la CI échoue sinon. |
 | Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Depuis la v4.54 elle dit aussi **GELÉE** : une source qui répond 200 et ne sert que des offres closes. |
 | Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment — **et la DATE de ce qu'il extrait** (v4.54), parce qu'une source peut rendre dix vraies opportunités toutes expirées. `--retenues` n'imprime que ce qui passe. |
+| Mesurer qui est ÉCARTÉ par sa nationalité | `python3 scripts/sonde-eligibilite.py --types bourse,fellowship` — dit combien d'offres servies aujourd'hui sont **fermées** au candidat, et **sur quel fragment de texte** le filtre a mordu. Elle appelle la fonction de production, jamais une copie : si la règle change, le chiffre change avec elle. Le résultat est un **plancher**, on ne lit que le titre, l'URL et le début de l'extrait. (v4.57) |
 | Sauvegarder | `./scripts/backup.sh` — voir [SAUVEGARDE.md](SAUVEGARDE.md) |
 | Restaurer | `./scripts/restore.sh` |
 | Secrets | `.env` du dossier de déploiement, **jamais dans le dépôt** — voir [SECURITE.md](SECURITE.md) |
@@ -86,6 +87,55 @@ purement local.
 RÉCENTS**, et aucune source active du catalogue n'est gelée. La seule qui ne sert rien répond
 200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par choix assumé
 depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
+
+## Profilage : un champ demandé doit SERVIR
+
+**`nationalite` était demandée et n'agissait nulle part** (corrigé en v4.57). Treize occurrences
+dans le code : la question d'onboarding, un schéma JSON, un récapitulatif, une chaîne de prompt.
+**Aucune dans un tri ni dans un score.** Pendant ce temps `pays_exclus` — ce que l'utilisateur ne
+*veut* pas — était filtré de façon déterministe. NexMove respectait donc rigoureusement « pas la
+France », et pas du tout « je suis béninois, cette bourse est réservée aux Indiens ».
+
+**Ce que ça coûtait, mesuré** : sur 30 sources et 452 titres des domaines bourse, fellowship,
+financement et formation, **16 offres (3,5 %) sont fermées à un candidat béninois** — Commonwealth
+(le Bénin n'en est pas membre), « (India) », « For Nigerians », « for South African Students ».
+Elles cessent d'être proposées. Le chiffre est un **plancher** : on ne lit que le titre, l'URL et
+le début de l'extrait, alors qu'une restriction vit le plus souvent dans le corps de l'annonce.
+`scripts/sonde-eligibilite.py` le reproduit.
+
+**Pourquoi on exclut ici alors qu'ailleurs on préfère avertir** : une offre réservée à une autre
+nationalité n'est pas *moins pertinente*, elle est **impossible**. La proposer, c'est faire
+postuler dans le vide — le tort exact de la source gelée de la v4.54. Trois garde-fous l'encadrent :
+une marque d'inclusion (« African », « all nationalities », « francophone ») **bat** une marque de
+restriction ; le filtre **s'abstient** quand le pays du candidat lui est inconnu ; et il **ne vide
+jamais** le pool de résultats.
+
+**Deux fuites de ce garde-fou, trouvées en le mesurant contre lui-même** et non en le relisant :
+`\bafrican?\b` matchait « **South** African », donc trois bourses sud-africaines étaient épargnées
+à tort (11 écartées → 16 après correction) ; et « South-**African** » avec trait d'union échappait
+au motif, `\s` ne matchant pas le tiret. Réserve écrite : « East African », « Southern African » et
+« North African » excluent aussi un Béninois et ne sont **pas** traités — les écrire demanderait
+d'énumérer les pays de chaque région, et une liste fausse exclurait à tort.
+
+**Les critères durs passaient à la trappe par troncature.** La chaîne de profil envoyée au
+relecteur qualité était construite dans l'ordre résumé, formations, expériences, compétences,
+*puis* objectif, financement, nationalité — et le relecteur n'en recevait que les **400 premiers
+caractères**. Un résumé de 200 plus deux formations suffisent à dépasser 400 : les critères qui
+décident de l'éligibilité étaient coupés **avant d'arriver**. Il jugeait sur le récit du candidat
+et jamais sur ses contraintes. Les critères durs sont désormais **en tête** (une troncature ne doit
+pas pouvoir retirer ce qui décide) et la fenêtre est passée à 600.
+
+**Quatre chaînes de profil existent, et c'est un test qui l'a appris.** Deux alimentent des prompts
+qui demandent explicitement d'évaluer « l'éligibilité » et ne recevaient pas la nationalité : elles
+la reçoivent. La quatrième, celle de la veille, s'en passe **exprès** — elle nourrit une mesure de
+proximité sémantique, où « béninoise » ferait remonter les offres citant le Bénin par ressemblance
+de mots et non par pertinence.
+
+**`certifs_langue` et `niveau` n'atteignaient aucun prompt** non plus. Ils étaient demandés pendant
+l'onboarding et affichés dans le récapitulatif. Demander une information qu'on n'utilise pas n'est
+pas neutre : ça allonge l'onboarding et ça laisse croire que la réponse a servi.
+
+## Sources d'opportunités, suite
 
 **Le type déclaré d'une source est désormais mesuré, pas supposé** (v4.55). Jusqu'au 19/12 au
 soir, chaque source était typée d'après le NOM de sa rubrique. Le contrôle — classer les titres

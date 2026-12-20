@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.56"
+VERSION         = "4.57"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -12749,6 +12749,111 @@ def _result_pays_exclu(src: dict, exclus: set) -> bool:
                 return True
     return False
 
+# ── ÉLIGIBILITÉ PAR NATIONALITÉ, posée le 20/12/2026 ──────────────────────────────────────
+# LE DÉFAUT. `nationalite` était demandée à l'utilisateur pendant l'onboarding et n'agissait
+# NULLE PART : treize occurrences dans le code, toutes dans la collecte, un schéma JSON, un
+# récapitulatif ou une chaîne de prompt. Aucune dans un tri ni dans un score. Pendant ce temps
+# `pays_exclus` — ce que l'utilisateur ne VEUT pas — était, lui, filtré de façon déterministe
+# par `_result_pays_exclu`. Autrement dit : on respectait rigoureusement « pas la France » et
+# pas du tout « je suis béninois, cette bourse est réservée aux Indiens ».
+#
+# CE QUE ÇA COÛTAIT, MESURÉ. 30 sources actives échantillonnées, 242 titres lus le 19/12 :
+# 14 titres (5,8 %) excluent explicitement un candidat béninois — « Commonwealth Youth Awards »
+# (le Bénin n'est pas membre du Commonwealth), « ELEVATE UNNATI Startup Grant (India) »,
+# « Essay Competition For Nigerians », « Bursary for South African Students ». Et c'est un
+# PLANCHER : on ne lit ici que le titre, l'URL et le début de l'extrait, alors qu'une
+# restriction de nationalité vit le plus souvent dans le corps de l'annonce.
+# `scripts/sonde-eligibilite.py` reproduit ce chiffre.
+#
+# POURQUOI ON EXCLUT ICI, ALORS QU'AILLEURS ON PRÉFÈRE AVERTIR. Une offre réservée à une autre
+# nationalité n'est pas « moins pertinente », elle est IMPOSSIBLE. La proposer, c'est faire
+# postuler dans le vide — le même tort que la source gelée de la v4.54. On exclut donc, mais
+# seulement sur des marques EXPLICITES, et jamais sans avoir cherché une marque d'inclusion.
+#
+# TROIS GARDE-FOUS, parce qu'une exclusion à tort cache une vraie opportunité :
+#   1. UNE MARQUE D'INCLUSION BAT UNE MARQUE DE RESTRICTION. « Scholarships for African
+#      Students, including Benin » contient « African » : on garde, quoi qu'il y ait d'autre.
+#   2. ON S'ABSTIENT QUAND ON NE SAIT PAS. Nationalité illisible, pays du candidat inconnu de
+#      nos tables : on ne filtre rien. On ne condamne pas une offre sur une mesure qu'on n'a
+#      pas pu faire — même règle que `flux_gele`.
+#   3. ON NE VIDE JAMAIS LE POOL. L'appelant garde la liste d'origine si le filtre a tout pris.
+
+# Pays membres du Commonwealth : « Commonwealth » n'est PAS une exclusion en soi — un Ghanéen
+# ou un Nigérian y est éligible, un Béninois non. La liste est volontairement limitée aux pays
+# que `_NAT_PAYS` sait reconnaître ; pour tout autre, la règle 2 s'applique et on s'abstient.
+_COMMONWEALTH = {
+    "Afrique du Sud", "Cameroun", "Gabon", "Ghana", "Kenya", "Nigeria", "Ouganda", "Rwanda",
+    "Tanzanie", "Togo", "Zambie", "Canada", "Inde", "Royaume-Uni", "Australie", "Bangladesh",
+    "Pakistan", "Singapour", "Malaisie",
+}
+
+# Chaque motif décrit une restriction EXPLICITE et nomme les pays qu'elle admet. Les motifs
+# sont volontairement étroits : on préfère laisser passer une offre restreinte (l'utilisateur
+# le verra sur la page) que bloquer une offre ouverte (il ne la verra jamais).
+_RESTRICTIONS_NATIONALITE: list[tuple[str, set]] = [
+    (r"\bfor\s+indians?\b|\(\s*india\s*\)|\bindian\s+(startups?|students?|nationals?|citizens?)\b", {"Inde"}),
+    (r"\bfor\s+nigerians?\b|\(\s*nigeria\s*\)|\bnigerian\s+(students?|citizens?|nationals?)\b", {"Nigeria"}),
+    (r"\bfor\s+ghanaians?\b|\(\s*ghana\s*\)|\bghanaian\s+(students?|citizens?)\b", {"Ghana"}),
+    (r"\bfor\s+kenyans?\b|\(\s*kenya\s*\)|\bkenyan\s+(students?|citizens?)\b", {"Kenya"}),
+    # « driver entrepreneurs » figurait ici : un motif écrit sur UN titre observé. Remplacé par
+    # une liste de qualifiants courants — on vise la forme « South African <qui> », pas un cas.
+    # [\s-] et non \s : « South-African » (trait d'union) échappait au motif. Trouvé par un
+    # test le 20/12/2026, pas par une relecture — et c'est bien pour ça qu'on écrit les tests.
+    (r"\bfor\s+south[\s-]+africans?\b|"
+     r"\bsouth[\s-]+african\s+(students?|citizens?|nationals?|residents?|entrepreneurs?|youth)\b",
+     {"Afrique du Sud"}),
+    (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", {"États-Unis"}),
+    (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b",
+     {"France", "Allemagne", "Belgique", "Espagne", "Italie", "Portugal", "Pays-Bas"}),
+    (r"\bcommonwealth\b", _COMMONWEALTH),
+]
+
+# Une marque d'INCLUSION : si elle est là, on ne filtre pas, quelle que soit la restriction
+# trouvée à côté. Le Bénin est africain, francophone, et pays en développement ; ces mots
+# ouvrent donc l'offre à un candidat béninois même si le titre nomme un autre pays ailleurs.
+# FUITE CORRIGÉE le 20/12/2026, trouvée en mesurant ce garde-fou contre lui-même : `\bafrican?\b`
+# matche « South African ». Trois offres sud-africaines étaient donc ÉPARGNÉES par la règle
+# d'inclusion alors qu'elles sont fermées à un Béninois (« Bursary for South African Students »).
+# Un garde-fou qui protège l'offre qu'il devait écarter est pire qu'une absence de garde-fou :
+# il donne la mesure pour faite. Les deux regards arrière sont de largeur fixe, seule forme que
+# le module `re` accepte.
+# RÉSERVE ÉCRITE : « East African », « Southern African » et « North African » excluent eux aussi
+# un Béninois (le Bénin est en Afrique de l'Ouest) et ne sont PAS traités. Les écrire
+# demanderait d'énumérer les pays de chaque région, et une liste fausse exclurait à tort —
+# on s'abstient plutôt que de deviner. À reprendre avec la liste sous la main.
+_INCLUSION_LARGE = (
+    r"\ball\s+nationalit|\bany\s+nationalit|\bworldwide\b|\binternational\s+students?\b|"
+    r"\bdeveloping\s+countr|\bsub-?saharan\b|\bfrancophon|\bwest\s+africa|\bafrique\b|"
+    r"\bouverte?\s+[àa]\s+tous\b|(?<!south )(?<!south-)\bafrican?\b"
+)
+
+def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
+    """Nom de la restriction qui ferme cette offre au candidat, ou "" si elle lui reste ouverte.
+
+    Retourne "" (= on garde) dans TOUS les cas douteux : pays du candidat inconnu, marque
+    d'inclusion présente, aucune restriction explicite trouvée. Voir le bloc au-dessus.
+    """
+    # .strip() : « "   " » passait pour un pays connu et le filtre se mettait à exclure sur un
+    # champ vide. Trouvé par un test le 20/12/2026.
+    if not (pays_candidat or "").strip():
+        return ""                       # règle 2 : on ne sait pas, on ne filtre pas
+    hay = (f" {(src.get('title') or src.get('titre') or '').lower()} "
+           f"{(src.get('url') or '').lower()} "
+           f"{(src.get('content') or src.get('resume') or '')[:200].lower()} ")
+    if re.search(_INCLUSION_LARGE, hay):
+        return ""                       # règle 1 : l'inclusion bat la restriction
+    for motif, admis in _RESTRICTIONS_NATIONALITE:
+        m = re.search(motif, hay)
+        if m and pays_candidat not in admis:
+            quoi = sorted(admis)[0] if len(admis) == 1 else "un autre groupe de pays"
+            # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de
+            # production ni la sonde ne peuvent dire POURQUOI une offre a été écartée, et on
+            # se retrouve à deviner si le filtre a vu « for South Africans » (une nationalité)
+            # ou « in South Africa » (un lieu, qui n'exclut personne). Posé le 20/12/2026 après
+            # avoir perdu du temps sur exactement cette question.
+            return f"{quoi} · sur « {m.group(0).strip()} »"
+    return ""
+
 async def tavily_search(query: str, max_results: int = 7) -> list:
     if not TAVILY_API_KEY:
         return []
@@ -12959,9 +13064,15 @@ async def _analyze_opportunity_text(session: dict, text: str, source: str = "cet
     prefs = profil.get("preferences", {}) or {}
     comp = profil.get("competences", {}) or {}
     skills = ", ".join((comp.get("techniques", []) + comp.get("outils", []))[:8])
-    profil_txt = (f"résumé: {profil.get('resume_profil','')[:200]} | compétences: {skills} | "
+    # NATIONALITÉ ET CERTIFICATIONS AJOUTÉES le 20/12/2026. Le prompt nourri par cette chaîne
+    # demande d'évaluer « l'ÉLIGIBILITÉ » — et ne recevait pas de quoi la juger. Les critères
+    # durs sont en tête : si un jour la chaîne est tronquée, ce n'est pas eux qui tombent.
+    profil_txt = (f"nationalité: {prefs.get('nationalite','') or 'non précisée'} | "
+                  f"certifications de langue: {prefs.get('certifs_langue','') or 'aucune déclarée'} | "
                   f"objectif: {prefs.get('objectif','')} | pays visés: {prefs.get('pays_cibles','')} | "
-                  f"niveau: {prefs.get('niveau','')}") if profil else "(profil non renseigné)"
+                  f"niveau: {prefs.get('niveau','')} | "
+                  f"résumé: {profil.get('resume_profil','')[:200]} | "
+                  f"compétences: {skills}") if profil else "(profil non renseigné)"
     system = ("Tu es " + CONSEILLER_PERSONA + " On te donne le TEXTE d'une annonce (offre d'emploi, bourse, "
               "stage, formation) lue sur une PHOTO/scan. Extrais l'opportunité et évalue l'adéquation avec le "
               "profil. Si ce n'est PAS une opportunité, mets est_opportunite=false. N'invente rien (vide si absent). "
@@ -13039,9 +13150,15 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
     prefs = profil.get("preferences", {}) or {}
     comp = profil.get("competences", {}) or {}
     skills = ", ".join((comp.get("techniques", []) + comp.get("outils", []))[:8])
-    profil_txt = (f"résumé: {profil.get('resume_profil','')[:200]} | compétences: {skills} | "
+    # NATIONALITÉ ET CERTIFICATIONS AJOUTÉES le 20/12/2026. Le prompt nourri par cette chaîne
+    # demande d'évaluer « l'ÉLIGIBILITÉ » — et ne recevait pas de quoi la juger. Les critères
+    # durs sont en tête : si un jour la chaîne est tronquée, ce n'est pas eux qui tombent.
+    profil_txt = (f"nationalité: {prefs.get('nationalite','') or 'non précisée'} | "
+                  f"certifications de langue: {prefs.get('certifs_langue','') or 'aucune déclarée'} | "
                   f"objectif: {prefs.get('objectif','')} | pays visés: {prefs.get('pays_cibles','')} | "
-                  f"niveau: {prefs.get('niveau','')}") if profil else "(profil non renseigné)"
+                  f"niveau: {prefs.get('niveau','')} | "
+                  f"résumé: {profil.get('resume_profil','')[:200]} | "
+                  f"compétences: {skills}") if profil else "(profil non renseigné)"
     system = ("Tu es " + CONSEILLER_PERSONA + " On te donne le CONTENU d'une page web (offre d'emploi, bourse, "
               "programme, formation...). Extrais l'opportunité et évalue l'adéquation avec le profil fourni. "
               "Si la page LISTE PLUSIEURS opportunités (portail, agrégateur, page 'destination', catégorie) au lieu "
@@ -15378,12 +15495,17 @@ async def _qc_review_offers(profil_txt: str, domaine: str, opps: list, want_type
     type_txt = f"TYPE demandé : {want_type}.\n" if want_type else ""
     system = ("Tu es un RELECTEUR qualité pour un assistant d'emploi/mobilité. On te donne un PROFIL et des "
               "offres DÉJÀ sélectionnées. Ta mission : repérer UNIQUEMENT celles à ÉCARTER avec certitude : "
-              "hors-sujet pour ce profil, mauvais type demandé, deadline manifestement PASSÉE, ou simple portail "
+              "hors-sujet pour ce profil, mauvais type demandé, deadline manifestement PASSÉE, RÉSERVÉE à une "
+              "nationalité que le profil n'a pas (le profil commence par sa nationalité), ou simple portail "
               "générique sans offre précise. Sois CONSERVATEUR : au moindre doute, on GARDE. Ne propose JAMAIS "
               "d'écarter toutes les offres. Corrige aussi le conseil s'il est faux, vague ou trop sûr de lui "
               "(tutoie, 1-2 phrases, honnête, sans fausse certitude). "
               'JSON STRICT : {"ecarter":[index à retirer],"conseil":"<conseil corrigé ou vide>"}')
-    user = f"PROFIL : {profil_txt[:400]}\nDOMAINE VISÉ : {domaine}\n{type_txt}DATE DU JOUR : {today}\nOFFRES :\n{srcs}"
+    # 400 -> 600 le 20/12/2026. Le vrai défaut n'était pas la longueur mais l'ORDRE : les
+    # critères durs étaient écrits en FIN de `profil_txt` et la troncature les retirait. Ils
+    # sont maintenant en tête ; on élargit quand même la fenêtre, parce que ce préfixe mange
+    # à lui seul ~200 caractères et qu'il ne doit pas chasser le profil qu'il devait compléter.
+    user = f"PROFIL : {profil_txt[:600]}\nDOMAINE VISÉ : {domaine}\n{type_txt}DATE DU JOUR : {today}\nOFFRES :\n{srcs}"
     try:
         r = await call_groq(system, user, temperature=0.0, max_tokens=300, json_mode=True, tier="fast")
     except Exception as e:
@@ -15503,6 +15625,10 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     terms = _profil_search_terms(profil, cible)
     domaine = terms["domaine"]; mots_list = terms["mots_list"]
     type_emploi = prefs.get("type_emploi") or ""
+    # Lus ici pour la première fois : ces deux champs étaient demandés à l'utilisateur pendant
+    # l'onboarding, affichés dans son récapitulatif, et n'atteignaient AUCUN prompt (20/12/2026).
+    niveau = prefs.get("niveau") or ""
+    certifs = prefs.get("certifs_langue") or ""
     cible = cible or f"{domaine} {pays_eff}".strip() or "opportunités"
     cible_lower = cible.lower()
     # Un pays EXCLU ne peut jamais être détecté comme cible (garde-fou anti-inversion).
@@ -15517,9 +15643,21 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     _pc_vide = (not pays_cibles) or _pc_low in ("tous", "local", "sur place", "mon pays", "")
     veut_local = _pc_vide or "afrique" in _pc_low or (local_pays and local_pays.lower() in (_pc_low + " " + cible_lower))
     today = datetime.now(timezone.utc).date().isoformat()
-    profil_txt = (f"résumé: {resume[:200]} | formations: {', '.join(formations) or '—'} | "
-                  f"expériences: {', '.join(experiences) or '—'} | compétences: {competences} | "
-                  f"objectif: {objectif} | financement: {financement} | nationalité: {nationalite}")
+    # ORDRE CORRIGÉ le 20/12/2026, et c'est la correction la plus discrète de la journée.
+    # Cette chaîne était construite dans l'autre sens : résumé, formations, expériences,
+    # compétences, PUIS objectif, financement, nationalité. Or `_qc_review_offers` n'en reçoit
+    # que les 400 PREMIERS caractères — un résumé de 200 plus deux formations suffisent à les
+    # dépasser. Les critères qui DÉCIDENT de l'éligibilité (nationalité, financement, niveau,
+    # certifications) étaient donc coupés avant d'arriver au relecteur, qui jugeait sur le
+    # récit du candidat et jamais sur ses contraintes. On met les critères durs EN TÊTE : une
+    # troncature ne doit jamais pouvoir retirer ce qui décide.
+    # `certifs_langue` et `niveau` entrent ici pour la première fois : ils étaient demandés à
+    # l'utilisateur, affichés dans son récapitulatif, et n'atteignaient aucun prompt.
+    profil_txt = (f"nationalité: {nationalite} | objectif: {objectif} | "
+                  f"financement: {financement} | niveau: {niveau or '—'} | "
+                  f"certifications de langue: {certifs or 'aucune déclarée'} | "
+                  f"résumé: {resume[:200]} | formations: {', '.join(formations) or '—'} | "
+                  f"expériences: {', '.join(experiences) or '—'} | compétences: {competences}")
 
     # Type DEMANDÉ (prioritaire sur l'objectif de profil) : si l'utilisateur demande un emploi,
     # on ne lui sort pas des bourses/formations, et inversement.
@@ -15575,6 +15713,19 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     if pays_exclus and grounded:
         _kept = [s for s in grounded if not _result_pays_exclu(s, pays_exclus)]
         if _kept:                       # on ne vide jamais le pool par excès de filtrage
+            grounded = _kept
+
+    # ÉLIGIBILITÉ PAR NATIONALITÉ (20/12/2026). Ce filtre-ci ne retire pas ce que l'utilisateur
+    # ne VEUT pas, mais ce à quoi il ne peut pas prétendre. Voir `_restriction_de_nationalite` :
+    # il s'abstient dès qu'il ne peut pas conclure, et on ne vide jamais le pool.
+    if grounded and local_pays:
+        _ecartes = [(s, _restriction_de_nationalite(s, local_pays)) for s in grounded]
+        _kept = [s for s, r in _ecartes if not r]
+        _motifs = [(s, r) for s, r in _ecartes if r]
+        if _kept and _motifs:
+            for _s, _r in _motifs[:5]:
+                logger.info(f"[eligibilite] écartée ({_r} ≠ {local_pays}) : "
+                            f"{str(_s.get('title') or _s.get('titre') or '')[:70]}")
             grounded = _kept
 
     if grounded:
@@ -16204,6 +16355,11 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                 prefer = None if _vise_international(prefs) else ("local" if _is_travail(prefs.get("objectif")) else None)
                 srcs = opp_store.search_sources(kws, prefer_scope=prefer)
                 comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
+                # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux
+                # autres chaînes de profil). Celle-ci n'alimente pas un juge d'éligibilité mais
+                # `semantic_scores`, une mesure de PROXIMITÉ de sens. « béninoise » y ajouterait
+                # du bruit : les offres mentionnant le Bénin remonteraient par ressemblance de
+                # mots, pas par pertinence. L'éligibilité se filtre ailleurs, avec une règle.
                 profil_txt = (f"{profil.get('resume_profil','')} | objectif: {prefs.get('objectif','')} | "
                               f"domaine: {prefs.get('mots_cles','')} | pays: {prefs.get('pays_cibles','')} | compétences: {comps}")
                 sims = await semantic_scores(profil_txt, srcs, lambda x: f"{x.get('titre','')} {(x.get('resume') or '')[:300]}") if srcs else None

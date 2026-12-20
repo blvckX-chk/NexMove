@@ -2,6 +2,51 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.57 — Un champ demandé doit servir
+
+Audit du profilage, champ par champ, à la demande du Propriétaire. On cherchait les
+**confusions** ; on a surtout trouvé des informations **demandées à l'utilisateur et jamais
+utilisées**. Demander une information qu'on n'exploite pas n'est pas neutre : ça allonge
+l'onboarding et ça laisse croire que la réponse a servi.
+
+**L'incohérence centrale.** `nationalite` était demandée, affichée, et n'agissait nulle part —
+treize occurrences, toutes dans la collecte, un schéma ou un prompt, **aucune dans un tri**.
+Pendant ce temps `pays_exclus`, ce que l'utilisateur ne *veut* pas, était filtré de façon
+déterministe. On respectait donc « pas la France », et pas du tout « je suis béninois, cette
+bourse est réservée aux Indiens ».
+
+**Mesuré** : sur 30 sources et 452 titres (bourse, fellowship, financement, formation),
+**16 offres — 3,5 % — sont fermées à un candidat béninois** et cessent d'être proposées.
+`scripts/sonde-eligibilite.py` reproduit le chiffre et dit **sur quel fragment** le filtre a
+mordu, pour qu'on puisse distinguer « for South Africans » (une nationalité) de « in South
+Africa » (un lieu, qui n'exclut personne).
+
+**On exclut, au lieu d'avertir, et c'est volontaire** : une offre réservée à une autre
+nationalité n'est pas moins pertinente, elle est *impossible*. Trois garde-fous l'encadrent :
+l'inclusion bat la restriction, le filtre s'abstient quand il ne sait pas, et il ne vide jamais
+le pool.
+
+**Deux fuites de mon propre garde-fou, trouvées en le mesurant contre lui-même.**
+`\`\\bafrican?\\b\`` matchait « **South** African » : trois bourses sud-africaines étaient
+épargnées à tort (11 écartées → 16 après correction). Et « South-**African** » avec trait
+d'union échappait au motif. Un garde-fou qui protège l'offre qu'il devait écarter est pire
+qu'une absence de garde-fou : il donne la mesure pour faite.
+
+**La correction la plus discrète.** La chaîne de profil envoyée au relecteur qualité plaçait les
+critères durs **à la fin**, et le relecteur n'en recevait que les 400 premiers caractères : ils
+étaient coupés avant d'arriver. Il jugeait sur le récit du candidat, jamais sur ses contraintes.
+Les critères durs sont passés **en tête** — une troncature ne doit pas pouvoir retirer ce qui
+décide — et la fenêtre à 600.
+
+**Quatre chaînes de profil existent, et c'est un test qui l'a appris**, pas une relecture. Deux
+nourrissent des prompts qui demandent d'évaluer « l'éligibilité » sans recevoir la nationalité :
+corrigées. La quatrième s'en passe exprès (mesure de proximité sémantique).
+**`certifs_langue` et `niveau`** atteignent enfin un prompt.
+
+Nouveau fichier `tests/test_eligibilite.py`, 11 tests. Ils portent autant sur ce que le filtre
+**laisse passer** que sur ce qu'il écarte : un filtre d'éligibilité qui se trompe ne rend pas un
+mauvais résultat, il rend un résultat **invisible**.
+
 ## v4.56 — « ong » n'était pas un domaine, c'était un secteur
 
 Séparation demandée par le Propriétaire après la v4.55. Mesure des titres faite d'abord : sous
