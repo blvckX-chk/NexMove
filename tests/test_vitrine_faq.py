@@ -62,3 +62,63 @@ def test_le_jsonld_reste_un_json_valide():
     for q in bloc["mainEntity"]:
         assert "<" not in q["name"] and "&nbsp;" not in q["name"], q["name"]
         assert "<" not in q["acceptedAnswer"]["text"], q["name"]
+
+
+# ── LES CHIFFRES ANNONCÉS AU PUBLIC, posés le 20/12/2026 ──────────────────────────────────
+# La page disait « 20 pays ». L'union des pays réellement couverts — guides visa plus sources
+# d'emploi locales — en comptait 19 : « Nigéria » et « nigeria » y figuraient comme DEUX pays.
+# Exactement le défaut de doublon trouvé la veille sur un flux déclaré avec et sans « www. »,
+# sous une autre forme. Un chiffre faux sur une page publique est pire qu'un chiffre absent :
+# il engage, et personne ne le relit.
+#
+# FORME CHOISIE : la page annonce un PLANCHER (« plus de 120 », « près de 20 »), et le test
+# vérifie que la réalité est au-dessus. Un chiffre exact serait faux au prochain ajout de
+# source ; un plancher reste vrai pendant que le catalogue grandit, et le test n'attrape que
+# le cas où il devient faux — celui qui compte.
+
+def _main():
+    import os
+    import sys
+    sys.path.insert(0, str(RACINE / "api"))
+    os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+    import main
+    return main
+
+
+def test_le_nombre_de_sources_annonce_au_public_est_vrai():
+    """« Plus de 120 sources » doit rester en dessous du compte réel. Si le catalogue tombe
+    sous ce plancher, la vitrine ment et la CI doit le dire avant un visiteur."""
+    import re
+    src = PAGE.read_text(encoding="utf-8")
+    annonces = [int(n) for n in re.findall(r"[Pp]lus de (\d+)\s*(?:</strong>)?\s*sources", src)]
+    assert annonces, "la vitrine n'annonce plus de nombre de sources — ou sa formulation a changé"
+    reel = len(_main().SOURCE_FEEDS)
+    for n in annonces:
+        assert reel > n, (
+            f"la vitrine annonce « plus de {n} sources » et le catalogue n'en a que {reel} : "
+            "corrige la page, pas ce test")
+
+
+def test_le_nombre_de_pays_annonce_au_public_est_vrai():
+    """« Près de 20 pays » = l'union des pays couverts, DÉDOUBLONNÉE. C'est ce dédoublonnage
+    qui manquait : le compte brut donnait 20 en comptant le Nigeria deux fois."""
+    main = _main()
+    pays = {p.strip().lower().replace("é", "e")
+            for p in list(main.VISA_DB) + list(main.LOCAL_JOB_SOURCES) if p != "default"}
+    assert len(pays) >= 19, (
+        f"la vitrine annonce « près de 20 pays » et il n'y en a que {len(pays)} distincts : "
+        f"{sorted(pays)}")
+    assert "près de 20 pays" in PAGE.read_text(encoding="utf-8"), (
+        "la formulation a changé : si la couverture dépasse nettement 20 pays, réécris la page "
+        "ET ce test plutôt que de laisser « près de 20 » devenir un euphémisme")
+
+
+def test_la_vitrine_annonce_ce_que_le_produit_sait_vraiment_faire():
+    """Famille déjà connue (« cinq versions de retard »). Deux capacités réelles et récentes
+    n'étaient dites nulle part : écarter une source qui ne sert que des offres CLOSES (v4.54)
+    et écarter une offre réservée à une autre NATIONALITÉ (v4.57). Un produit qui sait faire
+    quelque chose et ne le dit nulle part ne le fait pas, du point de vue de quelqu'un qui
+    cherche — et ici, ce sont deux raisons concrètes de lui faire confiance."""
+    src = PAGE.read_text(encoding="utf-8").lower()
+    for mot in ("déjà closes", "réservées à une autre nationalité", "ce nombre augmente"):
+        assert mot in src, mot

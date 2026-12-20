@@ -2,6 +2,28 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.58 — La vitrine dit enfin combien de sources, et un chiffre faux y est corrigé
+
+Demande du Propriétaire : « maintenant on a assez de sources, on peut l'afficher sur la vitrine
+et dire que ça va augmenter avec le temps ».
+
+**Un chiffre faux trouvé en vérifiant avant d'écrire.** La page annonçait « 20 pays ». L'union
+réelle des pays couverts — guides visa plus sources d'emploi locales — en compte **19** :
+« Nigéria » et « nigeria » y figuraient comme deux pays. C'est exactement le doublon trouvé la
+veille sur un flux déclaré avec et sans `www.`, sous une autre forme. Corrigé en « près de
+20 pays ».
+
+**Ce que la vitrine annonce maintenant** : plus de 120 sources lues chaque jour et un nombre qui
+augmente, les sept domaines, la vérification quotidienne des sources — *celle qui répond encore
+en ne servant que des offres déjà closes est écartée* — et le fait que les offres réservées à une
+autre nationalité le sont aussi. Ce sont deux capacités réelles qui n'étaient dites nulle part.
+
+**Les chiffres publics sont désormais tenus par des tests**, et sous forme de **plancher** plutôt
+que de valeur exacte : « plus de 120 » reste vrai pendant que le catalogue grandit, et le test
+n'attrape que le cas où il devient faux. Un chiffre exact aurait été faux dès l'ajout suivant ;
+un chiffre faux sur une page publique est pire qu'un chiffre absent, parce qu'il engage et que
+personne ne le relit.
+
 ## v4.57 — Un champ demandé doit servir
 
 Audit du profilage, champ par champ, à la demande du Propriétaire. On cherchait les
