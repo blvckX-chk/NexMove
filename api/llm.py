@@ -501,7 +501,14 @@ async def build_profile_consensus(system_prompt: str, user_prompt: str, *, sourc
     """Construit un profil par CONSENSUS multi-modèles (voir en-tête de section).
     Renvoie un profil dict enrichi de profil["_meta"] = {method, confidence, providers,
     source_hash, built_at}. Repli propre sur une extraction simple si < 2 modèles dispos
-    ou en cas d'échec -> jamais de panne. Respecte le gating tier (premium filtré pour le gratuit)."""
+    ou si tout le panel échoue. Respecte le gating tier (premium filtré pour le gratuit).
+
+    CE QUE CETTE FONCTION NE GARANTIT PAS, corrigé le 20/12/2026. Elle a longtemps annoncé
+    « jamais de panne ». C'était faux : le repli de dernier recours est lui-même un appel à
+    `call_groq`, qui lève `HTTPException(503)` quand TOUS les fournisseurs sont indisponibles
+    en même temps. L'exception remonte donc jusqu'à l'appelant, qui DOIT la traiter. Un testeur
+    l'a vérifié pour nous en public : son CV est tombé pile sur cette fenêtre.
+    Le repli couvre la défaillance d'UN modèle, pas celle de la chaîne entière."""
     premium = _premium_allowed()
     names = _available_provider_names(premium)
     meta = {"method": "single", "confidence": {}, "providers": names[:1],

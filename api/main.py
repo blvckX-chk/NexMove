@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.58"
+VERSION         = "4.59"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -11668,6 +11668,11 @@ async def _process_bug_screenshot(session, data, filename, caption=""):
     else:
         await deliver_text(session, "📝 Capture bien reçue (enregistrée, l'équipe la verra). Merci pour ton retour.")
 
+# Pause avant le second essai d'analyse de CV. Une surcharge de fournisseur LLM passe en
+# quelques secondes ; deux secondes suffisent à la laisser retomber sans faire attendre.
+CV_ANALYSE_RETRY_PAUSE_S = 2.0
+
+
 async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
     uid = session.get("user_id")
     set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
@@ -11882,9 +11887,28 @@ Document: {cv_text[:6000]}"""
                 profil = await build_profile_consensus(system, prompt, source_text=cv_text[:6000],
                                                        temperature=0.1, max_tokens=3500)
             except Exception as e:
-                logger.error(f"[cv] analyse LLM échouée: {e}")
-                await deliver_text(session, "⏳ Le service d'analyse est momentanément indisponible. Renvoie ton CV dans une minute · je m'en occupe dès que possible.")
-                return
+                # 20/12/2026 — un testeur a reçu ce message, et l'a publié en capture. Deux défauts,
+                # pas un :
+                #  1. on abandonnait au PREMIER échec. `call_groq` lève une 503 quand TOUS les
+                #     fournisseurs tombent en même temps, ce qui dure quelques secondes. On réessaie
+                #     une fois ; deux échecs d'affilée, eux, ne sont plus un incident passager.
+                #  2. le message promettait « je m'en occupe dès que possible » et le `return` juste
+                #     en dessous ne s'occupait de rien : rien n'était mis en file, le CV n'était pas
+                #     gardé, personne ne revenait. CONSEILLER_PERSONA interdit au modèle d'annoncer
+                #     une action au futur qu'il ne fait pas — « une promesse non tenue coûte plus
+                #     qu'un refus clair ». Un texte écrit en dur ne s'en dispense pas.
+                logger.warning(f"[cv] analyse LLM échouée, second essai dans {CV_ANALYSE_RETRY_PAUSE_S} s : {e}")
+                try:
+                    await asyncio.sleep(CV_ANALYSE_RETRY_PAUSE_S)
+                    profil = await build_profile_consensus(system, prompt, source_text=cv_text[:6000],
+                                                           temperature=0.1, max_tokens=3500)
+                    logger.info("[cv] analyse LLM réussie au second essai")
+                except Exception as e2:
+                    logger.error(f"[cv] analyse LLM échouée deux fois: {e2}")
+                    await deliver_text(session, "⏳ Mes modèles d'analyse ne répondent pas en ce moment. "
+                                                "Ton CV n'a pas été analysé, et je ne l'ai pas gardé : "
+                                                "renvoie-le dans quelques minutes.")
+                    return
     if not isinstance(profil, dict) or not profil:
         await deliver_text(session, "😕 Je n'ai pas réussi à lire ce CV. Renvoie-le (PDF avec texte sélectionnable) ou réessaie dans un instant.")
         return

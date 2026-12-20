@@ -2,6 +2,47 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.59 — Une promesse non tenue coûte plus qu'un refus clair
+
+Trouvé par un testeur, pas par nous, et vu en public : il a envoyé son CV sur WhatsApp le
+20 décembre à 10 h 46, l'analyse est tombée, et le bot lui a répondu « Le service d'analyse est
+momentanément indisponible. Renvoie ton CV dans une minute · **je m'en occupe dès que possible** ».
+Il a publié la capture en commentaire d'un post LinkedIn.
+
+Le `return` était sur la ligne suivante. Rien n'était mis en file, le CV n'était pas conservé,
+personne n'allait revenir vers lui. **La panne n'est pas le défaut : le défaut est la phrase.**
+
+**Trois choses qui se disaient vraies et ne l'étaient pas.**
+
+| Ce qui était écrit | Ce que le code faisait |
+| --- | --- |
+| « je m'en occupe dès que possible » (message au testeur) | `return` — aucune file, aucun rappel |
+| « Repli propre … **jamais de panne** » (docstring de `build_profile_consensus`) | son repli de dernier recours est un `call_groq`, qui lève une 503 quand toute la chaîne tombe |
+| « RELECTURE **systématique** » (en tête de la passe QC) | ignorée sous 2 offres, limitée à 8, et branchée sur 1 chemin de recherche sur 4 |
+
+La troisième est **laissée telle quelle pour l'instant** : elle demande un arbitrage sur le coût
+d'une passe LLM par offre unique. Elle est écrite ici pour qu'elle ne se reperde pas.
+
+**Ce qui change.**
+
+- **On réessaie une fois.** `call_groq` lève quand TOUS les fournisseurs tombent en même temps,
+  ce qui dure quelques secondes. On attend `CV_ANALYSE_RETRY_PAUSE_S` et on relance. Deux échecs
+  d'affilée, eux, ne sont plus un incident passager : là on le dit.
+- **Le message ne promet plus rien.** Il dit ce qui s'est passé, que le CV n'a pas été gardé, et
+  ce que la personne peut faire. `CONSEILLER_PERSONA` interdit déjà au modèle d'annoncer une
+  action au futur qu'il ne fait pas — « une promesse non tenue coûte plus qu'un refus clair ».
+  **La règle était imposée au modèle et enfreinte par un texte écrit à la main**, que la règle ne
+  pouvait pas atteindre.
+- **La docstring dit la vérité** : l'exception remonte à l'appelant, qui doit la traiter.
+
+**Le test porte sur la famille, pas sur le message.** `tests/test_promesses_tenues.py` lit par
+l'AST tous les littéraux passés à `deliver_text` — d'où qu'ils viennent — et refuse toute
+promesse d'action future et autonome. Il passe par l'AST et non par une recherche de motif,
+parce qu'une recherche de motif attraperait aussi `CONSEILLER_PERSONA`, qui **cite** ces
+tournures pour les interdire : c'est toute la différence entre le texte qui énonce la règle et
+le texte qui la viole. Un second test vérifie que le scanner voit bien plus de 50 messages — un
+test qui ne trouve rien passe toujours.
+
 ## v4.58 — La vitrine dit enfin combien de sources, et un chiffre faux y est corrigé
 
 Demande du Propriétaire : « maintenant on a assez de sources, on peut l'afficher sur la vitrine
