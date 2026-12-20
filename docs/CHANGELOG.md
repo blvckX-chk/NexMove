@@ -36,12 +36,46 @@ d'une passe LLM par offre unique. Elle est écrite ici pour qu'elle ne se reperd
 - **La docstring dit la vérité** : l'exception remonte à l'appelant, qui doit la traiter.
 
 **Le test porte sur la famille, pas sur le message.** `tests/test_promesses_tenues.py` lit par
-l'AST tous les littéraux passés à `deliver_text` — d'où qu'ils viennent — et refuse toute
+l'AST tous les littéraux livrés à une personne — d'où qu'ils viennent — et refuse toute
 promesse d'action future et autonome. Il passe par l'AST et non par une recherche de motif,
 parce qu'une recherche de motif attraperait aussi `CONSEILLER_PERSONA`, qui **cite** ces
 tournures pour les interdire : c'est toute la différence entre le texte qui énonce la règle et
 le texte qui la viole. Un second test vérifie que le scanner voit bien plus de 50 messages — un
 test qui ne trouve rien passe toujours.
+
+**Et le test de famille ne couvrait qu'une porte sur deux**, trouvé quelques heures plus tard en
+vérifiant au lieu de supposer. Sa première version ne lisait que `deliver_text`. Or trois envois
+atteignent une personne sans passer par lui, en appelant `send_message` directement : la
+récompense de parrainage (`main.py:6534`), la relance des testeurs silencieux (`main.py:16539`)
+et les alertes à l'administrateur (`_alert_admin`). Les deux premiers sont des messages
+d'utilisateur que le scanner **ne voyait pas** — et la relance d'un testeur silencieux est
+exactement l'endroit où « je reviens vers toi » est le plus tentant. Aucun des deux ne contenait
+de promesse ce jour-là : le défaut n'était pas dans le texte, il était dans la porte laissée sans
+surveillance.
+
+Le scanner couvre maintenant `deliver_text`, `deliver_menu`, `deliver_feedback` et `send_message`,
+en écartant les alertes d'administration — explicitement, jamais en silence. **Mesure avant/après
+sur le code réel : 53 messages vus → 60.** Un cinquième test compte les envois directs retenus et
+échoue s'ils tombent sous deux, pour que l'exclusion des alertes ne devienne pas une porte
+dérobée qui laisse le reste au vert.
+
+### Un domaine affiché à zéro qui n'était pas un trou
+
+En comptant les sources par domaine pour le Propriétaire, le relevé donnait **« stage : 0 »** à
+côté de « emploi : 62 ». Il a fallu relire quatre endroits du code pour établir que ce n'est pas
+un manque : `_requested_type` range une demande de stage **avec l'emploi**, et les 62 sources
+d'emploi servent les deux. Le type reste dans la nomenclature parce qu'un administrateur peut
+typer une source ainsi en l'ajoutant à la main (`main.py:8747`).
+
+Un chiffre qui demande une enquête pour être compris est un chiffre qui trompe. Même famille que
+la v4.57 — *un champ demandé doit servir* : une valeur de nomenclature que rien ne porte doit
+porter sa raison, ou disparaître. `test_chaque_type_est_porte_par_une_source_ou_assume_vide`
+oblige désormais à écrire l'un ou l'autre, et échoue aussi dans l'autre sens, quand un type
+« assumé vide » se remplit et que son explication devient fausse.
+
+**L'objectif de 50 sources par domaine n'est atteint que pour `emploi`** (62). Les autres :
+bourse 25, formation 22, fellowship 9, financement 3, ong 2, benevolat 2. C'est écrit ici parce
+que la demande du Propriétaire était explicite, et qu'un relevé partiel vaut mieux qu'un silence.
 
 ## v4.58 — La vitrine dit enfin combien de sources, et un chiffre faux y est corrigé
 

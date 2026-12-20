@@ -474,6 +474,46 @@ def test_chaque_source_declare_un_type_et_un_scope_connus():
         assert s["scope"] in {"local", "intl", "both"}, s
 
 
+# Les types de la nomenclature qu'AUCUNE source du catalogue ne porte, et la raison.
+# Un type listé ici est un choix ; un type absent du catalogue ET d'ici est un oubli.
+TYPES_SANS_SOURCE_ASSUMES = {
+    "stage": (
+        "Aucune source ne se consacre aux stages, et c'est voulu : `_requested_type` range une "
+        "demande de stage avec l'emploi (api/main.py ~l.4120), et les sources d'emploi servent "
+        "les deux. Le type reste dans la nomenclature parce qu'un administrateur peut typer une "
+        "source ainsi en l'ajoutant à la main (api/main.py:8747). Il ne doit PAS se lire comme "
+        "un domaine à zéro source : les stages sont couverts par les sources d'emploi."
+    ),
+}
+
+
+def test_chaque_type_est_porte_par_une_source_ou_assume_vide():
+    """Constat du 20/12/2026, en comptant les sources par domaine pour le Propriétaire.
+
+    Le compte affichait « stage : 0 » à côté de « emploi : 62 », ce qui se lit comme un trou de
+    couverture. C'en est un en apparence seulement — mais j'ai moi-même dû relire quatre endroits
+    du code pour m'en assurer, avec le code sous les yeux. Un chiffre qui demande une enquête pour
+    être compris est un chiffre qui trompe.
+
+    Même famille que la v4.57 (« un champ demandé doit servir ») : une valeur de nomenclature que
+    rien ne porte doit porter sa raison, ou disparaître. Ce test oblige à écrire l'un ou l'autre.
+    """
+    portes = {s["type"] for s in main.SOURCE_CATALOG if main._source_active(s)}
+    orphelins = [t for t in main.TYPES_DE_SOURCE
+                 if t not in portes and t not in TYPES_SANS_SOURCE_ASSUMES]
+    assert not orphelins, (
+        f"Ces types sont dans TYPES_DE_SOURCE sans qu'aucune source active les porte : "
+        f"{orphelins}. Soit on ajoute une source de ce type, soit on l'inscrit dans "
+        "TYPES_SANS_SOURCE_ASSUMES avec la raison — un domaine affiché à zéro se lit comme un "
+        "manque, et fait chercher un trou qui n'existe pas.")
+    # L'inverse aussi : un type « assumé vide » qui se remplit doit sortir de la liste, sinon
+    # l'explication écrite devient fausse et personne ne le remarque.
+    faux_vides = [t for t in TYPES_SANS_SOURCE_ASSUMES if t in portes]
+    assert not faux_vides, (
+        f"{faux_vides} a maintenant au moins une source active : retire-le de "
+        "TYPES_SANS_SOURCE_ASSUMES, son explication ne décrit plus la réalité.")
+
+
 # ══════════════════════════════════════════════════════════════════════════════════════════
 # FORMATIONS · le trou le plus large du catalogue, comblé le 13/12/2026.
 #
