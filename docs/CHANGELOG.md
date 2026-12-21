@@ -2,6 +2,75 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.61 — Les crédits pouvaient s'épuiser sans que personne le sache
+
+**Question posée, réponse honnête : non, aucune alerte n'existait.** « Est-ce que j'ai une alerte
+qui vient au compte admin lorsque les crédits Tchavi arrivent à une limite critique ? » Vérification
+faite dans le code avant de répondre, et la réponse était non.
+
+Tchavi est le dernier maillon de la cascade LLM et le seul payant. Quand une passerelle n'a plus
+de crédits, elle répond **402**. Or `_LLM_FALLBACK_STATUS` — la liste des codes qui valent « panne
+passagère, essaie le suivant » — contient 408, 409, 425, 429, 500, 502, 503, 504, 529. Pas 402.
+Pas 401 (clé refusée). Pas 403 (accès retiré).
+
+Résultat : un 402 levait un `RuntimeError` générique, attrapé par le `except Exception` de la
+boucle, qui passait au fournisseur suivant. Compté dans un compteur d'erreurs, écrit dans un log,
+**et rien d'autre**.
+
+> **Le service ne tombe pas, il se dégrade.** Les comptes premium continuent de répondre — avec
+> les modèles gratuits. Personne n'est prévenu. Ni au moment du blocage, ni après.
+
+**Un refus définitif n'est pas une panne passagère.** 401, 402 et 403 sont désormais traités à
+part : `_LLMBloque` porte le nom du fournisseur, le code et le détail ; `_signaler()` enregistre
+l'épisode et appelle l'admin ; `_debloquer()` ferme l'épisode quand le fournisseur répond de
+nouveau.
+
+L'alerte suit le même principe que `/api/selfcheck` : **une par épisode, pas une par appel**. Vingt-
+cinq refus d'affilée ne font qu'un seul message, le `depuis` reste celui du premier refus, et un
+second message part au rétablissement. Si le code change en cours d'épisode (402 puis 401), une
+nouvelle alerte part, parce que ce n'est plus le même problème.
+
+Le branchement se fait au démarrage, **avant** le ping admin, pour qu'un échec de ce ping n'emporte
+pas la surveillance avec lui. `_check_health` ajoute un problème par fournisseur bloqué, et
+`GET /api/selfcheck` expose le champ `fournisseurs_bloques`.
+
+`tests/test_alerte_fournisseur.py` — 13 tests : transitoire ≠ définitif, une seule alerte sur
+25 refus, re-alerte si le code change, état lisible et copié, `depuis` figé, rétablissement puis
+nouvel épisode, pas de levée sans callback ni hors boucle asyncio.
+
+### Et dans le même temps : une relance qui ne s'arrête jamais n'est pas une relance
+
+**Trois relances, trois fenêtres anti-doublon, aucun plafond.** `/api/relances` (comptes inactifs),
+`/api/rappel-testeurs` (testeurs silencieux), `/api/nudge` (recruteurs) vérifiaient toutes
+« ai-je déjà écrit récemment ? » et aucune ne vérifiait « combien de fois ai-je écrit sans
+réponse ? »
+
+Pour un compte gratuit, la fenêtre est de 72 heures. Six mois de silence, c'est donc **une
+soixantaine de messages** à quelqu'un qui n'a jamais répondu une seule fois.
+
+`_relance_cap()` est maintenant partagé par les trois : il remet le compteur à zéro dès que la
+personne revient (activité postérieure au dernier envoi), compte les retours dans
+`relances_revenus` pour qu'on puisse **mesurer** si les relances servent, et s'arrête à
+`RELANCES_MAX_SANS_REPONSE` (3 par défaut, réglable par variable d'environnement). L'avant-dernier
+message annonce qu'il est l'avant-dernier.
+
+**Le texte, lui, promettait ce qu'on n'avait pas cherché.** L'ancienne relance disait « de
+nouvelles opportunités correspondent **peut-être** à ton profil » — sans qu'aucune recherche ait
+été faite. C'est exactement l'interdit du persona (« une promesse non tenue coûte plus qu'un refus
+clair »), appliqué par le bot à lui-même.
+
+`_relance_utile()` ne parle plus que de ce que la personne **n'a pas encore fait** : CV non envoyé,
+aucune recherche lancée, aucun test d'orientation. Et quand il n'y a rien de tel à dire, il le dit :
+« je n'ai rien cherché pour toi depuis ta dernière visite, et je ne vais pas te le laisser croire. »
+Chaque message se termine par `/stop`.
+
+`tests/test_relances_bornees.py` — 17 tests, dont un **test de famille** : il relit le source par
+AST et vérifie que chacune des trois relances passe bien par `_relance_cap`. Un scanner refuse les
+formules qui affirment avoir trouvé des opportunités. Il exclut les docstrings de sa lecture — même
+piège que le scanner de la v4.59, qui butait sur le texte citant les tournures qu'il interdit.
+
+**Suite complète : 1578 passed, 1 skipped.** 1579 tests collectés, 55 fichiers.
+
 ## v4.60 — Le lexique connaissait le secteur, pas la personne
 
 **Trouvé en vérifiant la promesse d'un post au lieu de la croire.** Le post « Maçon, couturière,

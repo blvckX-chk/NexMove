@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.60"
+VERSION         = "4.61"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -398,7 +398,8 @@ from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_allow_
                  build_profile_consensus, profile_source_hash,
                  analyze_screenshot_vision, analyze_image_question, extract_text_vision,
                  transcribe_audio, _embeddings_available, _LLM_PROVIDERS,
-                 GEMINI_API_KEY, TCHAVI_API_KEY)
+                 GEMINI_API_KEY, TCHAVI_API_KEY,
+                 set_alerte_fournisseur, fournisseurs_bloques)
 # Ré-exportés seulement : main ne les appelle pas, les tests les atteignent sous `main.X`.
 from llm import embed_text      # noqa: F401 — façade (tests/test_units.py)
 from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête de fichier)
@@ -16506,6 +16507,85 @@ async def notify(_auth: bool = Depends(verify_api_key)):
 # B2 · cadence des relances par palier (heures d'inactivité avant une relance). Admin : jamais.
 _RELANCE_HOURS = {"premium": 24, "pro": 24, "vip": 48, "free": 72}
 
+# v4.61 · Au bout de combien de relances SANS RÉPONSE on arrête.
+#
+# 21/12/2026 — le défaut était grave et invisible : `relance_sent` empêchait seulement deux
+# relances dans la même fenêtre. Rien n'empêchait la SUITE. Un compte gratuit inactif depuis six
+# mois recevait donc un rappel toutes les 72 h, indéfiniment — 60 messages en six mois, jamais
+# ouverts. Ce n'est pas une relance, c'est du harcèlement, et ça apprend à couper le bot.
+#
+# Trois, puis on se tait. Le compteur repart à zéro dès que la personne revient d'elle-même :
+# quelqu'un qui répond une fois mérite qu'on reparle, quelqu'un qui ne répond jamais a répondu.
+RELANCES_MAX_SANS_REPONSE = int(os.getenv("RELANCES_MAX_SANS_REPONSE", "3"))
+
+
+def _relance_cap(s: dict, cle_date: str, cle_compteur: str,
+                 maxi: int = RELANCES_MAX_SANS_REPONSE) -> tuple[bool, int]:
+    """Faut-il encore relancer cette personne, et combien de rappels sont déjà restés sans retour ?
+
+    Règle UNIQUE pour les trois relances du bot — inactifs (`/api/relances`), testeurs
+    silencieux (`/api/rappel-testeurs`), recruteurs à offre en attente (`/api/nudge`). Les trois
+    avaient le même trou : une fenêtre anti-doublon (72 h, 4 jours, 48 h) et **aucun plafond**.
+    Une fenêtre espace les rappels, elle ne les arrête jamais. Un compte silencieux depuis six
+    mois en recevait des dizaines.
+
+    « La personne est-elle revenue ? » se lit sans rien instrumenter : son activité est-elle
+    postérieure au dernier rappel ? Si oui, le rappel a servi — on le compte et le compteur
+    repart à zéro. Si non, trois fois, on se tait. Ne pas répondre est une réponse.
+
+    Retourne (autorisé, rappels déjà sans réponse). Modifie `s` quand la personne est revenue ;
+    l'appelant enregistre la session.
+    """
+    sans = int(s.get(cle_compteur) or 0)
+    envoye, actif = s.get(cle_date), s.get("derniere_activite")
+    try:
+        if envoye and actif and datetime.fromisoformat(actif) > datetime.fromisoformat(envoye):
+            if sans:
+                s["relances_revenus"] = int(s.get("relances_revenus") or 0) + 1
+            sans = 0
+            s[cle_compteur] = 0
+    except (TypeError, ValueError):
+        pass
+    return sans < maxi, sans
+
+
+def _relance_utile(session: dict) -> str:
+    """Le texte d'une relance à quelqu'un qui a fini son profil.
+
+    L'ancien disait : « De nouvelles opportunités correspondent PEUT-ÊTRE à ton profil. » Trois
+    problèmes dans une phrase. Le bot n'avait rien cherché, donc il n'en savait rien. Le
+    « peut-être » le trahissait — on ne couvre pas une affirmation qu'on sait invérifiable, on
+    la retire. Et quelqu'un qui ouvre sur la foi de cette phrase et ne trouve rien n'ouvrira
+    plus la suivante : une relance qui ment une fois tue toutes les suivantes.
+    CONSEILLER_PERSONA interdit au modèle d'annoncer ce qu'il ne fait pas ; un texte écrit en
+    dur n'en est pas dispensé (c'est déjà la leçon de la v4.59).
+
+    Ce qu'on peut dire sans rien chercher, c'est ce que cette personne-là n'a pas encore
+    utilisé. C'est vrai par construction, c'est concret, et ça donne une raison de revenir
+    plutôt qu'une invitation à « explorer ». Même principe que `/api/rappel-testeurs`, qui pose
+    une question précise au lieu d'un « alors ? » — et qui, lui, reçoit des réponses.
+    """
+    faits = set(session.get("missions_faites") or [])
+    profil = session.get("profil") or {}
+    if not session.get("cv_parsed"):
+        return ("👋 *Une chose que tu n'as pas encore essayée* : envoie-moi ton CV.\n"
+                "Je te dis ce qui le fait écarter — souvent trois détails de forme, pas ton parcours.\n\n"
+                "_/stop pour ne plus recevoir de rappels._")
+    if "recherche" not in faits:
+        quoi = (profil.get("metier") or profil.get("domaine") or "").strip()
+        exemple = f"« {quoi} au Bénin »" if quoi else "« je cherche du travail dans le commerce à Cotonou »"
+        return ("👋 *Tu as un profil chez moi, mais tu ne t'en es jamais servi pour chercher.*\n"
+                f"Écris-moi ce que tu cherches vraiment, comme tu le dirais : {exemple}.\n\n"
+                "_/stop pour ne plus recevoir de rappels._")
+    if "orientation" not in faits:
+        return ("👋 *Il reste une chose que tu n'as pas testée* : `/testorientation`, 2 minutes, "
+                "sans inscription.\nIl ne décide rien à ta place — il te dit vers quoi ton profil penche, "
+                "et pourquoi.\n\n_/stop pour ne plus recevoir de rappels._")
+    return ("👋 *Ça fait un moment.* Je lis de nouvelles sources chaque jour — mais je n'ai rien "
+            "cherché pour toi depuis ta dernière visite, et je ne vais pas te le laisser croire.\n"
+            "Dis-moi ce que tu cherches en ce moment et je regarde maintenant. `/veille` pour les "
+            "dernières entrées, `/menu` pour le reste.\n\n_/stop pour ne plus recevoir de rappels._")
+
 @app.post("/api/rappel-testeurs")
 async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
     """Relance les testeurs silencieux — avec une question PRÉCISE, pas un « alors ? ».
@@ -16532,6 +16612,11 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
             continue
         if silence < 3:
             continue
+        # Même plafond que les autres relances : la fenêtre de 4 jours espaçait les rappels,
+        # elle ne les arrêtait pas. Un testeur silencieux depuis six mois en recevait 45.
+        ok_relance, sans_reponse = _relance_cap(s, "testeur_rappel_le", "testeur_sans_reponse")
+        if not ok_relance:
+            continue
         faites = set(s.get("missions_faites") or [])
         if "cv" not in faites:
             q = "Tu n'as pas encore envoyé ton CV — c'est l'étape qui révèle le plus de défauts. Tu peux l'essayer ?"
@@ -16547,6 +16632,7 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
                                f"🧪 *Petit point testeur* — {silence} jours sans nouvelles.\n\n{q}\n\n"
                                "_Réponds ici en français, pas besoin de commande. `/stop` si tu préfères qu'on te laisse._")
             s["testeur_rappel_le"] = now.isoformat()
+            s["testeur_sans_reponse"] = sans_reponse + 1
             session_manager.set(s.get("user_id"), s)
             envoyes += 1
         except Exception as e:
@@ -16592,7 +16678,21 @@ async def rapport_terrain(jours: int = 7, _auth: bool = Depends(verify_api_key))
 async def relances(_auth: bool = Depends(verify_api_key)):
     """B2 · Relances des utilisateurs décrochés/inactifs, cadence selon le palier (_RELANCE_HOURS).
     Telegram UNIQUEMENT (gratuit) ; WhatsApp exclu (coûts/templates). Opt-out via /stop.
-    À appeler ~1x/jour (cron) · la fenêtre par palier évite le spam."""
+    À appeler ~1x/jour (cron) · la fenêtre par palier évite le spam.
+
+    v4.61 — trois corrections, après la demande « améliore le côté relances pour les inciter
+    à utiliser » :
+
+    1. **On s'arrête.** Au-delà de RELANCES_MAX_SANS_REPONSE rappels restés sans retour, on se
+       tait. Avant, la boucle était infinie : la fenêtre par palier empêchait deux relances le
+       même jour, pas la soixantième du semestre.
+    2. **On ne promet plus ce qu'on n'a pas vérifié.** L'ancien texte disait « de nouvelles
+       opportunités correspondent *peut-être* à ton profil » sans avoir rien cherché. Quelqu'un
+       qui ouvre et ne trouve rien apprend que le rappel ne veut rien dire — et la fois d'après
+       il ne l'ouvre plus. Le texte dit maintenant ce que le bot sait vraiment de cette personne.
+    3. **On mesure.** `relances_envoyees` / `relances_revenus` sur la session : sans ça, personne
+       ne peut dire si relancer sert à quelque chose. Tout le reste du projet est mesuré.
+    """
     now = datetime.now(timezone.utc)
     sent = 0
     for s in session_manager.list_all():
@@ -16621,20 +16721,30 @@ async def relances(_auth: bool = Depends(verify_api_key)):
             rsdt = None
         if rsdt and rsdt > seuil:
             continue  # déjà relancé dans la fenêtre du palier
+        ok_relance, sans_reponse = _relance_cap(s, "relance_sent", "relances_sans_reponse")
+        if not ok_relance:
+            continue  # trois rappels sans un mot : la personne a répondu, en ne répondant pas
         complete = s.get("onboarding_complete")
         started = bool(s.get("cv_parsed") or s.get("etape") in ("CV_RECU", "PREFERENCES", "PREF_TYPE_EMPLOI", "CONFIRMATION"))
         if complete:
-            msg = ("👋 *Ça fait un moment !* De nouvelles opportunités correspondent peut-être à ton profil.\n"
-                   "Tape /veille pour voir les dernières, ou /menu pour explorer.\n\n_/stop pour ne plus recevoir de rappels._")
+            msg = _relance_utile(s)
         elif started:
             msg = ("👋 Tu avais commencé ton profil sur *NexMove* mais on ne l'a pas terminé.\n"
                    "Reprends en 1 min : envoie ton *CV* (PDF, Word ou image) ou tape /creercv.\n\n_/stop pour ne plus recevoir de rappels._")
         else:
             continue  # juste un /start sans engagement -> pas de relance
+        if sans_reponse == RELANCES_MAX_SANS_REPONSE - 1:
+            # Le dernier. On le dit : quelqu'un qui n'avait pas vu les précédents doit savoir
+            # que celui-ci ne sera pas suivi d'un autre, et que revenir ne tient qu'à lui.
+            msg += "\n\n_C'est mon dernier rappel — je ne reviendrai pas t'embêter. Le bot reste là quand tu veux._"
         if await deliver_text(s, msg):
             s["relance_sent"] = now.isoformat()
+            s["relances_sans_reponse"] = sans_reponse + 1
+            s["relances_envoyees"] = int(s.get("relances_envoyees") or 0) + 1
             session_manager.set(s.get("user_id"), s)
             sent += 1
+        elif sans_reponse != int(s.get("relances_sans_reponse") or 0):
+            session_manager.set(s.get("user_id"), s)   # garder le retour mesuré même si l'envoi rate
     logger.info(f"[relances] envoyees={sent}")
     return {"ok": True, "relances_envoyees": sent}
 
@@ -16663,13 +16773,18 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         s = session_manager.get(rid)
         if not s or s.get("relances_off"):
             continue
-        # Cap : pas plus d'une relance ciblée par fenêtre.
+        # Cap : pas plus d'une relance ciblée par fenêtre…
         ns = s.get("nudge_sent")
         try:
             if ns and datetime.fromisoformat(ns) > seuil:
                 continue
         except Exception:
             pass
+        # …et pas indéfiniment. Une offre peut rester « en attente » des mois : sans plafond,
+        # ce recruteur recevait la même invitation à acheter tous les deux jours, pour toujours.
+        ok_nudge, nudge_sans_reponse = _relance_cap(s, "nudge_sent", "nudge_sans_reponse")
+        if not ok_nudge:
+            continue
         chan = o.get("recruiter_channel") or s.get("channel") or "telegram"
         chat = o.get("recruiter_chat_id") or s.get("chat_id")
         if not chat:
@@ -16685,6 +16800,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         try:
             if await deliver_text({"channel": chan, "chat_id": str(chat)}, msg):
                 s["nudge_sent"] = now.isoformat()
+                s["nudge_sans_reponse"] = nudge_sans_reponse + 1
                 session_manager.set(rid, s)
                 sent += 1
         except Exception as e:
@@ -16854,8 +16970,44 @@ async def _check_health() -> dict:
             problems.append(f"Impossible d'interroger Telegram (getWebhookInfo) : {e}")
     if not [p for p in _LLM_PROVIDERS if p["key"]]:
         problems.append("Aucun fournisseur LLM configuré.")
+    bloques = fournisseurs_bloques()
+    for nom, etat in bloques.items():
+        problems.append(f"Fournisseur IA {nom} bloqué depuis {etat.get('depuis')} : "
+                        f"{_MOTIF_FOURNISSEUR.get(etat.get('motif'), 'refus')} "
+                        f"(HTTP {etat.get('code')}) → recharger les crédits ou remplacer la clé.")
     return {"ok": not problems, "problems": problems, "webhook": webhook, "version": VERSION,
+            "fournisseurs_bloques": bloques,
             "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+_MOTIF_FOURNISSEUR = {
+    "credits_epuises": "crédits épuisés",
+    "cle_refusee": "clé refusée (révoquée, expirée ou mal copiée)",
+    "acces_refuse": "accès refusé (quota de plan, ou modèle retiré de l'offre)",
+}
+
+
+async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: str) -> None:
+    """Prévient l'admin qu'un fournisseur IA ne répond plus pour une raison qui ne passera pas
+    toute seule. Branché sur `llm.set_alerte_fournisseur` au démarrage.
+
+    21/12/2026 — avant ça, des crédits épuisés chez Tchavi ne produisaient RIEN : la cascade
+    basculait sur les modèles gratuits, les comptes payants recevaient du gratuit sans le savoir,
+    et le seul témoin était une ligne de log. Le service ne tombe pas, il se dégrade : c'est
+    précisément le genre de panne qu'on ne voit pas sans alerte.
+    """
+    premium = nom.split("-")[0] in ("tchavi", "openrouter")
+    if motif == "retabli":
+        await _alert_admin(f"✅ *{nom} répond de nouveau.* La cascade IA est revenue à la normale.")
+        return
+    quoi = _MOTIF_FOURNISSEUR.get(motif, f"refus {code}")
+    suite = ("\n\nLe bot continue de répondre : la cascade est passée aux modèles gratuits. "
+             "Mais *le premium est éteint* — les comptes payants et l'admin reçoivent du gratuit "
+             "jusqu'à ce que ce soit réglé." if premium else
+             "\n\nLa cascade est passée au fournisseur suivant. Le bot répond toujours.")
+    await _alert_admin(f"💳 *Fournisseur IA bloqué · {nom}*\nHTTP {code} — {quoi}.{suite}\n\n"
+                       f"_Détail : {_md_clean(detail)[:150]}_\n"
+                       "_Une seule alerte par épisode. Le rétablissement sera signalé._")
 
 
 async def _alert_admin(text: str) -> None:
@@ -16944,6 +17096,10 @@ async def selfcheck(alert: int = 1, _auth: bool = Depends(verify_api_key)):
 @app.on_event("startup")
 async def _startup_alert():
     """Prévient l'admin quand l'API (re)démarre · utile pour repérer les redémarrages/coupures."""
+    # Branche l'alerte « fournisseur IA bloqué » (crédits épuisés, clé révoquée) AVANT le try :
+    # un échec du ping de démarrage ne doit pas emporter la surveillance avec lui, et elle doit
+    # être posée même sans admin Telegram, sinon un ADMIN_CHAT_ID ajouté plus tard ne recevrait rien.
+    set_alerte_fournisseur(_alerte_fournisseur_bloque)
     try:
         if (_ADMIN_IDS or ADMIN_CHAT_ID) and TELEGRAM_TOKEN and not cache.get("_startup_ping"):
             cache.set("_startup_ping", 1, ttl=90)   # évite le doublon entre les 2 workers uvicorn
