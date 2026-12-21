@@ -151,10 +151,57 @@ def test_un_bonjour_nest_pas_un_rate():
     """Sinon le journal se noie sous les salutations et ne mesure plus rien."""
     for m in ("bonjour", "Bonsoir", "merci", "Merci beaucoup", "ok", "d'accord",
               "ça marche", "oui", "non", "super", "à plus", "bye", "👍"):
-        assert main._ACQUIT_RE.match(m), m
+        assert main._est_politesse(m), m
     for m in ("je cherche un stage", "merci de m'aider à trouver du travail",
               "ok mais comment je fais pour le visa", "bonjour je veux un emploi"):
-        assert not main._ACQUIT_RE.match(m), m
+        assert not main._est_politesse(m), m
+
+
+# ── Le filtre doit reconnaître la façon dont les gens ÉCRIVENT, pas le dictionnaire ─────────
+# Mesuré, pas supposé : le rapport terrain du 20/12/2026 a remonté six messages « non
+# compris ». Trois n'étaient pas des ratés de routage, c'était du bruit que le filtre ne
+# reconnaissait pas — la moitié du signal perdue, et le signal sert à décider quelles routes
+# écrire. Le filtre connaissait « hello » mais pas « Hellooo », « bonjour. » mais pas
+# « Bonjour 👋 », et rien pour un message d'un seul caractère.
+
+@pytest.mark.parametrize("msg", [
+    "Bonjour 👋",          # émoji : la fin n'acceptait que [!?.…]
+    "Hellooo",             # voyelle étirée
+    "C",                   # un seul caractère, aucune demande possible
+    "salut 😊",
+    "Merciii",
+    "Salutttt",
+    "ok 👍",
+    "Bonjour !! 🙏",
+    "merci 🙏🙏",
+    "yoooo",
+    "cc 👋",
+    "ah ok 😅",
+])
+def test_le_bruit_reel_du_terrain_nest_pas_un_rate(msg):
+    assert main._est_politesse(msg), f"« {msg} » serait compté comme un raté de routage"
+
+
+@pytest.mark.parametrize("msg", [
+    "Ce que tu m'as envoyé est-il pour les devops ?",   # vraie question, vue le 16/12/2026
+    "T'as pas mis mon nom au complet",                  # vraie plainte, vue le 20/12/2026
+    "bonjour 👋 je cherche un emploi",                  # politesse PUIS demande
+    "merci 🙏 mais ça ne marche pas",
+    "okkk et pour le visa ?",
+])
+def test_une_vraie_demande_passe_le_filtre(msg):
+    assert not main._est_politesse(msg), f"« {msg} » serait étouffé comme une politesse"
+
+
+@pytest.mark.parametrize(("etire", "attendu"), [
+    ("Hellooo", "Hello"), ("Salutttt", "Salut"), ("Merciii", "Merci"),
+    ("bonne", "bonne"),          # double lettre INTERNE : on n'y touche pas
+    ("nouvelle", "nouvelle"),
+    ("appelle", "appelle"),
+])
+def test_le_degonflage_ne_mange_que_la_fin_des_mots(etire, attendu):
+    """« bonne journée » ne doit pas devenir « bone journée » : on ne dégonfle qu'en fin de mot."""
+    assert main._degonfle(etire) == attendu
 
 
 def test_un_message_sans_action_est_journalise():

@@ -164,3 +164,5 @@
 {"msg": "tu peux me trouver un stage", "attendu": "", "lot": 3, "source": "écrit"}
 {"msg": "combien de temps ça prend normalement", "attendu": "", "lot": 3, "source": "écrit"}
 {"msg": "il manque quels documents pour le dossier", "attendu": "", "lot": 3, "source": "écrit"}
+{"_": "lot 4 = TERRAIN. Messages réellement reçus, repris du rapport du bot. Surappris par construction (le détecteur a été corrigé dessus) : ils valent comme non-régression, pas comme mesure. Aucune donnée personnelle : les messages portant un nom, un numéro ou une adresse ne sont jamais recopiés ici, le dépôt est public."}
+{"msg": "T'as pas mis mon nom au complet", "attendu": "négatif", "lot": 4, "source": "terrain", "note": "20/12/2026 · reçu après l'envoi d'un CV rédigé par le bot · rapporté « Ce qui n'a pas marché : aucun »"}

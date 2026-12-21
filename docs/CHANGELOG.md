@@ -2,6 +2,81 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.63 — Le rapport qui devait nous apprendre quelque chose publiait un nom
+
+**Trois défauts, un seul rapport.** Le bot produit chaque semaine un rapport terrain : ce que
+les gens lui ont écrit, ce qu'il n'a pas compris, ce qui a cassé. Celui du 20 décembre a été lu
+ligne par ligne au lieu d'être cru. Les trois défauts étaient dedans, visibles.
+
+### 1. Le bloc « à coller » contenait le nom complet d'un utilisateur
+
+La section 2 du rapport porte l'en-tête **« À coller dans `tests/jeu_routage.jsonl` »**. Sous cet
+en-tête, une ligne dont le message était le **nom complet d'une personne** — cinq prénoms et
+patronymes, qu'elle avait écrits au bot juste après avoir reçu son CV.
+
+> `tests/jeu_routage.jsonl` est dans un dépôt **public**.
+
+Suivre l'instruction à la lettre publiait l'identité de quelqu'un sur GitHub. Et le format y
+pousse : un bloc `jsonl` prêt à coller n'existe que pour être collé sans relecture.
+
+On aurait pu ajouter « relis avant de coller ». Une consigne qui demande de relire ce qui est
+conçu pour ne pas l'être tient trois semaines. **Le rapport refuse donc lui-même de servir ces
+lignes** : `_donnee_personnelle()` écarte une adresse e-mail, un numéro de téléphone, et un
+message qui n'est qu'une suite de mots capitalisés. Le rapport annonce combien il a retiré et
+pourquoi, sans les recopier, et renvoie vers `/misses` sur le serveur.
+
+**Le biais est assumé et écrit dans le code** : « Erasmus Mundus » sera pris pour un nom et
+retiré du bloc. Ça coûte une ligne de jeu d'évaluation, et le rapport le dit. L'erreur inverse
+publie l'identité d'une personne et ne se rattrape pas — un dépôt public est cloné et indexé.
+Les deux erreurs ne pèsent pas le même poids, donc le seuil ne se règle pas au milieu.
+
+**Ce n'est pas une anonymisation**, et un test le dit explicitement pour que personne ne s'y
+fie : un nom glissé dans une phrase (« je m'appelle… ») passe. Le garde-fou couvre le cas que
+le rapport produit, pas tous les cas.
+
+### 2. La moitié des « messages non compris » n'étaient pas des messages
+
+Le rapport annonçait **6 messages sans route**. Trois étaient du bruit que le filtre de
+politesse ne reconnaissait pas :
+
+| Le message | Pourquoi il passait au travers |
+| --- | --- |
+| `Bonjour 👋` | la fin du motif n'acceptait que `[!?.…]` — un émoji en faisait un raté |
+| `Hellooo` | le filtre connaît « hello », pas la voyelle étirée |
+| `C` | un seul caractère, aucune demande possible, aucun traitement prévu |
+
+Trois faux ratés sur six, c'est la moitié du signal — et ce signal sert à décider quelles routes
+écrire. Un journal à moitié faux oriente le travail vers des problèmes qui n'existent pas.
+
+`_est_politesse()` remplace `_ACQUIT_RE` à ses quatre points d'appel : fin de message ouverte à
+tout ce qui n'est pas un mot, dégonflage des étirements, et un message d'un seul caractère
+traité comme du bruit. `_degonfle()` ne raccourcit qu'en **fin** de mot — sinon « bonne journée »
+deviendrait « bone journée ».
+
+### 3. Une plainte écrite noir sur blanc, rapportée comme « Aucun »
+
+Un utilisateur a reçu son CV rédigé par le bot et a répondu : **« T'as pas mis mon nom au
+complet. »** La section 3 du rapport, *« 🔴 Ce qui n'a pas marché (dit spontanément) »*,
+affichait : **« (0) · Aucun. »**
+
+La famille `_A_COTE` connaissait « tu as oublié » et « il manque ». Elle ne connaissait pas
+« pas mis », « pas complet », « incomplet », « tronqué », « à moitié » — c'est-à-dire la façon
+la plus courante de dire le reproche quand c'est un **document qu'on vient de recevoir**. Les
+accords manquaient aussi : « la liste n'est pas complète » ne tombait pas là où « le texte n'est
+pas complet » tombait.
+
+Mesure sur la famille étendue : **8 tournures sur 8** détectées, **0 faux positif** sur huit
+phrases voisines qui ne sont pas des plaintes (« je n'ai pas mis mon CV », « je cherche un
+travail à temps complet », « comment avoir un CV complet ? »). Le faux positif reste l'erreur
+chère : il prend une demande pour un avis, et la personne doit la retaper.
+
+**Un lot 4 « terrain » entre dans `tests/jeu_retours.jsonl`** : des messages réellement reçus.
+Comme le lot 1, il est surappris par construction — le détecteur a été corrigé dessus — donc il
+ne mesure rien, il empêche de reperdre ce qu'on a vu casser en vrai. Aucune donnée personnelle
+n'y entre, le dépôt est public.
+
+**Suite complète : 1666 passed, 1 skipped.** 1667 collectés, 57 fichiers, +60 tests.
+
 ## v4.62 — L'accès demandé a été accordé, et le flux qu'on attendait ne valait rien
 
 **L'appname ReliefWeb est arrivé.** Demandé le 20 décembre par leur formulaire, **approuvé le
