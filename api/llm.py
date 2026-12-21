@@ -88,6 +88,66 @@ def _stat(nom: str) -> dict:
                                        "json_invalide": 0, "ms_total": 0, "ms_max": 0,
                                        "dernier_echec": "", "derniere_ok": ""})
 
+
+# ── Fournisseur BLOQUÉ pour une raison qui ne passe pas toute seule (v4.61) ──────────────────
+# 21/12/2026 — question du Propriétaire : « est-ce que j'ai une alerte quand les crédits Tchavi
+# arrivent à une limite critique ? » Réponse : non, et c'était un trou. Un 402 (crédits épuisés)
+# ou un 401 (clé révoquée) n'est PAS dans _LLM_FALLBACK_STATUS : il levait un RuntimeError,
+# le `except Exception` de call_groq l'attrapait, et la cascade passait au fournisseur suivant
+# EN SILENCE. Résultat : le premium s'éteint, les comptes payants reçoivent des modèles gratuits,
+# et la seule trace est une ligne de log que personne ne lit en temps réel.
+#
+# Une panne transitoire (429, 503) se répare toute seule : on ne la signale pas. Une panne de
+# facturation ou d'authentification ne se répare QUE si quelqu'un paie ou remplace la clé.
+# C'est la différence qu'on code ici.
+_STATUT_NON_TRANSITOIRE = {401: "cle_refusee", 402: "credits_epuises", 403: "acces_refuse"}
+_FOURNISSEURS_BLOQUES: dict = {}
+_ALERTE_CB = None
+
+
+def set_alerte_fournisseur(cb) -> None:
+    """Branche la notification admin. `main.py` l'appelle au démarrage ; `llm.py` ne connaît
+    ni Telegram ni l'admin, et ne doit pas les connaître (il importerait main.py en boucle)."""
+    global _ALERTE_CB
+    _ALERTE_CB = cb
+
+
+def fournisseurs_bloques() -> dict:
+    """Copie de l'état, pour /sante, /qualite et le panel admin."""
+    return {k: dict(v) for k, v in _FOURNISSEURS_BLOQUES.items()}
+
+
+def _signaler(nom: str, code: int, detail: str) -> None:
+    """Enregistre le blocage et prévient l'admin, UNE SEULE FOIS par épisode.
+
+    Le cap n'est pas un détail : un fournisseur à crédits épuisés refuse CHAQUE appel. Alerter
+    à chaque fois noierait l'admin et l'alerte deviendrait du bruit qu'on apprend à ignorer —
+    exactement ce que fait `/api/selfcheck`, qui n'alerte que sur CHANGEMENT d'état.
+    """
+    motif = _STATUT_NON_TRANSITOIRE.get(code, "refus")
+    deja = _FOURNISSEURS_BLOQUES.get(nom)
+    _FOURNISSEURS_BLOQUES[nom] = {"code": code, "motif": motif, "detail": detail[:200],
+                                  "depuis": (deja or {}).get("depuis")
+                                  or datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if deja and deja.get("code") == code:
+        return
+    if _ALERTE_CB:
+        try:
+            asyncio.get_running_loop().create_task(_ALERTE_CB(nom, code, motif, detail[:200]))
+        except RuntimeError:
+            logger.error(f"[llm] {nom} bloqué ({motif}) — pas de boucle pour alerter")
+
+
+def _debloquer(nom: str) -> None:
+    """Appelé dès qu'un fournisseur répond de nouveau. Le rétablissement se dit aussi :
+    sinon l'admin recharge des crédits et ne sait pas si ça a repris."""
+    ancien = _FOURNISSEURS_BLOQUES.pop(nom, None)
+    if ancien and _ALERTE_CB:
+        try:
+            asyncio.get_running_loop().create_task(_ALERTE_CB(nom, 0, "retabli", ""))
+        except RuntimeError:
+            pass
+
 def llm_stats() -> dict:
     """Vue lisible : qui répond, à quelle vitesse, et ce qui casse."""
     out = []
@@ -147,6 +207,15 @@ class _LLMFallback(Exception):
     pass
 
 
+class _LLMBloque(Exception):
+    """Refus qui ne se répare pas tout seul : crédits épuisés, clé révoquée, accès retiré.
+    Porte le code pour que call_groq sache quoi signaler — un RuntimeError générique ne le
+    permettait pas, et c'est pour ça que le trou existait."""
+    def __init__(self, nom: str, code: int, detail: str):
+        super().__init__(f"{nom} {code}: {detail[:150]}")
+        self.nom, self.code, self.detail = nom, code, detail
+
+
 def _llm_parse_json(raw):
     """Parse JSON avec repli sur les fences ```json ... ```."""
     try:
@@ -170,6 +239,8 @@ async def _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_
     r = await http().post(prov["url"], headers={"Authorization": f"Bearer {prov['key']}"}, json=payload, timeout=28.0)
     if r.status_code in _LLM_FALLBACK_STATUS:
         raise _LLMFallback(f"{prov['name']} {r.status_code}")
+    if r.status_code in _STATUT_NON_TRANSITOIRE:
+        raise _LLMBloque(prov["name"], r.status_code, r.text)
     if r.status_code != 200:
         raise RuntimeError(f"{prov['name']} {r.status_code}: {r.text[:150]}")
     return r.json()["choices"][0]["message"]["content"]
@@ -183,6 +254,8 @@ async def _llm_gemini(prov, system_prompt, user_prompt, temperature, max_tokens,
     r = await http().post(f"{prov['url']}?key={prov['key']}", json=payload, timeout=28.0)
     if r.status_code in _LLM_FALLBACK_STATUS:
         raise _LLMFallback(f"gemini {r.status_code}")
+    if r.status_code in _STATUT_NON_TRANSITOIRE:
+        raise _LLMBloque(prov["name"], r.status_code, r.text)
     if r.status_code != 200:
         raise RuntimeError(f"gemini {r.status_code}: {r.text[:150]}")
     cands = r.json().get("candidates") or []
@@ -282,6 +355,8 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
                     break
                 c["ok"] += 1; c["ms_total"] += ms; c["ms_max"] = max(c["ms_max"], ms)
                 c["derniere_ok"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                if prov["name"] in _FOURNISSEURS_BLOQUES:
+                    _debloquer(prov["name"])
                 logger.info(f"[llm] via {prov['name']} ({model}) · {ms} ms · tier={tier} · ~{approx} tk")
                 global LAST_PROVIDER, LAST_MODEL
                 LAST_PROVIDER, LAST_MODEL = prov["name"], model
@@ -293,6 +368,14 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
                     await asyncio.sleep(1.0)
                 else:
                     logger.warning(f"[llm] bascule {prov['name']} après {int((time.monotonic()-t0)*1000)} ms : {f}")
+            except _LLMBloque as b:
+                # Crédits épuisés, clé révoquée, accès retiré. On bascule quand même — l'utilisateur
+                # ne doit pas payer l'addition d'un problème de facturation — mais on ne le tait pas.
+                last = b; c["erreurs"] += 1
+                c["dernier_echec"] = f"bloqué {b.code} ({_STATUT_NON_TRANSITOIRE.get(b.code, 'refus')})"
+                logger.error(f"[llm] {prov['name']} BLOQUÉ {b.code} : {b.detail[:150]}")
+                _signaler(prov["name"], b.code, b.detail)
+                break
             except Exception as e:
                 last = e; c["erreurs"] += 1
                 c["dernier_echec"] = f"{type(e).__name__}: {str(e)[:100]}"
@@ -501,7 +584,14 @@ async def build_profile_consensus(system_prompt: str, user_prompt: str, *, sourc
     """Construit un profil par CONSENSUS multi-modèles (voir en-tête de section).
     Renvoie un profil dict enrichi de profil["_meta"] = {method, confidence, providers,
     source_hash, built_at}. Repli propre sur une extraction simple si < 2 modèles dispos
-    ou en cas d'échec -> jamais de panne. Respecte le gating tier (premium filtré pour le gratuit)."""
+    ou si tout le panel échoue. Respecte le gating tier (premium filtré pour le gratuit).
+
+    CE QUE CETTE FONCTION NE GARANTIT PAS, corrigé le 20/12/2026. Elle a longtemps annoncé
+    « jamais de panne ». C'était faux : le repli de dernier recours est lui-même un appel à
+    `call_groq`, qui lève `HTTPException(503)` quand TOUS les fournisseurs sont indisponibles
+    en même temps. L'exception remonte donc jusqu'à l'appelant, qui DOIT la traiter. Un testeur
+    l'a vérifié pour nous en public : son CV est tombé pile sur cette fenêtre.
+    Le repli couvre la défaillance d'UN modèle, pas celle de la chaîne entière."""
     premium = _premium_allowed()
     names = _available_provider_names(premium)
     meta = {"method": "single", "confidence": {}, "providers": names[:1],
@@ -521,7 +611,9 @@ async def build_profile_consensus(system_prompt: str, user_prompt: str, *, sourc
     results = await asyncio.gather(
         *[_extract_on(n, system_prompt, user_prompt, temperature, max_tokens) for n in panel],
         return_exceptions=True)
-    cands = [(n, r) for n, r in zip(panel, results) if isinstance(r, dict) and r]
+    # strict=True : `gather` rend une réponse par modèle du panel, toujours. Si ce n'était
+    # plus vrai, les résultats seraient attribués au mauvais modèle — en silence.
+    cands = [(n, r) for n, r in zip(panel, results, strict=True) if isinstance(r, dict) and r]
     if not cands:
         # tous les modèles forcés ont échoué -> extraction standard avec repli interne
         profil = await call_groq(system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens)
@@ -590,7 +682,15 @@ async def embed_text(text: str):
 def _cosine(a, b) -> float:
     if not a or not b:
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
+    # Deux vecteurs de tailles différentes ne sont pas comparables. Ça n'arrive pas par bug
+    # mais par CACHE : un embedding calculé avec un ancien modèle, relu après un changement
+    # de modèle. `zip` tronquait sur le plus court et rendait un nombre — un score de
+    # similarité inventé, qui classait des offres. Mieux vaut pas de score qu'un faux score.
+    if len(a) != len(b):
+        logger.warning("[embed] vecteurs de tailles différentes (%d vs %d) : similarité ignorée",
+                       len(a), len(b))
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     if na == 0 or nb == 0:

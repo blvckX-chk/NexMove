@@ -25,8 +25,12 @@ jobs:
           pip install -r api/requirements.txt
           pip install pytest ruff
 
-      - name: Ruff (lint léger — errors only)
-        run: ruff check api/ --select=E9,F63,F7,F82 --output-format=github
+      # Palier 1 au complet (voir ruff.toml), sur api/, scripts/ ET tests/ — zéro signalement
+      # au 18/12/2026. La barrière ne gardait qu'un sous-ensemble de api/ : elle laissait
+      # passer tout ce qui venait d'être corrigé, et le compte serait remonté en une semaine.
+      # Le `--select` explicite a disparu : c'est ruff.toml qui décide, en un seul endroit.
+      - name: Ruff (palier 1 — api, scripts et tests)
+        run: ruff check api/ scripts/ tests/ --output-format=github
 
       - name: Compile (tous les modules Python de api/)
         run: python -m compileall -q api/

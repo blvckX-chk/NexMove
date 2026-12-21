@@ -12,6 +12,7 @@ import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re,
 import calendar
 import colorsys
 import html as _htmlmod
+import email.utils as _eut
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlparse, urljoin
@@ -69,18 +70,12 @@ logger = logging.getLogger("forge-nex")
 logger.addHandler(handler)
 logger.setLevel(logging.INFO)
 
-GROQ_API_KEY    = os.getenv("GROQ_API_KEY", "")
-GROQ_URL        = "https://api.groq.com/openai/v1/chat/completions"
-CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY", "")
-GEMINI_API_KEY   = os.getenv("GEMINI_API_KEY", "")
-# Modèles LLM configurables par env : les fournisseurs déprécient régulièrement leurs modèles,
-# on peut donc les corriger sans toucher au code (juste .env + redémarrage).
-GROQ_MODEL       = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_MODEL_FAST  = os.getenv("GROQ_MODEL_FAST", "openai/gpt-oss-20b")
-CEREBRAS_MODEL   = os.getenv("CEREBRAS_MODEL", "gpt-oss-120b")
-CEREBRAS_MODEL_FAST = os.getenv("CEREBRAS_MODEL_FAST", "gemma-4-31b")
-GEMINI_MODEL     = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")   # gemini-2.0-flash déprécié
-GEMINI_MODEL_FAST = os.getenv("GEMINI_MODEL_FAST", "gemini-2.5-flash-lite")
+# ── Clés et modèles LLM : ILS APPARTIENNENT À `llm.py` ──────────────────────────────────
+# Retirés d'ici le 18/12/2026. Ils y étaient définis une première fois, puis RE-IMPORTÉS de
+# `llm.py` plus bas — et l'import gagne, toujours. Les copies d'ici ne servaient donc à rien,
+# sauf à mentir : `CEREBRAS_MODEL_FAST` valait « gemma-4-31b » ici et « llama3.1-8b » dans
+# `llm.py`. Personne ne lisait celle d'ici, donc personne ne l'a jamais vu.
+# Un seul propriétaire par constante. `main` les reçoit par l'import de `llm.py`.
 TRAD_MAX_CARACTERES = 3000   # au-delà, la coupe est ANNONCÉE (voir /traduire)
 OCR_LANG        = os.getenv("OCR_LANG", "fra+eng")   # packs tesseract requis: tesseract-ocr-fra tesseract-ocr-eng
 OCR_MAX_PAGES   = int(os.getenv("OCR_MAX_PAGES", "8"))
@@ -96,33 +91,21 @@ def _ocr_available() -> bool:
     except Exception:
         return False
 FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
-def _read_telegram_token():
-    tok = os.getenv("TELEGRAM_TOKEN", "") or os.getenv("TELEGRAM_BOT_TOKEN", "")
-    if tok:
-        return tok.strip()
-    for _p in ("data/telegram_token.txt", "/app/data/telegram_token.txt", "telegram_token.txt"):
-        try:
-            with open(_p) as _f:
-                _v = _f.read().strip()
-                if _v:
-                    return _v
-        except Exception:
-            pass
-    return ""
-
-TELEGRAM_TOKEN  = _read_telegram_token()
+# ── Jetons des canaux : ILS APPARTIENNENT À `channels.py` ───────────────────────────────
+# `TELEGRAM_TOKEN`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` et `MESSENGER_TOKEN` étaient
+# définis ici ET ré-importés de `channels.py` : l'import gagnait, et `_read_telegram_token`
+# existait en double, mot pour mot, dans les deux fichiers. Deux copies d'une lecture de
+# jeton, c'est deux endroits à corriger le jour où elle change — et un seul qu'on corrige.
+# Retirés le 18/12/2026 ; l'import de `channels.py` est désormais en haut, avec les autres.
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.51.0"
-WHATSAPP_TOKEN      = os.getenv("WHATSAPP_TOKEN", "")
-WHATSAPP_PHONE_ID   = os.getenv("WHATSAPP_PHONE_ID", "")
+VERSION         = "4.62"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
 META_APP_SECRET     = os.getenv("META_APP_SECRET", "")
-MESSENGER_TOKEN     = os.getenv("MESSENGER_TOKEN", "")
 MESSENGER_VERIFY_TOKEN = os.getenv("MESSENGER_VERIFY_TOKEN", "nexmove_verify")
 # --- Contact / support : où renvoyer les messages /contact ---
 ADMIN_CHAT_ID       = os.getenv("ADMIN_CHAT_ID", "")   # chat_id Telegram principal (forward /contact). Tape /id pour le connaître.
@@ -203,7 +186,7 @@ def _offre_apprentissage(offre: dict) -> bool:
                for m in _METIERS_MANUELS)
 
 
-def _diffusion_cost(n_targets: int, tous: bool = False, offre: dict = None) -> int:
+def _diffusion_cost(n_targets: int, tous: bool = False, offre: dict | None = None) -> int:
     """Crédits consommés par une diffusion. Barème simple et CONFIGURABLE (à affiner selon les
     critères business) : plancher + 1 crédit par tranche de destinataires + surcoût si « à tous ».
 
@@ -273,6 +256,17 @@ ADZUNA_APP_KEY  = os.getenv("ADZUNA_APP_KEY", "")
 ADZUNA_COUNTRIES = [c.strip().lower() for c in os.getenv("ADZUNA_COUNTRY", "fr,ca,be,gb,de").split(",") if c.strip()][:8]
 # Requêtes de secours si aucun mot-clé utilisateur n'est disponible.
 ADZUNA_QUERIES  = [q.strip() for q in os.getenv("ADZUNA_QUERIES", "developpeur,data,ingenieur").split(",") if q.strip()]
+# ReliefWeb API v2 · emplois humanitaires / ONG, filtrables PAR PAYS (le flux RSS, lui, est mondial
+# et ne sert quasiment jamais le Bénin). L'« appname » est délivré par ReliefWeb sur demande ; il
+# identifie l'appelant pour leurs quotas. Il vit dans le .env du serveur, JAMAIS dans le dépôt.
+# Sans appname, fetch_reliefweb() ne fait aucun appel — on ne frappe pas leur API sans être identifié.
+RELIEFWEB_APPNAME = os.getenv("RELIEFWEB_APPNAME", "").strip()
+# Noms de pays tels que ReliefWeb les épelle (accents et apostrophes compris) — vérifiés par facette
+# le 21/12/2026, pas supposés. Un nom mal orthographié ne lève pas d'erreur : il remonte zéro offre.
+RELIEFWEB_PAYS = [p.strip() for p in os.getenv(
+    "RELIEFWEB_PAYS",
+    "Benin,Togo,Niger,Nigeria,Ghana,Senegal,Mali,Burkina Faso,Côte d'Ivoire,Cameroon,Chad,Guinea",
+).split(",") if p.strip()][:25]
 # Veille : par défaut, la collecte NE lance PAS un appel LLM (osint Tavily) par utilisateur · sinon les
 # quotas gratuits explosent (429) avec beaucoup de testeurs. Le digest s'appuie sur le pool de sources
 # (RSS + Adzuna + EURAXESS + arbeitnow) matché par profil. L'osint complet reste dispo à la demande (/mobilite).
@@ -372,7 +366,7 @@ async def _rate_limit_mw(request: Request, call_next):
 # à chaque appel sortant (LLM, Tavily, Telegram, WhatsApp, Messenger). Le timeout est passé par requête.
 # ── Client HTTP partagé extrait dans http_client.py (PR-B) ──
 import httpx  # noqa: F401 — façade : des tests remplacent main.httpx
-from http_client import http, shutdown_http  # noqa: F401
+from http_client import http, shutdown_http
 
 @app.on_event("shutdown")
 async def _shutdown_http():
@@ -406,11 +400,32 @@ class MobilityRequest(BaseModel):
     contraintes: dict = Field(default={})
 
 # ── IA (LLM + embeddings + vision) extraite dans llm.py (PR-B) ──
-from llm import (call_groq, embed_text, semantic_scores, analyze_cv_image_vision, set_allow_premium,
+# Deux groupes, et la séparation n'est pas cosmétique : le premier est appelé par main, le
+# second ne l'est pas. Une exemption posée sur un import de douze lignes ne dit pas QUELS
+# noms elle couvre ; elle finit par couvrir un oubli. Chaque ré-export est sur sa ligne.
+# `GROQ_API_KEY` et `CEREBRAS_API_KEY` ont été retirés de cette liste le 18/12/2026 : ils
+# n'étaient ni appelés par main, ni lus par un test. Ils restent lisibles sous `llm.X`.
+from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_allow_premium,
                  build_profile_consensus, profile_source_hash,
-                 analyze_screenshot_vision, analyze_image_question, extract_text_vision, transcribe_audio,
-                 _embeddings_available, _LLM_PROVIDERS, GEMINI_API_KEY, GEMINI_MODEL,
-                 GROQ_API_KEY, CEREBRAS_API_KEY, TCHAVI_API_KEY)  # noqa: F401,F811
+                 analyze_screenshot_vision, analyze_image_question, extract_text_vision,
+                 transcribe_audio, _embeddings_available, _LLM_PROVIDERS,
+                 GEMINI_API_KEY, TCHAVI_API_KEY,
+                 set_alerte_fournisseur, fournisseurs_bloques)
+# Ré-exportés seulement : main ne les appelle pas, les tests les atteignent sous `main.X`.
+from llm import embed_text      # noqa: F401 — façade (tests/test_units.py)
+from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête de fichier)
+
+# ── Canaux (Telegram/WhatsApp/Messenger) extraits dans channels.py (PR-C) ──
+# Remonté ici le 18/12/2026 : l'import vivait 10 700 lignes plus bas, si bien que les jetons
+# qu'il apporte n'existaient qu'à partir de ce point-là. `channels.py` ne dépend que de
+# `http_client`, donc rien n'imposait cette place. `_mime_for` et `edit_message` ne sont pas
+# appelés par main : ils sont RÉ-EXPORTÉS (voir la note sur les imports, en tête de fichier).
+from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
+    TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
+    _mime_for, send_message, edit_message, answer_callback, _send_telegram_document,
+    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
+    fb_text, fb_menu, fb_document, tg_get_file,
+)
 
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
@@ -2175,22 +2190,29 @@ kinesitherapeute dentaire dentiste ambulancier hopital hôpital clinique secouri
 droit juridique juriste avocat notaire huissier greffe justice contentieux fiscalite fiscalité
 comptabilite comptabilité comptable gestion finance financier audit paie fiscal tresorerie
 banque bancaire microfinance assurance credit crédit guichet caisse caissier caissiere
-btp batiment bâtiment maconnerie maçonnerie macon maçon coffrage ferraillage carrelage
+btp batiment bâtiment maconnerie maçonnerie macon maçon coffrage ferraillage carrelage carreleur
 peinture plomberie plombier electricite électricité electricien électricien menuiserie
 menuisier soudure soudeur metallerie serrurerie charpente couverture topographie geometre
 géomètre genie génie travaux chantier conducteur
 mecanique mécanique mecanicien mécanicien automobile moto tolerie tôlerie carrosserie
 frigoriste climatisation froid maintenance industriel industrielle usinage chaudronnerie
-agriculture agricole agronomie agronome elevage élevage volaille aviculture pisciculture
-peche pêche maraichage maraîchage semence irrigation agroalimentaire agro transformation
+agriculture agricole agriculteur agricultrice agronomie agronome elevage élevage eleveur éleveur
+eleveuse éleveuse volaille aviculture aviculteur pisciculture piscicultrice
+peche pêche pecheur pêcheur pecheuse pêcheuse maraicher maraîcher maraichere maraîchère
+maraichage maraîchage semence irrigation agroalimentaire agro transformation
 veterinaire vétérinaire foresterie environnement assainissement eau
-logistique transport chauffeur conduite magasinier magasinage stock entrepot entrepôt
+logistique transport transporteur transporteuse chauffeur chauffeuse conduite magasinier
+magasiniere magasinière magasinage stock entrepot entrepôt
 approvisionnement achat achats douane transit dedouanement dédouanement fret manutention
 commerce vente vendeur vendeuse commercial marchandisage caisse boutique distribution
 marketing communication publicite publicité relation clientele clientèle
-hotellerie hôtellerie restauration cuisine cuisinier patisserie pâtisserie boulangerie
+hotellerie hôtellerie restauration restaurateur restauratrice cuisine cuisinier cuisiniere
+cuisinière patisserie pâtisserie patissier pâtissier patissiere pâtissière boulangerie
+boulanger boulangere boulangère
 serveur serveuse reception réception tourisme guide evenementiel événementiel traiteur
-couture mode stylisme styliste modelisme broderie textile tissage teinture maroquinerie
+couture couturier couturiere couturière mode stylisme styliste modelisme
+broderie brodeur brodeuse textile tissage tisserand teinture teinturier teinturiere
+teinturière maroquinerie maroquinier
 coiffure coiffeur coiffeuse esthetique esthétique beaute beauté cosmetique cosmétique
 manucure barbier
 securite sécurité surveillance gardiennage protection incendie
@@ -3929,7 +3951,7 @@ _SANS_ECHEANCE = ("rolling", "permanent", "en continu", "toute l'année", "toute
 _PEUT_ETRE_SANS_ECHEANCE = ("ouvert", "ouverte", "à venir", "a venir", "prochaine")
 
 
-def _lit_dates_limite(text) -> list:
+def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
     """Lit TOUTES les dates d'échéance d'un texte, triées. Liste vide si rien de datable.
 
     Pourquoi toutes, et pas la première : mesuré le 14/12/2026 sur 285 offres réelles, une
@@ -3943,6 +3965,18 @@ def _lit_dates_limite(text) -> list:
     (« 15 janvier 2026 », « 17 nov. 2026 »), l'anglais (« November 17, 2026 ») et le mois
     seul (« janvier 2026 »), pris à la fin du mois — sans date précise, on laisse
     sa chance à l'offre jusqu'au dernier jour.
+
+    `sans_annee` : lit aussi « 27 décembre », sans année. Ajouté le 18/12/2026 avec l'ANIP,
+    où 8 des 11 offres relevées écrivent « Date limite pour postuler : dimanche 27 décembre
+    à 23h59 mn (heure de Cotonou) » — sans année. Sans ce mode, aucune échéance n'était lue
+    et l'offre restait affichée indéfiniment après sa clôture.
+    L'année retenue est celle de l'occurrence la PLUS PROCHE du jour de lecture : le 18
+    décembre, « 27 décembre » est dans neuf jours et non dans un an ; le 2 janvier, c'est
+    six jours plus tôt et l'offre est bien close.
+    DÉFAUT À FAUX, ET C'EST VOLONTAIRE : sans année, « publié le 3 novembre » deviendrait
+    une date limite et ferait disparaître une offre ouverte. Ce mode ne s'emploie donc que
+    là où un mot d'échéance précède la date — c'est-à-dire dans `_echeance_de_loffre`, qui
+    ne lit que la fenêtre qui suit « date limite », « deadline », « avant le »…
     """
     t = str(text or "").lower().strip()
     if not t or any(k in t for k in _SANS_ECHEANCE):
@@ -3985,6 +4019,20 @@ def _lit_dates_limite(text) -> list:
         mois = _FR_MONTHS.get(m.group(2))
         if mois:
             _ajoute(int(m.group(3)), mois, int(m.group(1)) if m.group(1) else 31)
+    # « 27 décembre », sans année — uniquement sur demande (voir la docstring).
+    if sans_annee:
+        ref = aujourdhui or datetime.now(timezone.utc).date()
+        for m in re.finditer(r"\b(\d{1,2})(?:er)?\s+([a-zéûôà]{3,})\.?(?!\s*,?\s*20\d{2})", t):
+            mois = _FR_MONTHS.get(m.group(2))
+            if not mois:
+                continue
+            jour = int(m.group(1))
+            proches = []
+            for an in (ref.year - 1, ref.year, ref.year + 1):
+                fin = calendar.monthrange(an, mois)[1]
+                d = date(an, mois, min(max(jour, 1), fin))
+                proches.append((abs((d - ref).days), d))
+            vues.add(min(proches)[1])
     return sorted(vues)
 
 
@@ -4021,7 +4069,8 @@ def _echeance_de_loffre(titre: str, resume: str = "") -> str:
     trouvees = []
     for m in _MOTS_ECHEANCE.finditer(txt):
         fenetre = txt[m.end():m.end() + _FENETRE_ECHEANCE]
-        trouvees += _lit_dates_limite(fenetre)
+        # `sans_annee` est sûr ICI, et seulement ici : la fenêtre suit déjà un mot d'échéance.
+        trouvees += _lit_dates_limite(fenetre, sans_annee=True)
     if not trouvees:
         return ""
     return max(trouvees).isoformat()
@@ -8711,7 +8760,10 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         champs = [c.strip() for c in raw.split("|")]
         if raw and len(champs) >= 3:
             typ_in = champs[0].lower()
-            typ = next((x for x in ("emploi", "stage", "bourse", "fellowship", "formation", "ong") if x in typ_in), "emploi")
+            # « financement » et « benevolat » ajoutés le 19/12/2026 avec la séparation du type
+            # « ong ». L'ordre compte : on teste par inclusion, donc le mot le plus long d'abord
+            # quand l'un contient l'autre. Ici aucun ne contient l'autre, mais la règle reste.
+            typ = next((x for x in TYPES_DE_SOURCE if x in typ_in), "emploi")
             titre = champs[1]
             url = champs[2]
             resume = champs[3] if len(champs) > 3 else ""
@@ -8732,7 +8784,8 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         else:
             msg = ("➕ *Ajouter une offre manuellement*\n"
                    "`/offre <type> | <titre> | <url> | <description> | <local|intl>`\n\n"
-                   "Types : emploi, stage, bourse, fellowship, formation, ong.\n"
+                   "Types : emploi, stage, bourse, fellowship, formation, ong, financement, benevolat.\n"
+                   "_ong_ = un poste DANS une ONG · _financement_ = une subvention pour un projet · _benevolat_ = un engagement non rémunéré.\n"
                    "Exemple :\n"
                    "`/offre emploi | Développeur PHP · Cotonou | https://exemple.com/offre | CDI, 2 ans d'XP | local`\n\n"
                    "L'offre rejoint la veille et est proposée aux profils qui correspondent.")
@@ -9660,7 +9713,6 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                 cv_buf = await asyncio.to_thread(build_cv_pdf, profil, pack.get("titre_poste") or cible_desc, pack.get("resume_professionnel", ""), competences, watermark=not _is_premium(session))
                 lm_buf = await asyncio.to_thread(build_letter_pdf, profil, pack.get("lettre_objet") or f"Candidature · {cible_desc}", pack.get("lettre_corps", ""), watermark=not _is_premium(session))
                 nom = _slug(profil.get("identite", {}).get("nom", "candidat"))
-                chat_id = session.get("chat_id")
                 ok_cv = await deliver_file(session, f"CV_ATS_{nom}.pdf", cv_buf.getvalue(), f"📄 CV *ATS* adapté · {cible_desc[:50]}")
                 ok_lm = await deliver_file(session,f"LM_{nom}.pdf", lm_buf.getvalue(), f"✉️ Lettre de motivation · {cible_desc[:50]}")
                 # On garde le contenu généré pour fournir le Word À LA DEMANDE (moins d'encombrement) et
@@ -9934,7 +9986,6 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
                 cv_buf = await asyncio.to_thread(build_cv_pdf, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
                 lm_buf = await asyncio.to_thread(build_letter_pdf, profil, r.get("objet") or f"Projet d'études · {cible_desc}", r.get("corps", ""), watermark=not _is_premium(session))
                 nom = _slug(ident.get("nom", "candidat"))
-                chat_id = session.get("chat_id")
                 await deliver_file(session,f"CV_{nom}.pdf", cv_buf.getvalue(), "📄 CV")
                 await deliver_file(session,f"Projet_{nom}.pdf", lm_buf.getvalue(), "✍️ Lettre / projet d'études")
                 if _DOCX_OK:
@@ -10277,7 +10328,9 @@ def extract_text_pdf(pdf_bytes: bytes) -> str:
         doc.close()
         text = text.strip()
     except Exception as e:
-        raise HTTPException(422, f"Lecture PDF impossible: {e}")
+        # `from e` : la cause d'origine reste dans la trace du serveur. Sans elle, le
+        # journal ne montre que le 422 et on ne sait plus POURQUOI le PDF a résisté.
+        raise HTTPException(422, f"Lecture PDF impossible: {e}") from e
     # PDF scanné / image : le texte embarqué est vide ou trop court -> bascule OCR
     if len(text) < 50:
         ocr_text = _ocr_pdf(pdf_bytes)
@@ -10299,7 +10352,7 @@ def extract_text_docx(data: bytes) -> str:
                         parts.append(cell.text)
         return "\n".join(parts).strip()
     except Exception as e:
-        raise HTTPException(422, f"Lecture DOCX impossible: {e}")
+        raise HTTPException(422, f"Lecture DOCX impossible: {e}") from e
 
 def extract_text_image(img_bytes: bytes) -> str:
     """OCR d'une image (JPG/PNG/HEIC…) via tesseract."""
@@ -10842,7 +10895,7 @@ def _cv_experience_blocks(experience, s_body, s_bullet):
     return out
 
 def build_cv_pdf(profil: dict, titre: str, resume: str, competences: list, style: str = "ats",
-                 watermark: bool = False, template: str = None) -> io.BytesIO:
+                 watermark: bool = False, template: str | dict | None = None) -> io.BytesIO:
     """style='ats' : sobre, noir, une colonne -> lisible par les robots de tri (ATS).
     style='graphic' : modèle graphique — une clé de _CV_TEMPLATES, ou un modèle fabriqué à la
     demande (dictionnaire), passé dans `template`."""
@@ -11119,13 +11172,6 @@ def build_letter_docx(profil: dict, objet: str, corps: str, watermark: bool = Fa
         _docx_watermark_footer(d)
     buf = io.BytesIO(); d.save(buf); return buf
 
-# ── Canaux (Telegram/WhatsApp/Messenger) extraits dans channels.py (PR-C) ──
-from channels import (
-    TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
-    _mime_for, send_message, edit_message, answer_callback, _send_telegram_document,
-    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
-    fb_text, fb_menu, fb_document, tg_get_file,
-)
 
 def get_menu(session, key):
     if key == "find":
@@ -11641,6 +11687,11 @@ async def _process_bug_screenshot(session, data, filename, caption=""):
     else:
         await deliver_text(session, "📝 Capture bien reçue (enregistrée, l'équipe la verra). Merci pour ton retour.")
 
+# Pause avant le second essai d'analyse de CV. Une surcharge de fournisseur LLM passe en
+# quelques secondes ; deux secondes suffisent à la laisser retomber sans faire attendre.
+CV_ANALYSE_RETRY_PAUSE_S = 2.0
+
+
 async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
     uid = session.get("user_id")
     set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
@@ -11855,9 +11906,28 @@ Document: {cv_text[:6000]}"""
                 profil = await build_profile_consensus(system, prompt, source_text=cv_text[:6000],
                                                        temperature=0.1, max_tokens=3500)
             except Exception as e:
-                logger.error(f"[cv] analyse LLM échouée: {e}")
-                await deliver_text(session, "⏳ Le service d'analyse est momentanément indisponible. Renvoie ton CV dans une minute · je m'en occupe dès que possible.")
-                return
+                # 20/12/2026 — un testeur a reçu ce message, et l'a publié en capture. Deux défauts,
+                # pas un :
+                #  1. on abandonnait au PREMIER échec. `call_groq` lève une 503 quand TOUS les
+                #     fournisseurs tombent en même temps, ce qui dure quelques secondes. On réessaie
+                #     une fois ; deux échecs d'affilée, eux, ne sont plus un incident passager.
+                #  2. le message promettait « je m'en occupe dès que possible » et le `return` juste
+                #     en dessous ne s'occupait de rien : rien n'était mis en file, le CV n'était pas
+                #     gardé, personne ne revenait. CONSEILLER_PERSONA interdit au modèle d'annoncer
+                #     une action au futur qu'il ne fait pas — « une promesse non tenue coûte plus
+                #     qu'un refus clair ». Un texte écrit en dur ne s'en dispense pas.
+                logger.warning(f"[cv] analyse LLM échouée, second essai dans {CV_ANALYSE_RETRY_PAUSE_S} s : {e}")
+                try:
+                    await asyncio.sleep(CV_ANALYSE_RETRY_PAUSE_S)
+                    profil = await build_profile_consensus(system, prompt, source_text=cv_text[:6000],
+                                                           temperature=0.1, max_tokens=3500)
+                    logger.info("[cv] analyse LLM réussie au second essai")
+                except Exception as e2:
+                    logger.error(f"[cv] analyse LLM échouée deux fois: {e2}")
+                    await deliver_text(session, "⏳ Mes modèles d'analyse ne répondent pas en ce moment. "
+                                                "Ton CV n'a pas été analysé, et je ne l'ai pas gardé : "
+                                                "renvoie-le dans quelques minutes.")
+                    return
     if not isinstance(profil, dict) or not profil:
         await deliver_text(session, "😕 Je n'ai pas réussi à lire ce CV. Renvoie-le (PDF avec texte sélectionnable) ou réessaie dans un instant.")
         return
@@ -12347,7 +12417,7 @@ def _invention_issues(corps: str, profil_blob: str) -> list:
             break
     return issues
 
-def _projet_issues(corps: str, facts: list = None, target_terms=None) -> list:
+def _projet_issues(corps: str, facts: list | None = None, target_terms=None) -> list:
     """QC d'un projet d'études / lettre (hors generate_pack, ex. /dossier) : longueur, placeholder,
     clichés d'IA, ancrage profil, et SPÉCIFICITÉ au programme visé."""
     issues = []
@@ -12369,7 +12439,8 @@ def _projet_issues(corps: str, facts: list = None, target_terms=None) -> list:
         issues.append("non spécifique au programme visé")
     return issues
 
-def _pack_quality_issues(pack: dict, cible_desc: str = "", facts: list = None, target_terms=None) -> list:
+def _pack_quality_issues(pack: dict, cible_desc: str = "", facts: list | None = None,
+                         target_terms=None) -> list:
     """Vérification de sortie GÉNÉRIQUE d'un pack CV+lettre avant envoi.
     Retourne la liste des problèmes détectés (vide = sortie saine).
     `facts` = éléments CONCRETS du profil (orgs, diplômes, compétences) ; si fourni, on vérifie
@@ -12424,7 +12495,8 @@ def _offer_ctx_txt(offer_ctx: dict) -> str:
         bits.append("exigences clés: " + " ; ".join(crit))
     return " | ".join(bits)
 
-async def generate_pack(profil: dict, cible_desc: str, type_cible: str = "emploi", offer_ctx: dict = None,
+async def generate_pack(profil: dict, cible_desc: str, type_cible: str = "emploi",
+                        offer_ctx: dict | None = None,
                         correction: str = "") -> dict:
     ident = profil.get("identite", {})
     competences = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:12]
@@ -12619,7 +12691,12 @@ async def generate_documents(request: GenerateDocumentsRequest, _auth: bool = De
     profil, offre = request.profil, request.offre
     titre = offre.get("title", offre.get("titre", "Poste"))
     entreprise = offre.get("company", offre.get("entreprise", "Organisation"))
-    type_cible = "bourse" if str(offre.get("type", "")).lower() in ("bourse", "fellowship", "scholarship") else "emploi"
+    # « financement » rejoint la cible « bourse » (ajouté le 19/12/2026 avec la séparation du
+    # type « ong ») : un dossier de subvention se défend par une lettre de motivation et un
+    # projet, pas par un CV d'embauche. « benevolat » reste en « emploi » : on y postule à un
+    # poste, même non rémunéré. Les deux tombaient en « emploi » tant qu'ils s'appelaient « ong ».
+    type_cible = ("bourse" if str(offre.get("type", "")).lower()
+                  in ("bourse", "fellowship", "scholarship", "financement") else "emploi")
     cible_desc = f"{titre} · {entreprise}"
     _oc = {"titre": titre, "organisation": entreprise,
            "criteres": [str(c) for c in (offre.get("criteres") or offre.get("requirements") or []) if str(c).strip()][:5],
@@ -12714,6 +12791,111 @@ def _result_pays_exclu(src: dict, exclus: set) -> bool:
             if re.search(rf"(?<![{_WORD_EDGE}]){re.escape(alias)}(?![{_WORD_EDGE}])", hay):
                 return True
     return False
+
+# ── ÉLIGIBILITÉ PAR NATIONALITÉ, posée le 20/12/2026 ──────────────────────────────────────
+# LE DÉFAUT. `nationalite` était demandée à l'utilisateur pendant l'onboarding et n'agissait
+# NULLE PART : treize occurrences dans le code, toutes dans la collecte, un schéma JSON, un
+# récapitulatif ou une chaîne de prompt. Aucune dans un tri ni dans un score. Pendant ce temps
+# `pays_exclus` — ce que l'utilisateur ne VEUT pas — était, lui, filtré de façon déterministe
+# par `_result_pays_exclu`. Autrement dit : on respectait rigoureusement « pas la France » et
+# pas du tout « je suis béninois, cette bourse est réservée aux Indiens ».
+#
+# CE QUE ÇA COÛTAIT, MESURÉ. 30 sources actives échantillonnées, 242 titres lus le 19/12 :
+# 14 titres (5,8 %) excluent explicitement un candidat béninois — « Commonwealth Youth Awards »
+# (le Bénin n'est pas membre du Commonwealth), « ELEVATE UNNATI Startup Grant (India) »,
+# « Essay Competition For Nigerians », « Bursary for South African Students ». Et c'est un
+# PLANCHER : on ne lit ici que le titre, l'URL et le début de l'extrait, alors qu'une
+# restriction de nationalité vit le plus souvent dans le corps de l'annonce.
+# `scripts/sonde-eligibilite.py` reproduit ce chiffre.
+#
+# POURQUOI ON EXCLUT ICI, ALORS QU'AILLEURS ON PRÉFÈRE AVERTIR. Une offre réservée à une autre
+# nationalité n'est pas « moins pertinente », elle est IMPOSSIBLE. La proposer, c'est faire
+# postuler dans le vide — le même tort que la source gelée de la v4.54. On exclut donc, mais
+# seulement sur des marques EXPLICITES, et jamais sans avoir cherché une marque d'inclusion.
+#
+# TROIS GARDE-FOUS, parce qu'une exclusion à tort cache une vraie opportunité :
+#   1. UNE MARQUE D'INCLUSION BAT UNE MARQUE DE RESTRICTION. « Scholarships for African
+#      Students, including Benin » contient « African » : on garde, quoi qu'il y ait d'autre.
+#   2. ON S'ABSTIENT QUAND ON NE SAIT PAS. Nationalité illisible, pays du candidat inconnu de
+#      nos tables : on ne filtre rien. On ne condamne pas une offre sur une mesure qu'on n'a
+#      pas pu faire — même règle que `flux_gele`.
+#   3. ON NE VIDE JAMAIS LE POOL. L'appelant garde la liste d'origine si le filtre a tout pris.
+
+# Pays membres du Commonwealth : « Commonwealth » n'est PAS une exclusion en soi — un Ghanéen
+# ou un Nigérian y est éligible, un Béninois non. La liste est volontairement limitée aux pays
+# que `_NAT_PAYS` sait reconnaître ; pour tout autre, la règle 2 s'applique et on s'abstient.
+_COMMONWEALTH = {
+    "Afrique du Sud", "Cameroun", "Gabon", "Ghana", "Kenya", "Nigeria", "Ouganda", "Rwanda",
+    "Tanzanie", "Togo", "Zambie", "Canada", "Inde", "Royaume-Uni", "Australie", "Bangladesh",
+    "Pakistan", "Singapour", "Malaisie",
+}
+
+# Chaque motif décrit une restriction EXPLICITE et nomme les pays qu'elle admet. Les motifs
+# sont volontairement étroits : on préfère laisser passer une offre restreinte (l'utilisateur
+# le verra sur la page) que bloquer une offre ouverte (il ne la verra jamais).
+_RESTRICTIONS_NATIONALITE: list[tuple[str, set]] = [
+    (r"\bfor\s+indians?\b|\(\s*india\s*\)|\bindian\s+(startups?|students?|nationals?|citizens?)\b", {"Inde"}),
+    (r"\bfor\s+nigerians?\b|\(\s*nigeria\s*\)|\bnigerian\s+(students?|citizens?|nationals?)\b", {"Nigeria"}),
+    (r"\bfor\s+ghanaians?\b|\(\s*ghana\s*\)|\bghanaian\s+(students?|citizens?)\b", {"Ghana"}),
+    (r"\bfor\s+kenyans?\b|\(\s*kenya\s*\)|\bkenyan\s+(students?|citizens?)\b", {"Kenya"}),
+    # « driver entrepreneurs » figurait ici : un motif écrit sur UN titre observé. Remplacé par
+    # une liste de qualifiants courants — on vise la forme « South African <qui> », pas un cas.
+    # [\s-] et non \s : « South-African » (trait d'union) échappait au motif. Trouvé par un
+    # test le 20/12/2026, pas par une relecture — et c'est bien pour ça qu'on écrit les tests.
+    (r"\bfor\s+south[\s-]+africans?\b|"
+     r"\bsouth[\s-]+african\s+(students?|citizens?|nationals?|residents?|entrepreneurs?|youth)\b",
+     {"Afrique du Sud"}),
+    (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", {"États-Unis"}),
+    (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b",
+     {"France", "Allemagne", "Belgique", "Espagne", "Italie", "Portugal", "Pays-Bas"}),
+    (r"\bcommonwealth\b", _COMMONWEALTH),
+]
+
+# Une marque d'INCLUSION : si elle est là, on ne filtre pas, quelle que soit la restriction
+# trouvée à côté. Le Bénin est africain, francophone, et pays en développement ; ces mots
+# ouvrent donc l'offre à un candidat béninois même si le titre nomme un autre pays ailleurs.
+# FUITE CORRIGÉE le 20/12/2026, trouvée en mesurant ce garde-fou contre lui-même : `\bafrican?\b`
+# matche « South African ». Trois offres sud-africaines étaient donc ÉPARGNÉES par la règle
+# d'inclusion alors qu'elles sont fermées à un Béninois (« Bursary for South African Students »).
+# Un garde-fou qui protège l'offre qu'il devait écarter est pire qu'une absence de garde-fou :
+# il donne la mesure pour faite. Les deux regards arrière sont de largeur fixe, seule forme que
+# le module `re` accepte.
+# RÉSERVE ÉCRITE : « East African », « Southern African » et « North African » excluent eux aussi
+# un Béninois (le Bénin est en Afrique de l'Ouest) et ne sont PAS traités. Les écrire
+# demanderait d'énumérer les pays de chaque région, et une liste fausse exclurait à tort —
+# on s'abstient plutôt que de deviner. À reprendre avec la liste sous la main.
+_INCLUSION_LARGE = (
+    r"\ball\s+nationalit|\bany\s+nationalit|\bworldwide\b|\binternational\s+students?\b|"
+    r"\bdeveloping\s+countr|\bsub-?saharan\b|\bfrancophon|\bwest\s+africa|\bafrique\b|"
+    r"\bouverte?\s+[àa]\s+tous\b|(?<!south )(?<!south-)\bafrican?\b"
+)
+
+def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
+    """Nom de la restriction qui ferme cette offre au candidat, ou "" si elle lui reste ouverte.
+
+    Retourne "" (= on garde) dans TOUS les cas douteux : pays du candidat inconnu, marque
+    d'inclusion présente, aucune restriction explicite trouvée. Voir le bloc au-dessus.
+    """
+    # .strip() : « "   " » passait pour un pays connu et le filtre se mettait à exclure sur un
+    # champ vide. Trouvé par un test le 20/12/2026.
+    if not (pays_candidat or "").strip():
+        return ""                       # règle 2 : on ne sait pas, on ne filtre pas
+    hay = (f" {(src.get('title') or src.get('titre') or '').lower()} "
+           f"{(src.get('url') or '').lower()} "
+           f"{(src.get('content') or src.get('resume') or '')[:200].lower()} ")
+    if re.search(_INCLUSION_LARGE, hay):
+        return ""                       # règle 1 : l'inclusion bat la restriction
+    for motif, admis in _RESTRICTIONS_NATIONALITE:
+        m = re.search(motif, hay)
+        if m and pays_candidat not in admis:
+            quoi = sorted(admis)[0] if len(admis) == 1 else "un autre groupe de pays"
+            # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de
+            # production ni la sonde ne peuvent dire POURQUOI une offre a été écartée, et on
+            # se retrouve à deviner si le filtre a vu « for South Africans » (une nationalité)
+            # ou « in South Africa » (un lieu, qui n'exclut personne). Posé le 20/12/2026 après
+            # avoir perdu du temps sur exactement cette question.
+            return f"{quoi} · sur « {m.group(0).strip()} »"
+    return ""
 
 async def tavily_search(query: str, max_results: int = 7) -> list:
     if not TAVILY_API_KEY:
@@ -12925,9 +13107,15 @@ async def _analyze_opportunity_text(session: dict, text: str, source: str = "cet
     prefs = profil.get("preferences", {}) or {}
     comp = profil.get("competences", {}) or {}
     skills = ", ".join((comp.get("techniques", []) + comp.get("outils", []))[:8])
-    profil_txt = (f"résumé: {profil.get('resume_profil','')[:200]} | compétences: {skills} | "
+    # NATIONALITÉ ET CERTIFICATIONS AJOUTÉES le 20/12/2026. Le prompt nourri par cette chaîne
+    # demande d'évaluer « l'ÉLIGIBILITÉ » — et ne recevait pas de quoi la juger. Les critères
+    # durs sont en tête : si un jour la chaîne est tronquée, ce n'est pas eux qui tombent.
+    profil_txt = (f"nationalité: {prefs.get('nationalite','') or 'non précisée'} | "
+                  f"certifications de langue: {prefs.get('certifs_langue','') or 'aucune déclarée'} | "
                   f"objectif: {prefs.get('objectif','')} | pays visés: {prefs.get('pays_cibles','')} | "
-                  f"niveau: {prefs.get('niveau','')}") if profil else "(profil non renseigné)"
+                  f"niveau: {prefs.get('niveau','')} | "
+                  f"résumé: {profil.get('resume_profil','')[:200]} | "
+                  f"compétences: {skills}") if profil else "(profil non renseigné)"
     system = ("Tu es " + CONSEILLER_PERSONA + " On te donne le TEXTE d'une annonce (offre d'emploi, bourse, "
               "stage, formation) lue sur une PHOTO/scan. Extrais l'opportunité et évalue l'adéquation avec le "
               "profil. Si ce n'est PAS une opportunité, mets est_opportunite=false. N'invente rien (vide si absent). "
@@ -13002,13 +13190,18 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         _push(session, "user", url); _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
         return msg, session
     profil = session.get("profil", {}) or {}
-    ident = profil.get("identite", {}) or {}
     prefs = profil.get("preferences", {}) or {}
     comp = profil.get("competences", {}) or {}
     skills = ", ".join((comp.get("techniques", []) + comp.get("outils", []))[:8])
-    profil_txt = (f"résumé: {profil.get('resume_profil','')[:200]} | compétences: {skills} | "
+    # NATIONALITÉ ET CERTIFICATIONS AJOUTÉES le 20/12/2026. Le prompt nourri par cette chaîne
+    # demande d'évaluer « l'ÉLIGIBILITÉ » — et ne recevait pas de quoi la juger. Les critères
+    # durs sont en tête : si un jour la chaîne est tronquée, ce n'est pas eux qui tombent.
+    profil_txt = (f"nationalité: {prefs.get('nationalite','') or 'non précisée'} | "
+                  f"certifications de langue: {prefs.get('certifs_langue','') or 'aucune déclarée'} | "
                   f"objectif: {prefs.get('objectif','')} | pays visés: {prefs.get('pays_cibles','')} | "
-                  f"niveau: {prefs.get('niveau','')}") if profil else "(profil non renseigné)"
+                  f"niveau: {prefs.get('niveau','')} | "
+                  f"résumé: {profil.get('resume_profil','')[:200]} | "
+                  f"compétences: {skills}") if profil else "(profil non renseigné)"
     system = ("Tu es " + CONSEILLER_PERSONA + " On te donne le CONTENU d'une page web (offre d'emploi, bourse, "
               "programme, formation...). Extrais l'opportunité et évalue l'adéquation avec le profil fourni. "
               "Si la page LISTE PLUSIEURS opportunités (portail, agrégateur, page 'destination', catégorie) au lieu "
@@ -13144,14 +13337,45 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
     return msg, session
 
 # Flux RSS de bourses / opportunités (sources réelles, sans clé API)
-# ── Catalogue de sources STRUCTURÉ (scope: local/intl/both, type: bourse/emploi/fellowship/ong) ──
+# ── Catalogue de sources STRUCTURÉ (scope: local/intl/both, type: voir TYPES_DE_SOURCE) ──
 # `active_env` (optionnel) : la source n'est active que si la variable d'env correspondante est vraie.
+
+# La NOMENCLATURE vit ici, en un seul endroit. Posée le 19/12/2026 en séparant « ong » : la
+# liste des types était recopiée à la main dans trois tests et deux branches de code, et une
+# faute de frappe ou un type nouveau obligeait à retrouver chaque copie — exactement la famille
+# que le CLAUDE.md interdit. Les tests lisent désormais CETTE liste.
+#   emploi      un poste salarié                      ong          un poste DANS une ONG
+#   stage       un stage                              benevolat    un engagement non rémunéré
+#   bourse      un financement d'ÉTUDES               financement  une subvention de PROJET
+#   fellowship  un programme de recherche ou de leadership, souvent financé
+#   formation   un cours, un MOOC, une école d'été
+# Pourquoi « bourse » et « fellowship » restent séparés alors qu'ils se recouvrent : c'est un
+# arbitrage du Propriétaire, pas une mesure. Noté dans docs/ETAT-ACTUEL.md.
+TYPES_DE_SOURCE = ("emploi", "stage", "bourse", "fellowship", "formation",
+                   "ong", "financement", "benevolat")
+
 SOURCE_CATALOG = [
     {"url": "https://www.scholars4dev.com/feed/",              "type": "bourse",     "scope": "intl"},
-    {"url": "https://opportunitydesk.org/feed/",               "type": "bourse",     "scope": "both"},
+    # CINQUIÈME SOURCE ÉCARTÉE le 18/12/2026, et la plus coûteuse : trois mesures, trois
+    # délais d'attente dépassés (35 s mesurées). Un flux qui ne répond pas fait patienter
+    # CHAQUE recherche jusqu'au bout du délai, comme youthop en décembre. Sa rubrique
+    # « fellowships », elle, répond en 1 s et sert dix éléments : elle est déclarée plus bas,
+    # et c'est elle qui porte désormais Opportunity Desk dans le catalogue.
+    {"url": "https://opportunitydesk.org/feed/",               "type": "bourse",     "scope": "both",
+     "active_env": "ENABLE_OPPORTUNITYDESK"},         # délai dépassé le 18/12/2026
     {"url": "https://www.opportunitiesforafricans.com/feed/",  "type": "bourse",     "scope": "both"},
-    {"url": "https://afterschoolafrica.com/feed/",             "type": "bourse",     "scope": "both"},
-    {"url": "https://www.opportunitiesforyouth.org/feed/",     "type": "fellowship", "scope": "both"},
+    # QUATRIÈME SOURCE MORTE, trouvée le 18/12/2026 — et celle-ci ne ressemblait pas à une
+    # morte : HTTP 200, flux RSS valide, un élément servi. sonde-sources.py l'affichait « OK ».
+    # Ce qui l'a démasquée, c'est le TITRE : « Hello world! ». C'est l'article par défaut de
+    # WordPress. Le site a été réinstallé ou vidé, et son flux ne sert plus que le billet
+    # d'exemple. Leçon pour la sonde, et pourquoi elle imprime deux titres d'exemple : un
+    # compte d'éléments ne dit pas si ce sont des opportunités. « 1 élément » aurait pu être
+    # une journée calme ; « Hello world! » ne peut être qu'une source vidée.
+    {"url": "https://afterschoolafrica.com/feed/",             "type": "bourse",     "scope": "both",
+     "active_env": "ENABLE_AFTERSCHOOLAFRICA"},       # ne sert que « Hello world! » le 18/12/2026
+    # « https://www.opportunitiesforyouth.org/feed/ » RETIRÉE ICI le 19/12/2026 : c'était le
+    # MÊME flux que le domaine nu, déclaré plus bas, et les deux étaient interrogés à chaque
+    # cycle. Voir l'explication complète à l'endroit où le domaine nu est déclaré.
     # Mesuré le 13/12/2026, deux essais : délai d'attente dépassé à chaque fois. Un flux mort
     # ne coûte pas rien — il fait patienter CHAQUE recherche jusqu'au bout du délai de 15 s
     # avant de rendre une liste vide. On le désactive plutôt que de le supprimer : si le site
@@ -13166,14 +13390,28 @@ SOURCE_CATALOG = [
     {"url": "https://scholarship-positions.com/feed/",         "type": "bourse",     "scope": "intl",
      "active_env": "ENABLE_SCHOLARSHIP_POSITIONS"},
     {"url": "https://www.opportunitiescircle.com/feed/",       "type": "bourse",     "scope": "both"},
-    {"url": "https://www.scholarshipsads.com/feed/",           "type": "bourse",     "scope": "both"},
+    # ── TROIS FLUX MORTS, désactivés le 18/12/2026 ────────────────────────────────────────
+    # Mesurés par scripts/sonde-sources.py, qui existe précisément parce que personne ne
+    # savait répondre à « est-ce que nos sources répondent ? ». Elles étaient déclarées,
+    # interrogées à chaque cycle, et rendaient zéro depuis un temps inconnu. Un flux mort ne
+    # fait pas de bruit : il rend une liste vide, exactement comme un flux calme.
+    # Les chemins de remplacement ont été sondés avant de renoncer (/rss, /feed, /rss.xml,
+    # /feed.xml) : tous en 404 aussi. Ce n'est pas le chemin qui a bougé, c'est le flux qui
+    # n'existe plus. On désactive plutôt que de supprimer, comme pour youthop : si le site
+    # remet un flux en ligne, il suffit de la variable d'environnement.
+    {"url": "https://www.scholarshipsads.com/feed/",           "type": "bourse",     "scope": "both",
+     "active_env": "ENABLE_SCHOLARSHIPSADS"},        # HTTP 404 le 18/12/2026
     {"url": "https://oyaop.com/feed/",                         "type": "bourse",     "scope": "both"},
-    {"url": "https://www.oxfordscholarships.com/feed/",        "type": "bourse",     "scope": "intl"},
-    {"url": "https://armacad.info/feed",                       "type": "bourse",     "scope": "intl"},
+    {"url": "https://www.oxfordscholarships.com/feed/",        "type": "bourse",     "scope": "intl",
+     "active_env": "ENABLE_OXFORDSCHOLARSHIPS"},     # HTTP 502 le 18/12/2026
+    {"url": "https://armacad.info/feed",                       "type": "bourse",     "scope": "intl",
+     "active_env": "ENABLE_ARMACAD"},                # HTTP 404 le 18/12/2026
     # Emplois (télétravail international, sans clé)
     {"url": "https://weworkremotely.com/remote-jobs.rss",     "type": "emploi",     "scope": "both"},
     {"url": "https://remotive.com/remote-jobs/feed",          "type": "emploi",     "scope": "both"},
-    # Humanitaire / ONG (emplois & consultances) · activable via ENABLE_RELIEFWEB=1
+    # Humanitaire / ONG (emplois & consultances) · activable via ENABLE_RELIEFWEB=1.
+    # Laissé désactivé par défaut même depuis l'approbation de l'API : ce flux est MONDIAL et non
+    # filtrable (20 entrées, 0 Bénin le 21/12/2026). C'est `fetch_reliefweb()` qui sert la région.
     {"url": "https://reliefweb.int/jobs/rss.xml",              "type": "ong",        "scope": "both",
      "active_env": "ENABLE_RELIEFWEB"},
     # ── BÉNIN · sources LOCALES (ajoutées en v4.16) ───────────────────────────────────────
@@ -13267,6 +13505,37 @@ SOURCE_CATALOG = [
     {"url": "https://matchworks.app/offres/categorie/emplois", "type": "emploi",     "scope": "local",
      "kind": "html", "motif": r"/offres/[a-z0-9][a-z0-9-]+-[0-9a-f]{8}$",
      "active_env": "ENABLE_MATCHWORKS"},
+    # 5) ANIP — Agence nationale d'identification des personnes, mesurée le 18/12/2026.
+    #    Demandée par le Propriétaire sur https://anip.bj/nous-rejoindre, et c'est le cas
+    #    d'école du refus « rendu en JavaScript » : la page servie contient 19 href, dont
+    #    zéro offre — rien que des favicons et dix fragments JS. Le site est une application
+    #    Angular.
+    #
+    #    LA SOLUTION, celle de FUN-MOOC en décembre : on ne rend pas le JavaScript, on
+    #    demande à l'API que ce JavaScript interroge. Relevé en écoutant les requêtes de la
+    #    page : apiportail.anip.bj/api/public/articles, paginé, filtré par type d'article.
+    #    Les types sont publiés sur /api/public/resources/types, et c'est ce qui rend cette
+    #    source MEILLEURE que gouv.bj : « Recrutement » et « Appel d'offres » y sont deux
+    #    types distincts. Là où gouv.bj oblige à filtrer « recrut » dans l'URL pour écarter
+    #    les avis de marché, ici la séparation est faite à la source. Le filtre `type=` du
+    #    lien ci-dessous est l'identifiant de « Recrutement ».
+    #
+    #    Relevé : 11 offres, 11 de type recrutement, 11 avec leur avis en PDF, une seule
+    #    page (perPage=50 suffit). Postes réels et datés (« INGENIEUR DevSecOps », date
+    #    limite au 27 décembre), déposés la veille de la mesure. robots.txt autorise tout
+    #    sauf /login et /dashboard — ni l'un ni l'autre n'est touché ici.
+    #
+    #    DEUX PARTICULARITÉS, qui ont demandé d'élargir le lecteur JSON :
+    #    · aucune offre n'a d'URL publique propre. Le bouton « En savoir plus » ouvre le
+    #      PDF, il n'y a pas de page par offre. Le lien servi est donc `media.0`, l'avis
+    #      officiel lui-même — et c'est aussi ce qui les distingue : les dix offres
+    #      pointeraient sinon toutes sur la même page et neuf seraient perdues au dédoublon.
+    #    · le texte arrive en HTML avec des entités (`Date&nbsp;limite`). D'où `_texte_de_flux`.
+    {"url": ("https://apiportail.anip.bj/api/public/articles"
+             "?page=1&perPage=50&type=a2f369b7-1806-4831-9889-762198fe7b0f"),
+     "type": "emploi", "scope": "local", "kind": "json", "chemin": "data",
+     "champs": {"titre": "name", "url": "media.0", "resume": "content"},
+     "base_liens": "https://anip.bj", "titre_min": 6},
     # ── FORMATIONS · le trou le plus large du catalogue, comblé le 13/12/2026 ────────────
     # Constat de l'audit du 12/12 : SOURCE_CATALOG ne contenait AUCUNE source de type
     # « formation ». Tout ce que `/formations` renvoyait venait de la recherche web, et
@@ -13298,6 +13567,334 @@ SOURCE_CATALOG = [
     {"url": "https://www.fun-mooc.fr/api/v1.0/courses/?limit=50", "type": "formation", "scope": "both",
      "kind": "json", "chemin": "objects",
      "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}},
+    # ══ ÉLARGISSEMENT DU 18/12/2026 ═══════════════════════════════════════════════════════
+    # Demande du Propriétaire : « complète au moins 50 sources fonctionnelles dans chaque
+    # domaine ». Ce qui suit est ce que la MESURE a validé, pas ce qu'on espérait trouver.
+    # 260 candidates sondées par scripts/sonde-candidats.py, sept passes. Ce qui s'est passé,
+    # pour que personne ne recommence à l'aveugle :
+    #   · le RSS a largement disparu du web. Sur 260 candidates, la majorité rend un 404, un
+    #     403, ou pire : une page HTML servie en 200 à l'adresse /feed (un faux 404, que seul
+    #     un lecteur attentif distingue d'un flux calme) ;
+    #   · une vingtaine de noms de domaine essayés n'existent tout simplement pas — vérifié au
+    #     DNS, pas déduit d'un code HTTP ;
+    #   · DEUX sources ont été écartées sur la seule lecture de leurs titres, après avoir
+    #     passé toutes les vérifications techniques : jobwebethiopia.com ne sert plus que du
+    #     spam de casino, youthvillage.co.za sert de l'actualité people. HTTP 200, flux
+    #     valide, dix éléments : la technique disait oui, le contenu disait non.
+    # D'où la règle désormais outillée : la sonde imprime deux TITRES, pas seulement un compte.
+    #
+    # ── 1) Jobicy · 19 flux par métier (télétravail international) ────────────────────────
+    # Pourquoi des flux par métier et pas seulement le générique : MESURÉ. Le flux générique
+    # sert 30 offres ; chaque flux de métier en sert 30 AUTRES. Recouvrement relevé avec le
+    # générique : 0 % à 36 % selon le métier. Ce ne sont donc pas des doublons, c'est la même
+    # plateforme vue par dix-neuf fenêtres au lieu d'une — environ 570 offres au lieu de 30.
+    # Onze autres libellés de métier ont été essayés et rendent un flux vide : ils ne sont pas
+    # dans la liste ci-dessous, et c'est voulu, une source muette coûte une requête pour rien.
+    # Le télétravail compte DOUBLE pour ce public : c'est le seul type de poste qu'on peut
+    # prendre depuis Cotonou sans visa ni billet d'avion.
+    *[{"url": f"https://jobicy.com/?feed=job_feed&job_categories={_m}", "type": "emploi",
+       "scope": "both"}
+      for _m in ("accounting-finance", "business", "copywriting", "data-science",
+                 "design-multimedia", "dev", "education", "engineering", "healthcare", "hr",
+                 "legal", "management", "project-management", "seller", "smm", "supporting",
+                 "technical-support", "admin")],
+    {"url": "https://jobicy.com/?feed=job_feed", "type": "emploi", "scope": "both"},
+    # ── 2) We Work Remotely · 11 flux par catégorie ───────────────────────────────────────
+    # Même mesure, même conclusion : le générique sert 30 offres, les catégories en servent
+    # 30 autres chacune, recouvrement de 0 % à 33 %. Les trois sous-catégories de
+    # développement (full-stack, back-end, front-end) ne recoupent PAS « programming » :
+    # 1, 0 et 0 offre en commun sur 30. La plateforme range, elle ne duplique pas.
+    # C'est aussi ce flux qui a révélé que la garde de taille était trop serrée : « Sales and
+    # Marketing » pèse 5,17 Mo et était refusé en silence (voir _FLUX_MAX_OCTETS).
+    *[{"url": f"https://weworkremotely.com/categories/{_c}.rss", "type": "emploi",
+       "scope": "both"}
+      for _c in ("remote-programming-jobs", "remote-full-stack-programming-jobs",
+                 "remote-back-end-programming-jobs", "remote-front-end-programming-jobs",
+                 "remote-design-jobs", "remote-customer-support-jobs",
+                 "remote-devops-sysadmin-jobs", "remote-product-jobs",
+                 "remote-sales-and-marketing-jobs", "remote-management-and-finance-jobs",
+                 "all-other-remote-jobs")],
+    # ── 3) Deux API ouvertes, sans clé ────────────────────────────────────────────────────
+    # RemoteOK : son flux RSS historique (/index.rss) répond 410 — supprimé pour de bon. Son
+    # API, elle, répond. C'est le même enseignement qu'à l'ANIP, pris par l'autre bout : quand
+    # la porte RSS se ferme, l'API reste souvent ouverte. Le premier élément du tableau est un
+    # avis légal, pas une offre, mais il n'a pas de titre et le lecteur l'écarte seul.
+    {"url": "https://remoteok.com/api", "type": "emploi", "scope": "both",
+     "kind": "json", "chemin": "", "champs": {"titre": "position", "url": "url",
+                                              "resume": "description"}},
+    # Arbeitnow : offres européennes, souvent en allemand, avec une part de télétravail.
+    # scope "intl" assumé — ce n'est pertinent que pour qui vise l'Europe, et le faire passer
+    # pour une source locale fausserait le tri.
+    {"url": "https://www.arbeitnow.com/api/job-board-api", "type": "emploi", "scope": "intl",
+     "kind": "json", "chemin": "data", "champs": {"titre": "title", "url": "url",
+                                                  "resume": "description"}},
+    # ── 4) Afrique · la famille « jobweb » et les boards nationaux ────────────────────────
+    # Cinq pays, cinq flux, tous mesurés le 18/12/2026 avec de vraies offres nommées
+    # (« Environment Assistants at Danish Refugee Council », « Medical Doctor at MSI
+    # Tanzania »). Le sixième de la famille, jobwebethiopia.com, est écarté : son flux ne
+    # sert plus que du spam de casino. Un nom de famille rassurant ne vaut pas une mesure.
+    {"url": "https://www.jobwebghana.com/feed/",                "type": "emploi", "scope": "both"},
+    {"url": "https://www.jobwebkenya.com/feed/",                "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebuganda.com/feed/",                   "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebtanzania.com/feed/",                 "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebrwanda.com/feed/",                   "type": "emploi", "scope": "both"},
+    {"url": "https://jobwebzambia.com/feed/",                   "type": "emploi", "scope": "both"},
+    {"url": "https://www.jobsinnigeria.careers/feed/",          "type": "emploi", "scope": "both"},
+    # Emploi Togo : le voisin immédiat, et le seul board d'Afrique de l'Ouest francophone de
+    # ce lot dont le flux répond. Ses titres portent la date limite (« recrute-26/12/2026 »),
+    # ce que la lecture des échéances exploite directement.
+    {"url": "https://www.emploitogo.info/feed/",                "type": "emploi", "scope": "both"},
+    # Concours N : recrutements humanitaires et ONG en français (« MDM recrute 01 Psychologue
+    # Clinicien.ne »). Registre francophone, intitulés précis, format « 01 poste » familier
+    # au Bénin.
+    {"url": "https://www.concoursn.com/feed/",                  "type": "emploi", "scope": "both"},
+    # TanitJobs (Tunisie) : francophone, postes nommés en clair (« Coordinateur Logistique
+    # Export », « Directeur Comptable »). Maghreb, donc scope "both" et pas "local".
+    {"url": "https://www.tanitjobs.com/rss",                    "type": "emploi", "scope": "both"},
+    # ── 5) Blogs d'opportunités · les RUBRIQUES, mesurées une par une ─────────────────────
+    # Un flux de rubrique n'est utile que s'il sert autre chose que le flux général. On a donc
+    # comparé les URL, rubrique par rubrique, et on n'a gardé que ce qui apporte :
+    #   · gardées : 0 à 4 éléments en commun sur 10 ;
+    #   · ÉCARTÉES pour doublon : scholarshiproar.com/category/scholarships (9 sur 10 en
+    #     commun avec son flux général) et scholarshipregion.com/category/scholarships (8
+    #     sur 10). Techniquement « retenues » par la sonde, inutiles en pratique.
+    # Également écartées parce que leur contenu date de 2019 à 2024 : les rubriques « jobs »
+    # et « grants » d'opportunitiesforafricans. Une source périmée fait postuler dans le vide.
+    {"url": "https://www.opportunitiesforafricans.com/category/scholarships/feed/",
+     "type": "bourse", "scope": "both"},
+    {"url": "https://www.opportunitiesforafricans.com/category/fellowships/feed/",
+     "type": "fellowship", "scope": "both"},
+    {"url": "https://www.opportunitiesforafricans.com/category/internships/feed/",
+     "type": "emploi", "scope": "both"},
+    # RÉSERVE À SURVEILLER : la rubrique répond en 1 s à la plupart des mesures, mais une
+    # passe sur trois l'a vue mettre 16 s — au delà du délai de 15 s du lecteur, donc rendue
+    # vide ce tour-là. Le domaine entier est lent, c'est ce qui a condamné son flux général.
+    # Gardée parce qu'elle sert dix fellowships réels, à re-sonder si elle se met à traîner.
+    {"url": "https://opportunitydesk.org/category/fellowships/feed/",
+     "type": "fellowship", "scope": "both"},
+    {"url": "https://scholarshipunion.com/category/scholarships/feed/",
+     "type": "bourse", "scope": "intl"},
+    {"url": "https://scholarshipunion.com/category/fellowships/feed/",
+     "type": "fellowship", "scope": "intl"},
+    {"url": "https://opportunitiescorners.info/category/fellowships/feed/",
+     "type": "fellowship", "scope": "intl"},
+    {"url": "https://youthopportunitieshub.com/category/scholarships/feed/",
+     "type": "bourse", "scope": "both"},
+    {"url": "https://youthopportunitieshub.com/category/fellowships/feed/",
+     "type": "fellowship", "scope": "both"},
+    {"url": "https://youthopportunitieshub.com/category/jobs/feed/",
+     "type": "emploi", "scope": "both"},
+    # ── 6) Bourses · quatre nouveaux sites qui répondent ──────────────────────────────────
+    {"url": "https://www.scholarshipregion.com/feed/",          "type": "bourse", "scope": "both"},
+    {"url": "https://www.scholarshiproar.com/feed/",            "type": "bourse", "scope": "intl"},
+    {"url": "https://scholarshipunion.com/feed/",               "type": "bourse", "scope": "intl"},
+    {"url": "https://youthopportunitieshub.com/feed/",          "type": "bourse", "scope": "both"},
+    {"url": "https://opportunitiescorners.info/feed/",          "type": "bourse", "scope": "intl"},
+    # Opportunities for Youth, flux général. La variante « www. » a été RETIRÉE le 19/12/2026 :
+    # elle avait été gardée le 18/12 comme redondance (« si l'un des deux retombe, l'autre
+    # tient »), parce que www répondait alors 403. Mesure du 19/12 : les DEUX répondent, et
+    # servent les mêmes titres. La redondance ne protégeait donc plus rien, et elle coûtait
+    # cher : l'hôte était à SEPT requêtes par cycle, au-dessus de notre propre plafond de six,
+    # sans que rien ne le signale — le test comptait « www.opportunitiesforyouth.org » et
+    # « opportunitiesforyouth.org » comme deux hôtes distincts. Les deux gardes normalisent
+    # désormais l'hôte.
+    # TYPE CORRIGÉ le 19/12/2026, sur mesure des titres : déclaré « fellowship », ce flux
+    # général sert en réalité 56 % d'emploi, 33 % de bourse et 11 % de fellowship. Les vraies
+    # rubriques fellowship et bourse de ce site sont déclarées à part, plus bas.
+    {"url": "https://opportunitiesforyouth.org/feed/",          "type": "emploi", "scope": "both"},
+    # ProFellow : blog spécialisé bourses doctorales et fellowships. RÉSERVE ASSUMÉE — ses
+    # titres sont souvent des récapitulatifs (« Upcoming Fellowship Deadlines: January 2027 »)
+    # et non des annonces unitaires, et une partie vise les citoyens américains. Gardé parce
+    # que les récapitulatifs de dates limites sont précisément ce qui manque ailleurs.
+    {"url": "https://www.profellow.com/feed/",                  "type": "fellowship", "scope": "intl"},
+    # ── 7) ONG & financements ─────────────────────────────────────────────────────────────
+    # fundsforngos a DEUX adresses, et elles ne servent pas la même chose : le domaine
+    # principal publie du contenu de démarchage (« A Sample Grant Proposal on… »), www2
+    # publie les appels réels (« Applications Open for COLOURS Cultural Heritage… »). Seul
+    # www2 est déclaré. Mesuré, pas supposé — et c'est le genre d'écart qu'un compte
+    # d'éléments ne montre jamais.
+    # TYPES SÉPARÉS le 19/12/2026, sur décision du Propriétaire et mesure des titres : « ong »
+    # recouvrait trois choses qui ne s'adressent pas aux mêmes personnes. Voir le bloc
+    # « CE QUE « ONG » VOULAIT DIRE » plus bas.
+    {"url": "https://www2.fundsforngos.org/feed/",              "type": "financement", "scope": "both"},
+    {"url": "https://fundsforcompanies.fundsforngos.org/feed/", "type": "financement", "scope": "both"},
+    # ngojobsinafrica RESTE « ong », avec une réserve écrite : sur dix titres mesurés le 19/12,
+    # la moitié sont de vrais postes (« Nurse Manager – Niger ») et l'autre des programmes et
+    # des bourses (PTDF Master's Scholarship, Airtel Fellowship). Son nom annonce de l'emploi et
+    # c'est sa part dominante, mais si le rapport s'inverse elle changera de type — pas de
+    # catalogue. Elle est déjà sous surveillance pour sa fraîcheur (4 récents sur 10 le 19/12).
+    {"url": "https://ngojobsinafrica.com/feed/",                "type": "ong", "scope": "both"},
+    {"url": "https://ngojobsite.com/feed/",                     "type": "ong", "scope": "intl"},
+    # ── 8) FUN-MOOC · le catalogue entier, et non ses cinquante premiers cours ────────────
+    # L'API déclare 574 cours ; une seule page en servait cinquante. Le lecteur JSON s'arrête
+    # à 40 éléments par source, donc demander limit=500 ne servirait à rien : c'est la
+    # PAGINATION qui ouvre le catalogue. Onze pages de plus, soit ~420 formations
+    # francophones gratuites au lieu de 39 — et c'est le domaine le plus pauvre du catalogue,
+    # celui qui concerne la couturière et le soudeur autant que le développeur.
+    # Ce ne sont pas onze sources : c'est UNE plateforme lue en entier. Le décompte par
+    # domaine, dans docs/ETAT-ACTUEL.md, le dit ainsi et ne gonfle pas le chiffre.
+    *[{"url": f"https://www.fun-mooc.fr/api/v1.0/courses/?limit=50&offset={_o}",
+       "type": "formation", "scope": "both", "kind": "json", "chemin": "objects",
+       "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}}
+      for _o in range(50, 600, 50)],
+    # ── 9) LE PLAN DU SITE : une troisième porte, trouvée le 18/12/2026 ───────────────────
+    # jobivoire.ci avait été refusé DEUX FOIS (v4.16, puis le 11/12) : « zéro lien d'offre
+    # extrait, quel que soit le motif essayé ». C'était vrai de sa page de liste. En
+    # l'ouvrant dans un navigateur sans tête, on voit vingt offres apparaître après coup,
+    # mais AUCUNE réponse JSON n'est échangée : les données arrivent inscrites dans la page,
+    # pas par une API. Ni la voie HTML ni la voie JSON ne l'ouvraient, donc.
+    #
+    # La porte, c'était son PLAN DU SITE. /plan-du-site est une page rendue par le serveur,
+    # avec de vraies ancres `<a href>` et de vrais intitulés : 536 offres listées, 30 lues
+    # par `fetch_html_listing` sans une ligne de code nouvelle. La méthode se range donc à
+    # côté des deux autres : liste rendue par le serveur, API derrière le JavaScript, et
+    # maintenant plan du site.
+    # Attention — cela ne vaut QUE pour un plan du site en HTML. Un sitemap.xml ne porte que
+    # des URL, sans intitulé : `yaemploi-ici.com/sitemap.xml` en aligne 140 et le lecteur
+    # n'en tire rien, faute de titre. Vérifié aussi sur emploisbenin.bj (sitemap-jobs.xml) et
+    # matchworks.app (6 944 offres en XML) : même limite.
+    # robots.txt de jobivoire n'interdit que /manager, /mon-compte, /paiement et /mes-achats.
+    {"url": "https://www.jobivoire.ci/plan-du-site",           "type": "emploi", "scope": "both",
+     "kind": "html", "motif": r"/job/[A-Za-z0-9_-]{9}$"},
+    # MinaJobs (Cameroun) : son /feed rend une page HTML en 200 — le faux 404 habituel, qui
+    # l'avait fait écarter quelques heures plus tôt. Sa page /emplois, elle, est rendue par
+    # le serveur : 17 offres lues, employeurs nommés. RÉSERVE ASSUMÉE : les intitulés portent
+    # le bandeau du site en préfixe (« À la une Nouveau Temps complet 02 Intégrateurs… »).
+    # C'est laid et ça reste exact : le poste et son nombre y sont, et on ne réécrit pas le
+    # titre d'une source, sous peine de lui faire dire ce qu'elle ne dit pas.
+    # Le motif est ANCRÉ sur $, comme l'exige le garde-fou de tests/test_sources_locales.py —
+    # et c'est lui qui l'a rattrapé : la première version ne l'était pas et aurait happé les
+    # sous-pages. Vérifié après correction : les mêmes 17 offres, aucune perte. Exiger en plus
+    # l'identifiant numérique final ferait tomber à 10 : plusieurs offres n'en portent pas.
+    {"url": "https://minajobs.net/emplois",                    "type": "emploi", "scope": "both",
+     "kind": "html", "motif": r"/emploi[s]?/[a-z0-9][a-z0-9-]{8,}$"},
+    # Jobberman (Nigeria) : /feed répond 404, la page de liste est rendue par le serveur.
+    # 16 offres, intitulés nets (« Customer Support & Software Implementation Officer »).
+    {"url": "https://www.jobberman.com/jobs",                  "type": "emploi", "scope": "both",
+     "kind": "html", "motif": r"/listings/[a-z0-9][a-z0-9-]{8,}$"},
+
+    # ══ ÉLARGISSEMENT DU 19/12/2026 · LES RUBRIQUES ════════════════════════════════════════
+    # OBJECTIF : les quatre domaines autres que l'emploi. Au 18/12 : bourse 13, formation 14,
+    # fellowship 8, ONG 4 — contre un objectif de 50. Les sites neufs manquent, mais les sites
+    # DÉJÀ au catalogue publient chacun dans dix à vingt rubriques, et chaque rubrique a son
+    # propre flux. Un même site rend donc dix offres par flux au lieu de dix en tout.
+    #
+    # COMMENT LES RUBRIQUES ONT ÉTÉ TROUVÉES. Pas devinées : lues. Deviner les slugs a échoué
+    # le 18/12 (/category/scholarships/feed/ vide sur l'un, 404 sur l'autre, et deux sites
+    # n'utilisent aucun préfixe /category/). On lit maintenant le category-sitemap.xml de
+    # chaque site, qui liste ses rubriques réelles. 118 candidates relevées ainsi.
+    #
+    # CE QUI LES A ÉCARTÉES, dans l'ordre où la mesure est tombée :
+    #   118 candidates sondées -> 100 retenues, 18 vides.
+    #   -62 : apport propre insuffisant (moins de 4 URL que les flux déjà déclarés ne servent
+    #         pas) OU plafond de SIX requêtes par hôte et par cycle, flux déjà déclarés
+    #         COMPRIS. Mesurés à 33 et 30 au moment du tri ; la frontière entre les deux a
+    #         bougé ensuite, voir les MISES DE CÔTÉ plus bas. La cadence du cron n'est pas dans
+    #         le dépôt (elle vit dans la crontab du VPS) : on ne sait pas combien de fois par
+    #         jour on frapperait, et dix-sept requêtes par cycle sur un petit WordPress, c'est
+    #         se comporter comme ce qu'on prétend ne pas être.
+    #   -10 : GELÉES. Elles répondent 200, rendent dix à douze éléments, et ces éléments sont
+    #         de vraies opportunités — closes. mladiinfo.eu sert du 2026 dans son flux général
+    #         et du 2019-2025 dans ses six rubriques : ses archives ne sont plus alimentées.
+    #         Voir fraicheur_de_flux() : c'est la mesure que les contrôles n'avaient pas, et
+    #         la raison pour laquelle les deux sondes la font désormais à chaque passage.
+    #   -1  : youthopportunitieshub /category/jobs/ — doublon mesuré du flux général.
+    # Restent 24, toutes vérifiées le 19/12 : robots.txt, statut, titres, fraîcheur.
+    # Apport global MESURÉ : +221 URL distinctes au-dessus des 82 que ces hôtes servaient déjà.
+    #
+    # LE PLAFOND SE PAIE OÙ LE CATALOGUE EST RICHE. Sur scholarshipregion.com il fallait en
+    # retirer une ; l'apport brut désignait la rubrique « fellowships » (8 URL propres). On a
+    # retiré une BOURSE à la place (phd-scholarships, 9) : fellowship est le domaine le plus
+    # pauvre, bourse le mieux servi. Un classement par volume seul coupe là où ça manque.
+    *[{"url": _u, "type": _t, "scope": "both"} for _u, _t in (
+        # scholars4dev — quatre axes qui ne se recouvrent pas : un pays, une discipline, une
+        # éligibilité, une échéance. 8 à 9 URL propres chacune.
+        ("https://www.scholars4dev.com/canada-scholarships/feed/", "bourse"),
+        ("https://www.scholars4dev.com/engineering-scholarships/feed/", "bourse"),
+        ("https://www.scholars4dev.com/any-developing-country-scholarships/feed/", "bourse"),
+        ("https://www.scholars4dev.com/april-june-deadline/feed/", "bourse"),
+        # opportunitydesk — le flux général a été désactivé le 18/12 (35 s de délai) ; ses
+        # rubriques, elles, répondent en une seconde. Trois niveaux d'études séparés.
+        ("https://opportunitydesk.org/category/fellowships-and-scholarships/undergraduate/feed/",
+         "bourse"),
+        ("https://opportunitydesk.org/category/fellowships-and-scholarships/masters-postgraduate/feed/",
+         "bourse"),
+        ("https://opportunitydesk.org/category/training-and-conference/feed/", "formation"),
+        ("https://opportunitydesk.org/category/jobs-and-internships/volunteering/feed/", "benevolat"),
+        # oyaop — ses rubriques ne portent pas de préfixe /category/, d'où l'échec des slugs
+        # devinés le 18/12. Chemins relevés dans son sitemap.
+        ("https://oyaop.com/opportunities/competitions-and-awards/feed/", "bourse"),
+        ("https://oyaop.com/opportunities/exchange-programs/feed/", "bourse"),
+        ("https://oyaop.com/opportunities/internships/feed/", "emploi"),
+        ("https://oyaop.com/opportunities/conferences/feed/", "formation"),
+        # scholarshipregion — les rubriques par public (femmes, Nigéria) sont celles qui
+        # apportent le plus de propre : 10 sur 10 hors socle.
+        ("https://www.scholarshipregion.com/category/scholarships-for-women/feed/", "bourse"),
+        ("https://www.scholarshipregion.com/category/scholarships-for-nigerians/feed/", "bourse"),
+        ("https://www.scholarshipregion.com/category/competitions/feed/", "bourse"),
+        ("https://www.scholarshipregion.com/category/internships/feed/", "emploi"),
+        ("https://www.scholarshipregion.com/category/scholarships/fellowships/feed/",
+         "fellowship"),
+        # opportunitiesforyouth — six rubriques, dont les deux seules sources « ONG » et
+        # « fellowship » gagnées ce jour-là en dehors de scholarshipregion.
+        ("https://opportunitiesforyouth.org/category/scholarships/phd/feed/", "bourse"),
+        ("https://opportunitiesforyouth.org/category/short-courses/feed/", "formation"),
+        ("https://opportunitiesforyouth.org/category/conferences/feed/", "formation"),
+        ("https://opportunitiesforyouth.org/category/fellowship/feed/", "fellowship"),
+        ("https://opportunitiesforyouth.org/category/volunteering/feed/", "benevolat"),
+        # youthopportunitieshub — déjà quatre flux déclarés, donc deux places restantes sous
+        # le plafond. RÉSERVE ÉCRITE : /entrepreneurship/ mêle un vrai prix (« Africa AiPreneur
+        # Prize 2027 ») et un billet de blog (« What business can I start with R500 »). Gardée
+        # avec la même réserve que profellow.com : le bruit se voit, il ne fait pas postuler
+        # dans le vide. Si le ratio se dégrade, elle part.
+        ("https://youthopportunitieshub.com/category/entrepreneurship/feed/", "formation"),
+        ("https://youthopportunitieshub.com/category/internships/feed/", "emploi"),
+    )],
+
+    # ── ÉLARGISSEMENT DU 19/12/2026 (2e passe) · LES PLACES LIBRES ────────────────────────
+    # Celle-ci ne part pas d'une liste de sites, mais d'un COMPTE : après la 1re passe, le
+    # catalogue servait fellowship 8 et ong 6. On a cherché où il restait de la place SOUS le
+    # plafond de six requêtes par hôte, et ce que cette place pouvait rendre aux deux domaines
+    # les plus pauvres. Cinq places sur opportunitiescircle.com, une sur opportunitydesk.org,
+    # une sur scholars4dev.com, une sur oyaop.com.
+    #
+    # LE SITE AVAIT COUPÉ SES FLUX PAR RUBRIQUE. Les 23 rubriques d'opportunitiescircle sont
+    # réelles — son category-sitemap.xml les donne — mais /<rubrique>/feed/ y répond 200 en
+    # servant du HTML, pas du XML : les flux par rubrique sont désactivés, alors que le flux
+    # GÉNÉRAL, lui, est bien du RSS. La 1re passe aurait conclu « 12 rubriques vides » et serait
+    # passée à autre chose. C'est la deuxième porte qui ouvre ici : la page de rubrique est
+    # rendue par le serveur et porte ses offres dans un <h3> propre. D'où `kind: html`.
+    #
+    # CE QUE LE MOTIF DOIT ÉVITER. Le lecteur HTML fait porter le motif sur l'URL du lien et
+    # prend le TEXTE du lien comme titre. Or ici les liens de rubrique sont, comme les offres,
+    # des slugs à la racine : un motif large rendrait « Exchange Programs » comme une offre.
+    # Le motif exige donc un slug d'au moins 20 caractères, ce que les rubriques n'ont pas et
+    # que les offres ont toutes. Vérifié en faisant tourner le vrai lecteur sur les dix pages :
+    # aucune rubrique n'a fuité, 2027 partout.
+    #
+    # CE QUE CES PAGES COÛTENT. Une page de rubrique pèse ~460 Ko, contre quelques Ko pour un
+    # flux. Cinq rubriques, c'est ~2,3 Mo par cycle sur ce seul hôte. C'est le prix d'un site
+    # qui a coupé ses flux ; on l'écrit pour que ce soit le premier endroit où regarder si le
+    # temps de collecte se dégrade.
+    *[{"url": _u, "type": _t, "kind": "html",
+       "motif": r"opportunitiescircle\.com/[a-z0-9-]{20,}/$", "scope": "both"} for _u, _t in (
+        ("https://www.opportunitiescircle.com/fellowships/",    "fellowship"),
+        ("https://www.opportunitiescircle.com/training/",       "formation"),
+        ("https://www.opportunitiescircle.com/online-courses/",  "formation"),
+        ("https://www.opportunitiescircle.com/internships/",     "emploi"),
+        ("https://www.opportunitiescircle.com/summer-course/",   "formation"),
+    )],
+    # Opportunity Desk, rubrique « grants » : la DERNIÈRE place libre de cet hôte. On lui a
+    # préféré « awards-and-grants », qui apportait pourtant un élément de plus (8 nouveaux
+    # contre 7), parce que ses titres mélangent prix d'étudiants et financements d'organisation :
+    # elle serait entrée sous une étiquette à moitié fausse. « grants » sert vraiment du
+    # financement (fonds ETH4D, Canada Fund for Local Initiatives, GSMA Innovation Fund). Un
+    # élément de moins et un type vrai valent mieux qu'un élément de plus et un type approximatif
+    # — c'est la correction qu'on venait de faire sur le flux général d'Opportunities for Youth.
+    # Réserve écrite : 3 des 10 éléments sont les propres annonces du site (« ODIC 2026 »,
+    # « 100 Global Scholarships… Closing Soon »). Sept offres réelles sur dix, c'est au-dessus
+    # de ce qu'on exige, mais si la part d'auto-promotion monte, elle part.
+    {"url": "https://opportunitydesk.org/category/grants/feed/", "type": "financement", "scope": "both"},
 ]
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
@@ -13307,7 +13904,23 @@ SOURCE_CATALOG = [
 # Liste rendue en JavaScript — aucun lien d'offre dans le HTML servi :
 #   · jobbenin.com — refus de v4.16 MAINTENU et revérifié : l'accueil ne sert que des
 #     href="/void(0);" et /offres ne contient aucun lien d'offre côté serveur.
-#   · jobivoire.ci — zéro lien d'offre extrait, quel que soit le motif essayé.
+#   · jobivoire.ci — REFUS LEVÉ LE 18/12/2026, par son PLAN DU SITE : voir l'entrée du
+#     catalogue. Le refus portait sur sa page de liste, et il était exact.
+#   RÉOUVERT LE 18/12/2026 — « rendu en JavaScript » n'est plus un refus définitif. Une page
+#   en JavaScript interroge une API, et cette API, elle, répond en JSON. C'est ainsi que
+#   FUN-MOOC est entré le 13/12 et l'ANIP le 18/12. La méthode, pour la prochaine fois :
+#   ouvrir la page dans un navigateur sans tête, écouter les réponses de type JSON, garder
+#   celle qui porte la liste, et la déclarer en `kind: "json"`. Les deux sites ci-dessus
+#   RE-SONDÉS DE CETTE FAÇON LE 18/12/2026, les deux. Résultat :
+#   · jobivoire.ci n'échange AUCUNE réponse JSON — ses données arrivent inscrites dans la
+#     page. Ni la voie HTML ni la voie JSON ne l'ouvraient. C'est son plan du site qui l'a
+#     ouvert, et il est désormais déclaré.
+#   · jobbenin.com répond 403 à toute lecture automatique depuis le 18/12 (sa page de liste
+#     comme son plan du site), là où elle répondait 200 le 11/12. Et quand on l'ouvre dans un
+#     navigateur sans tête, la page se rend entièrement — 66 liens — SANS la moindre offre :
+#     rien que des rubriques, dans toutes les catégories essayées. Le site est vivant et ne
+#     publie rien. Ce n'était donc jamais une affaire de JavaScript.
+#   La dette de mesure est soldée pour ces deux-là.
 #
 # Accès refusé à un lecteur automatique (on ne contourne pas) :
 #   · anpe.bj — http 503 sur toutes les tentatives.
@@ -13318,7 +13931,11 @@ SOURCE_CATALOG = [
 #
 # Pas d'offre individuelle au motif testé — la page ne sert que de la navigation, des rubriques
 # ou des pages d'institution :
-#   · setondji.org (/explore/opportunites/types/… = des types, pas des offres)
+#   · setondji.org — RAISON CORRIGÉE le 18/12/2026, et c'est une correction qui compte : son
+#     sitemap aligne 186 pages /explore/opportunites/<id>, donc les offres existent bel et
+#     bien, contrairement à ce qu'on avait écrit. Mais son robots.txt INTERDIT ce chemin.
+#     C'est un non, pas un obstacle : on ne le contourne pas. La raison de novembre (« des
+#     types, pas des offres ») était fausse ; celle-ci est définitive.
 #   · careers.au.int et ecowas.int/careers (pages d'institution ; les flux trouvés sont des
 #     fils d'actualité, pas des vacances de poste)
 #   · gdiz-benin.com/careers et /fr/nous-rejoindre (pages corporate, pas de liste de postes)
@@ -13329,6 +13946,177 @@ SOURCE_CATALOG = [
 #   · emploi.bsmgroupe.com
 #
 # opportunitiesforafricans.com : DÉJÀ présent plus haut dans ce catalogue (type bourse).
+#
+# ── REFUS DU 18/12/2026, sur 260 candidates sondées ───────────────────────────────────────
+# Même discipline : on écrit pourquoi, pour ne pas redemander deux fois la même chose.
+#
+# robots.txt INTERDIT le chemin — c'est un non, pas un obstacle :
+#   · api.coursera.org — l'API du catalogue répond parfaitement, et robots.txt l'interdit.
+#     On ne la déclare pas. C'est la règle du projet, pas une appréciation : un refus écrit
+#     se respecte même quand la porte n'est pas fermée à clé.
+#   · unjobs.org · jobs.undp.org — mêmes raisons, mêmes conséquences.
+#
+# Accès refusé à un lecteur automatique (403, 503, ou un mur anti-robot) :
+#   · coordinationsud.org et charityjob.co.uk répondent 200… avec « Just a moment… », la page
+#     d'attente de Cloudflare. HTTP 200 ne veut pas dire « servi » : il faut lire le corps.
+#   · scholarshiptab.com · scholarshipscorner.website · classcentral.com · futurelearn.com
+#   · open.edu/openlearn · auf.org · afdb.org · academicpositions.com · findaphd.com
+#   · infobourses.com · youthhubafrica.org · opportunitiesforyoungkenyans.co.ke
+#   · devjobsmail.com · devex.com · careers.un.org · daad.de (503)
+#   Essayés aussi sans le « www » : même refus, sauf opportunitiesforyouth.org, où le domaine
+#   nu répond là où le sous-domaine www échoue. Vérifier les deux formes coûte une requête.
+#
+# L'API existe mais demande une inscription — demandée, pas contournée :
+#   · api.reliefweb.int — la v1 est hors service, la v2 exige un « appname » approuvé.
+#     Demandé le 20/12/2026 par leur formulaire, **approuvé le 21/12/2026**. Câblée dans
+#     `fetch_reliefweb()` ; l'appname vit dans le .env du serveur (RELIEFWEB_APPNAME), jamais ici.
+#     Mesure du 21/12/2026 qui justifie le détour : le flux RSS sert 20 entrées mondiales et
+#     **zéro mention du Bénin** ; l'API filtre par pays — 862 offres dans le monde, dont Nigeria 26,
+#     Tchad 12, Sénégal 9, Cameroun 6, Côte d'Ivoire 4, Mali 4, Ghana 3, Niger 3, Togo 2, Bénin 0
+#     ce jour-là. Le Bénin seul ne remplit pas une page : c'est la région qui fait la source.
+#
+# Le flux RSS a disparu, l'adresse ne répond plus (404, 410, 500) :
+#   · remoteok.com/index.rss (410 — mais son API répond, elle est déclarée plus haut)
+#   · nodesk.co · myjobmag.com · joblistghana.com · jobsinghana.com · brightermonday.co.ke
+#   · jobberman.com · fuzu.com · rekrute.com · impactpool.org · idealist.org · globaljobs.org
+#   · unicef.org · wfp.org · ilo.org · unv.org · alison.com · oercommons.org
+#   · unevoc.unesco.org · campusfrance.org · mooc-francophone.com (410) · wemakescholars.com
+#   · etudionsaletranger.fr · boursesetudiants.com · jeunesafricains.com · freeeducator.com
+#   · jobs.ac.uk (500) · remotive.com (ses flux par métier ; le générique marche)
+#
+# Une page HTML servie en 200 à l'adresse d'un flux — le faux 404, le plus trompeur de tous,
+# parce que rien dans le code HTTP ne le signale :
+#   · minajobs.net · ngcareers.com · senjob.com · justremote.co · hotnigerianjobs.com
+#   · emploidakar.com · emploi.educarriere.ci · emploisenegal.com
+#
+# Le nom de domaine n'existe pas — vérifié au DNS, pas déduit d'une erreur de proxy :
+#   · bourses-afrique.com · ngojobs.africa · humanitarian.careers · opportunitiesnest.com
+#   · scholarshipsinafrica.com · opportunitiesbox.org · africanjobboard.com · jobsinafrica.com
+#   · scholarshipsgrantsloan.com · talents2africa.com · nigerianjobsonline.com
+#   Ces noms venaient de MES suppositions, pas d'une source. Ils sont listés pour qu'on ne
+#   les ressuppose pas.
+#
+# Le flux répond et sert de VRAIS éléments, mais pas ce qu'on cherche — écarté sur LECTURE
+# des titres, après avoir passé toute la vérification technique. C'est la catégorie la plus
+# importante de cette liste, parce que c'est la seule qu'un automate ne voit pas :
+#   · jobwebethiopia.com — ne sert plus que du spam de casino (« Fixbet Giriş Kılavuzu »).
+#     Les cinq autres sites de la même famille « jobweb » sont sains et déclarés.
+#   · youthvillage.co.za — actualité people (« Kwaito Star Msawawa Passes Away »).
+#   · fundsforngos.org (domaine principal) — contenu de démarchage (« A Sample Grant
+#     Proposal on… »), pas des appels. Son www2 publie les vrais appels : c'est lui qu'on a
+#     déclaré.
+#   · euremotejobs.com, atingi.org, studyabroadnations.com, profellow.com — des ARTICLES de
+#     blog, pas des annonces. ProFellow est quand même gardé, pour ses récapitulatifs de
+#     dates limites ; les trois autres non.
+#   · reliefweb.int/updates — des rapports de situation, pas des opportunités.
+#   · erasmus-plus.ec.europa.eu et topuniversities.com — de l'actualité institutionnelle et
+#     des fiches d'université.
+#   · les rubriques « jobs » et « grants » d'opportunitiesforafricans, et la rubrique
+#     « scholarships » de mladiinfo — contenu périmé. Relevé ÉTENDU le 19/12/2026 : ce ne
+#     sont pas une ou deux rubriques de mladiinfo mais les SIX, de 2019 à 2025. Voir les
+#     « GELÉES » plus bas, où la mesure complète est écrite.
+#
+# Doublon mesuré : la rubrique sert la même chose que le flux général (URL comparées) :
+#   · scholarshiproar.com/category/scholarships (9 éléments sur 10 en commun)
+#   · scholarshipregion.com/category/scholarships (8 sur 10)
+#   · les variantes /feed/atom/ des sites déjà déclarés · himalayas.app/jobs/api (son RSS
+#     sert plus d'offres) · reliefweb.int/training?legacy-river-page=2 (identique à la page 1)
+#
+# Flux valide mais VIDE le jour de la mesure — ni mort ni utile, donc non déclaré :
+#   · novojob.com pour le Togo, le Burkina, le Mali, le Niger, la Guinée, le Gabon, le Congo
+#     et le Cameroun. Seule la Côte d'Ivoire sert des offres ; le Bénin reste déclaré et vide,
+#     par choix assumé depuis la v4.16. Ajouter huit flux vides, c'est huit requêtes par cycle
+#     pour rien.
+#   · onze libellés de métier de Jobicy et quatre de We Work Remotely, sur les trente-cinq
+#     essayés. Les dix-neuf et onze qui servent des offres sont déclarés.
+#
+# ── REFUS DU 19/12/2026, sur 118 rubriques sondées ────────────────────────────────────────
+# Une rubrique de site déjà déclaré a son propre flux. 118 relevées dans les
+# category-sitemap.xml (lues, pas devinées : voir le bloc du 19/12 plus haut), 24 retenues.
+#
+# GELÉES — le refus NEUF de cette journée, et le seul qu'aucun contrôle précédent n'attrapait.
+# Elles répondent 200, rendent dix à douze éléments, leurs titres sont de vraies opportunités.
+# Ces opportunités sont closes. Une source gelée est pire qu'une source absente : elle fait
+# postuler dans le vide. Même raison que matchworks.app derrière ENABLE_MATCHWORKS.
+#   · mladiinfo.eu — SIX rubriques (scholarships, scholarships/fellowship, grants,
+#     volunteering, trainings-conferences, jobs-internships) : 2019 à 2025. Son flux GÉNÉRAL,
+#     lui, ne sert que du 2026 et reste déclaré. Le site vit ; ses archives de rubrique ne sont
+#     plus alimentées. C'est précisément ce qui rend le défaut invisible.
+#     Sa rubrique « volunteering » avait de surcroît un second défaut : elle sert le
+#     recrutement interne de MladiInfo, pas des opportunités ouvertes à tous.
+#   · opportunitydesk.org/category/fellowships-and-scholarships/study-abroad (2 récents sur 10)
+#   · scholars4dev.com/germany-scholarships (3/11) et /training-scholarships (4/11) — deux
+#     rubriques dormantes d'un site par ailleurs à jour : quatre de ses rubriques sont gardées.
+#   · oyaop.com/opportunities/entrepreneurship-events (4/10)
+# La mesure est désormais faite à CHAQUE passage des deux sondes, pas une seule fois ici.
+#
+# MISES DE CÔTÉ, ni mortes ni gelées : 62 rubriques qui servent des éléments récents et que
+# l'on n'a PAS déclarées. Deux motifs, mesurés à 33 et 30 au moment du tri — la frontière
+# entre les deux a bougé quand la mesure de fraîcheur a retiré six candidates de plus, donc on
+# ne prétend pas ici dire laquelle relève de quel motif :
+#   · APPORT PROPRE INSUFFISANT — moins de 4 URL que les flux déjà déclarés ne servent pas.
+#     Une rubrique qui recopie le flux général coûte une requête par cycle pour rien.
+#   · PLAFOND DE SIX REQUÊTES PAR HÔTE ET PAR CYCLE, flux déjà déclarés compris. La cadence du
+#     cron n'est pas dans le dépôt — elle vit dans la crontab du VPS — donc on ignore combien
+#     de fois par jour on frapperait.
+# Les 62 sont listées dans l'historique de suivi du 19/12/2026, avec le nombre d'éléments
+# relevé pour chacune : c'est le vivier à re-mesurer si le plafond est relevé un jour.
+#
+# ── CE QUE « ONG » VOULAIT DIRE — séparation du 19/12/2026 ────────────────────────────────
+# Le type « ong » ne nommait pas un domaine, il nommait un SECTEUR, et sous ce mot vivaient
+# trois offres qui ne s'adressent pas aux mêmes personnes et n'appellent pas le même dossier :
+#
+#   · « ong »         — un POSTE dans une ONG. On y postule avec un CV.
+#                       ngojobsite.com (10 titres sur 10 : « Accountant at DRDI-DAG »,
+#                       « M&E Officer at DRDI-DAG »…), reliefweb.int/jobs.
+#   · « financement »  — une SUBVENTION pour un projet, une organisation, une startup. On n'y
+#                       postule pas avec un CV mais avec un projet et un budget.
+#                       fundsforngos (« COLOURS Cultural Heritage Pilot Projects »),
+#                       fundsforcompanies (« ELEVATE UNNATI Startup Grant »),
+#                       opportunitydesk/grants (« ETH4D Grant », « GSMA Innovation Fund »).
+#   · « benevolat »   — un ENGAGEMENT non rémunéré : ambassadeur, mentor, conseil de jeunes.
+#                       Les deux rubriques « volunteering » (« Parliament Youth Ambassador »,
+#                       « Open Call for Volunteer Mentors », « Youth Policy Board »).
+#
+# POURQUOI CE N'EST PAS QU'UNE QUESTION DE COMPTE. « ong » était rangé AVEC « emploi » dans le
+# filtre de `_feed_candidates` : quelqu'un qui demandait un emploi recevait donc des subventions
+# pour ONG et des appels à bénévoles. Un jeune à qui l'on répond « voici un emploi » en lui
+# servant un appel à mentors bénévoles perd son temps, et nous perdons sa confiance. La
+# séparation corrige d'abord cela ; le compte par domaine n'en est que la conséquence.
+#
+# CE QUE LA SÉPARATION NE RÈGLE PAS. Elle ne crée pas de sources : 7 sources deviennent
+# 2 « ong » + 3 « financement » + 2 « benevolat ». Aucun des trois n'approche 50. Un domaine
+# découpé en trois n'est pas un domaine trois fois mieux pourvu, et il ne faut pas lire la
+# table d'ETAT-ACTUEL autrement.
+
+# ── REFUS DU 19/12/2026 (2e passe), sur les places libres ─────────────────────────────────
+# Cette passe visait les deux domaines les plus pauvres. Trois places libres sont restées
+# VIDES, et c'est un résultat, pas un abandon : on ne remplit pas un quota avec une source
+# qu'il faudrait mal étiqueter.
+#   · scholars4dev.com/fellowship — 3 éléments, dont un billet collant sans année (UNICAF),
+#     un article de liste (« Top 8 International Fellowships ») et une offre de 2023. Le
+#     domaine fellowship est le plus pauvre du catalogue, et cette rubrique l'aurait rempli
+#     d'un chiffre sans le remplir d'offres. La place de cet hôte reste libre.
+#   · scholars4dev.com/non-degree-scholarships — 10 éléments, 9 nouveaux, titres réels. Refusée
+#     sur son TYPE : sondée en « formation », elle sert en fait des bourses d'études nommées
+#     (Marshal Papworth, Global UGRAD, Gilman, DAAD). L'ajouter en formation aurait refait
+#     exactement l'erreur corrigée le matin même sur le flux général d'Opportunities for Youth.
+#     En « bourse », son apport réel tombe dans le domaine le mieux pourvu.
+#   · oyaop.com/opportunities/scholarships-and-fellowships — 10 éléments mais 3 nouveaux
+#     seulement : les cinq flux déjà déclarés de cet hôte servent déjà le reste.
+#   · opportunitiescircle.com/jobs — 3 éléments, tous les RECRUTEMENTS DU SITE LUI-MÊME
+#     (« Join Our Team », « Hiring Operation Manager at Opportunities Circle »). Même défaut
+#     que la rubrique volunteering de MladiInfo, relevé plus haut.
+#   · opportunitiescircle.com/grants (1 élément) et /phd-fellowships (1 élément) — vérifié sur
+#     le HTML brut : le site n'y a réellement qu'un article. Une page de 460 Ko par cycle pour
+#     une offre, dans les deux domaines les plus pauvres, ne se justifie pas.
+#   · opportunitiescircle.com/awards (4 nouveaux) — écartée au profit de /summer-course
+#     (3 nouveaux) pour le 5e et dernier créneau de l'hôte : un élément de moins, mais en
+#     formation (19 sources) plutôt qu'en bourse (25). Même arbitrage qu'en 1re passe.
+#     /conferences est tombée d'elle-même : 4 éléments, mais 2 seulement que les quatre autres
+#     rubriques retenues ne servaient pas déjà.
+#   · opportunitiescircle.com/expire-opportunities — une rubrique que le site consacre aux
+#     offres EXPIRÉES. Nommée ici pour qu'elle ne soit jamais sondée par erreur.
 
 # ── IRCC Entrée express : rondes d'invitations en TEMPS RÉEL (open data officiel, cache 6 h) ──
 IRCC_ROUNDS_URL = os.getenv("IRCC_ROUNDS_URL",
@@ -13425,19 +14213,156 @@ _euraxess_working = None  # mémorise le template qui a répondu (évite de re-s
 # on se présente avec un User-Agent de navigateur.
 _BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"
 
+def _texte_de_flux(brut) -> str:
+    """Le texte d'une source extérieure, rendu lisible : balises retirées, entités décodées,
+    espaces normalisés (l'espace insécable compris).
+
+    Posé le 18/12/2026. Les trois lecteurs (RSS, HTML, JSON) faisaient chacun leur part, et
+    `fetch_json_listing` était le seul à ne pas décoder les entités : l'API de l'ANIP rend son
+    texte en HTML, et une offre s'affichait « Date&nbsp;limite&nbsp;pour&nbsp;postuler ». Au
+    delà du laid, la lecture des dates limites ne retrouvait plus la date et l'offre périmée
+    repassait. Un seul endroit, désormais, pour les trois.
+    """
+    t = re.sub(r"<[^>]+>", " ", str(brut or ""))
+    t = _htmlmod.unescape(t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def _rss_regex(text: str) -> list:
-    """Extraction RSS tolérante (feeds WordPress mal formés : & nus, CDATA). Renvoie [] si pas d'items."""
+    """Extraction tolérante RSS **et Atom** (flux mal formés : & nus, CDATA). [] si rien.
+
+    Le bloc `<entry>` est traité comme `<item>` : voir la note de `_entrees_de_flux`. Dans un
+    `<entry>`, le lien n'est pas le texte de la balise mais son attribut `href` — d'où la
+    seconde tentative ci-dessous. Sans elle, un flux Atom mal formé rendrait des titres sans
+    URL, donc zéro élément retenu, ce qui est exactement le silence qu'on cherche à lever.
+    """
     def _tag(block, tag):
         m = re.search(rf"<{tag}[^>]*>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</{tag}>", block, re.S | re.I)
         return m.group(1) if m else ""
     out = []
-    for block in re.findall(r"<item[ >].*?</item>", text, re.S | re.I):
-        titre = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", _tag(block, "title"))).strip()
+    for block in re.findall(r"<(?:item|entry)[ >].*?</(?:item|entry)>", text, re.S | re.I):
+        titre = _texte_de_flux(_tag(block, "title"))
         link = _htmlmod.unescape(_tag(block, "link")).strip()
-        desc = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", _tag(block, "description"))).strip()[:300]
+        if not link:                                   # Atom : <link rel="alternate" href="…"/>
+            m = re.search(r"<link\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*>", block, re.I)
+            link = _htmlmod.unescape(m.group(1)).strip() if m else ""
+        desc = _texte_de_flux(_tag(block, "description") or _tag(block, "summary")
+                              or _tag(block, "content"))[:300]
         if titre and link:
             out.append({"titre": titre, "url": link, "resume": desc, "date": ""})
     return out
+
+
+# ── ATOM : le silence qu'on ne voyait pas, levé le 18/12/2026 ─────────────────────────────
+# Découvert en sondant des candidates : `opportunitiesforafricans.com/feed/atom/` répond 200,
+# sert 25 Ko de flux VALIDE… et `fetch_rss` en extrayait ZÉRO élément. La cause tient en une
+# ligne : `root.iter("item")`. RSS 2.0 nomme ses entrées `<item>`, Atom les nomme `<entry>`,
+# dans l'espace de noms `http://www.w3.org/2005/Atom`. Tout flux Atom se lisait donc
+# « source calme, rien aujourd'hui » — le même défaut muet que les trois flux morts, mais
+# côté lecteur cette fois, et pas sur une source : sur TOUTES les sources Atom du monde.
+# C'est une famille, pas un exemplaire : on corrige le lecteur, pas la source.
+_ATOM_NS = "{http://www.w3.org/2005/Atom}"
+
+
+def _entrees_de_flux(root) -> list:
+    """Les entrées d'un flux, qu'il soit RSS 2.0 (`item`) ou Atom (`entry`, namespacé)."""
+    entrees = list(root.iter("item"))
+    if entrees:
+        return entrees
+    # `iter()` compare le tag COMPLET : en Atom il vaut « {http://www.w3.org/2005/Atom}entry ».
+    # On essaie les deux formes — certains flux Atom sont servis sans espace de noms.
+    return list(root.iter(f"{_ATOM_NS}entry")) or list(root.iter("entry"))
+
+
+def _champ_de_flux(entree, *noms) -> str:
+    """Le premier champ non vide parmi `noms`, avec ou sans l'espace de noms Atom."""
+    for nom in noms:
+        for cle in (nom, f"{_ATOM_NS}{nom}"):
+            val = entree.findtext(cle)
+            if val and val.strip():
+                return val.strip()
+    return ""
+
+
+def _lien_de_flux(entree) -> str:
+    """L'URL d'une entrée. RSS la met dans le texte de `<link>`, Atom dans son attribut `href`.
+
+    Atom autorise PLUSIEURS `<link>` par entrée : `alternate` est la page lisible par un
+    humain, `self`, `replies` ou `enclosure` ne le sont pas. On prend `alternate` en premier,
+    et seulement à défaut le premier lien venu — servir un lien `replies` enverrait le
+    candidat vers le fil de commentaires de l'annonce au lieu de l'annonce.
+    """
+    direct = _champ_de_flux(entree, "link")
+    if direct:
+        return direct
+    secours = ""
+    for lien in list(entree.iter(f"{_ATOM_NS}link")) + list(entree.iter("link")):
+        href = (lien.get("href") or "").strip()
+        if not href:
+            continue
+        rel = (lien.get("rel") or "alternate").strip().lower()
+        if rel == "alternate":
+            return href
+        secours = secours or href
+    return secours
+
+
+# ── FRAÎCHEUR D'UN FLUX, mesurée le 19/12/2026 ──────────────────────────────────────────
+# Une source peut passer TOUS les contrôles qu'on avait et rester nuisible. Mesure du
+# 19/12/2026 sur mladiinfo.eu : son flux général ne sert que du 2026, et ses quatre flux de
+# rubrique servent du 2019 à 2025. Les archives de rubrique sont gelées. Une source gelée
+# répond 200, rend douze éléments, et ses titres sont de VRAIES opportunités — expirées.
+# « Emerging Voices Journalism Fellowship 2024 » est une offre, et elle est close.
+# C'est pire qu'une source absente : elle fait postuler dans le vide. Même raison que
+# matchworks.app derrière ENABLE_MATCHWORKS.
+# Les deux sondes partagent CES fonctions-ci, et pas une copie chacune : le jour où le seuil
+# bouge, il bouge à un seul endroit.
+FLUX_FRAICHEUR_JOURS = 400     # fenêtre GLISSANTE, pas « année en cours » : au 2 janvier, un
+FLUX_FRAICHEUR_PART = 0.5      # flux sain n'a que du mois précédent et serait jugé gelé.
+
+
+def date_de_flux(brut: str):
+    """Date d'une entrée de flux : RFC 822 (RSS) puis ISO 8601 (Atom). None si illisible."""
+    brut = (brut or "").strip()
+    if not brut:
+        return None
+    try:
+        d = _eut.parsedate_to_datetime(brut)
+        if d is not None:
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        pass
+    try:
+        d = datetime.fromisoformat(brut.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def fraicheur_de_flux(items: list) -> tuple:
+    """(datables, récents, années triées).
+
+    Un flux dont AUCUNE entrée n'est datable n'est pas « gelé » : il est non jugeable sur
+    ce critère. On ne condamne pas une source sur une mesure qu'on n'a pas pu faire.
+    """
+    maintenant = datetime.now(timezone.utc)
+    datables, recents, annees = 0, 0, set()
+    for i in items:
+        d = date_de_flux(str(i.get("date", "")))
+        if d is None:
+            continue
+        datables += 1
+        annees.add(d.year)
+        if (maintenant - d).days <= FLUX_FRAICHEUR_JOURS:
+            recents += 1
+    return datables, recents, sorted(annees)
+
+
+def flux_gele(items: list) -> bool:
+    """Vrai si le flux sert surtout des éléments périmés. Faux si on n'a pas pu mesurer."""
+    datables, recents, _ = fraicheur_de_flux(items)
+    return bool(items) and datables > 0 and recents / datables < FLUX_FRAICHEUR_PART
+
 
 # ── Garde-fou sur les flux EXTERNES, posé le 12/12/2026 après audit outillé ──────────────
 # Le bot interroge seul 22 flux qu'il ne contrôle pas. `ET.fromstring(r.content)` lisait la
@@ -13446,7 +14371,16 @@ def _rss_regex(text: str) -> list:
 # qui n'arrive jamais pendant des mois, puis prend toute la production un dimanche.
 # bandit le signalait aussi pour une autre raison (expansion d'entités XML) ; la limite de
 # taille traite les deux, et sans dépendance nouvelle.
-_FLUX_MAX_OCTETS = 4 * 1024 * 1024        # 4 Mo : le plus gros flux réel mesuré fait ~900 Ko
+# RELEVÉ LE 18/12/2026 : la limite était posée sur une estimation (« le plus gros flux réel
+# mesuré fait ~900 Ko »), et la réalité l'a dépassée. Le flux « Sales and Marketing » de We
+# Work Remotely pèse 5,17 Mo — un flux parfaitement légitime, servi en 200, avec trente offres
+# réelles, et que la garde REFUSAIT en silence. On ne découvre pas ce genre de chose en
+# relisant le code : on le découvre en sondant, et en lisant le journal.
+# Pourquoi 8 Mo et pas « plus de garde du tout » : httpx a de toute façon déjà chargé le corps
+# en mémoire quand cette ligne s'exécute. La garde ne protège donc pas le téléchargement, elle
+# protège l'ANALYSE XML, dont le coût mémoire est un multiple de la taille du document. 8 Mo
+# laisse passer le plus gros flux mesuré avec de la marge, et refuse toujours l'absurde.
+_FLUX_MAX_OCTETS = 8 * 1024 * 1024        # 8 Mo · plus gros flux réel mesuré : 5,17 Mo (WWR)
 
 
 def _xml_sur(contenu: bytes, url: str):
@@ -13477,9 +14411,9 @@ async def fetch_rss(url: str) -> list:
             if root is None:
                 return []
             _titres_vus = set()
-            for it in root.iter("item"):
-                titre = (it.findtext("title") or "").strip()
-                link = (it.findtext("link") or "").strip()
+            for it in _entrees_de_flux(root):
+                titre = _champ_de_flux(it, "title")
+                link = _lien_de_flux(it)
                 # Un même cours proposé à six dates différentes rend la liste illisible :
                 # ReliefWeb · formations sert « Refresher Course » six fois, avec six URL
                 # distinctes. Mesuré le 13/12/2026 sur les sept flux vivants du catalogue :
@@ -13489,13 +14423,18 @@ async def fetch_rss(url: str) -> list:
                 if _cle in _titres_vus:
                     continue
                 _titres_vus.add(_cle)
-                desc = re.sub("<[^>]+>", " ", (it.findtext("description") or ""))
-                desc = re.sub(r"\s+", " ", desc).strip()[:300]
-                pub = (it.findtext("pubDate") or "").strip()
+                # Atom appelle le résumé `summary` (ou `content`) et la date `updated`.
+                desc = _texte_de_flux(_champ_de_flux(it, "description", "summary", "content"))[:300]
+                pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
                     items.append({"titre": titre, "url": link, "resume": desc, "date": pub})
         except Exception:
             items = _rss_regex(r.text)   # feed mal formé -> parseur tolérant
+        # Un XML VALIDE mais dont on n'a su tirer aucune entrée mérite le parseur tolérant
+        # aussi : c'est précisément le cas qui a caché Atom pendant des semaines — pas une
+        # exception levée, pas un corps illisible, juste une liste vide rendue sans un mot.
+        if not items:
+            items = _rss_regex(r.text)
         return items[:30]
     except Exception as e:
         logger.warning(f"RSS {url}: {e}")
@@ -13521,8 +14460,7 @@ async def fetch_html_listing(url: str, motif: str) -> list:
             if not re.search(motif, lien):
                 continue
             lien = lien if lien.startswith("http") else base + lien
-            titre = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", texte))
-            titre = re.sub(r"\s+", " ", titre).strip()
+            titre = _texte_de_flux(texte)
             # Un lien de catégorie ou de pagination n'a pas de titre d'offre : on l'écarte.
             if len(titre) < 15 or lien in vus:
                 continue
@@ -13536,15 +14474,42 @@ async def fetch_html_listing(url: str, motif: str) -> list:
         return []
 
 
-async def fetch_json_listing(url: str, chemin: str, champs: dict) -> list:
+def _json_champ(obj, chemin: str):
+    """Descend un chemin pointé dans un objet JSON : « media.0 », « type.name », « titre ».
+
+    Ajouté le 18/12/2026 pour l'ANIP, dont chaque offre porte son avis officiel dans
+    `media[0]` et non dans un champ plat. Une clé sans point se comporte exactement
+    comme avant — l'ancien appel reste l'ancien appel.
+    """
+    cur = obj
+    for part in str(chemin or "").split("."):
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            return None
+        if cur is None:
+            return None
+    return cur
+
+
+async def fetch_json_listing(url: str, chemin: str, champs: dict,
+                             base_liens: str = "", titre_min: int = 15) -> list:
     """Lit un catalogue exposé en JSON (API publique) et le ramène au format commun.
 
     Ajouté le 13/12/2026 pour FUN-MOOC, qui construit sa page en JavaScript mais publie
     une API ouverte. Sans ce lecteur, un catalogue entier de formations francophones
     gratuites restait invisible — alors qu'il suffisait de demander au bon endroit.
 
-    `chemin` : la clé qui porte la liste dans la réponse (« objects », « results »…).
-    `champs` : la correspondance {notre_champ: clé_de_la_source}.
+    `chemin` : la clé qui porte la liste dans la réponse (« objects », « results », « data »…).
+    `champs` : la correspondance {notre_champ: clé_de_la_source}, chemin pointé accepté.
+    `base_liens` : préfixe des liens RELATIFS quand l'API et le site public ne sont pas sur
+        le même domaine (apiportail.anip.bj sert les données, anip.bj reçoit les visiteurs).
+        Vide = l'hôte de l'API, comme avant.
+    `titre_min` : longueur minimale du titre. 15 par défaut, parce qu'un catalogue de
+        formations sert des libellés longs et que les titres courts y sont du bruit. Une
+        source d'EMPLOIS officielle n'a pas ce bruit : « COMPTABLE » est un vrai poste.
     """
     try:
         r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0,
@@ -13561,22 +14526,25 @@ async def fetch_json_listing(url: str, chemin: str, champs: dict) -> list:
     brut = data.get(chemin) if isinstance(data, dict) else data
     if not isinstance(brut, list):
         return []
-    base = re.match(r"https?://[^/]+", url)
-    base = base.group(0) if base else ""
+    if base_liens:
+        base = base_liens.rstrip("/")
+    else:
+        m = re.match(r"https?://[^/]+", url)
+        base = m.group(0) if m else ""
     out, vus = [], set()
     for o in brut[:40]:
         if not isinstance(o, dict):
             continue
-        titre = str(o.get(champs.get("titre", "title"), "") or "").strip()
-        lien = str(o.get(champs.get("url", "url"), "") or "").strip()
+        titre = _texte_de_flux(_json_champ(o, champs.get("titre", "title")))
+        lien = str(_json_champ(o, champs.get("url", "url")) or "").strip()
         if lien and not lien.startswith("http"):
-            lien = base + lien
-        if len(titre) < 15 or not lien or lien in vus:
+            lien = base + ("" if lien.startswith("/") else "/") + lien.lstrip("/")
+        if len(titre) < titre_min or not lien or lien in vus:
             continue
         vus.add(lien)
-        resume = str(o.get(champs.get("resume", "introduction"), "") or "")
+        resume = _texte_de_flux(_json_champ(o, champs.get("resume", "introduction")))
         out.append({"titre": titre[:160], "url": lien,
-                    "resume": re.sub(r"<[^>]+>", " ", resume)[:300].strip(), "date": ""})
+                    "resume": resume[:300].strip(), "date": ""})
     return out
 
 async def ingest_feeds() -> int:
@@ -13588,7 +14556,9 @@ async def ingest_feeds() -> int:
             items = await fetch_html_listing(url, meta["motif"])
         elif _kind == "json":
             items = await fetch_json_listing(url, meta.get("chemin", "objects"),
-                                             meta.get("champs", {}))
+                                             meta.get("champs", {}),
+                                             base_liens=meta.get("base_liens", ""),
+                                             titre_min=int(meta.get("titre_min", 15)))
         else:
             items = await fetch_rss(url)
         for it in items:
@@ -13743,6 +14713,74 @@ async def fetch_themuse(pages: int = 1) -> list:
         logger.error(f"themuse: {e}")
         return out
 
+async def fetch_reliefweb() -> list:
+    """ReliefWeb API v2 · emplois ONG / humanitaire, filtrés PAR PAYS. https://api.reliefweb.int/v2/jobs
+
+    Pourquoi l'API et pas le flux RSS, qui est déjà au catalogue : mesuré le 21/12/2026, le flux
+    `reliefweb.int/jobs/rss.xml` sert 20 entrées mondiales et **zéro mention du Bénin**. L'API, elle,
+    filtre par pays — c'est toute la différence entre une source décorative et une source utile ici.
+
+    Un seul appel couvre toute la région (filtre OR sur RELIEFWEB_PAYS), pour ne pas marteler leur
+    API pays par pays. On ne garde que `type.name == "Job"` : ReliefWeb range aussi les appels
+    d'offres (« Tender/RFPs/EOIs ») dans le même endpoint, et un appel d'offres n'est pas une offre
+    d'emploi. Sans appname configuré, aucun appel n'est émis.
+    """
+    # Le .strip() est refait ici : la garde ne doit pas dépendre d'un nettoyage fait ailleurs.
+    # Un appname réduit à des espaces est un appname absent, pas une raison d'appeler à blanc.
+    appname = (RELIEFWEB_APPNAME or "").strip()
+    pays = [p for p in (p.strip() for p in RELIEFWEB_PAYS or []) if p]
+    if not appname or not pays:
+        return []
+    try:
+        r = await http().post(
+            "https://api.reliefweb.int/v2/jobs",
+            params={"appname": appname},
+            json={
+                "filter": {"operator": "AND", "conditions": [
+                    {"field": "country", "value": pays, "operator": "OR"},
+                    {"field": "type.name", "value": "Job"},
+                ]},
+                "fields": {"include": ["title", "url_alias", "date.created", "date.closing",
+                                       "source.name", "country.name", "career_categories.name",
+                                       "experience.name", "city.name"]},
+                # 62 offres ouvertes sur ces 12 pays le 21/12/2026 : une limite à 60 en coupait
+                # deux. 100 laisse de la marge sans tirer sur leur API ; le tri du plus récent au
+                # plus ancien fait que si le plafond est un jour atteint, ce sont les plus vieilles
+                # offres — donc les plus proches de leur date de clôture — qui tombent.
+                "sort": ["date.created:desc"], "limit": 100,
+            },
+            headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
+        if r.status_code != 200:
+            logger.warning(f"reliefweb: HTTP {r.status_code}")
+            return []
+        out = []
+        for j in (r.json().get("data") or []):
+            f = j.get("fields") or {}
+            titre = (f.get("title") or "").strip()
+            url = (f.get("url_alias") or "").strip()
+            if not (titre and url):
+                continue
+            pays_offre = ", ".join(c.get("name", "") for c in (f.get("country") or [])[:2])
+            ville = ", ".join(c.get("name", "") for c in (f.get("city") or [])[:1])
+            employeur = ", ".join(s.get("name", "") for s in (f.get("source") or [])[:1])
+            metier = ", ".join(c.get("name", "") for c in (f.get("career_categories") or [])[:1])
+            exp = ", ".join(e.get("name", "") for e in (f.get("experience") or [])[:1])
+            cloture = ((f.get("date") or {}).get("closing") or "")[:10]
+            bouts = [b for b in (ville or pays_offre, metier, exp and f"expérience {exp}",
+                                 cloture and f"candidature jusqu'au {cloture}") if b]
+            out.append({
+                "titre": f"{titre} · {employeur}" if employeur else titre,
+                "url": url, "resume": " · ".join(bouts)[:300], "type": "ong",
+                # Une offre AU Bénin est locale ; une offre au Niger ou au Nigeria ne l'est pas,
+                # même si elle reste à portée. On ne la range pas en « local » par commodité.
+                "scope": "local" if pays_offre.strip().lower().startswith("benin") else "both",
+                "date": ((f.get("date") or {}).get("created") or "")[:10],
+            })
+        return out
+    except Exception as e:
+        logger.error(f"reliefweb: {e}")
+        return []
+
 async def fetch_adzuna(query: str, country: str = "fr") -> list:
     """API emploi Adzuna (clés gratuites). Ne fait rien si non configurée."""
     if not (ADZUNA_APP_ID and ADZUNA_APP_KEY):
@@ -13845,7 +14883,7 @@ async def fetch_euraxess(query: str) -> list:
                 best = {}
                 for m in re.finditer(r'<a\s+[^>]*href="(/jobs/\d+)"[^>]*>(.*?)</a>', r.text, re.S | re.I):
                     href = m.group(1)
-                    titre = _htmlmod.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", m.group(2))).strip())
+                    titre = _texte_de_flux(m.group(2))
                     if len(titre) >= 6 and (href not in best or len(titre) > len(best[href])):
                         best[href] = titre
                 for href, titre in list(best.items())[:25]:
@@ -13901,9 +14939,10 @@ def _collect_user_queries(limit: int = 8) -> list:
 
 async def ingest_structured() -> int:
     """Ingère les offres d'emploi structurées (arbeitnow + RemoteOK + Remotive + Jobicy
-    + Adzuna si configuré + EURAXESS) dans le pool."""
+    + ReliefWeb si l'appname est configuré + Adzuna si configuré + EURAXESS) dans le pool."""
     total = 0
-    for fetch in (fetch_arbeitnow, fetch_remoteok, fetch_remotive, fetch_jobicy, fetch_himalayas, fetch_themuse):
+    for fetch in (fetch_arbeitnow, fetch_remoteok, fetch_remotive, fetch_jobicy, fetch_himalayas,
+                  fetch_themuse, fetch_reliefweb):
         try:
             for it in await fetch():
                 if opp_store.add_source(it):
@@ -14004,9 +15043,14 @@ def _domaines_des_sources(grounded) -> set:
 # Cette liste est le reflet des refus mesurés au-dessus de SOURCE_CATALOG. Quand un site
 # redevient exploitable, on le retire des DEUX endroits.
 _SITES_MORTS = (
-    "jobbenin",          # liste rendue en JavaScript, aucun lien d'offre servi
+    # Raison CORRIGÉE le 18/12/2026 : ce n'était pas le JavaScript. Ouvert dans un navigateur
+    # sans tête, le site se rend entièrement — 66 liens — et ne contient AUCUNE offre, dans
+    # aucune catégorie. Il répond en plus 403 à toute lecture automatique depuis ce jour-là.
+    "jobbenin",          # site vivant qui ne publie aucune offre · http 403
     "emploibenin.com",   # http 403
-    "jobivoire",         # aucun lien d'offre extractible
+    # « jobivoire » RETIRÉ le 18/12/2026, des deux endroits comme le dit la note ci-dessus :
+    # il est désormais déclaré au catalogue, par son plan du site. C'était un refus exact sur
+    # sa page de liste, levé par une mesure — pas par un oubli.
     "anpe.bj",           # http 503
     "emploibougebenin",  # pas d'offre individuelle
     "optioncarriere",    # pas d'offre individuelle
@@ -14536,6 +15580,11 @@ def _feed_candidates(kws: list, type_mot: str, prefer_scope) -> list:
     out = []
     for s in srcs:
         st = (s.get("type") or "").lower()
+        # SÉPARATION DU 19/12/2026 : « ong » reste ici — un poste dans une ONG EST un emploi.
+        # « financement » (subvention de projet) et « benevolat » (engagement non rémunéré) en
+        # sortent : ils y entraient tant qu'ils s'appelaient « ong », et quelqu'un qui demandait
+        # un emploi recevait des appels à projets et des appels à bénévoles. Ils ne rejoignent
+        # pas « bourse » non plus : une subvention de projet n'est pas une bourse d'études.
         if type_mot == "emploi" and st and st not in ("emploi", "ong", "both"):
             continue
         if type_mot == "bourse" and st and st not in ("bourse", "fellowship", "both"):
@@ -14564,12 +15613,17 @@ async def _qc_review_offers(profil_txt: str, domaine: str, opps: list, want_type
     type_txt = f"TYPE demandé : {want_type}.\n" if want_type else ""
     system = ("Tu es un RELECTEUR qualité pour un assistant d'emploi/mobilité. On te donne un PROFIL et des "
               "offres DÉJÀ sélectionnées. Ta mission : repérer UNIQUEMENT celles à ÉCARTER avec certitude : "
-              "hors-sujet pour ce profil, mauvais type demandé, deadline manifestement PASSÉE, ou simple portail "
+              "hors-sujet pour ce profil, mauvais type demandé, deadline manifestement PASSÉE, RÉSERVÉE à une "
+              "nationalité que le profil n'a pas (le profil commence par sa nationalité), ou simple portail "
               "générique sans offre précise. Sois CONSERVATEUR : au moindre doute, on GARDE. Ne propose JAMAIS "
               "d'écarter toutes les offres. Corrige aussi le conseil s'il est faux, vague ou trop sûr de lui "
               "(tutoie, 1-2 phrases, honnête, sans fausse certitude). "
               'JSON STRICT : {"ecarter":[index à retirer],"conseil":"<conseil corrigé ou vide>"}')
-    user = f"PROFIL : {profil_txt[:400]}\nDOMAINE VISÉ : {domaine}\n{type_txt}DATE DU JOUR : {today}\nOFFRES :\n{srcs}"
+    # 400 -> 600 le 20/12/2026. Le vrai défaut n'était pas la longueur mais l'ORDRE : les
+    # critères durs étaient écrits en FIN de `profil_txt` et la troncature les retirait. Ils
+    # sont maintenant en tête ; on élargit quand même la fenêtre, parce que ce préfixe mange
+    # à lui seul ~200 caractères et qu'il ne doit pas chasser le profil qu'il devait compléter.
+    user = f"PROFIL : {profil_txt[:600]}\nDOMAINE VISÉ : {domaine}\n{type_txt}DATE DU JOUR : {today}\nOFFRES :\n{srcs}"
     try:
         r = await call_groq(system, user, temperature=0.0, max_tokens=300, json_mode=True, tier="fast")
     except Exception as e:
@@ -14632,8 +15686,8 @@ def _requested_type(cible: str, objectif: str) -> str:
     return ""
 
 async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_urls=None, alertes=None,
-                    tier: str = "free", n_queries: int = None, channel: str = "telegram",
-                    session: dict = None) -> dict:
+                    tier: str = "free", n_queries: int | None = None, channel: str = "telegram",
+                    session: dict | None = None) -> dict:
     profil = profil or {}
     exclude_urls = set(exclude_urls or set())
     # Latence perçue : on montre « en train d'écrire… » pendant la recherche (2-4 s).
@@ -14689,6 +15743,10 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     terms = _profil_search_terms(profil, cible)
     domaine = terms["domaine"]; mots_list = terms["mots_list"]
     type_emploi = prefs.get("type_emploi") or ""
+    # Lus ici pour la première fois : ces deux champs étaient demandés à l'utilisateur pendant
+    # l'onboarding, affichés dans son récapitulatif, et n'atteignaient AUCUN prompt (20/12/2026).
+    niveau = prefs.get("niveau") or ""
+    certifs = prefs.get("certifs_langue") or ""
     cible = cible or f"{domaine} {pays_eff}".strip() or "opportunités"
     cible_lower = cible.lower()
     # Un pays EXCLU ne peut jamais être détecté comme cible (garde-fou anti-inversion).
@@ -14703,9 +15761,21 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     _pc_vide = (not pays_cibles) or _pc_low in ("tous", "local", "sur place", "mon pays", "")
     veut_local = _pc_vide or "afrique" in _pc_low or (local_pays and local_pays.lower() in (_pc_low + " " + cible_lower))
     today = datetime.now(timezone.utc).date().isoformat()
-    profil_txt = (f"résumé: {resume[:200]} | formations: {', '.join(formations) or '—'} | "
-                  f"expériences: {', '.join(experiences) or '—'} | compétences: {competences} | "
-                  f"objectif: {objectif} | financement: {financement} | nationalité: {nationalite}")
+    # ORDRE CORRIGÉ le 20/12/2026, et c'est la correction la plus discrète de la journée.
+    # Cette chaîne était construite dans l'autre sens : résumé, formations, expériences,
+    # compétences, PUIS objectif, financement, nationalité. Or `_qc_review_offers` n'en reçoit
+    # que les 400 PREMIERS caractères — un résumé de 200 plus deux formations suffisent à les
+    # dépasser. Les critères qui DÉCIDENT de l'éligibilité (nationalité, financement, niveau,
+    # certifications) étaient donc coupés avant d'arriver au relecteur, qui jugeait sur le
+    # récit du candidat et jamais sur ses contraintes. On met les critères durs EN TÊTE : une
+    # troncature ne doit jamais pouvoir retirer ce qui décide.
+    # `certifs_langue` et `niveau` entrent ici pour la première fois : ils étaient demandés à
+    # l'utilisateur, affichés dans son récapitulatif, et n'atteignaient aucun prompt.
+    profil_txt = (f"nationalité: {nationalite} | objectif: {objectif} | "
+                  f"financement: {financement} | niveau: {niveau or '—'} | "
+                  f"certifications de langue: {certifs or 'aucune déclarée'} | "
+                  f"résumé: {resume[:200]} | formations: {', '.join(formations) or '—'} | "
+                  f"expériences: {', '.join(experiences) or '—'} | compétences: {competences}")
 
     # Type DEMANDÉ (prioritaire sur l'objectif de profil) : si l'utilisateur demande un emploi,
     # on ne lui sort pas des bourses/formations, et inversement.
@@ -14763,6 +15833,19 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         if _kept:                       # on ne vide jamais le pool par excès de filtrage
             grounded = _kept
 
+    # ÉLIGIBILITÉ PAR NATIONALITÉ (20/12/2026). Ce filtre-ci ne retire pas ce que l'utilisateur
+    # ne VEUT pas, mais ce à quoi il ne peut pas prétendre. Voir `_restriction_de_nationalite` :
+    # il s'abstient dès qu'il ne peut pas conclure, et on ne vide jamais le pool.
+    if grounded and local_pays:
+        _ecartes = [(s, _restriction_de_nationalite(s, local_pays)) for s in grounded]
+        _kept = [s for s, r in _ecartes if not r]
+        _motifs = [(s, r) for s, r in _ecartes if r]
+        if _kept and _motifs:
+            for _s, _r in _motifs[:5]:
+                logger.info(f"[eligibilite] écartée ({_r} ≠ {local_pays}) : "
+                            f"{str(_s.get('title') or _s.get('titre') or '')[:70]}")
+            grounded = _kept
+
     if grounded:
         # Tri sémantique : les sources dont le SENS est le plus proche du profil passent en tête
         # L'ancre du tri sémantique est la DEMANDE quand c'est elle qui pilote la recherche.
@@ -14772,7 +15855,10 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         _ancre = cible if (terms.get("_source") == "demande" or _tiers) else profil_txt
         sims = await semantic_scores(_ancre, grounded, lambda s: f"{s.get('title','')} {(s.get('content','') or '')[:300]}")
         if sims:
-            for s, sim in zip(grounded, sims):
+            # strict=True : `semantic_scores` rend une note par élément, par construction
+            # (un `gather` sur la même liste). Un décalage collerait la note d'une offre sur
+            # une autre, et le classement serait faux sans que rien ne le signale.
+            for s, sim in zip(grounded, sims, strict=True):
                 s["_sim"] = sim
             grounded = sorted(grounded, key=lambda s: s.get("_sim", 0.0), reverse=True)
         # Fenêtre de sélection élargie selon le tier (plus de requêtes -> plus de candidats à trier).
@@ -15387,6 +16473,11 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                 prefer = None if _vise_international(prefs) else ("local" if _is_travail(prefs.get("objectif")) else None)
                 srcs = opp_store.search_sources(kws, prefer_scope=prefer)
                 comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
+                # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux
+                # autres chaînes de profil). Celle-ci n'alimente pas un juge d'éligibilité mais
+                # `semantic_scores`, une mesure de PROXIMITÉ de sens. « béninoise » y ajouterait
+                # du bruit : les offres mentionnant le Bénin remonteraient par ressemblance de
+                # mots, pas par pertinence. L'éligibilité se filtre ailleurs, avec une règle.
                 profil_txt = (f"{profil.get('resume_profil','')} | objectif: {prefs.get('objectif','')} | "
                               f"domaine: {prefs.get('mots_cles','')} | pays: {prefs.get('pays_cibles','')} | compétences: {comps}")
                 sims = await semantic_scores(profil_txt, srcs, lambda x: f"{x.get('titre','')} {(x.get('resume') or '')[:300]}") if srcs else None
@@ -15502,6 +16593,85 @@ async def notify(_auth: bool = Depends(verify_api_key)):
 # B2 · cadence des relances par palier (heures d'inactivité avant une relance). Admin : jamais.
 _RELANCE_HOURS = {"premium": 24, "pro": 24, "vip": 48, "free": 72}
 
+# v4.61 · Au bout de combien de relances SANS RÉPONSE on arrête.
+#
+# 21/12/2026 — le défaut était grave et invisible : `relance_sent` empêchait seulement deux
+# relances dans la même fenêtre. Rien n'empêchait la SUITE. Un compte gratuit inactif depuis six
+# mois recevait donc un rappel toutes les 72 h, indéfiniment — 60 messages en six mois, jamais
+# ouverts. Ce n'est pas une relance, c'est du harcèlement, et ça apprend à couper le bot.
+#
+# Trois, puis on se tait. Le compteur repart à zéro dès que la personne revient d'elle-même :
+# quelqu'un qui répond une fois mérite qu'on reparle, quelqu'un qui ne répond jamais a répondu.
+RELANCES_MAX_SANS_REPONSE = int(os.getenv("RELANCES_MAX_SANS_REPONSE", "3"))
+
+
+def _relance_cap(s: dict, cle_date: str, cle_compteur: str,
+                 maxi: int = RELANCES_MAX_SANS_REPONSE) -> tuple[bool, int]:
+    """Faut-il encore relancer cette personne, et combien de rappels sont déjà restés sans retour ?
+
+    Règle UNIQUE pour les trois relances du bot — inactifs (`/api/relances`), testeurs
+    silencieux (`/api/rappel-testeurs`), recruteurs à offre en attente (`/api/nudge`). Les trois
+    avaient le même trou : une fenêtre anti-doublon (72 h, 4 jours, 48 h) et **aucun plafond**.
+    Une fenêtre espace les rappels, elle ne les arrête jamais. Un compte silencieux depuis six
+    mois en recevait des dizaines.
+
+    « La personne est-elle revenue ? » se lit sans rien instrumenter : son activité est-elle
+    postérieure au dernier rappel ? Si oui, le rappel a servi — on le compte et le compteur
+    repart à zéro. Si non, trois fois, on se tait. Ne pas répondre est une réponse.
+
+    Retourne (autorisé, rappels déjà sans réponse). Modifie `s` quand la personne est revenue ;
+    l'appelant enregistre la session.
+    """
+    sans = int(s.get(cle_compteur) or 0)
+    envoye, actif = s.get(cle_date), s.get("derniere_activite")
+    try:
+        if envoye and actif and datetime.fromisoformat(actif) > datetime.fromisoformat(envoye):
+            if sans:
+                s["relances_revenus"] = int(s.get("relances_revenus") or 0) + 1
+            sans = 0
+            s[cle_compteur] = 0
+    except (TypeError, ValueError):
+        pass
+    return sans < maxi, sans
+
+
+def _relance_utile(session: dict) -> str:
+    """Le texte d'une relance à quelqu'un qui a fini son profil.
+
+    L'ancien disait : « De nouvelles opportunités correspondent PEUT-ÊTRE à ton profil. » Trois
+    problèmes dans une phrase. Le bot n'avait rien cherché, donc il n'en savait rien. Le
+    « peut-être » le trahissait — on ne couvre pas une affirmation qu'on sait invérifiable, on
+    la retire. Et quelqu'un qui ouvre sur la foi de cette phrase et ne trouve rien n'ouvrira
+    plus la suivante : une relance qui ment une fois tue toutes les suivantes.
+    CONSEILLER_PERSONA interdit au modèle d'annoncer ce qu'il ne fait pas ; un texte écrit en
+    dur n'en est pas dispensé (c'est déjà la leçon de la v4.59).
+
+    Ce qu'on peut dire sans rien chercher, c'est ce que cette personne-là n'a pas encore
+    utilisé. C'est vrai par construction, c'est concret, et ça donne une raison de revenir
+    plutôt qu'une invitation à « explorer ». Même principe que `/api/rappel-testeurs`, qui pose
+    une question précise au lieu d'un « alors ? » — et qui, lui, reçoit des réponses.
+    """
+    faits = set(session.get("missions_faites") or [])
+    profil = session.get("profil") or {}
+    if not session.get("cv_parsed"):
+        return ("👋 *Une chose que tu n'as pas encore essayée* : envoie-moi ton CV.\n"
+                "Je te dis ce qui le fait écarter — souvent trois détails de forme, pas ton parcours.\n\n"
+                "_/stop pour ne plus recevoir de rappels._")
+    if "recherche" not in faits:
+        quoi = (profil.get("metier") or profil.get("domaine") or "").strip()
+        exemple = f"« {quoi} au Bénin »" if quoi else "« je cherche du travail dans le commerce à Cotonou »"
+        return ("👋 *Tu as un profil chez moi, mais tu ne t'en es jamais servi pour chercher.*\n"
+                f"Écris-moi ce que tu cherches vraiment, comme tu le dirais : {exemple}.\n\n"
+                "_/stop pour ne plus recevoir de rappels._")
+    if "orientation" not in faits:
+        return ("👋 *Il reste une chose que tu n'as pas testée* : `/testorientation`, 2 minutes, "
+                "sans inscription.\nIl ne décide rien à ta place — il te dit vers quoi ton profil penche, "
+                "et pourquoi.\n\n_/stop pour ne plus recevoir de rappels._")
+    return ("👋 *Ça fait un moment.* Je lis de nouvelles sources chaque jour — mais je n'ai rien "
+            "cherché pour toi depuis ta dernière visite, et je ne vais pas te le laisser croire.\n"
+            "Dis-moi ce que tu cherches en ce moment et je regarde maintenant. `/veille` pour les "
+            "dernières entrées, `/menu` pour le reste.\n\n_/stop pour ne plus recevoir de rappels._")
+
 @app.post("/api/rappel-testeurs")
 async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
     """Relance les testeurs silencieux — avec une question PRÉCISE, pas un « alors ? ».
@@ -15528,6 +16698,11 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
             continue
         if silence < 3:
             continue
+        # Même plafond que les autres relances : la fenêtre de 4 jours espaçait les rappels,
+        # elle ne les arrêtait pas. Un testeur silencieux depuis six mois en recevait 45.
+        ok_relance, sans_reponse = _relance_cap(s, "testeur_rappel_le", "testeur_sans_reponse")
+        if not ok_relance:
+            continue
         faites = set(s.get("missions_faites") or [])
         if "cv" not in faites:
             q = "Tu n'as pas encore envoyé ton CV — c'est l'étape qui révèle le plus de défauts. Tu peux l'essayer ?"
@@ -15543,6 +16718,7 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
                                f"🧪 *Petit point testeur* — {silence} jours sans nouvelles.\n\n{q}\n\n"
                                "_Réponds ici en français, pas besoin de commande. `/stop` si tu préfères qu'on te laisse._")
             s["testeur_rappel_le"] = now.isoformat()
+            s["testeur_sans_reponse"] = sans_reponse + 1
             session_manager.set(s.get("user_id"), s)
             envoyes += 1
         except Exception as e:
@@ -15588,7 +16764,21 @@ async def rapport_terrain(jours: int = 7, _auth: bool = Depends(verify_api_key))
 async def relances(_auth: bool = Depends(verify_api_key)):
     """B2 · Relances des utilisateurs décrochés/inactifs, cadence selon le palier (_RELANCE_HOURS).
     Telegram UNIQUEMENT (gratuit) ; WhatsApp exclu (coûts/templates). Opt-out via /stop.
-    À appeler ~1x/jour (cron) · la fenêtre par palier évite le spam."""
+    À appeler ~1x/jour (cron) · la fenêtre par palier évite le spam.
+
+    v4.61 — trois corrections, après la demande « améliore le côté relances pour les inciter
+    à utiliser » :
+
+    1. **On s'arrête.** Au-delà de RELANCES_MAX_SANS_REPONSE rappels restés sans retour, on se
+       tait. Avant, la boucle était infinie : la fenêtre par palier empêchait deux relances le
+       même jour, pas la soixantième du semestre.
+    2. **On ne promet plus ce qu'on n'a pas vérifié.** L'ancien texte disait « de nouvelles
+       opportunités correspondent *peut-être* à ton profil » sans avoir rien cherché. Quelqu'un
+       qui ouvre et ne trouve rien apprend que le rappel ne veut rien dire — et la fois d'après
+       il ne l'ouvre plus. Le texte dit maintenant ce que le bot sait vraiment de cette personne.
+    3. **On mesure.** `relances_envoyees` / `relances_revenus` sur la session : sans ça, personne
+       ne peut dire si relancer sert à quelque chose. Tout le reste du projet est mesuré.
+    """
     now = datetime.now(timezone.utc)
     sent = 0
     for s in session_manager.list_all():
@@ -15617,20 +16807,30 @@ async def relances(_auth: bool = Depends(verify_api_key)):
             rsdt = None
         if rsdt and rsdt > seuil:
             continue  # déjà relancé dans la fenêtre du palier
+        ok_relance, sans_reponse = _relance_cap(s, "relance_sent", "relances_sans_reponse")
+        if not ok_relance:
+            continue  # trois rappels sans un mot : la personne a répondu, en ne répondant pas
         complete = s.get("onboarding_complete")
         started = bool(s.get("cv_parsed") or s.get("etape") in ("CV_RECU", "PREFERENCES", "PREF_TYPE_EMPLOI", "CONFIRMATION"))
         if complete:
-            msg = ("👋 *Ça fait un moment !* De nouvelles opportunités correspondent peut-être à ton profil.\n"
-                   "Tape /veille pour voir les dernières, ou /menu pour explorer.\n\n_/stop pour ne plus recevoir de rappels._")
+            msg = _relance_utile(s)
         elif started:
             msg = ("👋 Tu avais commencé ton profil sur *NexMove* mais on ne l'a pas terminé.\n"
                    "Reprends en 1 min : envoie ton *CV* (PDF, Word ou image) ou tape /creercv.\n\n_/stop pour ne plus recevoir de rappels._")
         else:
             continue  # juste un /start sans engagement -> pas de relance
+        if sans_reponse == RELANCES_MAX_SANS_REPONSE - 1:
+            # Le dernier. On le dit : quelqu'un qui n'avait pas vu les précédents doit savoir
+            # que celui-ci ne sera pas suivi d'un autre, et que revenir ne tient qu'à lui.
+            msg += "\n\n_C'est mon dernier rappel — je ne reviendrai pas t'embêter. Le bot reste là quand tu veux._"
         if await deliver_text(s, msg):
             s["relance_sent"] = now.isoformat()
+            s["relances_sans_reponse"] = sans_reponse + 1
+            s["relances_envoyees"] = int(s.get("relances_envoyees") or 0) + 1
             session_manager.set(s.get("user_id"), s)
             sent += 1
+        elif sans_reponse != int(s.get("relances_sans_reponse") or 0):
+            session_manager.set(s.get("user_id"), s)   # garder le retour mesuré même si l'envoi rate
     logger.info(f"[relances] envoyees={sent}")
     return {"ok": True, "relances_envoyees": sent}
 
@@ -15659,13 +16859,18 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         s = session_manager.get(rid)
         if not s or s.get("relances_off"):
             continue
-        # Cap : pas plus d'une relance ciblée par fenêtre.
+        # Cap : pas plus d'une relance ciblée par fenêtre…
         ns = s.get("nudge_sent")
         try:
             if ns and datetime.fromisoformat(ns) > seuil:
                 continue
         except Exception:
             pass
+        # …et pas indéfiniment. Une offre peut rester « en attente » des mois : sans plafond,
+        # ce recruteur recevait la même invitation à acheter tous les deux jours, pour toujours.
+        ok_nudge, nudge_sans_reponse = _relance_cap(s, "nudge_sent", "nudge_sans_reponse")
+        if not ok_nudge:
+            continue
         chan = o.get("recruiter_channel") or s.get("channel") or "telegram"
         chat = o.get("recruiter_chat_id") or s.get("chat_id")
         if not chat:
@@ -15681,6 +16886,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         try:
             if await deliver_text({"channel": chan, "chat_id": str(chat)}, msg):
                 s["nudge_sent"] = now.isoformat()
+                s["nudge_sans_reponse"] = nudge_sans_reponse + 1
                 session_manager.set(rid, s)
                 sent += 1
         except Exception as e:
@@ -15822,7 +17028,7 @@ async def health():
 @app.get("/api/admin/health")
 async def admin_health(_auth: bool = Depends(verify_api_key)):
     """Détail d'infra (protégé par la clé admin X-Forge-Nex-Key)."""
-    return {"status": "ok", "version": VERSION, "service": "nexmove-api", "llm_providers": [p["name"] for p in _LLM_PROVIDERS if p["key"]], "tavily_configured": bool(TAVILY_API_KEY), "telegram_configured": bool(TELEGRAM_TOKEN), "whatsapp_configured": bool(WHATSAPP_TOKEN and WHATSAPP_PHONE_ID), "messenger_configured": bool(MESSENGER_TOKEN), "ocr_configured": _ocr_available(), "docx_configured": _DOCX_OK, "semantic_matching": _embeddings_available(), "adzuna_configured": bool(ADZUNA_APP_ID and ADZUNA_APP_KEY), "adzuna_countries": ADZUNA_COUNTRIES, "euraxess_configured": bool(EURAXESS_RSS or EURAXESS_API), "rss_feeds": len(SOURCE_FEEDS), "remote_sources": ["arbeitnow", "remoteok", "remotive", "jobicy", "himalayas", "themuse"], "sessions_stored": session_manager.count(), "timestamp": datetime.now(timezone.utc).isoformat()}
+    return {"status": "ok", "version": VERSION, "service": "nexmove-api", "llm_providers": [p["name"] for p in _LLM_PROVIDERS if p["key"]], "tavily_configured": bool(TAVILY_API_KEY), "telegram_configured": bool(TELEGRAM_TOKEN), "whatsapp_configured": bool(WHATSAPP_TOKEN and WHATSAPP_PHONE_ID), "messenger_configured": bool(MESSENGER_TOKEN), "ocr_configured": _ocr_available(), "docx_configured": _DOCX_OK, "semantic_matching": _embeddings_available(), "adzuna_configured": bool(ADZUNA_APP_ID and ADZUNA_APP_KEY), "adzuna_countries": ADZUNA_COUNTRIES, "euraxess_configured": bool(EURAXESS_RSS or EURAXESS_API), "rss_feeds": len(SOURCE_FEEDS), "remote_sources": ["arbeitnow", "remoteok", "remotive", "jobicy", "himalayas", "themuse"], "reliefweb_configured": bool(RELIEFWEB_APPNAME), "reliefweb_pays": len(RELIEFWEB_PAYS) if RELIEFWEB_APPNAME else 0, "sessions_stored": session_manager.count(), "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/api/admin/llm")
@@ -15850,8 +17056,44 @@ async def _check_health() -> dict:
             problems.append(f"Impossible d'interroger Telegram (getWebhookInfo) : {e}")
     if not [p for p in _LLM_PROVIDERS if p["key"]]:
         problems.append("Aucun fournisseur LLM configuré.")
+    bloques = fournisseurs_bloques()
+    for nom, etat in bloques.items():
+        problems.append(f"Fournisseur IA {nom} bloqué depuis {etat.get('depuis')} : "
+                        f"{_MOTIF_FOURNISSEUR.get(etat.get('motif'), 'refus')} "
+                        f"(HTTP {etat.get('code')}) → recharger les crédits ou remplacer la clé.")
     return {"ok": not problems, "problems": problems, "webhook": webhook, "version": VERSION,
+            "fournisseurs_bloques": bloques,
             "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+_MOTIF_FOURNISSEUR = {
+    "credits_epuises": "crédits épuisés",
+    "cle_refusee": "clé refusée (révoquée, expirée ou mal copiée)",
+    "acces_refuse": "accès refusé (quota de plan, ou modèle retiré de l'offre)",
+}
+
+
+async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: str) -> None:
+    """Prévient l'admin qu'un fournisseur IA ne répond plus pour une raison qui ne passera pas
+    toute seule. Branché sur `llm.set_alerte_fournisseur` au démarrage.
+
+    21/12/2026 — avant ça, des crédits épuisés chez Tchavi ne produisaient RIEN : la cascade
+    basculait sur les modèles gratuits, les comptes payants recevaient du gratuit sans le savoir,
+    et le seul témoin était une ligne de log. Le service ne tombe pas, il se dégrade : c'est
+    précisément le genre de panne qu'on ne voit pas sans alerte.
+    """
+    premium = nom.split("-")[0] in ("tchavi", "openrouter")
+    if motif == "retabli":
+        await _alert_admin(f"✅ *{nom} répond de nouveau.* La cascade IA est revenue à la normale.")
+        return
+    quoi = _MOTIF_FOURNISSEUR.get(motif, f"refus {code}")
+    suite = ("\n\nLe bot continue de répondre : la cascade est passée aux modèles gratuits. "
+             "Mais *le premium est éteint* — les comptes payants et l'admin reçoivent du gratuit "
+             "jusqu'à ce que ce soit réglé." if premium else
+             "\n\nLa cascade est passée au fournisseur suivant. Le bot répond toujours.")
+    await _alert_admin(f"💳 *Fournisseur IA bloqué · {nom}*\nHTTP {code} — {quoi}.{suite}\n\n"
+                       f"_Détail : {_md_clean(detail)[:150]}_\n"
+                       "_Une seule alerte par épisode. Le rétablissement sera signalé._")
 
 
 async def _alert_admin(text: str) -> None:
@@ -15940,6 +17182,10 @@ async def selfcheck(alert: int = 1, _auth: bool = Depends(verify_api_key)):
 @app.on_event("startup")
 async def _startup_alert():
     """Prévient l'admin quand l'API (re)démarre · utile pour repérer les redémarrages/coupures."""
+    # Branche l'alerte « fournisseur IA bloqué » (crédits épuisés, clé révoquée) AVANT le try :
+    # un échec du ping de démarrage ne doit pas emporter la surveillance avec lui, et elle doit
+    # être posée même sans admin Telegram, sinon un ADMIN_CHAT_ID ajouté plus tard ne recevrait rien.
+    set_alerte_fournisseur(_alerte_fournisseur_bloque)
     try:
         if (_ADMIN_IDS or ADMIN_CHAT_ID) and TELEGRAM_TOKEN and not cache.get("_startup_ping"):
             cache.set("_startup_ping", 1, ttl=90)   # évite le doublon entre les 2 workers uvicorn

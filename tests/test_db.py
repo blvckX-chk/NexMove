@@ -1,5 +1,5 @@
 """Tests d'intégration légère du module db.py (SQLite in-memory-ish sur tmp)."""
-import os, sys, importlib, pathlib
+import sys, importlib, pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 

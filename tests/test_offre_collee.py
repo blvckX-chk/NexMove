@@ -21,8 +21,8 @@ import pytest
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-import main  # noqa: E402
-import orientation as ori  # noqa: E402
+import main
+import orientation as ori
 
 ANNONCE = """🇺🇸 Certification en Leadership des Jeunes aux États-Unis 2027 (sans IELTS ni TOEFL)
 Dates du programme : du 9 au 12 juin 2027

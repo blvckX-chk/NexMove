@@ -262,7 +262,7 @@ def score_test(answers: list) -> str:
     return "".join(ranked[:3 if len([a for a in answers if a in RIASEC]) >= 10 else 2])
 
 
-def format_question(qi: int, total: int = None) -> tuple:
+def format_question(qi: int, total: int | None = None) -> tuple:
     """(texte, options[(libellé bouton, callback)]) · `total` = 6 (court) ou 12 (approfondi)."""
     q, opts = TEST_COMPLET[qi]
     total = total or TEST_COURT

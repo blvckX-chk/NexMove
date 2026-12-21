@@ -180,3 +180,44 @@ def test_les_quotas_annonces_sont_ceux_du_code():
         assert re.search(rf"\|\s*{reel}\s*\|", ligne), \
             f"{var} vaut {reel} dans le code — la doc dit autre chose : « {ligne.strip()[:80]} »"
     assert not ecarts, ecarts
+
+
+def test_nombre_de_sources_documente(etat):
+    """Le compte des sources dérivait en silence : ETAT-ACTUEL annonçait 24 sources quand le
+    catalogue en portait 28, et affirmait encore qu'emploisbenin.bj était illisible alors que
+    le code le lit depuis le 11/12/2026. Un chiffre faux dans la page qui « fait foi » est
+    pire qu'un chiffre absent. Posé le 18/12/2026."""
+    import os
+    import sys
+    sys.path.insert(0, str(API))
+    os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+    import main
+
+    total = len(main.SOURCE_CATALOG)
+    actives = len(main.SOURCE_FEEDS)
+    m = re.search(r"\*\*(\d+) sources\*\* dans `SOURCE_CATALOG`.*?dont \*\*(\d+) actives\*\*",
+                  etat, re.S)
+    assert m, "ETAT-ACTUEL.md n'annonce plus le compte des sources dans la forme attendue"
+    assert int(m.group(1)) == total, f"annoncé {m.group(1)} sources, le catalogue en porte {total}"
+    assert int(m.group(2)) == actives, f"annoncé {m.group(2)} actives, il y en a {actives}"
+
+
+def test_une_source_declaree_nest_pas_annoncee_comme_illisible(etat):
+    """Famille : une source vivante décrite comme morte. `emploisbenin.bj` l'a été pendant
+    une semaine. On vérifie que le domaine d'aucune source ACTIVE n'apparaît dans la liste
+    des refus de la page de référence."""
+    import os
+    import sys
+    sys.path.insert(0, str(API))
+    os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+    import main
+
+    bloc = etat[etat.index("Ce qui reste écarté"):]
+    # La note « À ne pas confondre » existe JUSTEMENT pour démentir un refus : elle n'en est pas un.
+    for fin in ("À ne pas confondre", "\n## "):
+        if fin in bloc:
+            bloc = bloc[:bloc.index(fin)]
+            break
+    for url in main.SOURCE_FEEDS:
+        dom = main._domain(url)
+        assert dom not in bloc, f"{dom} est une source active, mais ETAT-ACTUEL la dit écartée"

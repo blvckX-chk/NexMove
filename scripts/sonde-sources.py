@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""sonde-sources.py — chaque source du catalogue répond-elle VRAIMENT aujourd'hui ?
+
+POURQUOI CE SCRIPT EXISTE
+Le 18/12/2026, à la question « toutes les sources sont-elles accessibles ? », personne ne
+pouvait répondre. On a sondé à la main : sur 24 sources actives, 20 servaient des éléments,
+une répondait vide, et TROIS étaient mortes depuis un temps inconnu — deux en 404 (le chemin
+du flux a disparu) et une en 502. Elles étaient déclarées, interrogées à chaque cycle, et
+rendaient zéro. Rien, nulle part, ne le signalait.
+
+Un flux qui meurt ne fait pas de bruit : il rend simplement une liste vide, et le catalogue
+continue d'annoncer 24 sources. C'est le même défaut que l'offre périmée — l'absence qu'on
+ne voit pas.
+
+USAGE
+    python scripts/sonde-sources.py              # tableau lisible
+    python scripts/sonde-sources.py --json       # pour un cron ou un tableau de bord
+    python scripts/sonde-sources.py --tout       # inclut les sources derrière une variable
+
+AJOUTÉ LE 19/12/2026 — L'ÉTAT « GELÉE »
+Une source peut mourir sans jamais cesser de répondre. Mesure du 19/12 : mladiinfo.eu sert
+du 2026 dans son flux général et du 2019-2025 dans toutes ses rubriques. Elle répond 200,
+rend douze éléments, et ses titres sont de vraies opportunités — closes depuis deux ans.
+Avant ce contrôle, elle comptait « OK » ici. Une source gelée est à désactiver, pas à
+surveiller : faire postuler dans le vide est pire que ne rien proposer.
+
+Le code de sortie vaut 1 si au moins une source est en ERREUR (réseau, HTTP non-200, parsing).
+Une source qui répond correctement mais n'a rien à offrir ce jour-là n'est PAS une erreur :
+le flux Bénin de Novojob était vide le 18/12 alors que celui de Côte d'Ivoire servait vingt
+offres. C'est une information, pas une panne.
+
+Aucune écriture : ce script ne touche ni la base, ni le pool d'opportunités.
+"""
+import argparse
+import asyncio
+import json
+import os
+import pathlib
+import sys
+import time
+
+RACINE = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RACINE / "api"))
+os.environ.setdefault("FORGE_NEX_API_KEY", "sonde")
+
+import main   # le chemin sys.path doit être posé avant cet import (E402 n'est pas activé, voir ruff.toml)
+
+
+async def _sonde(source: dict) -> dict:
+    url = source["url"]
+    kind = source.get("kind")
+    debut = time.time()
+    try:
+        if kind == "html":
+            items = await main.fetch_html_listing(url, source["motif"])
+        elif kind == "json":
+            items = await main.fetch_json_listing(
+                url, source.get("chemin", "objects"), source.get("champs", {}),
+                base_liens=source.get("base_liens", ""),
+                titre_min=int(source.get("titre_min", 15)))
+        else:
+            items = await main.fetch_rss(url)
+        n = len(items)
+        detail = ""
+        if items and main.flux_gele(items):
+            # AJOUTÉ LE 19/12/2026. Une source déclarée peut GELER après son entrée : le site
+            # vit, son flux de rubrique n'est plus alimenté, et il continue de servir ses
+            # archives. Elle compte alors « ok » dans toutes les mesures précédentes tout en
+            # faisant postuler dans le vide. Mesurée ici, elle ne peut plus se cacher.
+            datables, recents, annees = main.fraicheur_de_flux(items)
+            etat = "gelee"
+            detail = (f"{recents}/{datables} de moins de {main.FLUX_FRAICHEUR_JOURS} jours "
+                      f"· années {annees} — sert des offres EXPIRÉES")
+        elif items:
+            etat = "ok"
+        else:
+            # ZÉRO ÉLÉMENT NE DIT PAS POURQUOI, et c'est tout l'enjeu : les lecteurs avalent
+            # un 404 comme un flux vide et rendent [] dans les deux cas. Sans cette seconde
+            # requête, un flux dont le chemin a disparu se lit « rien de neuf aujourd'hui »
+            # — ce qui est faux, et le reste pendant des mois. On redemande donc le statut.
+            etat, detail = "vide", "répond 200, rien à offrir aujourd'hui"
+            try:
+                r = await main.http().get(url, headers={"User-Agent": main._BROWSER_UA},
+                                          timeout=20.0, follow_redirects=True)
+                if r.status_code != 200:
+                    etat, detail = "erreur", f"HTTP {r.status_code} — le flux ne répond plus"
+            except Exception as e:
+                etat, detail = "erreur", f"{type(e).__name__}: {e}"[:110]
+    except Exception as e:                     # une source qui tombe ne doit pas tout arrêter
+        etat, n, detail = "erreur", 0, f"{type(e).__name__}: {e}"[:120]
+    return {"url": url, "type": source.get("type", "?"), "scope": source.get("scope", "?"),
+            "lecteur": kind or "rss", "etat": etat, "elements": n,
+            "secondes": round(time.time() - debut, 1), "detail": detail}
+
+
+async def _tout(inclure_inactives: bool) -> list:
+    sources = [s for s in main.SOURCE_CATALOG
+               if inclure_inactives or main._source_active(s)]
+    return list(await asyncio.gather(*[_sonde(s) for s in sources]))
+
+
+def main_cli() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--json", action="store_true", help="sortie JSON")
+    ap.add_argument("--tout", action="store_true",
+                    help="inclut les sources désactivées par variable d'environnement")
+    args = ap.parse_args()
+
+    resultats = asyncio.run(_tout(args.tout))
+    if args.json:
+        print(json.dumps(resultats, ensure_ascii=False, indent=1))
+    else:
+        marque = {"ok": "OK   ", "vide": "VIDE ", "gelee": "GELÉE", "erreur": "ERREUR"}
+        for r in sorted(resultats, key=lambda x: (x["etat"] != "erreur", x["etat"] != "gelee",
+                                                  x["etat"] != "vide", -x["elements"])):
+            print(f"{marque[r['etat']]} {str(r['elements']).rjust(3)} éléments · "
+                  f"{r['type'][:9].ljust(9)} · {str(r['secondes']).rjust(4)}s · "
+                  f"{r['url'][:70]} {r['detail']}")
+        n_ok = sum(1 for r in resultats if r["etat"] == "ok")
+        n_vide = sum(1 for r in resultats if r["etat"] == "vide")
+        n_gel = sum(1 for r in resultats if r["etat"] == "gelee")
+        n_err = sum(1 for r in resultats if r["etat"] == "erreur")
+        print(f"\n{n_ok} servent des éléments récents · {n_vide} répondent sans rien offrir · "
+              f"{n_gel} gelées · {n_err} en erreur · {len(resultats)} sondées")
+        if n_vide:
+            print("Une source vide n'est pas forcément cassée : elle peut n'avoir rien publié "
+                  "aujourd'hui. Deux jours de suite, en revanche, méritent un coup d'œil.")
+        if n_gel:
+            print("Une source GELÉE, elle, est à désactiver : elle sert de vraies offres déjà "
+                  "closes. Faire postuler dans le vide est pire que ne rien proposer.")
+    return 1 if any(r["etat"] == "erreur" for r in resultats) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main_cli())

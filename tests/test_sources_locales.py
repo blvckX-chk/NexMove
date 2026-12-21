@@ -12,17 +12,20 @@ pas, et on ne les déclare pas en prétendant le contraire.
 Aucun test ici ne touche au réseau : la CI doit rester déterministe.
 """
 import asyncio
+import datetime as _dt
 import json
 import os
 import pathlib
+import re
 import sys
+from urllib.parse import urlparse
 
 import pytest
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-import main  # noqa: E402
+import main
 
 
 def _run(coro):
@@ -132,7 +135,7 @@ def test_toute_source_html_declare_son_motif():
 def test_le_catalogue_est_bien_forme():
     for s in main.SOURCE_CATALOG:
         assert s["url"].startswith("https://"), s
-        assert s["type"] in ("bourse", "emploi", "fellowship", "formation", "ong"), s
+        assert s["type"] in main.TYPES_DE_SOURCE, s
         assert s["scope"] in ("local", "intl", "both"), s
 
 
@@ -414,12 +417,24 @@ def test_novojob_deux_flux_pays_distincts():
 
 # ── 6. Garde-fous sur l'ensemble ─────────────────────────────────────────────────────────
 def test_les_sites_refuses_restent_hors_du_catalogue():
-    """Un refus mesuré ne doit pas réapparaître par distraction. jobbenin.com rend sa liste
-    en JavaScript, indeed l'interdit dans ses conditions, les autres renvoient 403/503."""
+    """Un refus mesuré ne doit pas réapparaître par distraction. indeed l'interdit dans ses
+    conditions, setondji.org dans son robots.txt, les autres renvoient 403/503.
+
+    `jobivoire.ci` a QUITTÉ cette liste le 18/12/2026, et c'est la bonne façon d'en sortir :
+    par une mesure, pas par un oubli. Son refus portait sur sa page de liste, et il était
+    exact ; c'est son PLAN DU SITE qui l'a ouvert. `jobbenin.com` reste ici — re-sondé le
+    même jour en navigateur sans tête, la page se rend entièrement et ne contient aucune
+    offre, dans aucune catégorie. `setondji.org` reste ici aussi, mais la raison a changé :
+    ses offres existent (186 dans son sitemap), et son robots.txt interdit ce chemin."""
     urls = " ".join(s["url"] for s in main.SOURCE_CATALOG)
-    for refuse in ("jobbenin.com", "jobivoire.ci", "anpe.bj", "emploibenin.com",
+    for refuse in ("jobbenin.com", "anpe.bj", "emploibenin.com",
                    "indeed.com", "jooble.org", "devex.com", "setondji.org",
-                   "careers.au.int", "ecowas.int", "gdiz-benin.com", "optioncarriere.bj"):
+                   "careers.au.int", "ecowas.int", "gdiz-benin.com", "optioncarriere.bj",
+                   # Interdits par robots.txt, mesurés le 18/12/2026. L'API de Coursera
+                   # répond parfaitement : c'est bien pour cela que ce garde-fou existe.
+                   "api.coursera.org", "unjobs.org", "jobs.undp.org",
+                   # Flux vivants, contenu hors sujet (spam de casino, actualité people).
+                   "jobwebethiopia.com", "youthvillage.co.za"):
         assert refuse not in urls, refuse
 
 
@@ -435,9 +450,15 @@ def test_tout_motif_html_exige_une_marque_doffre_individuelle():
         # « formation- » et « .html » ajoutés le 13/12 : la marque d'une fiche individuelle
         # n'est pas toujours un identifiant numérique. Ce qui compte est qu'elle distingue
         # une FICHE d'une rubrique — ici le préfixe du chemin et l'extension le font.
-        assert any(marque in m for marque in (r"\d", "0-9a-f", "{1", "emploi-", "recrut",
-                                              "formation-", r"\.html")), \
-            (s["url"], m)
+        #
+        # Corrigé le 18/12/2026, et c'est la FAMILLE qui était mal décrite : la liste
+        # cherchait la chaîne littérale « {1 », qui ne vaut que pour « {12,} » et « {14,} ».
+        # Le motif de jobivoire exige un identifiant de neuf signes — « {9} » — ce qui est
+        # exactement la même garantie, en plus strict, et le test le refusait. On cherche
+        # désormais N'IMPORTE QUEL quantificateur de longueur, pas deux caractères choisis.
+        assert re.search(r"\{\d", m) or any(
+            marque in m for marque in (r"\d", "0-9a-f", "emploi-", "recrut",
+                                       "formation-", r"\.html")), (s["url"], m)
 
 
 def test_chaque_source_declare_un_type_et_un_scope_connus():
@@ -447,10 +468,50 @@ def test_chaque_source_declare_un_type_et_un_scope_connus():
     sur une source ajoutée, pas à figer la nomenclature."""
     # « formation » ajouté le 13/12/2026 : le catalogue n'avait AUCUNE source de ce type,
     # et tout ce que /formations renvoyait venait de la recherche web.
-    types = {"emploi", "bourse", "ong", "fellowship", "formation"}
+    types = set(main.TYPES_DE_SOURCE)
     for s in main.SOURCE_CATALOG:
         assert s["type"] in types, s
         assert s["scope"] in {"local", "intl", "both"}, s
+
+
+# Les types de la nomenclature qu'AUCUNE source du catalogue ne porte, et la raison.
+# Un type listé ici est un choix ; un type absent du catalogue ET d'ici est un oubli.
+TYPES_SANS_SOURCE_ASSUMES = {
+    "stage": (
+        "Aucune source ne se consacre aux stages, et c'est voulu : `_requested_type` range une "
+        "demande de stage avec l'emploi (api/main.py ~l.4120), et les sources d'emploi servent "
+        "les deux. Le type reste dans la nomenclature parce qu'un administrateur peut typer une "
+        "source ainsi en l'ajoutant à la main (api/main.py:8747). Il ne doit PAS se lire comme "
+        "un domaine à zéro source : les stages sont couverts par les sources d'emploi."
+    ),
+}
+
+
+def test_chaque_type_est_porte_par_une_source_ou_assume_vide():
+    """Constat du 20/12/2026, en comptant les sources par domaine pour le Propriétaire.
+
+    Le compte affichait « stage : 0 » à côté de « emploi : 62 », ce qui se lit comme un trou de
+    couverture. C'en est un en apparence seulement — mais j'ai moi-même dû relire quatre endroits
+    du code pour m'en assurer, avec le code sous les yeux. Un chiffre qui demande une enquête pour
+    être compris est un chiffre qui trompe.
+
+    Même famille que la v4.57 (« un champ demandé doit servir ») : une valeur de nomenclature que
+    rien ne porte doit porter sa raison, ou disparaître. Ce test oblige à écrire l'un ou l'autre.
+    """
+    portes = {s["type"] for s in main.SOURCE_CATALOG if main._source_active(s)}
+    orphelins = [t for t in main.TYPES_DE_SOURCE
+                 if t not in portes and t not in TYPES_SANS_SOURCE_ASSUMES]
+    assert not orphelins, (
+        f"Ces types sont dans TYPES_DE_SOURCE sans qu'aucune source active les porte : "
+        f"{orphelins}. Soit on ajoute une source de ce type, soit on l'inscrit dans "
+        "TYPES_SANS_SOURCE_ASSUMES avec la raison — un domaine affiché à zéro se lit comme un "
+        "manque, et fait chercher un trou qui n'existe pas.")
+    # L'inverse aussi : un type « assumé vide » qui se remplit doit sortir de la liste, sinon
+    # l'explication écrite devient fausse et personne ne le remarque.
+    faux_vides = [t for t in TYPES_SANS_SOURCE_ASSUMES if t in portes]
+    assert not faux_vides, (
+        f"{faux_vides} a maintenant au moins une source active : retire-le de "
+        "TYPES_SANS_SOURCE_ASSUMES, son explication ne décrit plus la réalité.")
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -584,3 +645,518 @@ def test_la_recherche_web_ne_dit_plus_en_ligne_par_defaut():
     Cotonou partait donc chercher des MOOC."""
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
     assert "meilleures formations certifications en ligne" not in src
+
+
+# ── ANIP · une page en JavaScript lue par son API (18/12/2026) ───────────────────────────
+# Le Propriétaire a demandé https://anip.bj/nous-rejoindre. La page servie ne contient AUCUN
+# lien d'offre : 19 href, dont dix fragments JavaScript. Mesuré, puis contourné par la voie
+# normale — l'API que cette page interroge. Les données ci-dessous sont la forme RÉELLE
+# relevée ce jour-là, réduite à quatre articles.
+
+def _anip():
+    return next(s for s in main.SOURCE_CATALOG if "anip" in s["url"])
+
+
+_ANIP_DATA = {
+    "data": [
+        {"uid": "a37bc4a9", "name": "ADMINISTRATEUR DE BASE DE DONNEES",
+         "slug": "administrateur_de_base_de_donnees",
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": ["https://apiportail.anip.bj/media/120/1797519757_a.pdf"],
+         "content": "<p><strong>Date&nbsp;limite&nbsp;pour&nbsp;postuler</strong>&nbsp;:"
+                    "&nbsp;dimanche&nbsp;27&nbsp;décembre&nbsp;2026.</p>"},
+        {"uid": "b1", "name": "INGENIEUR DevSecOps", "slug": "ingenieur-devsecops",
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": ["https://apiportail.anip.bj/media/121/b.pdf"],
+         "content": "<p>Date limite : 27 décembre 2026.</p>"},
+        {"uid": "c1", "name": "COMPTABLE", "slug": "comptable",          # titre court, vrai poste
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": ["https://apiportail.anip.bj/media/122/c.pdf"], "content": ""},
+        {"uid": "d1", "name": "POSTE SANS AVIS PUBLIE", "slug": "sans-avis",
+         "type": {"name": "Recrutement", "slug": "recrutement"},
+         "media": [], "content": ""},                                    # pas de lien -> écarté
+    ]
+}
+
+
+def _lire_anip(monkeypatch, data=None):
+    src = _anip()
+
+    class _Client:
+        async def get(self, u, **k):
+            return _RepJson(data if data is not None else _ANIP_DATA)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    return _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"],
+                                        base_liens=src.get("base_liens", ""),
+                                        titre_min=int(src.get("titre_min", 15))))
+
+
+def test_anip_est_declaree_et_ne_demande_que_les_recrutements():
+    """gouv.bj mélange recrutements et avis de marché, et il faut filtrer l'URL. L'ANIP
+    sépare les deux à la source : on demande le type « Recrutement » et rien d'autre."""
+    src = _anip()
+    assert src["kind"] == "json" and src["type"] == "emploi" and src["scope"] == "local"
+    assert "type=a2f369b7-1806-4831-9889-762198fe7b0f" in src["url"]
+    assert src["chemin"] == "data"
+
+
+def test_anip_chaque_offre_porte_son_propre_avis(monkeypatch):
+    """Aucune offre n'a de page publique : le bouton ouvre le PDF. Si on pointait toutes les
+    offres sur /nous-rejoindre, le dédoublon par URL n'en garderait qu'une sur dix."""
+    items = _lire_anip(monkeypatch)
+    liens = [i["url"] for i in items]
+    assert len(liens) == len(set(liens)) == 3, items      # le poste sans avis est écarté
+    assert all(u.endswith(".pdf") for u in liens)
+
+
+def test_anip_un_titre_court_reste_une_offre(monkeypatch):
+    """« COMPTABLE » fait 9 caractères. Le seuil de 15 vient du catalogue de formations,
+    où les titres courts sont du bruit ; sur une source d'emplois officielle, c'est un poste."""
+    titres = [i["titre"] for i in _lire_anip(monkeypatch)]
+    assert "COMPTABLE" in titres
+
+
+def test_anip_le_texte_arrive_lisible_et_la_date_limite_reste_trouvable(monkeypatch):
+    """Le contenu est du HTML à entités. Sans décodage, l'utilisateur lisait
+    « Date&nbsp;limite&nbsp;pour&nbsp;postuler » — et la lecture des dates limites, qui
+    décide d'afficher ou non une offre périmée, ne retrouvait plus la date."""
+    premier = _lire_anip(monkeypatch)[0]
+    assert "&nbsp;" not in premier["resume"] and "<" not in premier["resume"]
+    assert "Date limite pour postuler : dimanche 27 décembre 2026." in premier["resume"]
+
+
+def test_anip_sans_api_aucune_invention(monkeypatch):
+    """Si l'API ne répond pas, on ne retombe pas sur la page publique : on ne sert rien."""
+    class _Client:
+        async def get(self, u, **k):
+            return _RepJson({}, code=503)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    src = _anip()
+    assert _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"])) == []
+
+
+# ── La famille : le texte venu d'une source extérieure ───────────────────────────────────
+
+def test_le_texte_de_flux_decode_les_entites_et_normalise():
+    f = main._texte_de_flux
+    assert f("<p>Date&nbsp;limite&nbsp;: 27&nbsp;d\u00e9cembre</p>") == "Date limite : 27 décembre"
+    assert f("Bac&nbsp;+&nbsp;3 &amp; plus") == "Bac + 3 & plus"
+    assert f("A &lt;b&gt;gras&lt;/b&gt;") == "A <b>gras</b>"       # entités rendues, pas interprétées
+    assert f(None) == "" and f("") == ""
+
+
+@pytest.mark.parametrize("lecteur", ["rss", "html", "json"])
+def test_aucun_lecteur_ne_laisse_passer_une_entite(monkeypatch, lecteur):
+    """La correction du 18/12 porte sur la FAMILLE : les trois lecteurs de sources passent
+    par le même nettoyage. Un seul d'entre eux l'oubliait, et c'était le lecteur JSON."""
+    if lecteur == "rss":
+        flux = ("<rss><channel><item><title>Chef&nbsp;de&nbsp;projet</title>"
+                "<link>https://x.test/1</link>"
+                "<description>Bac&nbsp;+&nbsp;5</description></item></channel></rss>")
+        items = main._rss_regex(flux)
+    elif lecteur == "html":
+        page = ('<a href="/offres/chef-de-projet-numerique-senior-a-cotonou">'
+                'Chef&nbsp;de&nbsp;projet&nbsp;num\u00e9rique senior</a>')
+
+        class _Client:
+            async def get(self, u, **k):
+                return _Rep(page)
+        monkeypatch.setattr(main, "http", lambda: _Client())
+        items = _run(main.fetch_html_listing("https://x.test/offres",
+                                             r"/offres/[a-z0-9][a-z0-9-]{12,}$"))
+    else:
+        items = _lire_anip(monkeypatch)
+    assert items, lecteur
+    for champ in ("titre", "resume"):
+        assert not any("&nbsp;" in (i.get(champ) or "") for i in items), (lecteur, items)
+
+
+def test_un_chemin_pointe_descend_dans_lobjet():
+    """`media.0`, `type.name`, et une clé simple comme avant."""
+    o = {"name": "X", "media": ["a.pdf", "b.pdf"], "type": {"name": "Recrutement"}}
+    assert main._json_champ(o, "name") == "X"
+    assert main._json_champ(o, "media.0") == "a.pdf"
+    assert main._json_champ(o, "type.name") == "Recrutement"
+    assert main._json_champ(o, "media.9") is None          # index hors liste
+    assert main._json_champ(o, "absent.x") is None         # chemin inexistant
+    assert main._json_champ(None, "name") is None
+
+
+# ── LA FAMILLE ATOM, corrigée le 18/12/2026 ──────────────────────────────────────────────
+# `fetch_rss` parcourait `root.iter("item")`. RSS 2.0 nomme ses entrées `<item>`, Atom les
+# nomme `<entry>`, dans son propre espace de noms. Tout flux Atom se lisait donc « source
+# calme, rien aujourd'hui » : 200, flux valide, zéro élément, aucun message. Ce n'était pas
+# un défaut d'une source, c'était un défaut du lecteur — donc de TOUTES les sources Atom.
+# Découvert sur opportunitiesforafricans.com/feed/atom/ : 25 Ko servis, 0 élément extrait.
+
+_ATOM = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Opportunités</title>
+  <entry>
+    <title>Bourse de master &#224; Dakar</title>
+    <link rel="alternate" type="text/html" href="https://x.test/bourse-master-dakar"/>
+    <link rel="replies" href="https://x.test/bourse-master-dakar#commentaires"/>
+    <summary>Date&#160;limite&#160;: 27 d&#233;cembre</summary>
+    <updated>2026-12-17T08:00:00Z</updated>
+  </entry>
+  <entry>
+    <title>Stage ing&#233;nieur r&#233;seaux</title>
+    <link href="https://x.test/stage-reseaux"/>
+    <content>Bac&#160;+&#160;3</content>
+    <published>2026-12-16T08:00:00Z</published>
+  </entry>
+</feed>"""
+
+_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item><title>Bourse de master &#224; Dakar</title>
+    <link>https://x.test/bourse-master-dakar</link>
+    <description>Date&#160;limite&#160;: 27 d&#233;cembre</description>
+    <pubDate>Wed, 17 Dec 2026 08:00:00 GMT</pubDate></item>
+  <item><title>Stage ing&#233;nieur r&#233;seaux</title>
+    <link>https://x.test/stage-reseaux</link>
+    <description>Bac&#160;+&#160;3</description></item>
+</channel></rss>"""
+
+
+class _RepXml:
+    def __init__(self, text, code=200):
+        self.status_code = code
+        self.text = text
+        self.content = text.encode("utf-8")
+
+
+def _lire_flux(monkeypatch, corps):
+    class _Client:
+        async def get(self, u, **k):
+            return _RepXml(corps)
+    monkeypatch.setattr(main, "http", lambda: _Client())
+    return _run(main.fetch_rss("https://x.test/feed"))
+
+
+@pytest.mark.parametrize("format_", ["atom", "rss"])
+def test_les_deux_formats_de_flux_donnent_le_meme_resultat(monkeypatch, format_):
+    """Le test porte sur la famille : le MÊME contenu, servi dans les deux formats, doit
+    ressortir identique. C'est ce qui empêche qu'un des deux redevienne muet."""
+    items = _lire_flux(monkeypatch, _ATOM if format_ == "atom" else _RSS)
+    assert len(items) == 2, (format_, items)
+    assert items[0]["titre"] == "Bourse de master à Dakar"
+    assert items[0]["url"] == "https://x.test/bourse-master-dakar"
+    assert items[1]["titre"] == "Stage ingénieur réseaux"
+    assert items[1]["url"] == "https://x.test/stage-reseaux"
+    # Le résumé et la date aussi : Atom les nomme summary/content et updated/published.
+    assert "27 décembre" in items[0]["resume"]
+    assert items[0]["date"]
+    assert not any("&nbsp;" in i["resume"] or "\u00a0" in i["resume"] for i in items)
+
+
+def test_un_flux_atom_nest_plus_lu_comme_une_source_calme(monkeypatch):
+    """Le symptôme exact du défaut : avant le 18/12, cette assertion rendait 0."""
+    assert len(_lire_flux(monkeypatch, _ATOM)) > 0
+
+
+def test_le_lien_atom_prefere_alternate_aux_commentaires():
+    """Atom autorise plusieurs `<link>` par entrée. Servir le lien `replies` enverrait le
+    candidat sur le fil de commentaires de l'annonce au lieu de l'annonce."""
+    import xml.etree.ElementTree as ET
+    racine = ET.fromstring(_ATOM)
+    entrees = main._entrees_de_flux(racine)
+    assert len(entrees) == 2
+    assert main._lien_de_flux(entrees[0]) == "https://x.test/bourse-master-dakar"
+    assert main._lien_de_flux(entrees[1]) == "https://x.test/stage-reseaux"
+
+
+def test_le_parseur_tolerant_lit_aussi_atom():
+    """Le secours regex sert quand le XML est mal formé. Il était, lui aussi, aveugle à Atom."""
+    items = main._rss_regex(_ATOM)
+    assert len(items) == 2, items
+    assert items[0]["url"] == "https://x.test/bourse-master-dakar"
+    assert main._rss_regex(_RSS)[0]["url"] == "https://x.test/bourse-master-dakar"
+
+
+def test_un_xml_valide_sans_entree_retombe_sur_le_parseur_tolerant(monkeypatch):
+    """Le cas qui a caché Atom pendant des semaines : pas d'exception, pas de corps illisible,
+    juste une liste vide rendue sans un mot. Un XML dont on ne tire rien mérite un second
+    essai, pas un silence."""
+    bizarre = ('<?xml version="1.0"?><rss><channel>'
+               '<item><title>Poste de comptable</title>'
+               '<link>https://x.test/c</link></item></channel></rss>')
+    assert len(_lire_flux(monkeypatch, bizarre)) == 1
+
+
+def test_la_garde_de_taille_laisse_passer_le_plus_gros_flux_mesure():
+    """Elle était posée sur une estimation (« ~900 Ko ») et refusait EN SILENCE le flux
+    « Sales and Marketing » de We Work Remotely, 5,17 Mo, trente offres réelles. Mesuré le
+    18/12/2026. La garde protège l'analyse XML, pas le téléchargement : httpx a déjà chargé
+    le corps quand elle s'exécute."""
+    assert main._FLUX_MAX_OCTETS >= 6 * 1024 * 1024
+    assert main._FLUX_MAX_OCTETS <= 16 * 1024 * 1024       # une garde qui ne garde rien ne sert pas
+
+
+# ── L'ÉLARGISSEMENT DU 18/12/2026 : ce que le catalogue doit respecter ────────────────────
+
+def test_aucune_source_nest_declaree_deux_fois():
+    """102 entrées écrites à la main et par compréhension : le doublon est l'erreur naturelle.
+    Une source déclarée deux fois, c'est une requête payée deux fois à chaque cycle."""
+    urls = [s["url"] for s in main.SOURCE_CATALOG]
+    doublons = {u for u in urls if urls.count(u) > 1}
+    assert not doublons, f"sources déclarées deux fois : {sorted(doublons)}"
+    # RENFORCÉ le 19/12/2026. Comparer les URL au caractère près laissait passer un doublon
+    # réel : opportunitiesforyouth.org était déclarée DEUX fois, en « www. » et sans, et les
+    # deux étaient interrogées à chaque cycle. Une redondance posée le 18/12 quand www
+    # répondait 403 — et jamais retirée quand il s'est remis à répondre.
+    vus = {}
+    for u in urls:
+        p = urlparse(u)
+        cle = (p.netloc.lower().removeprefix("www."), p.path.rstrip("/"), p.query)
+        vus.setdefault(cle, []).append(u)
+    jumeaux = {k: v for k, v in vus.items() if len(v) > 1}
+    assert not jumeaux, f"même flux déclaré sous deux adresses : {list(jumeaux.values())}"
+
+
+def test_chaque_source_desactivee_dit_pourquoi_dans_le_code():
+    """Une source derrière une variable d'environnement sans explication redevient un
+    mystère au bout de deux semaines. Cinq sources ont été écartées le 18/12 ; chacune porte
+    sa mesure en commentaire, et le nom de sa variable doit rappeler le site."""
+    for s in main.SOURCE_CATALOG:
+        env = s.get("active_env")
+        if not env:
+            continue
+        assert env.startswith("ENABLE_"), env
+        assert env.isupper(), env
+
+
+def test_toute_source_json_declare_de_quoi_etre_lue():
+    """`kind: "json"` sans `chemin` ni `champs` se lit zéro élément, en silence."""
+    for s in main.SOURCE_CATALOG:
+        if s.get("kind") != "json":
+            continue
+        assert "champs" in s and s["champs"].get("titre"), s["url"]
+        assert "chemin" in s, s["url"]
+
+
+def test_le_catalogue_couvre_ses_domaines_et_lemploi_passe_cinquante():
+    """La demande du Propriétaire : « au moins 50 sources fonctionnelles dans chaque domaine ».
+    L'emploi y est. Les autres non, et la page de référence le dit sans l'arrondir.
+    Ce test verrouille ce qui est ACQUIS : chaque domaine déclaré reste servi, et l'emploi ne
+    retombe pas sous 50 sans que la CI le dise.
+
+    PLANCHERS REVUS le 19/12/2026, à la séparation du type « ong ». Le plancher d'« ong » était
+    de 4 ; il est désormais de 2, parce que les 7 sources qui portaient ce mot se répartissent
+    en 2 « ong » + 3 « financement » + 2 « benevolat ». **Abaisser un plancher n'est pas une
+    régression ici** : aucune source n'a disparu, elles sont nommées pour ce qu'elles servent.
+    On l'écrit parce qu'un plancher qui baisse sans explication est exactement ce qu'un
+    garde-fou doit empêcher.
+
+    Et on n'ajoute pas de plancher à 0 pour un domaine vide : un domaine du vocabulaire
+    (« stage ») n'a pas à être peuplé pour que le vocabulaire soit juste."""
+    actives = [s for s in main.SOURCE_CATALOG if main._source_active(s)]
+    par_type = {}
+    for s in actives:
+        par_type[s["type"]] = par_type.get(s["type"], 0) + 1
+    assert set(par_type) <= set(main.TYPES_DE_SOURCE), par_type
+    assert par_type["emploi"] >= 50, par_type
+    for domaine in ("bourse", "formation"):
+        assert par_type[domaine] >= 10, par_type
+    for domaine in ("fellowship", "ong", "financement", "benevolat"):
+        assert par_type.get(domaine, 0) >= 2, par_type
+
+
+# ── LA FAMILLE « SOURCE GELÉE », mesurée le 19/12/2026 ────────────────────────────────────
+# Une source peut passer TOUS les contrôles existants et rester nuisible : répondre 200,
+# rendre douze éléments, et ne servir que des offres closes. C'est le cas mesuré sur les six
+# rubriques de mladiinfo.eu (2019-2025 alors que son flux général est à jour). Les tests qui
+# suivent portent sur la MESURE, pas sur mladiinfo : c'est elle qui doit tenir.
+
+def test_une_date_de_flux_se_lit_en_rfc822_et_en_iso():
+    """RSS date en RFC 822, Atom en ISO 8601. Un seul des deux formats lu, c'est la moitié du
+    catalogue déclarée « sans date » — donc jamais jugée sur sa fraîcheur."""
+    rfc = main.date_de_flux("Tue, 16 Dec 2026 08:30:00 +0000")
+    iso = main.date_de_flux("2026-12-16T08:30:00Z")
+    assert rfc is not None and iso is not None
+    assert rfc.year == iso.year == 2026 and rfc.month == iso.month == 12
+    assert rfc.tzinfo is not None and iso.tzinfo is not None   # jamais de datetime naïf
+    assert main.date_de_flux("") is None
+    assert main.date_de_flux("la semaine prochaine") is None
+
+
+def test_un_flux_dont_les_offres_sont_closes_est_declare_gele():
+    """Le cas mladiinfo, réduit à sa mesure : de vrais titres, de vraies dates, toutes vieilles."""
+    vieux = [{"titre": "Emerging Voices Journalism Fellowship 2024",
+              "date": "Mon, 15 Apr 2024 09:00:00 +0000"}] * 10
+    assert main.flux_gele(vieux)
+    datables, recents, annees = main.fraicheur_de_flux(vieux)
+    assert (datables, recents, annees) == (10, 0, [2024])
+
+
+def test_un_flux_a_jour_nest_pas_declare_gele():
+    frais = [{"titre": "Bourse 2027", "date": _dt.datetime.now(
+        _dt.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")}] * 10
+    assert not main.flux_gele(frais)
+
+
+def test_la_fenetre_de_fraicheur_est_glissante_et_non_calendaire():
+    """Au 2 janvier, un flux sain ne contient que du mois précédent. Une règle « année en
+    cours » le déclarerait gelé à tort et désactiverait des sources vivantes chaque 1er janvier.
+    La fenêtre doit donc dépasser l'année : 400 jours couvrent le pire cas."""
+    assert main.FLUX_FRAICHEUR_JOURS > 366
+    hier = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=20)
+    veille = [{"titre": "Appel de décembre",
+               "date": hier.strftime("%a, %d %b %Y %H:%M:%S +0000")}] * 10
+    assert not main.flux_gele(veille)
+
+
+def test_un_flux_sans_aucune_date_nest_pas_condamne():
+    """On ne déclare pas morte une source sur une mesure qu'on n'a pas pu faire. Plusieurs
+    lecteurs HTML ne rendent aucune date : ils doivent rester jugés sur les autres critères."""
+    sans_date = [{"titre": "Offre sans date", "date": ""}] * 10
+    assert not main.flux_gele(sans_date)
+    assert main.fraicheur_de_flux(sans_date) == (0, 0, [])
+    assert not main.flux_gele([])
+
+
+def test_les_deux_sondes_partagent_la_mesure_de_fraicheur():
+    """Si chaque sonde avait sa copie du seuil, les deux divergeraient le jour où il bouge.
+    Elles doivent lire celle de main, et la sonde du catalogue doit savoir dire « gelée »."""
+    cand = (RACINE / "scripts" / "sonde-candidats.py").read_text(encoding="utf-8")
+    srcs = (RACINE / "scripts" / "sonde-sources.py").read_text(encoding="utf-8")
+    assert "main.FLUX_FRAICHEUR_JOURS" in cand and "main.fraicheur_de_flux" in cand
+    assert "main.flux_gele" in srcs
+    for texte in (cand, srcs):
+        assert "gelee" in texte
+
+
+def test_les_rubriques_gelees_mesurees_restent_hors_du_catalogue():
+    """Elles passent robots.txt, le statut et la lecture des titres. Seule la date les écarte.
+    Leur présence au catalogue ferait postuler dans le vide ; la mesure du 19/12 est écrite
+    dans le code, et ce test interdit qu'on les rajoute par inadvertance."""
+    feeds = " ".join(main.SOURCE_FEEDS)
+    for gelee in ("mladiinfo.eu/category/",
+                  "scholars4dev.com/germany-scholarships",
+                  "scholars4dev.com/training-scholarships",
+                  "oyaop.com/opportunities/entrepreneurship-events",
+                  "fellowships-and-scholarships/study-abroad"):
+        assert gelee not in feeds, f"{gelee} est GELÉE : mesurée 2019-2025 le 19/12/2026"
+    # Le flux GÉNÉRAL de mladiinfo, lui, est à jour : on ne jette pas le site avec sa rubrique.
+    assert "https://mladiinfo.eu/feed/" in feeds
+
+
+def test_aucune_source_ne_sert_les_offres_expirees_dun_site():
+    """Famille de la source gelée, vue de l'autre bout : certains sites RANGENT eux-mêmes leurs
+    offres closes dans une rubrique dédiée. `opportunitiescircle.com/expire-opportunities` est
+    la première rencontrée (relevée le 19/12/2026 dans son category-sitemap.xml). Elle passerait
+    toutes les sondes : elle répond, elle sert de vraies offres, et une page de rubrique n'a pas
+    de date lisible — donc `flux_gele()` ne la condamnerait même pas. Rien d'autre que ce test
+    ne l'arrête. On refuse le mot, pas seulement l'adresse : un autre site le nommera autrement,
+    mais celui qui le nomme ainsi sera arrêté."""
+    for url in main.SOURCE_FEEDS:
+        bas = url.lower()
+        assert "expire" not in bas, f"{url} pointe une rubrique d'offres EXPIRÉES"
+
+
+def test_les_places_libres_refusees_le_19_12_restent_libres():
+    """Trois places sous le plafond ont été laissées vides par DÉCISION, pas par oubli, et une
+    place vide est muette : rien ne rappelle pourquoi, et la passe suivante la remplira.
+    Chacune est refusée pour une raison qui ne se mesure pas automatiquement — un type faux,
+    un site qui recrute pour lui-même, une rubrique à trois éléments dont une offre de 2023.
+    Ce test porte la décision, le code en porte le motif détaillé."""
+    feeds = " ".join(main.SOURCE_FEEDS)
+    for refus, pourquoi in (
+        ("scholars4dev.com/non-degree-scholarships", "sert des BOURSES, pas des formations"),
+        ("scholars4dev.com/fellowship/", "3 éléments, dont une offre de 2023 et un article de liste"),
+        ("opportunitiescircle.com/jobs", "ne sert que les recrutements du site lui-même"),
+        ("opportunitiescircle.com/awards", "écartée au profit de summer-course : domaine plus pauvre"),
+        ("opportunitydesk.org/category/awards-and-grants", "étiquette à moitié fausse"),
+    ):
+        assert refus not in feeds, f"{refus} avait été refusée le 19/12/2026 : {pourquoi}"
+
+
+def test_un_financement_nest_pas_servi_a_qui_demande_un_emploi():
+    """Famille de la séparation du 19/12/2026. Le type « ong » ne nommait pas un domaine mais un
+    SECTEUR, et il était rangé AVEC « emploi » dans le filtre de `_feed_candidates`. Donc une
+    subvention pour ONG et un appel à bénévoles remontaient à qui demandait un emploi.
+
+    Ce test ne porte pas sur les sources mais sur le FILTRE, parce que c'est lui le défaut :
+    remettre demain « financement » dans la branche emploi referait exactement le même tort,
+    quelles que soient les sources déclarées."""
+    import inspect
+    src = inspect.getsource(main._feed_candidates)
+    emploi = re.search(r'type_mot == "emploi".*?not in \(([^)]*)\)', src, re.S)
+    assert emploi, "la branche « emploi » de _feed_candidates a changé de forme"
+    admis = {m.strip('" ') for m in emploi.group(1).split(",")}
+    assert "ong" in admis, "un poste DANS une ONG est un emploi : il doit rester admis"
+    for exclu in ("financement", "benevolat"):
+        assert exclu not in admis, (
+            f"« {exclu} » ne doit pas remonter à qui demande un emploi : une subvention de projet "
+            "et un engagement non rémunéré ne sont pas des postes salariés")
+    bourse = re.search(r'type_mot == "bourse".*?not in \(([^)]*)\)', src, re.S)
+    assert bourse, "la branche « bourse » de _feed_candidates a changé de forme"
+    assert "financement" not in {m.strip('" ') for m in bourse.group(1).split(",")}, (
+        "une subvention de PROJET n'est pas une bourse d'ÉTUDES")
+
+
+def test_la_nomenclature_des_types_vit_en_un_seul_endroit():
+    """La liste des types était recopiée à la main dans trois tests et deux branches de code.
+    Une faute de frappe sur une source passait donc dans un fichier et pas dans l'autre, et
+    ajouter un type obligeait à retrouver chaque copie. Posé le 19/12/2026 en séparant « ong ».
+    On vérifie qu'aucun fichier ne réintroduit sa propre copie de la liste."""
+    assert "financement" in main.TYPES_DE_SOURCE and "benevolat" in main.TYPES_DE_SOURCE
+    racine = pathlib.Path(__file__).resolve().parent.parent
+    # La chaîne cherchée est ASSEMBLÉE ici, et non écrite en clair : sa première version était
+    # écrite en clair et ce test échouait sur lui-même — son propre code contenait la copie
+    # qu'il interdit. Un garde-fou qui se déclenche sur sa propre définition ne garde rien.
+    # Les mots sont écrits SANS guillemets ni virgules, donc la séquence cherchée n'apparaît
+    # nulle part dans ce fichier : c'est la seule façon qu'un tel test ne se dénonce pas.
+    copies = tuple(", ".join(f'"{t}"' for t in forme.split())
+                   for forme in ("bourse emploi fellowship formation ong",
+                                 "emploi bourse ong fellowship formation"))
+    for rel in ("tests/test_sources_locales.py", "tests/test_units.py"):
+        texte = (racine / rel).read_text(encoding="utf-8")
+        for copie in copies:
+            assert copie not in texte, (
+                f"{rel} recopie la nomenclature : lis `main.TYPES_DE_SOURCE` à la place")
+
+
+def test_une_rubrique_sans_flux_est_lue_en_html_avec_son_motif():
+    """`opportunitiescircle.com` a COUPÉ ses flux par rubrique : `/<rubrique>/feed/` y répond 200
+    en servant du HTML, alors que son flux général est bien du RSS. Ces rubriques sont donc
+    déclarées en `kind: "html"`, et leur motif exige un slug d'au moins 20 caractères — sans
+    quoi les liens de rubrique, qui sont eux aussi des slugs à la racine, entreraient comme des
+    offres (« Exchange Programs » fait 17 caractères et passerait le seuil de titre du lecteur).
+    Le seuil est le garde-fou : ce test interdit qu'on l'abaisse sans le voir."""
+    vues = 0
+    for s in main.SOURCE_CATALOG:
+        if "opportunitiescircle.com" not in s["url"]:
+            continue
+        if s["url"].endswith("/feed/"):
+            assert s.get("kind") in (None, "rss"), "le flux général de ce site est du vrai RSS"
+            continue
+        vues += 1
+        assert s.get("kind") == "html", f"{s['url']} : ce site n'a plus de flux par rubrique"
+        assert "{20,}" in s.get("motif", ""), (
+            f"{s['url']} : le motif doit exiger un slug long, sinon les rubriques entrent "
+            "comme des offres")
+    assert vues == 5, f"5 rubriques attendues en HTML sur cet hôte, {vues} trouvées"
+
+
+def test_aucun_hote_ne_depasse_six_requetes_par_cycle():
+    """Plafond posé le 19/12. La cadence du cron vit dans la crontab du VPS, pas dans le dépôt :
+    on ignore combien de fois par jour chaque hôte serait frappé. Dix-sept requêtes par cycle
+    sur un petit WordPress, c'est se comporter comme ce qu'on prétend ne pas être.
+    Le 19/12, le calcul avait d'abord OUBLIÉ les flux déjà déclarés et trois hôtes passaient à
+    sept : ce test compte le catalogue entier, flux déjà déclarés compris.
+
+    RENFORCÉ le même jour : la première version de ce test ne normalisait pas l'hôte, donc
+    « www.opportunitiesforyouth.org » et « opportunitiesforyouth.org » comptaient pour deux
+    hôtes. Le test passait au vert pendant que la charge réelle sur ce site était de SEPT.
+    Un garde-fou qui se laisse contourner par un « www. » ne garde rien."""
+    par_hote = {}
+    for url in main.SOURCE_FEEDS:
+        hote = urlparse(url).netloc.lower().removeprefix("www.")
+        par_hote[hote] = par_hote.get(hote, 0) + 1
+    trop = {h: n for h, n in par_hote.items() if n > 6}
+    # Jobicy et We Work Remotely sont au-dessus par décision ÉCRITE du 18/12 : ce sont de gros
+    # sites d'emploi dont les libellés de métier ne se recouvrent pas (0 à 36 % mesuré).
+    trop = {h: n for h, n in trop.items() if not any(
+        g in h for g in ("jobicy.com", "weworkremotely.com", "fun-mooc.fr"))}
+    assert not trop, f"hôtes au-dessus du plafond de 6 requêtes par cycle : {trop}"

@@ -2,7 +2,7 @@
 import sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 
-import main   # noqa: E402
+import main
 
 
 def test_wa_incoming_text():

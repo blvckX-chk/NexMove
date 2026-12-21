@@ -11,7 +11,6 @@ Il a reçu : l'accueil d'un job board (81/100), une offre de dessinateur BIM (76
 Interrogé, le bot a répondu : « la liste que je t'ai envoyée était générale, pas ciblée
 devops ». Il le savait. Il ne l'avait pas dit.
 """
-import json
 import os
 import pathlib
 import sys
@@ -19,7 +18,7 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-import main  # noqa: E402
+import main
 
 DEMANDE_REELLE = ("J'ai quelqu'un qui a des notions en devops qui quitte Lomé pour "
                   "s'installer à Cotonou, quels opportunités il peut avoir actuellement ?")

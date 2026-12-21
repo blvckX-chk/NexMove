@@ -16,7 +16,7 @@ import sys
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
-import orientation as ori  # noqa: E402
+import orientation as ori
 
 CIBLE = RACINE / "web" / "orientation-data.js"
 

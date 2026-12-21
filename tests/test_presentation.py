@@ -31,7 +31,7 @@ import pytest
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-import main  # noqa: E402
+import main
 
 PAGE = RACINE / "web" / "comment-ca-marche.html"
 INDEX = RACINE / "web" / "index.html"
@@ -159,7 +159,7 @@ def test_le_balisage_faq_correspond_aux_questions_visibles(html):
     visibles = [propre(s) for s in re.findall(r"<summary>(.*?)</summary>", html, re.S)]
     assert len(questions) == len(visibles), (
         f"{len(questions)} questions balisées pour {len(visibles)} visibles")
-    for q, v in zip(questions, visibles):
+    for q, v in zip(questions, visibles, strict=True):
         assert propre(q) == v, f"balisage « {q} » ≠ visible « {v} »"
 
 

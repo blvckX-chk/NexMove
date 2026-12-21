@@ -382,7 +382,7 @@ def test_guide_screenshot_vide_garde_fou(monkeypatch):
 def test_catalog_integrite():
     for s in main.SOURCE_CATALOG:
         assert s["scope"] in ("local", "intl", "both")
-        assert s["type"] in ("bourse", "emploi", "fellowship", "formation", "ong")
+        assert s["type"] in main.TYPES_DE_SOURCE
         assert s["url"].startswith("http")
 
 def test_source_active_flag(monkeypatch):
@@ -395,7 +395,10 @@ def test_source_active_flag(monkeypatch):
 def test_sources_for_profile_local_exclut_intl():
     urls = main._sources_for_profile({"objectif": "travailler", "pays_cibles": "Bénin"})
     assert "https://www.scholars4dev.com/feed/" not in urls   # intl exclu pour un job local
-    assert "https://opportunitydesk.org/feed/" in urls        # 'both' conservé
+    # Témoin « both » changé le 18/12/2026 : opportunitydesk.org a été écarté (trois mesures,
+    # trois délais d'attente dépassés, 35 s). On prend une source 'both' VIVANTE — la sonde
+    # en atteste le jour même — plutôt que de garder un témoin qui ne répond plus.
+    assert "https://www.opportunitiesforafricans.com/feed/" in urls        # 'both' conservé
 
 def test_sources_for_profile_intl_garde_tout():
     urls = main._sources_for_profile({"objectif": "étudier", "pays_cibles": "France"})
@@ -639,7 +642,7 @@ def test_premium_expire_retombe_en_free():
     assert main._user_tier(s) == "free" and not main._is_premium(s)
 
 def test_premium_prolonge_sur_temps_restant():
-    from datetime import datetime, timezone
+    from datetime import datetime
     s = {"user_id": "prem3"}
     exp1 = main._apply_premium(s, "premium", 30)
     exp2 = main._apply_premium(s, "premium", 30)   # empile
@@ -740,12 +743,6 @@ def test_local_sources_txt_benin():
 def test_local_sources_txt_pays_inconnu_garde_regional():
     txt = main._local_sources_txt("Atlantide")
     assert "Jooble" in txt or "Talent2Africa" in txt   # régional toujours présent
-
-def test_local_sources_extra_env(monkeypatch):
-    monkeypatch.setenv("LOCAL_SOURCES_EXTRA_BENIN", "monsupersite.bj,autre.bj")
-    txt = main._local_sources_txt("Bénin")
-    assert "monsupersite.bj" in txt and "autre.bj" in txt
-
 
 # ------------------ Robustesse chat_id (bug "chat not found" sur CV) ------------------
 def test_chatid_fallback_logic():
@@ -993,13 +990,20 @@ def test_feeds_bourses_mobilite_presents():
     scholarship-positions.com est DÉCLARÉ mais désactivé — son certificat TLS ne correspond
     plus au domaine (deux mesures). SOURCE_FEEDS ne liste que les sources ACTIVES, le test
     le cherchait donc là où il ne peut plus être. On vérifie maintenant les deux choses
-    séparément : il reste déclaré, avec sa raison, et il n'est plus interrogé pour rien."""
+    séparément : il reste déclaré, avec sa raison, et il n'est plus interrogé pour rien.
+
+    Repris le 18/12/2026 : `scholarshipsads.com` a rejoint la même catégorie (HTTP 404
+    mesuré, et les chemins de rechange sondés avant de renoncer). Le test ne vérifie donc
+    plus qu'il est interrogé — il vérifie qu'il ne l'est PLUS, et qu'il reste déclaré avec sa
+    raison. C'est devenu la règle de la famille : une source morte sort des requêtes sans
+    sortir du dépôt, pour qu'on sache pourquoi, et pour qu'un seul réglage la rallume."""
     feeds = " ".join(main.SOURCE_FEEDS)
-    assert "opportunitiescircle.com" in feeds
-    assert "scholarshipsads.com" in feeds
     declarees = " ".join(s["url"] for s in main.SOURCE_CATALOG)
-    assert "scholarship-positions.com" in declarees
-    assert "scholarship-positions.com" not in feeds
+    assert "opportunitiescircle.com" in feeds                  # celle-ci répond toujours
+    for morte in ("scholarship-positions.com", "scholarshipsads.com", "armacad.info",
+                  "oxfordscholarships.com", "afterschoolafrica.com", "opportunitydesk.org/feed/"):
+        assert morte in declarees, f"{morte} a été SUPPRIMÉE au lieu d'être désactivée"
+        assert morte not in feeds, f"{morte} est interrogée alors qu'elle ne répond plus"
 
 # ------------------ A4 : sources locales / régionales ------------------
 def test_sources_locales_voisins_ajoutes():
@@ -2430,7 +2434,7 @@ def test_coherence_continue_sur_edition_objectif():
 
 # ── v3.74 : urgence -> tri par échéance proche (#2 de la 2e passe) ──
 def test_deadline_days_left():
-    from datetime import date, timedelta
+    from datetime import date
     today = date(2026, 10, 30)
     assert main._deadline_days_left("avant le 10/11/2026", today) == 11
     assert main._deadline_days_left("2026-11-05", today) == 6
@@ -2609,7 +2613,6 @@ def test_correction_pending_relance_postuler(monkeypatch):
          "profil": {"identite": {"nom": "X"}, "preferences": {}},
          "doc_correct_pending": True, "_docpack": {"cible": "Analyste SOC"}}
     # On remplace process_text_message par un capteur APRÈS la 1re entrée (récursion) :
-    import types
     orig = main.process_text_message
     async def wrapper(session, text):
         if text.startswith("/postuler"):
@@ -2715,7 +2718,7 @@ def test_run_osint_multirequete_integration(monkeypatch, tmp_path):
         # 2 résultats par requête, URLs distinctes
         i = len(calls["queries"])
         return [{"title": f"Offre {i}a", "url": f"https://site{i}.com/offre/{i}01", "content": "dev python"},
-                {"title": f"Offre {i}b", "url": f"https://jooble.org/emploi-benin", "content": "recherche"}]
+                {"title": f"Offre {i}b", "url": "https://jooble.org/emploi-benin", "content": "recherche"}]
     async def fake_sem(txt, items, fn):
         return [0.9 - 0.01*k for k in range(len(items))]
     async def fake_groq(system, prompt, **kw):
@@ -3561,7 +3564,7 @@ def test_mem_vide_pas_de_bruit():
 
 # ------------------ #4 Proactivité ciblée revenu : /api/nudge (v3.4) ------------------
 def test_nudge_cible_recruteur_sans_credits(monkeypatch):
-    import db as _db, tempfile, os as _os, asyncio as _aio
+    import db as _db, tempfile, os as _os
     # Base isolée
     path = _os.path.join(tempfile.mkdtemp(), "n.db")
     rstore = _db.RecruiterOfferStore(path)

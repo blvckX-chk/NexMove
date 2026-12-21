@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.51.0** · 18 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.62** · 21 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,8 +47,8 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **1436**, exécutés en ~20 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 36, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1607**, exécutés en ~55 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 56, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -58,7 +58,14 @@ API      api-nexmove.blvckunlimited.space
 |---|---|
 | Déployer l'API | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
 | Déployer la vitrine | Automatique (Cloudflare) à chaque fusion sur `main` |
+| Vérifier qu'aucun message ne promet une action qu'on ne fait pas | `python3 -m pytest tests/test_promesses_tenues.py -q` (v4.59) — lit **par l'AST** tous les textes passés à `deliver_text` dans `api/*.py` et refuse « dès que possible », « je reviens vers toi », « je te recontacte » et leurs voisins. L'AST et non `grep`, parce qu'une recherche de motif attraperait `CONSEILLER_PERSONA`, qui cite ces tournures justement pour les **interdire** au modèle. Il couvre les **quatre portes** par lesquelles un texte atteint une personne — `deliver_text`, `deliver_menu`, `deliver_feedback` et `send_message` — en écartant explicitement les alertes d'administration ; sa première version ne lisait que `deliver_text` et laissait la relance des testeurs sans surveillance. Deux tests gardent le garde-fou : l'un exige plus de 50 messages vus, l'autre au moins deux envois directs retenus, pour qu'une exclusion trop large ne laisse pas le reste au vert. |
+| Vérifier la source ONG filtrée par pays | `python3 -m pytest tests/test_reliefweb.py -q` (v4.62), et en production le champ `reliefweb_configured` de `/api/admin/health`. L'API v2 de ReliefWeb exige un **appname approuvé**, obtenu le 21/12/2026 ; il vit dans `RELIEFWEB_APPNAME` du `.env` **du serveur**, jamais dans le dépôt (le dépôt est public). Sans lui, `fetch_reliefweb()` n'émet **aucun appel** — on ne frappe pas leur API sans être identifié. Pourquoi l'API et pas le flux RSS déjà au catalogue : mesuré le 21/12/2026, le flux sert 20 entrées **mondiales** et **zéro mention du Bénin** ; l'API filtre par pays et rend **62 offres ouvertes** sur les 12 pays configurés. Un seul appel couvre toute la région, et le filtre `type.name == "Job"` écarte les appels d'offres, que ReliefWeb range dans le même endpoint. |
+| Vérifier qu'aucune relance ne tourne en boucle | `python3 -m pytest tests/test_relances_bornees.py -q` (v4.61) — les **trois** relances du bot (`relances`, `rappel_testeurs`, `nudge`) doivent passer par `_relance_cap`. Chacune avait une fenêtre anti-doublon et **aucun plafond** : une fenêtre espace les rappels, elle ne les arrête pas, et un compte silencieux six mois en recevait une soixantaine. Le test est paramétré sur les trois, donc une quatrième relance ajoutée sans plafond le fera échouer. Il refuse aussi toute formule qui **affirme avoir trouvé des opportunités** pour quelqu'un sans avoir cherché — docstrings exclues de la lecture, sinon le commentaire qui interdit la tournure se fait signaler à la place du défaut. |
+| Savoir si un fournisseur IA est à court de crédits | `python3 -m pytest tests/test_alerte_fournisseur.py -q` (v4.61), et en production `GET /api/selfcheck` ou le champ `fournisseurs_bloques` de `/api/sante`. Un **402** (crédits épuisés), **401** (clé révoquée) ou **403** (accès retiré) n'est pas une panne passagère : il ne repart pas tout seul. Avant la v4.61 il était avalé par le `except Exception` de `call_groq`, la cascade basculait sur les modèles gratuits et **le premium s'éteignait sans un mot**. L'admin reçoit désormais **une alerte par épisode** — pas une par appel refusé — et une seconde au rétablissement. |
 | Modifier le test d'orientation | Éditer **`api/orientation.py`** uniquement, puis `python3 scripts/gen-orientation-web.py`. `web/orientation-data.js` est **généré** : la page web et le bot doivent poser le même test, et la CI échoue sinon. |
+| Vérifier les sources | `python3 scripts/sonde-sources.py` — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Depuis la v4.54 elle dit aussi **GELÉE** : une source qui répond 200 et ne sert que des offres closes. |
+| Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment — **et la DATE de ce qu'il extrait** (v4.54), parce qu'une source peut rendre dix vraies opportunités toutes expirées. `--retenues` n'imprime que ce qui passe. |
+| Mesurer qui est ÉCARTÉ par sa nationalité | `python3 scripts/sonde-eligibilite.py --types bourse,fellowship` — dit combien d'offres servies aujourd'hui sont **fermées** au candidat, et **sur quel fragment de texte** le filtre a mordu. Elle appelle la fonction de production, jamais une copie : si la règle change, le chiffre change avec elle. Le résultat est un **plancher**, on ne lit que le titre, l'URL et le début de l'extrait. (v4.57) |
 | Sauvegarder | `./scripts/backup.sh` — voir [SAUVEGARDE.md](SAUVEGARDE.md) |
 | Restaurer | `./scripts/restore.sh` |
 | Secrets | `.env` du dossier de déploiement, **jamais dans le dépôt** — voir [SECURITE.md](SECURITE.md) |
@@ -71,21 +78,249 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-24 sources dans `SOURCE_CATALOG` (`api/main.py`), dont 22 actives et 2 derrière une variable
-d'environnement (`ENABLE_RELIEFWEB`, `ENABLE_MATCHWORKS`), plus Adzuna, Himalayas, The Muse, Arbeitnow,
-RemoteOK, Remotive, Jobicy et EURAXESS en API. Chaque entrée porte un `scope` — `local`,
-`intl` ou `both` — et `_sources_for_profile` écarte les sources 100 % internationales quand
-l'objectif déclaré est purement local.
+**134 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **125 actives** et 9 derrière une
+variable d'environnement. Par type, **sources actives** : **62 emplois**, 25 bourses,
+22 formations, 9 fellowships, 3 financements, 2 ONG, 2 bénévolat.
+Par portée : 5 locales, 109 mixtes, 11 purement
+internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
+EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
+`_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
+purement local.
 
-**Deux formats sont lus** : les flux RSS (`fetch_rss`) et, depuis la v4.16, les **pages de
-liste rendues par le serveur** (`fetch_html_listing`), parce que la plupart des sites d'emploi
-ouest-africains n'ont pas de flux. Une source HTML déclare `"kind": "html"` et un `"motif"`
-d'URL d'offre ; un test échoue si le motif manque.
+**Sondé le 19/12/2026 : les 30 rubriques ajoutées ce jour-là servent toutes des éléments
+RÉCENTS**, et aucune source active du catalogue n'est gelée. La seule qui ne sert rien répond
+200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par choix assumé
+depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
 
-**Ce qu'on ne peut pas lire, et pourquoi** : les sites dont la liste est construite en
-JavaScript (`emploisbenin.bj`, `jobbenin.com` — vérifiés le 26/11/2026) n'exposent aucun lien
-d'offre dans leur HTML. Aucun lecteur côté serveur ne les voit. Ils ne sont **pas** déclarés :
-une source muette est pire qu'une source absente. Ils restent atteignables par la recherche web.
+## Profilage : un champ demandé doit SERVIR
+
+**`nationalite` était demandée et n'agissait nulle part** (corrigé en v4.57). Treize occurrences
+dans le code : la question d'onboarding, un schéma JSON, un récapitulatif, une chaîne de prompt.
+**Aucune dans un tri ni dans un score.** Pendant ce temps `pays_exclus` — ce que l'utilisateur ne
+*veut* pas — était filtré de façon déterministe. NexMove respectait donc rigoureusement « pas la
+France », et pas du tout « je suis béninois, cette bourse est réservée aux Indiens ».
+
+**Ce que ça coûtait, mesuré** : sur 30 sources et 452 titres des domaines bourse, fellowship,
+financement et formation, **16 offres (3,5 %) sont fermées à un candidat béninois** — Commonwealth
+(le Bénin n'en est pas membre), « (India) », « For Nigerians », « for South African Students ».
+Elles cessent d'être proposées. Le chiffre est un **plancher** : on ne lit que le titre, l'URL et
+le début de l'extrait, alors qu'une restriction vit le plus souvent dans le corps de l'annonce.
+`scripts/sonde-eligibilite.py` le reproduit.
+
+**Pourquoi on exclut ici alors qu'ailleurs on préfère avertir** : une offre réservée à une autre
+nationalité n'est pas *moins pertinente*, elle est **impossible**. La proposer, c'est faire
+postuler dans le vide — le tort exact de la source gelée de la v4.54. Trois garde-fous l'encadrent :
+une marque d'inclusion (« African », « all nationalities », « francophone ») **bat** une marque de
+restriction ; le filtre **s'abstient** quand le pays du candidat lui est inconnu ; et il **ne vide
+jamais** le pool de résultats.
+
+**Deux fuites de ce garde-fou, trouvées en le mesurant contre lui-même** et non en le relisant :
+`\bafrican?\b` matchait « **South** African », donc trois bourses sud-africaines étaient épargnées
+à tort (11 écartées → 16 après correction) ; et « South-**African** » avec trait d'union échappait
+au motif, `\s` ne matchant pas le tiret. Réserve écrite : « East African », « Southern African » et
+« North African » excluent aussi un Béninois et ne sont **pas** traités — les écrire demanderait
+d'énumérer les pays de chaque région, et une liste fausse exclurait à tort.
+
+**Les critères durs passaient à la trappe par troncature.** La chaîne de profil envoyée au
+relecteur qualité était construite dans l'ordre résumé, formations, expériences, compétences,
+*puis* objectif, financement, nationalité — et le relecteur n'en recevait que les **400 premiers
+caractères**. Un résumé de 200 plus deux formations suffisent à dépasser 400 : les critères qui
+décident de l'éligibilité étaient coupés **avant d'arriver**. Il jugeait sur le récit du candidat
+et jamais sur ses contraintes. Les critères durs sont désormais **en tête** (une troncature ne doit
+pas pouvoir retirer ce qui décide) et la fenêtre est passée à 600.
+
+**Quatre chaînes de profil existent, et c'est un test qui l'a appris.** Deux alimentent des prompts
+qui demandent explicitement d'évaluer « l'éligibilité » et ne recevaient pas la nationalité : elles
+la reçoivent. La quatrième, celle de la veille, s'en passe **exprès** — elle nourrit une mesure de
+proximité sémantique, où « béninoise » ferait remonter les offres citant le Bénin par ressemblance
+de mots et non par pertinence.
+
+**`certifs_langue` et `niveau` n'atteignaient aucun prompt** non plus. Ils étaient demandés pendant
+l'onboarding et affichés dans le récapitulatif. Demander une information qu'on n'utilise pas n'est
+pas neutre : ça allonge l'onboarding et ça laisse croire que la réponse a servi.
+
+## Sources d'opportunités, suite
+
+**Le type déclaré d'une source est désormais mesuré, pas supposé** (v4.55). Jusqu'au 19/12 au
+soir, chaque source était typée d'après le NOM de sa rubrique. Le contrôle — classer les titres
+que chaque source sert vraiment — a trouvé un faux : le flux général d'Opportunities for Youth,
+déclaré `fellowship`, servait 56 % d'emploi. Il est passé en `emploi`. Le même contrôle a
+trouvé un vrai doublon (ce flux était déclaré deux fois, avec et sans `www.`), qui portait en
+silence cet hôte à SEPT requêtes par cycle au-dessus de notre propre plafond de six : les deux
+gardes normalisent désormais l'hôte avant de compter.
+
+**Le compte par domaine, honnêtement.** La demande du Propriétaire était « au moins
+50 sources fonctionnelles dans chaque domaine ». L'emploi y est. Les quatre autres progressent
+sans y être, et ce n'est pas faute d'avoir cherché : **396 candidates ont été sondées** en deux
+journées, et voici ce que la mesure dit du web tel qu'il est aujourd'hui.
+
+| Domaine | 17/12 | 18/12 | 19/12 | **19/12 soir** | Objectif | Ce qui bloque |
+|---|---|---|---|---|---|---|
+| emploi | 16 | 57 | 60 | **62** | 50 | atteint |
+| bourse | 6 | 13 | 25 | **25** | 50 | une poignée de blogs sérieux, beaucoup de sites morts ou en 403 |
+| formation | 4 | 14 | 19 | **22** | 50 | presque aucune plateforme ne publie de flux ; les API demandent une clé |
+| fellowship | 1 | 8 | 10 | **9** | 50 | recouvre largement « bourse » : ce sont les mêmes sites, autrement rangés |
+| ong *(postes en ONG)* | 1 | 4 | 6 | **2** | 50 | les grands employeurs (ReliefWeb v2, UNDP, Devex) exigent une inscription ou interdisent la lecture automatique |
+| financement *(subventions)* | — | — | — | **3** | 50 | séparé d'« ong » le 19/12 au soir |
+| bénévolat | — | — | — | **2** | 50 | séparé d'« ong » le 19/12 au soir |
+
+**Fellowship recule de 10 à 9, et c'est une correction, pas une perte** : la source retirée
+était un doublon mal typé, pas une source de plus. Un chiffre qui monte parce qu'on compte deux
+fois la même chose ne sert personne.
+
+**`ong` a été SÉPARÉ** (v4.56, sur décision du Propriétaire). Ce mot ne nommait pas un domaine
+mais un **secteur**, et il couvrait trois offres qui ne s'adressent pas aux mêmes personnes et
+n'appellent pas le même dossier :
+
+| type | ce que c'est | comment on y postule | actives |
+|---|---|---|---|
+| `ong` | un **poste** dans une ONG | avec un CV | 2 |
+| `financement` | une **subvention** pour un projet, une organisation, une startup | avec un projet et un budget | 3 |
+| `benevolat` | un **engagement non rémunéré** : ambassadeur, mentor, conseil de jeunes | avec une candidature, sans salaire | 2 |
+
+**Ce n'était pas qu'une question de compte.** `ong` était rangé **avec `emploi`** dans le filtre
+de `_feed_candidates` : quelqu'un qui demandait un emploi recevait donc des subventions pour ONG
+et des appels à bénévoles. Un jeune à qui l'on répond « voici un emploi » en lui servant un appel
+à mentors bénévoles perd son temps, et nous perdons sa confiance. C'est ce tort-là que la
+séparation corrige d'abord ; le compte n'en est que la conséquence. Un test porte désormais sur
+le **filtre** et non sur les sources, parce que c'est lui le défaut.
+
+**Ce que la séparation ne règle pas** : elle ne crée aucune source. Sept deviennent 2 + 3 + 2.
+Un domaine découpé en trois n'est pas un domaine trois fois mieux pourvu.
+
+**Une question de définition reste ouverte, et elle est du ressort du Propriétaire.**
+**`bourse` et `fellowship` se recouvrent.** Mesuré sur les titres : une « Fellowship (Fully
+Funded) » est un financement d'études, c'est-à-dire une bourse. Tant que les deux domaines
+existent séparément, le même site compte dans l'un ou dans l'autre selon son étiquette.
+
+Les quatre raisons de fond, mesurées et non supposées :
+1. **Le RSS a largement disparu.** Sur les 260 candidates du 18/12, la majorité rend 404, 403,
+   ou une page HTML servie en 200 à l'adresse `/feed` — un faux 404, que seul un lecteur
+   attentif distingue d'un flux calme.
+2. **Les portes qui restent ouvertes demandent une clé ou interdisent l'accès.** L'API de
+   ReliefWeb filtrerait par PAYS, donc par Bénin : ce serait la meilleure source ONG du
+   catalogue. Sa v2 exige un « appname » approuvé — la démarche est détaillée plus bas, et elle
+   attend une information que seul le Propriétaire a. L'API de Coursera, elle, répond
+   parfaitement et son `robots.txt` l'interdit : on ne la déclare pas.
+3. **Gonfler le chiffre serait facile et malhonnête.** Le 19/12, sur 118 rubriques sondées,
+   **62 ont été mises de côté** alors qu'elles servent des éléments récents : soit elles
+   recopient le flux général du même site — une requête par cycle pour rien — soit elles
+   tombaient sous le plafond ci-dessous. Elles sont listées au suivi, avec leur compte
+   d'éléments : c'est un vivier à re-mesurer, pas une liste de refus.
+4. **On ne frappe pas un site plus de six fois par cycle**, flux déjà déclarés compris. La
+   cadence du cron vit dans la crontab du VPS, pas dans le dépôt : on ignore combien de fois par
+   jour on frapperait. Dix-sept requêtes par cycle sur un petit WordPress, ce serait se
+   comporter comme ce qu'on prétend ne pas être. Deux exceptions nommées et justifiées : Jobicy
+   et We Work Remotely, gros sites dont les libellés de métier ne se recouvrent pas (0 à 36 %
+   mesuré le 18/12).
+
+**La suite, pour franchir les 50 ailleurs qu'en emploi**, n'est pas « trouver d'autres flux » :
+c'est lire les listes **rendues par le serveur** (`kind: "html"`) et les **API derrière le
+JavaScript** (`kind: "json"`), site par site, avec un motif écrit à la main — la méthode qui a
+fait entrer `jobsbenin.org`, `gouv.bj`, `emploisbenin.bj`, FUN-MOOC et l'ANIP. C'est du travail
+à l'unité, une source à la fois, et c'est le seul chemin qui reste.
+
+**Une source peut mourir sans cesser de répondre** (v4.54). C'est le défaut que les contrôles
+n'attrapaient pas, et il est plus grave que les autres. Mesure du 19/12 : `mladiinfo.eu` sert
+du 2026 dans son flux général et du **2019-2025 dans ses six rubriques**. Celles-ci répondent
+200, rendent douze éléments, et leurs titres sont de vraies opportunités — closes. « Emerging
+Voices Journalism Fellowship 2024 » est une offre, et elle est fermée depuis deux ans. Dix
+rubriques ont été écartées sur ce seul motif. **Une source gelée est pire qu'une source
+absente : elle fait postuler dans le vide** — la raison exacte pour laquelle `matchworks.app`
+reste derrière son drapeau. La mesure vit désormais dans `fraicheur_de_flux()`, partagée par
+les **deux** sondes, avec une fenêtre **glissante** de 400 jours et non « l'année en cours » :
+au 2 janvier, un flux sain ne contient que du mois précédent et serait condamné à tort.
+Vérification faite sur les 72 flux actifs du catalogue : **aucun n'est gelé**.
+
+**Les rubriques : un même site, dix portes** (v4.54). Les sites neufs manquent, mais un site
+déjà déclaré publie dans dix à vingt rubriques, chacune avec son flux. Les slugs ne se
+devinent pas — l'essai du 18/12 a échoué, et deux sites n'utilisent aucun préfixe
+`/category/` — alors on lit le `category-sitemap.xml` de chaque site, qui liste les vraies.
+118 relevées ainsi, 24 retenues, **+221 URL distinctes** au-dessus des 82 que ces hôtes
+servaient déjà. Un détail qui a failli passer : le plafond de six requêtes avait d'abord été
+calculé **en oubliant les flux déjà déclarés**, et trois hôtes passaient à sept. Un test
+compte désormais le catalogue entier.
+
+**Une rubrique peut exister sans avoir de flux** (v4.55). Deuxième passe, partie du COMPTE et
+non d'une liste de sites : où reste-t-il de la place sous le plafond, et que peut-elle rendre
+aux domaines les plus pauvres ? Les 23 rubriques d'`opportunitiescircle.com` sont réelles — son
+`category-sitemap.xml` les donne — mais `/<rubrique>/feed/` y répond **200 en servant du HTML**.
+Les flux par rubrique sont coupés ; le flux général, lui, est bien du RSS. Une sonde qui
+s'arrête là conclut « 12 rubriques vides ». La page de rubrique, elle, est rendue par le serveur
+et porte ses offres : cinq sont entrées en `kind: "html"`, avec un motif qui exige un slug d'au
+moins 20 caractères — sans quoi les liens de rubrique, eux aussi des slugs à la racine,
+entreraient comme des offres. Prix à connaître : une page de rubrique pèse **~460 Ko** contre
+quelques Ko pour un flux, soit ~2,3 Mo par cycle sur ce seul hôte — le premier endroit où
+regarder si la collecte ralentit.
+
+**Trois places libres sont restées vides, et c'est un résultat.** On ne remplit pas un quota
+avec une source qu'il faudrait mal étiqueter : `scholars4dev.com/non-degree-scholarships` sert
+10 éléments réels mais ce sont des **bourses**, pas des formations ; la déclarer en formation
+aurait refait l'erreur corrigée le matin même. `scholars4dev.com/fellowship` n'a que trois
+éléments, dont une offre de 2023 et un article de liste. `opportunitiescircle.com/jobs` ne sert
+que les recrutements du site lui-même. Les raisons sont écrites source par source dans
+`api/main.py`.
+
+**Trois formats sont lus** :
+
+| `kind` | Lecteur | Pour quoi |
+|---|---|---|
+| (absent) | `fetch_rss` | les flux RSS |
+| `html` | `fetch_html_listing` | les pages de liste **rendues par le serveur** (v4.16), parce que la plupart des sites d'emploi ouest-africains n'ont pas de flux. Déclare un `"motif"` d'URL d'offre ; un test échoue s'il manque. |
+| `json` | `fetch_json_listing` | l'**API publique** qu'une page en JavaScript interroge (v4.48 pour FUN-MOOC, v4.52 pour l'ANIP). Déclare `"chemin"` (la clé qui porte la liste) et `"champs"` (la correspondance, chemin pointé accepté : `media.0`). |
+
+**Une page en JavaScript n'est plus un refus définitif** (v4.52). Elle ne sert aucun lien
+d'offre dans son HTML, c'est vrai — mais elle interroge une API, et cette API répond en JSON.
+La méthode : ouvrir la page dans un navigateur sans tête, écouter les réponses JSON, garder
+celle qui porte la liste, la déclarer en `kind: "json"`. C'est ainsi que l'**ANIP** est entrée,
+avec ses recrutements séparés à la source des avis de marché.
+
+**Atom était un angle mort du lecteur** (v4.53). `fetch_rss` parcourait `root.iter("item")` :
+c'est le nom que RSS 2.0 donne à ses entrées. Atom les appelle `<entry>`, dans son propre
+espace de noms. **Tout flux Atom se lisait donc « source calme, rien aujourd'hui »** — 200, un
+flux valide de 25 Ko, zéro élément, aucun message. Trouvé en sondant une candidate, corrigé
+pour les deux formats, mesuré avant/après sur des flux réels (0 → 10 éléments sur Atom, aucun
+changement sur les flux RSS). C'était une famille, pas un exemplaire : la correction porte sur
+le lecteur, pas sur une source.
+
+**Cinq sources sont mortes en silence, et c'est le vrai enseignement du 18/12.** Elles étaient
+déclarées, interrogées à chaque cycle, et rendaient zéro depuis un temps que personne ne
+savait dire. Deux en 404 (`scholarshipsads.com`, `armacad.info`), une en 502
+(`oxfordscholarships.com`), une en délai dépassé (`opportunitydesk.org`, 35 s à chaque
+recherche) — et une cinquième qui ne ressemblait pas du tout à une morte :
+`afterschoolafrica.com` répond 200, sert un flux RSS valide et **un** élément. La sonde
+affichait « OK ». Ce qui l'a démasquée, c'est son titre : **« Hello world! »**, l'article par
+défaut de WordPress. D'où la règle désormais outillée : **la sonde imprime deux titres, pas
+seulement un compte.** Un compte d'éléments ne dit pas si ce sont des opportunités.
+
+Deux sources ont d'ailleurs été écartées sur cette seule lecture, après avoir passé toute la
+vérification technique : `jobwebethiopia.com` ne sert plus que du spam de casino, et
+`youthvillage.co.za` de l'actualité people. HTTP 200, flux valide, dix éléments : la technique
+disait oui, le contenu disait non.
+
+**Une troisième porte : le PLAN DU SITE** (v4.53). `jobivoire.ci` avait été refusé deux fois —
+« zéro lien d'offre extrait, quel que soit le motif essayé » — et c'était exact de sa page de
+liste. Ouvert dans un navigateur sans tête, on y voit vingt offres apparaître après coup, mais
+**aucune réponse JSON n'est échangée** : les données arrivent inscrites dans la page. Ni la voie
+HTML ni la voie JSON ne l'ouvraient. Son `/plan-du-site`, lui, est rendu par le serveur, avec de
+vraies ancres et de vrais intitulés : 536 offres listées, 30 lues sans une ligne de code
+nouvelle. Attention — cela ne vaut que pour un plan du site **en HTML** : un `sitemap.xml` ne
+porte que des URL, sans intitulé, et le lecteur n'en tire rien (vérifié sur `yaemploi-ici.com`,
+`emploisbenin.bj` et `matchworks.app`). La même porte a fait entrer `minajobs.net` et
+`jobberman.com`, deux sites dont le `/feed` rendait une page HTML en 200.
+
+**Ce qui reste écarté, et pourquoi** : `jobbenin.com` — et la raison a changé le 18/12/2026,
+ce n'était pas le JavaScript. Le site se rend entièrement en navigateur sans tête, 66 liens, et
+ne contient **aucune offre**, dans aucune catégorie. Il est vivant et ne publie rien.
+`setondji.org` : ses offres existent (186 dans son sitemap), et son `robots.txt` **interdit** ce
+chemin — un non, pas un obstacle. `api.coursera.org` : l'API répond parfaitement, et son
+`robots.txt` l'interdit aussi. `anpe.bj` (503), `emploibenin.com` (403), `fr.indeed.com`
+(conditions d'utilisation).
+Tous restent atteignables par la recherche web. La liste complète des refus, chacun avec sa
+raison relevée, est dans `api/main.py`, juste après `SOURCE_CATALOG`.
+
+À ne pas confondre : **`emploisbenin.bj` est VIVANT et déclaré** depuis le 11/12/2026. Le refus
+de novembre portait sur `emploibenin.com`, un autre site.
 
 ## Dates : ne jamais servir une information périmée
 Une information datée qui ne porte pas sa date devient fausse toute seule, sans erreur, sans

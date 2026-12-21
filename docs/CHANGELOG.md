@@ -2,6 +2,660 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.62 — L'accès demandé a été accordé, et le flux qu'on attendait ne valait rien
+
+**L'appname ReliefWeb est arrivé.** Demandé le 20 décembre par leur formulaire, **approuvé le
+21 décembre**. L'accès a été demandé, pas contourné — c'était la règle posée quand l'API avait été
+écartée du catalogue.
+
+Le plan noté depuis était simple : « lever `ENABLE_RELIEFWEB` ». **Mesure faite avant de l'appliquer,
+et le plan était faux.**
+
+| | Ce qu'on en tire, le 21/12/2026 |
+| --- | --- |
+| Flux RSS `reliefweb.int/jobs/rss.xml` (déjà au catalogue) | 20 entrées, **mondiales**, **zéro mention du Bénin** |
+| API v2 avec appname, filtrée par pays | **62 offres ouvertes** sur 12 pays d'Afrique de l'Ouest et centrale |
+
+Lever le flag aurait ajouté vingt offres d'un peu partout dans le monde à quelqu'un qui cherche à
+Cotonou. Le flux reste donc **désactivé par défaut**, avec la mesure écrite à côté de la ligne qui
+le déclare, pour que personne ne refasse le raisonnement dans six mois.
+
+**`fetch_reliefweb()`** interroge l'API v2 à la place. Un seul appel couvre les douze pays (filtre
+`OR`), au lieu d'un appel par pays. Le filtre `type.name == "Job"` écarte les appels d'offres
+(« Tender/RFPs/EOIs »), que ReliefWeb range dans le même endpoint — un appel d'offres n'est pas une
+offre d'emploi. Chaque offre arrive avec sa ville, son employeur, sa catégorie de métier, le niveau
+d'expérience attendu et **sa date de clôture**, qui est ce qui périme une offre.
+
+**Le volume réel, par pays, le 21/12/2026** : Nigeria 26, Tchad 12, Sénégal 9, Cameroun 6, Côte
+d'Ivoire 4, Mali 4, Ghana 3, Niger 3, Togo 2, **Bénin 0**. Le Bénin seul ne remplit pas une page :
+c'est la région qui fait la source. C'est pour ça qu'une offre au Bénin est rangée en `local` et
+une offre au Niger en `both` — à portée, mais pas chez soi, et on ne range pas la région entière
+en « local » par commodité.
+
+**L'appname n'est pas dans le dépôt.** Il est lu dans `RELIEFWEB_APPNAME`, côté serveur. Sans lui,
+la fonction **n'émet aucun appel** — pas « un appel qui échoue », aucun appel : on ne frappe pas
+l'API de quelqu'un sans être identifié. Un test le vérifie en comptant les requêtes, et un autre
+relit le source pour s'assurer qu'aucune valeur par défaut n'y a été glissée.
+
+**Un détail corrigé au passage, trouvé par un test et pas par relecture** : la garde
+`if not RELIEFWEB_APPNAME` reposait sur un `.strip()` fait au chargement du module. Un appname
+réduit à des espaces passait la garde et partait en requête à blanc. Le nettoyage est refait dans
+la fonction — une garde ne doit pas dépendre d'un nettoyage fait ailleurs.
+
+`tests/test_reliefweb.py` — 28 tests : aucun appel sans appname (compté, pas déduit), un seul appel
+pour douze pays, filtre `Job` présent, périmètre local/régional, et cinq façons dont l'API peut mal
+répondre (401, 403, 429, 500, 503, JSON illisible, panne réseau, entrées incomplètes) sans que la
+collecte tombe.
+
+**Suite complète : 1606 passed, 1 skipped.** 1607 tests collectés, 56 fichiers.
+
+> **Reste à faire côté serveur** : poser `RELIEFWEB_APPNAME` dans le `.env` du VPS. Sans cette
+> ligne, le code ci-dessus ne fait rien du tout — et c'est voulu.
+
+## v4.61 — Les crédits pouvaient s'épuiser sans que personne le sache
+
+**Question posée, réponse honnête : non, aucune alerte n'existait.** « Est-ce que j'ai une alerte
+qui vient au compte admin lorsque les crédits Tchavi arrivent à une limite critique ? » Vérification
+faite dans le code avant de répondre, et la réponse était non.
+
+Tchavi est le dernier maillon de la cascade LLM et le seul payant. Quand une passerelle n'a plus
+de crédits, elle répond **402**. Or `_LLM_FALLBACK_STATUS` — la liste des codes qui valent « panne
+passagère, essaie le suivant » — contient 408, 409, 425, 429, 500, 502, 503, 504, 529. Pas 402.
+Pas 401 (clé refusée). Pas 403 (accès retiré).
+
+Résultat : un 402 levait un `RuntimeError` générique, attrapé par le `except Exception` de la
+boucle, qui passait au fournisseur suivant. Compté dans un compteur d'erreurs, écrit dans un log,
+**et rien d'autre**.
+
+> **Le service ne tombe pas, il se dégrade.** Les comptes premium continuent de répondre — avec
+> les modèles gratuits. Personne n'est prévenu. Ni au moment du blocage, ni après.
+
+**Un refus définitif n'est pas une panne passagère.** 401, 402 et 403 sont désormais traités à
+part : `_LLMBloque` porte le nom du fournisseur, le code et le détail ; `_signaler()` enregistre
+l'épisode et appelle l'admin ; `_debloquer()` ferme l'épisode quand le fournisseur répond de
+nouveau.
+
+L'alerte suit le même principe que `/api/selfcheck` : **une par épisode, pas une par appel**. Vingt-
+cinq refus d'affilée ne font qu'un seul message, le `depuis` reste celui du premier refus, et un
+second message part au rétablissement. Si le code change en cours d'épisode (402 puis 401), une
+nouvelle alerte part, parce que ce n'est plus le même problème.
+
+Le branchement se fait au démarrage, **avant** le ping admin, pour qu'un échec de ce ping n'emporte
+pas la surveillance avec lui. `_check_health` ajoute un problème par fournisseur bloqué, et
+`GET /api/selfcheck` expose le champ `fournisseurs_bloques`.
+
+`tests/test_alerte_fournisseur.py` — 13 tests : transitoire ≠ définitif, une seule alerte sur
+25 refus, re-alerte si le code change, état lisible et copié, `depuis` figé, rétablissement puis
+nouvel épisode, pas de levée sans callback ni hors boucle asyncio.
+
+### Et dans le même temps : une relance qui ne s'arrête jamais n'est pas une relance
+
+**Trois relances, trois fenêtres anti-doublon, aucun plafond.** `/api/relances` (comptes inactifs),
+`/api/rappel-testeurs` (testeurs silencieux), `/api/nudge` (recruteurs) vérifiaient toutes
+« ai-je déjà écrit récemment ? » et aucune ne vérifiait « combien de fois ai-je écrit sans
+réponse ? »
+
+Pour un compte gratuit, la fenêtre est de 72 heures. Six mois de silence, c'est donc **une
+soixantaine de messages** à quelqu'un qui n'a jamais répondu une seule fois.
+
+`_relance_cap()` est maintenant partagé par les trois : il remet le compteur à zéro dès que la
+personne revient (activité postérieure au dernier envoi), compte les retours dans
+`relances_revenus` pour qu'on puisse **mesurer** si les relances servent, et s'arrête à
+`RELANCES_MAX_SANS_REPONSE` (3 par défaut, réglable par variable d'environnement). L'avant-dernier
+message annonce qu'il est l'avant-dernier.
+
+**Le texte, lui, promettait ce qu'on n'avait pas cherché.** L'ancienne relance disait « de
+nouvelles opportunités correspondent **peut-être** à ton profil » — sans qu'aucune recherche ait
+été faite. C'est exactement l'interdit du persona (« une promesse non tenue coûte plus qu'un refus
+clair »), appliqué par le bot à lui-même.
+
+`_relance_utile()` ne parle plus que de ce que la personne **n'a pas encore fait** : CV non envoyé,
+aucune recherche lancée, aucun test d'orientation. Et quand il n'y a rien de tel à dire, il le dit :
+« je n'ai rien cherché pour toi depuis ta dernière visite, et je ne vais pas te le laisser croire. »
+Chaque message se termine par `/stop`.
+
+`tests/test_relances_bornees.py` — 17 tests, dont un **test de famille** : il relit le source par
+AST et vérifie que chacune des trois relances passe bien par `_relance_cap`. Un scanner refuse les
+formules qui affirment avoir trouvé des opportunités. Il exclut les docstrings de sa lecture — même
+piège que le scanner de la v4.59, qui butait sur le texte citant les tournures qu'il interdit.
+
+**Suite complète : 1578 passed, 1 skipped.** 1579 tests collectés, 55 fichiers.
+
+## v4.60 — Le lexique connaissait le secteur, pas la personne
+
+**Trouvé en vérifiant la promesse d'un post au lieu de la croire.** Le post « Maçon, couturière,
+aide-soignante » affirme « il connaît le métier et il sait où regarder ». Contrôle fait sur les
+métiers qu'il nomme, un par un, contre `_METIERS_ET_DOMAINES` :
+
+> **« couturière » n'était pas dans le lexique. « éleveur » non plus.**
+
+Seules « couture » et « élevage » y étaient. Le lexique connaissait **l'activité** et ignorait
+**la personne qui l'exerce** — or on se présente par son métier. Une couturière écrit « je suis
+couturière », un pêcheur écrit « je suis pêcheur ». Personne n'écrit « je fais de la couture ».
+
+Et quand le métier n'est pas reconnu, la phrase tombe sur le conseiller, **qui a interdiction de
+nommer des opportunités** (c'est le défaut exact que la v4.37 avait corrigé pour « comptable » et
+« travail de sécurité »). La personne reçoit donc des conseils là où elle demandait des offres.
+
+**Ce n'était pas deux cas isolés.** Audit de 26 paires activité/agent : **13 trous**.
+
+| L'activité connue | La personne, absente |
+| --- | --- |
+| couture | couturier, couturière |
+| elevage | éleveur, éleveuse |
+| peche | pêcheur, pêcheuse |
+| agriculture | agriculteur, agricultrice |
+| patisserie | pâtissier, pâtissière |
+| boulangerie | boulanger, boulangère |
+| restauration | restaurateur, restauratrice |
+| transport | transporteur, transporteuse |
+| carrelage | carreleur |
+| teinture | teinturier, teinturière |
+| broderie | brodeur, brodeuse |
+
+Le lexique le faisait déjà correctement ailleurs : « vendeur / vendeuse », « coiffeur / coiffeuse »,
+« serveur / serveuse », « cuisinier » y figurent depuis le début. La convention existait ; elle
+avait été appliquée de façon inégale, sur les filières les plus manuelles.
+
+**Mesure avant/après : 279 mots → 322.** Les agents manquants sont ajoutés au masculin et au
+féminin, avec et sans accent, comme le reste du fichier.
+
+**Pourquoi le test existant ne l'a pas vu.** `test_le_lexique_couvre_bien_autre_chose_que_l'informatique`
+existait et passait au vert : il vérifiait « couture », « elevage », « peche », « patisserie »…
+c'est-à-dire **uniquement le côté activité**. Un test qui ne regarde qu'un côté d'une famille
+certifie la moitié du travail, et la moitié non regardée est précisément celle qui manquait.
+
+`test_le_lexique_connait_la_personne_autant_que_le_metier` tient maintenant les deux côtés, sur
+24 paires. Deuxième fois de la journée qu'un test de famille se révèle n'en couvrir qu'une moitié
+(voir v4.59 et les portes d'envoi) — la leçon n'est pas sur le lexique, elle est sur les tests.
+
+**Rien à corriger dans le post** : sa promesse est maintenant vraie. C'est le produit qui a bougé.
+
+## v4.59 — Une promesse non tenue coûte plus qu'un refus clair
+
+Trouvé par un testeur, pas par nous, et vu en public : il a envoyé son CV sur WhatsApp le
+20 décembre à 10 h 46, l'analyse est tombée, et le bot lui a répondu « Le service d'analyse est
+momentanément indisponible. Renvoie ton CV dans une minute · **je m'en occupe dès que possible** ».
+Il a publié la capture en commentaire d'un post LinkedIn.
+
+Le `return` était sur la ligne suivante. Rien n'était mis en file, le CV n'était pas conservé,
+personne n'allait revenir vers lui. **La panne n'est pas le défaut : le défaut est la phrase.**
+
+**Trois choses qui se disaient vraies et ne l'étaient pas.**
+
+| Ce qui était écrit | Ce que le code faisait |
+| --- | --- |
+| « je m'en occupe dès que possible » (message au testeur) | `return` — aucune file, aucun rappel |
+| « Repli propre … **jamais de panne** » (docstring de `build_profile_consensus`) | son repli de dernier recours est un `call_groq`, qui lève une 503 quand toute la chaîne tombe |
+| « RELECTURE **systématique** » (en tête de la passe QC) | ignorée sous 2 offres, limitée à 8, et branchée sur 1 chemin de recherche sur 4 |
+
+La troisième est **laissée telle quelle pour l'instant** : elle demande un arbitrage sur le coût
+d'une passe LLM par offre unique. Elle est écrite ici pour qu'elle ne se reperde pas.
+
+**Ce qui change.**
+
+- **On réessaie une fois.** `call_groq` lève quand TOUS les fournisseurs tombent en même temps,
+  ce qui dure quelques secondes. On attend `CV_ANALYSE_RETRY_PAUSE_S` et on relance. Deux échecs
+  d'affilée, eux, ne sont plus un incident passager : là on le dit.
+- **Le message ne promet plus rien.** Il dit ce qui s'est passé, que le CV n'a pas été gardé, et
+  ce que la personne peut faire. `CONSEILLER_PERSONA` interdit déjà au modèle d'annoncer une
+  action au futur qu'il ne fait pas — « une promesse non tenue coûte plus qu'un refus clair ».
+  **La règle était imposée au modèle et enfreinte par un texte écrit à la main**, que la règle ne
+  pouvait pas atteindre.
+- **La docstring dit la vérité** : l'exception remonte à l'appelant, qui doit la traiter.
+
+**Le test porte sur la famille, pas sur le message.** `tests/test_promesses_tenues.py` lit par
+l'AST tous les littéraux livrés à une personne — d'où qu'ils viennent — et refuse toute
+promesse d'action future et autonome. Il passe par l'AST et non par une recherche de motif,
+parce qu'une recherche de motif attraperait aussi `CONSEILLER_PERSONA`, qui **cite** ces
+tournures pour les interdire : c'est toute la différence entre le texte qui énonce la règle et
+le texte qui la viole. Un second test vérifie que le scanner voit bien plus de 50 messages — un
+test qui ne trouve rien passe toujours.
+
+**Et le test de famille ne couvrait qu'une porte sur deux**, trouvé quelques heures plus tard en
+vérifiant au lieu de supposer. Sa première version ne lisait que `deliver_text`. Or trois envois
+atteignent une personne sans passer par lui, en appelant `send_message` directement : la
+récompense de parrainage (`main.py:6534`), la relance des testeurs silencieux (`main.py:16539`)
+et les alertes à l'administrateur (`_alert_admin`). Les deux premiers sont des messages
+d'utilisateur que le scanner **ne voyait pas** — et la relance d'un testeur silencieux est
+exactement l'endroit où « je reviens vers toi » est le plus tentant. Aucun des deux ne contenait
+de promesse ce jour-là : le défaut n'était pas dans le texte, il était dans la porte laissée sans
+surveillance.
+
+Le scanner couvre maintenant `deliver_text`, `deliver_menu`, `deliver_feedback` et `send_message`,
+en écartant les alertes d'administration — explicitement, jamais en silence. **Mesure avant/après
+sur le code réel : 53 messages vus → 60.** Un cinquième test compte les envois directs retenus et
+échoue s'ils tombent sous deux, pour que l'exclusion des alertes ne devienne pas une porte
+dérobée qui laisse le reste au vert.
+
+### Un domaine affiché à zéro qui n'était pas un trou
+
+En comptant les sources par domaine pour le Propriétaire, le relevé donnait **« stage : 0 »** à
+côté de « emploi : 62 ». Il a fallu relire quatre endroits du code pour établir que ce n'est pas
+un manque : `_requested_type` range une demande de stage **avec l'emploi**, et les 62 sources
+d'emploi servent les deux. Le type reste dans la nomenclature parce qu'un administrateur peut
+typer une source ainsi en l'ajoutant à la main (`main.py:8747`).
+
+Un chiffre qui demande une enquête pour être compris est un chiffre qui trompe. Même famille que
+la v4.57 — *un champ demandé doit servir* : une valeur de nomenclature que rien ne porte doit
+porter sa raison, ou disparaître. `test_chaque_type_est_porte_par_une_source_ou_assume_vide`
+oblige désormais à écrire l'un ou l'autre, et échoue aussi dans l'autre sens, quand un type
+« assumé vide » se remplit et que son explication devient fausse.
+
+**L'objectif de 50 sources par domaine n'est atteint que pour `emploi`** (62). Les autres :
+bourse 25, formation 22, fellowship 9, financement 3, ong 2, benevolat 2. C'est écrit ici parce
+que la demande du Propriétaire était explicite, et qu'un relevé partiel vaut mieux qu'un silence.
+
+## v4.58 — La vitrine dit enfin combien de sources, et un chiffre faux y est corrigé
+
+Demande du Propriétaire : « maintenant on a assez de sources, on peut l'afficher sur la vitrine
+et dire que ça va augmenter avec le temps ».
+
+**Un chiffre faux trouvé en vérifiant avant d'écrire.** La page annonçait « 20 pays ». L'union
+réelle des pays couverts — guides visa plus sources d'emploi locales — en compte **19** :
+« Nigéria » et « nigeria » y figuraient comme deux pays. C'est exactement le doublon trouvé la
+veille sur un flux déclaré avec et sans `www.`, sous une autre forme. Corrigé en « près de
+20 pays ».
+
+**Ce que la vitrine annonce maintenant** : plus de 120 sources lues chaque jour et un nombre qui
+augmente, les sept domaines, la vérification quotidienne des sources — *celle qui répond encore
+en ne servant que des offres déjà closes est écartée* — et le fait que les offres réservées à une
+autre nationalité le sont aussi. Ce sont deux capacités réelles qui n'étaient dites nulle part.
+
+**Les chiffres publics sont désormais tenus par des tests**, et sous forme de **plancher** plutôt
+que de valeur exacte : « plus de 120 » reste vrai pendant que le catalogue grandit, et le test
+n'attrape que le cas où il devient faux. Un chiffre exact aurait été faux dès l'ajout suivant ;
+un chiffre faux sur une page publique est pire qu'un chiffre absent, parce qu'il engage et que
+personne ne le relit.
+
+## v4.57 — Un champ demandé doit servir
+
+Audit du profilage, champ par champ, à la demande du Propriétaire. On cherchait les
+**confusions** ; on a surtout trouvé des informations **demandées à l'utilisateur et jamais
+utilisées**. Demander une information qu'on n'exploite pas n'est pas neutre : ça allonge
+l'onboarding et ça laisse croire que la réponse a servi.
+
+**L'incohérence centrale.** `nationalite` était demandée, affichée, et n'agissait nulle part —
+treize occurrences, toutes dans la collecte, un schéma ou un prompt, **aucune dans un tri**.
+Pendant ce temps `pays_exclus`, ce que l'utilisateur ne *veut* pas, était filtré de façon
+déterministe. On respectait donc « pas la France », et pas du tout « je suis béninois, cette
+bourse est réservée aux Indiens ».
+
+**Mesuré** : sur 30 sources et 452 titres (bourse, fellowship, financement, formation),
+**16 offres — 3,5 % — sont fermées à un candidat béninois** et cessent d'être proposées.
+`scripts/sonde-eligibilite.py` reproduit le chiffre et dit **sur quel fragment** le filtre a
+mordu, pour qu'on puisse distinguer « for South Africans » (une nationalité) de « in South
+Africa » (un lieu, qui n'exclut personne).
+
+**On exclut, au lieu d'avertir, et c'est volontaire** : une offre réservée à une autre
+nationalité n'est pas moins pertinente, elle est *impossible*. Trois garde-fous l'encadrent :
+l'inclusion bat la restriction, le filtre s'abstient quand il ne sait pas, et il ne vide jamais
+le pool.
+
+**Deux fuites de mon propre garde-fou, trouvées en le mesurant contre lui-même.**
+`\`\\bafrican?\\b\`` matchait « **South** African » : trois bourses sud-africaines étaient
+épargnées à tort (11 écartées → 16 après correction). Et « South-**African** » avec trait
+d'union échappait au motif. Un garde-fou qui protège l'offre qu'il devait écarter est pire
+qu'une absence de garde-fou : il donne la mesure pour faite.
+
+**La correction la plus discrète.** La chaîne de profil envoyée au relecteur qualité plaçait les
+critères durs **à la fin**, et le relecteur n'en recevait que les 400 premiers caractères : ils
+étaient coupés avant d'arriver. Il jugeait sur le récit du candidat, jamais sur ses contraintes.
+Les critères durs sont passés **en tête** — une troncature ne doit pas pouvoir retirer ce qui
+décide — et la fenêtre à 600.
+
+**Quatre chaînes de profil existent, et c'est un test qui l'a appris**, pas une relecture. Deux
+nourrissent des prompts qui demandent d'évaluer « l'éligibilité » sans recevoir la nationalité :
+corrigées. La quatrième s'en passe exprès (mesure de proximité sémantique).
+**`certifs_langue` et `niveau`** atteignent enfin un prompt.
+
+Nouveau fichier `tests/test_eligibilite.py`, 11 tests. Ils portent autant sur ce que le filtre
+**laisse passer** que sur ce qu'il écarte : un filtre d'éligibilité qui se trompe ne rend pas un
+mauvais résultat, il rend un résultat **invisible**.
+
+## v4.56 — « ong » n'était pas un domaine, c'était un secteur
+
+Séparation demandée par le Propriétaire après la v4.55. Mesure des titres faite d'abord : sous
+ce mot vivaient **trois** offres, pas deux, qui ne s'adressent pas aux mêmes personnes et
+n'appellent pas le même dossier.
+
+| type | ce que c'est | comment on y postule | actives |
+|---|---|---|---|
+| `ong` | un **poste** dans une ONG | avec un CV | 2 |
+| `financement` | une **subvention** pour un projet, une organisation, une startup | avec un projet et un budget | 3 |
+| `benevolat` | un **engagement non rémunéré** : ambassadeur, mentor, conseil de jeunes | avec une candidature, sans salaire | 2 |
+
+**Ce n'était pas qu'une question de compte, et c'est le point important.** `ong` était rangé
+**avec `emploi`** dans le filtre de `_feed_candidates` : quelqu'un qui demandait un emploi
+recevait des subventions pour ONG et des appels à bénévoles. Deux autres endroits lisaient le
+type : la génération de dossier (un `financement` produisait un CV d'embauche, alors qu'une
+subvention se défend par un projet — il vise désormais la cible « bourse ») et l'ajout manuel
+d'une offre par l'admin. Les trois sont corrigés.
+
+**La nomenclature vit maintenant en un seul endroit.** La liste des types était recopiée à la
+main dans trois tests et deux branches de code : une faute de frappe passait dans un fichier et
+pas dans l'autre. `TYPES_DE_SOURCE` est désormais la seule source de vérité, et un test refuse
+qu'un fichier réintroduise sa propre copie. *(Ce test a d'abord échoué sur lui-même — son code
+contenait la copie qu'il interdit. Les mots sont maintenant assemblés à l'exécution.)*
+
+**Un plancher de test a baissé, et c'est écrit.** Le plancher d'`ong` passe de 4 à 2 : aucune
+source n'a disparu, elles sont nommées pour ce qu'elles servent. Un plancher qui baisse sans
+explication est exactement ce qu'un garde-fou doit empêcher, donc l'explication est dans le test.
+
+**Ce que la séparation ne règle pas** : elle ne crée aucune source. Sept deviennent 2 + 3 + 2.
+Un domaine découpé en trois n'est pas un domaine trois fois mieux pourvu.
+
+## v4.55 — Le type d'une source, mesuré et non supposé
+
+Réponse à « as-tu vérifié que le triage des nouvelles sources est bien fait ? ». Réponse
+honnête : **non**. Chaque source avait été vérifiée sur trois points — elle répond, elle sert
+du récent, ses titres sont de vraies opportunités — mais pas sur un quatrième : une source
+classée « ong » sert-elle vraiment de l'ONG ? Elles avaient été typées d'après le **nom** de
+leur rubrique. Mesure faite depuis, en classant les titres que chaque source sert réellement.
+
+**Ce que le contrôle a trouvé.**
+- **Un type faux.** Le flux général d'Opportunities for Youth, déclaré `fellowship`, sert 56 %
+  d'emploi, 33 % de bourse et 11 % de fellowship. Passé en `emploi`.
+- **Un vrai doublon.** Ce même flux était déclaré **deux fois**, avec et sans `www.`, les deux
+  actives, les deux servant les mêmes titres. Il avait été gardé le 18/12 comme redondance
+  contre un 403 qui n'existe plus. Il portait en silence cet hôte à **sept** requêtes par cycle,
+  au-dessus de notre propre plafond de six, parce que ni la sélection ni le test ne
+  normalisaient l'hôte. **Les deux gardes le normalisent désormais**, et un second test refuse
+  qu'un même flux soit déclaré sous deux adresses.
+- Le reste des écarts relevés n'est pas une erreur mais **le recouvrement structurel de
+  « bourse » et « fellowship »** : une « Fellowship (Fully Funded) » est un financement
+  d'études. Deux questions de définition, posées au Propriétaire, sont inscrites dans
+  `docs/ETAT-ACTUEL.md`.
+
+**Un chiffre qui baisse et c'est mieux ainsi.** Fellowship passe de 10 à 9 : la source retirée
+était un doublon, pas une source. Un compte gonflé par un doublon ne sert personne.
+
+**Puis les places libres** — six sources ajoutées, en partant du compte et non d'une liste de
+sites : où reste-t-il de la place sous le plafond de six requêtes par hôte, et que peut-elle
+rendre aux deux domaines les plus pauvres ? **125 actives** (contre 119), dont 25 bourses,
+**22 formations**, **9 fellowships**, **7 ONG** et 62 emplois.
+
+**Une rubrique peut exister sans avoir de flux.** Les 23 rubriques d'`opportunitiescircle.com`
+sont réelles, mais `/<rubrique>/feed/` y répond **200 en servant du HTML** : les flux par
+rubrique sont coupés, alors que le flux général est bien du RSS. Une sonde qui s'arrête au
+format conclut « 12 rubriques vides ». La page de rubrique, elle, est rendue par le serveur :
+cinq sont entrées en `kind: "html"`. Le motif exige un slug d'au moins 20 caractères, sans quoi
+les liens de rubrique — eux aussi des slugs à la racine — entreraient comme des offres ;
+vérifié en faisant tourner le vrai lecteur sur dix pages. Prix écrit au code : **~460 Ko** par
+page contre quelques Ko pour un flux.
+
+**Trois places libres laissées vides, exprès.** On ne remplit pas un quota avec une source qu'il
+faudrait mal étiqueter. `scholars4dev.com/non-degree-scholarships` sert dix éléments réels, mais
+ce sont des bourses et non des formations : l'ajouter en formation aurait refait l'erreur
+corrigée le matin même. `opportunitiescircle.com/jobs` ne sert que les recrutements du site
+lui-même. Et entre deux rubriques d'Opportunity Desk, on a pris celle qui apportait **un
+élément de moins** (7 contre 8) parce que son étiquette était vraie.
+
+## v4.54 — Une source peut mourir sans cesser de répondre
+
+Suite de « complète les sources des autres domaines ». **120 sources actives** (contre 96),
+dont **25 bourses, 19 formations, 10 fellowships, 6 ONG** et 60 emplois. Sondé le 19/12 :
+**119 des 120 servent des éléments récents, aucune n'est gelée, aucune en erreur.**
+
+**Le défaut que les contrôles ne voyaient pas.** `mladiinfo.eu` sert du 2026 dans son flux
+général et du **2019 à 2025 dans ses six rubriques**. Ces rubriques répondent 200, rendent
+douze éléments, et leurs titres sont de vraies opportunités — closes. « Emerging Voices
+Journalism Fellowship 2024 » est une offre, et elle est fermée depuis deux ans. Trois contrôles
+existaient (robots.txt, statut HTTP, lecture des titres) ; les trois la laissaient passer.
+**Une source gelée est pire qu'une source absente : elle fait postuler dans le vide** — la
+raison exacte pour laquelle `matchworks.app` reste derrière son drapeau depuis des semaines.
+
+**La correction porte sur la famille, pas sur mladiinfo.** `fraicheur_de_flux()` et
+`flux_gele()` vivent dans `api/main.py`, aux côtés des lecteurs de flux, et les **deux** sondes
+les partagent au lieu d'en avoir chacune une copie : le jour où le seuil bouge, il bouge à un
+seul endroit. La fenêtre est **glissante** (400 jours) et non « l'année en cours » : au
+2 janvier, un flux sain ne contient que du mois précédent et une règle calendaire
+désactiverait des sources vivantes chaque 1er janvier. Un flux dont aucune entrée n'est datable
+n'est **pas** condamné : on ne déclare pas morte une source sur une mesure qu'on n'a pas pu
+faire. Puis la famille a été cherchée là où elle pouvait se cacher : **les 72 flux actifs du
+catalogue ont été mesurés**. Aucun n'est gelé. Sept tests portent sur la mesure elle-même.
+
+**Les rubriques : un même site, dix portes.** Les sites neufs manquent, mais un site déjà
+déclaré publie dans dix à vingt rubriques, chacune avec son propre flux. Les slugs ne se
+devinent pas — l'essai du 18/12 a échoué et deux sites n'utilisent aucun préfixe
+`/category/` — alors on lit le `category-sitemap.xml` de chaque site. 118 rubriques relevées
+ainsi, **24 retenues**, apport mesuré : **+221 URL distinctes** au-dessus des 82 que ces hôtes
+servaient déjà. Les 94 autres ont été écartées, et pour des raisons écrites : **62 mises de
+côté** pour apport propre insuffisant ou par le plafond de six requêtes par hôte — elles
+servent du récent et sont listées au suivi comme vivier —, **10 parce qu'elles sont gelées**,
+18 vides, 1 doublon mesuré.
+
+**On ne frappe pas un site plus de six fois par cycle.** La cadence du cron vit dans la crontab
+du VPS, pas dans le dépôt : on ignore combien de fois par jour on frapperait. Des rubriques
+parfaitement valides sont écartées pour cette seule raison. Le premier calcul du plafond **oubliait les
+flux déjà déclarés** et trois hôtes passaient à sept ; un test compte désormais le catalogue
+entier, et deux exceptions (Jobicy, We Work Remotely) y sont nommées avec leur justification.
+
+**Un plafond se paie là où le catalogue est riche.** Sur `scholarshipregion.com` il fallait
+retirer une rubrique ; le classement par apport brut désignait « fellowships » (8 URL propres).
+C'est une **bourse** qui a été retirée à la place : fellowship est le domaine le plus pauvre,
+bourse le mieux servi. Un tri par volume seul coupe exactement là où ça manque.
+
+**Réserve écrite.** `youthopportunitieshub.com/category/entrepreneurship/` mêle un vrai prix
+(« Africa AiPreneur Prize 2027 ») et un billet de blog (« What business can I start with
+R500 »). Gardée avec la même réserve que `profellow.com` : le bruit se voit, il ne fait pas
+postuler dans le vide. Si le ratio se dégrade, elle part.
+
+## v4.53 — Atom, cinq sources mortes, et 96 sources qui répondent
+
+Deux demandes du Propriétaire : « désactive les trois et cherche des remplaçants », puis
+« complète au moins 50 sources fonctionnelles dans chaque domaine ». La première est faite. La
+seconde est atteinte pour l'emploi, et pas pour les quatre autres domaines — voilà le compte
+exact, et pourquoi.
+
+**Atom était un angle mort du LECTEUR, pas d'une source.** `fetch_rss` parcourait
+`root.iter("item")`. C'est le nom que RSS 2.0 donne à ses entrées ; Atom les appelle `<entry>`,
+dans son propre espace de noms. Tout flux Atom se lisait donc « source calme, rien
+aujourd'hui » : HTTP 200, un flux valide de 25 Ko, zéro élément, aucun message nulle part.
+Trouvé par hasard en sondant une candidate, et c'est bien une famille : la correction porte sur
+le lecteur — les deux formats, le parseur tolérant compris — et pas sur la source qui l'a
+révélée. Mesuré avant/après sur des flux réels : 0 → 10 éléments en Atom, aucun changement sur
+les flux RSS déjà lus. Un test paramétré sert désormais le MÊME contenu dans les deux formats
+et exige le même résultat.
+
+**Cinq sources étaient mortes en silence.** Deux en 404 (`scholarshipsads.com`,
+`armacad.info`), une en 502 (`oxfordscholarships.com`), une en délai dépassé
+(`opportunitydesk.org` — 35 s à chaque recherche), et une cinquième qui ne ressemblait pas du
+tout à une morte : `afterschoolafrica.com` répond 200, sert un flux valide et **un** élément.
+La sonde affichait « OK ». Ce qui l'a démasquée, c'est son titre : **« Hello world! »**,
+l'article par défaut de WordPress. Les chemins de rechange ont été sondés avant de renoncer
+(`/rss`, `/feed`, `/rss.xml`, `/feed.xml`) : tous en 404 aussi. Aucune n'est supprimée — chacune
+passe derrière une variable d'environnement, avec sa mesure et sa date en commentaire, pour
+qu'un seul réglage la rallume si le site revient. Un test vérifie désormais les deux : qu'elles
+restent déclarées, et qu'elles ne soient plus interrogées.
+
+**La garde de taille refusait un flux légitime.** Elle était posée sur une estimation (« le
+plus gros flux réel mesuré fait ~900 Ko »). Le flux « Sales and Marketing » de We Work Remotely
+pèse 5,17 Mo, répond 200 et porte trente offres réelles : il était écarté sans un mot. Portée à
+8 Mo, avec la mesure écrite. La garde protège l'analyse XML, pas le téléchargement — le corps
+est déjà en mémoire quand elle s'exécute.
+
+**Le catalogue passe de 28 à 105 sources, dont 96 actives**, et **95 des 96 servent des
+éléments** au relevé du jour — la seule qui n'en sert pas est `novojob.com/benin`, vide depuis
+novembre et déclarée par choix assumé. Par domaine : **57 emplois** (objectif atteint),
+14 formations, 13 bourses, 8 fellowships, 4 ONG. Les gains principaux : dix-neuf flux par métier chez Jobicy
+et onze chez We Work Remotely — et ce ne sont pas des doublons, le recouvrement avec le flux
+général a été mesuré source par source (0 % à 36 %) ; la famille « jobweb » sur cinq pays
+africains ; le catalogue FUN-MOOC lu EN ENTIER par pagination (574 cours au lieu de 39), ce qui
+compte double pour le domaine le plus pauvre, celui qui concerne la couturière autant que le
+développeur ; les API de RemoteOK et d'Arbeitnow, là où le RSS de RemoteOK répond 410.
+
+**Pourquoi quatre domaines n'atteignent pas 50, dit franchement.** 260 candidates sondées, sept
+passes. Le RSS a largement disparu du web : la majorité des candidates rend 404, 403, ou une
+page HTML servie en 200 à l'adresse `/feed` — un faux 404 que seul un lecteur attentif
+distingue d'un flux calme. Les portes qui restent ouvertes demandent une clé ou interdisent
+l'accès : l'API de ReliefWeb filtrerait par PAYS, donc par Bénin, et ce serait la meilleure
+source ONG du catalogue — sa v2 exige un « appname » approuvé, à demander. L'API de Coursera
+répond parfaitement et son `robots.txt` l'interdit : elle n'est pas déclarée, et c'est la règle
+du projet, pas une appréciation. Gonfler le chiffre aurait été facile : deux flux de rubrique
+ont été écartés après comparaison des URL (9 et 8 éléments communs sur 10 avec leur flux
+général). Ils comptaient pour deux sources et n'apportaient rien.
+
+**Deux sources ont été écartées sur la seule lecture de leurs titres**, après avoir passé toute
+la vérification technique : `jobwebethiopia.com` ne sert plus que du spam de casino,
+`youthvillage.co.za` de l'actualité people. HTTP 200, flux valide, dix éléments : la technique
+disait oui, le contenu disait non. D'où la règle désormais outillée — **la sonde imprime deux
+titres, pas seulement un compte**.
+
+**Une TROISIÈME porte, trouvée le même jour : le plan du site.** `jobivoire.ci` avait été
+refusé deux fois — « zéro lien d'offre extrait, quel que soit le motif essayé » — et c'était
+exact de sa page de liste. Ouvert dans un navigateur sans tête, on y voit vingt offres
+apparaître après coup, mais **aucune réponse JSON n'est échangée** : les données arrivent
+inscrites dans la page. Ni la voie HTML ni la voie JSON ne l'ouvraient. Son `/plan-du-site`,
+lui, est rendu par le serveur, avec de vraies ancres et de vrais intitulés : 536 offres
+listées, 30 lues sans une ligne de code nouvelle. Cela ne vaut que pour un plan du site **en
+HTML** — un `sitemap.xml` ne porte que des URL, sans intitulé, et le lecteur n'en tire rien.
+La même porte a fait entrer `minajobs.net` et `jobberman.com`, deux sites dont le `/feed`
+rendait une page HTML en 200.
+
+**Deux refus revus, dans les deux sens.** `jobivoire.ci` sort de la liste des refus et de
+`_SITES_MORTS` — par une mesure, pas par un oubli, comme la note de cette liste le demandait
+depuis le 12/12. `jobbenin.com` y reste, mais sa raison était FAUSSE : ce n'était pas le
+JavaScript. Le site se rend entièrement, 66 liens, et ne contient aucune offre, dans aucune
+catégorie. Il est vivant et ne publie rien. `setondji.org` reste écarté lui aussi, et sa
+raison change également : ses offres existent — 186 dans son sitemap — et son `robots.txt`
+interdit ce chemin.
+
+**Deux garde-fous de tests corrigés sur la FAMILLE, pas sur l'exemplaire.** Celui qui exige
+qu'un motif HTML marque une offre individuelle cherchait la chaîne littérale « {1 », qui ne
+vaut que pour « {12,} » et « {14,} » : il refusait « {9} », qui donne la même garantie en plus
+strict. Il cherche désormais n'importe quel quantificateur de longueur. Et c'est l'autre moitié
+du même garde-fou qui a rattrapé une vraie erreur de ma part : le motif de MinaJobs n'était pas
+ancré sur `$` et aurait happé des sous-pages. Corrigé, puis remesuré — les mêmes 17 offres.
+
+**`scripts/sonde-candidats.py`** : mesurer une source avant de la déclarer. Même format
+d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit
+`robots.txt` en premier et écarte sans interroger ce qui est interdit, relève le statut HTTP,
+puis ce que le lecteur extrait vraiment — avec deux titres d'exemple.
+
+## v4.52.1 — Les 34 signalements de ruff, un par un
+
+Demandé par le Propriétaire : tout régler, à la bonne façon. Aucun `--fix` à l'aveugle : chaque
+signalement a été lu sur son site réel, et deux d'entre eux cachaient un vrai défaut.
+
+### Les deux vrais défauts
+
+**Une constante en double qui ne disait pas la même chose.** `main.py` définissait dix
+constantes LLM (clés, URL, modèles) puis les ré-importait de `llm.py` — et l'import gagne,
+toujours. Les copies de `main.py` n'étaient donc jamais lues. Sauf que `CEREBRAS_MODEL_FAST`
+valait `gemma-4-31b` dans l'une et `llama3.1-8b` dans l'autre. Personne ne pouvait le voir.
+Même histoire pour les jetons des canaux, avec `_read_telegram_token` recopié mot pour mot
+dans `main.py` et `channels.py` : deux endroits à corriger, un seul qu'on corrige.
+Un seul propriétaire par constante, désormais, et l'import de `channels.py` est remonté en
+tête de fichier — il vivait 10 700 lignes plus bas.
+
+**Un test qui n'a jamais été exécuté.** `test_local_sources_extra_env` était défini deux fois
+dans `test_units.py`. Python garde le dernier : le premier n'a jamais tourné. Les deux
+testaient la même chose, le doublon est parti.
+
+### Le reste, traité et non masqué
+
+| Famille | Ce qui a été fait |
+|---|---|
+| `B905` (8) | `strict=` posé partout, avec la raison. Les colonnes d'un `SELECT`, les réponses d'un `gather`, un fichier web comparé à sa source Python : un décalage est un bug, pas une troncature. |
+| `_cosine` | Deux vecteurs de tailles différentes rendaient un score tronqué — un chiffre inventé qui classait des offres. Ils rendent 0 et le journal le dit. |
+| `RUF013` (8) | `x: dict = None` devient `x: dict \| None = None`. L'annotation ne ment plus. |
+| `B904` (2) | `raise ... from e` : la cause d'origine reste dans la trace du serveur. |
+| `B008` (3) | C'est la syntaxe normale de FastAPI. Déclaré une fois dans `ruff.toml`, plutôt que trois exemptions à la main. |
+| `S310` (2) | `urlopen` ouvre aussi `file:`. Le script d'audit suit les liens d'une page : il vérifie maintenant le schéma avant d'ouvrir. |
+| `F841`, `F401`, `RUF100` | Lignes mortes retirées, ré-exports mis chacun sur sa ligne avec le nom qu'ils couvrent, 42 exemptions périmées supprimées dans `tests/`. |
+
+### Et pendant qu'on y était : trois sources mortes depuis un temps inconnu
+
+À la question « toutes les sources sont-elles accessibles ? », personne ne pouvait répondre.
+Sondage réel des 24 sources actives :
+
+| | |
+|---|---|
+| **20** | servent des éléments |
+| **1** | répond 200 sans rien offrir (le flux Bénin de Novojob ; celui de Côte d'Ivoire, même site, en sert vingt) |
+| **3** | **ne répondent plus** : `scholarshipsads.com/feed/` et `armacad.info/feed` en **404**, `oxfordscholarships.com/feed/` en **502** |
+
+Un flux mort rend une liste vide — **exactement comme un flux calme**. Les lecteurs avalent le
+404 et rendent `[]` dans les deux cas. Ces trois-là étaient donc interrogées à chaque cycle,
+rendaient zéro, et rien ne le signalait.
+
+`scripts/sonde-sources.py` fait désormais la différence : quand un lecteur ne rend rien, la
+sonde redemande le statut HTTP et distingue « rien à offrir aujourd'hui » de « le flux ne
+répond plus ». Aucune écriture, aucun test réseau ajouté à la CI (elle doit rester
+déterministe) — c'est un outil qu'on lance, pas une barrière.
+
+**Les trois sources n'ont pas été retirées** : c'est une décision du Propriétaire, et un 502
+peut être passager.
+
+### Et la barrière tient maintenant le résultat
+
+La CI ne vérifiait que `E9,F63,F7,F82` sur `api/` — autrement dit, elle laissait repasser tout
+ce qui venait d'être corrigé. Elle lance désormais **le palier 1 complet sur `api/`, `scripts/`
+et `tests/`**. Zéro signalement, 1503 tests.
+
+## v4.52 — Une page en JavaScript n'est plus une porte fermée
+
+Demandé par le Propriétaire : ajouter **https://anip.bj/nous-rejoindre** — les recrutements de
+l'Agence nationale d'identification des personnes.
+
+### Le problème, mesuré
+
+La page servie contient **19 liens, dont zéro offre** : des favicons et dix fragments
+JavaScript. C'est une application Angular. Sous l'ancienne règle, le site rejoignait la liste
+des refus, à côté de jobbenin.com et jobivoire.ci.
+
+### La solution, celle de FUN-MOOC en décembre
+
+On ne rend pas le JavaScript : **on demande à l'API que ce JavaScript interroge.** Relevée en
+écoutant les requêtes de la page : `apiportail.anip.bj/api/public/articles`, filtrée par type
+d'article.
+
+Et cette source est **meilleure que gouv.bj** : « Recrutement » et « Appel d'offres » y sont
+deux types distincts. Là où gouv.bj oblige à filtrer le mot « recrut » dans l'URL pour écarter
+les avis de marché, ici la séparation vient de la source.
+
+**Relevé le 18/12/2026** : 11 offres, 11 recrutements, 11 avec leur avis officiel en PDF,
+déposées la veille. `robots.txt` autorise tout sauf `/login` et `/dashboard`.
+
+### Trois élargissements, chacun imposé par une mesure
+
+| Ce qui manquait | Pourquoi |
+|---|---|
+| Chemin pointé dans les champs (`media.0`) | aucune offre n'a de page publique : le bouton ouvre le PDF. Le lien servi est l'avis lui-même — et c'est aussi ce qui distingue les offres. En pointant toutes sur `/nous-rejoindre`, le dédoublon par URL n'en aurait gardé **qu'une sur onze**. |
+| Longueur minimale du titre, par source | le seuil de 15 caractères vient du catalogue de formations, où les titres courts sont du bruit. Sur une source d'emplois officielle, « COMPTABLE » est un poste. |
+| Base des liens relatifs | l'API et le site public ne sont pas sur le même domaine. |
+
+### Deux défauts trouvés en chemin, et corrigés
+
+**Les entités HTML, famille entière.** Le texte de l'ANIP arrive en HTML : une offre
+s'affichait « Date&nbsp;limite&nbsp;pour&nbsp;postuler ». Recherche par `grep` des trois
+lecteurs de sources : RSS et HTML décodaient, **le lecteur JSON était le seul à ne pas le
+faire**. Les trois passent désormais par `_texte_de_flux`, et un test paramétré sur les trois
+échoue si l'un d'eux relâche.
+
+**Une date limite sans année.** 8 des 11 offres écrivent « dimanche 27 décembre à 23h59 mn
+(heure de Cotonou) », sans année. Aucune échéance n'était lue, donc **aucune ne pouvait
+expirer** : l'offre serait restée affichée en février. Le lecteur sait maintenant lire une
+date sans année, et retient l'occurrence **la plus proche du jour de lecture** — le 18
+décembre, « 27 décembre » est dans neuf jours ; le 2 janvier, c'est six jours plus tôt et
+l'offre est close.
+
+Ce mode est **désactivé par défaut**, et c'est la partie importante : sans année, « publié le
+3 novembre » deviendrait une date limite et ferait disparaître une offre ouverte. Il ne sert
+que dans `_echeance_de_loffre`, qui ne lit que la fenêtre suivant « date limite », « avant
+le », « deadline »…
+
+### Vérifié
+
+Sur les 11 offres réelles : échéance lue pour les 11, les 2 réellement closes (19 octobre,
+26 novembre) marquées comme telles, les 9 autres gardées. Suite complète : **1503 tests**.
+
+Deux tests de plus verrouillent la page de référence : son compte de sources doit être
+celui du catalogue, et aucune source active ne peut y figurer parmi les refus. Elle
+annonçait 24 sources pour 28, et disait `emploisbenin.bj` illisible alors que le code le
+lit depuis le 11/12.
+
 ## v4.51 — Le CV qu'on décrit, pas celui qu'on choisit dans une liste
 
 Demandé par le Propriétaire : fabriquer le modèle **d'après la description**, pas seulement le

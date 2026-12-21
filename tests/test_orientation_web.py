@@ -16,7 +16,7 @@ import sys
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
-import orientation as ori  # noqa: E402
+import orientation as ori
 
 JS = RACINE / "web" / "orientation-data.js"
 PAGE = RACINE / "web" / "orientation.html"
@@ -41,7 +41,10 @@ def test_memes_questions_que_le_bot():
     d = _data()
     assert len(d["questions"]) == len(ori.TEST_COMPLET)
     assert d["court"] == ori.TEST_COURT
-    for web, (q, opts) in zip(d["questions"], ori.TEST_COMPLET):
+    # strict=True : c'est précisément ce que ce test vérifie — le fichier web et la source
+    # Python doivent porter le MÊME nombre de questions. Tronquer au plus court ferait
+    # passer le test alors que le web aurait une question de moins.
+    for web, (q, opts) in zip(d["questions"], ori.TEST_COMPLET, strict=True):
         assert web["q"] == q
         assert [tuple(o) for o in web["opts"]] == [tuple(o) for o in opts]
 
@@ -169,7 +172,7 @@ def test_web_et_bot_notent_identiquement():
     assert r.returncode == 0, r.stderr
     web = r.stdout.strip().split("\n")
     assert len(web) == len(seqs)
-    for seq, attendu_web in zip(seqs, web):
+    for seq, attendu_web in zip(seqs, web, strict=True):
         assert ori.score_test(list(seq)) == attendu_web, f"divergence sur {seq}"
 
 

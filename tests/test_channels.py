@@ -6,7 +6,7 @@ os.environ.setdefault("TELEGRAM_TOKEN", "")
 os.environ.setdefault("WHATSAPP_TOKEN", "")
 os.environ.setdefault("MESSENGER_TOKEN", "")
 
-import channels  # noqa: E402
+import channels
 
 
 # ------------------ MIME helper ------------------
