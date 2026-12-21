@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.62"
+VERSION         = "4.63"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -835,6 +835,52 @@ def _tutoie(texte: str) -> str:
 # voyait 9 sur 50.
 
 
+# ── Ce qui ne doit JAMAIS sortir du serveur dans un bloc « à coller » ───────────────────────
+# Le rapport terrain du 20/12/2026 a produit, dans le bloc marqué « À coller dans
+# tests/jeu_routage.jsonl », une ligne contenant le NOM COMPLET d'un utilisateur — cinq
+# prénoms et patronymes, écrits par lui au bot juste après l'envoi de son CV.
+#
+# `tests/jeu_routage.jsonl` est dans un dépôt PUBLIC. Suivre l'instruction du rapport à la
+# lettre publiait l'identité d'une personne sur GitHub, sans qu'elle le sache et sans qu'on
+# s'en aperçoive : le bloc est fait pour être collé sans relecture, c'est tout son intérêt.
+#
+# Le rapport doit donc refuser lui-même de servir ces lignes. Mettre la vigilance à la charge
+# du lecteur, c'est compter sur une relecture que le format décourage.
+_TEL_RE = re.compile(r"(\+?\d[\d\s.\-]{7,}\d)")
+# Un message qui n'est qu'une suite de mots capitalisés, sans verbe ni mot courant : un nom.
+_MOTS_COURANTS = {
+    "bonjour", "bonsoir", "salut", "merci", "oui", "non", "ok", "stop", "aide", "cv", "emploi",
+    "travail", "stage", "bourse", "formation", "benin", "bénin", "france", "canada", "je", "tu",
+    "il", "elle", "nous", "vous", "ils", "le", "la", "les", "un", "une", "des", "de", "du",
+}
+
+
+def _donnee_personnelle(msg: str) -> str:
+    """Nomme ce qui, dans ce message, ne doit pas partir dans un fichier public. Sinon « ».
+
+    BIAIS ASSUMÉ : en cas de doute, on retient. « Erasmus Mundus » ou « Chevening Awards »,
+    deux mots capitalisés sans mot courant, seront pris pour un nom de personne et retirés du
+    bloc à coller. Ça coûte une ligne de jeu d'évaluation, et le rapport dit qu'il l'a retirée
+    et pourquoi — la ligne reste lisible sur le serveur. L'erreur inverse publie l'identité
+    d'une personne sur GitHub, et ne se rattrape pas : un dépôt public est cloné et indexé.
+    Les deux erreurs ne pèsent pas le même poids, donc le seuil ne se règle pas au milieu.
+    """
+    t = (msg or "").strip()
+    if not t:
+        return ""
+    if _EMAIL_RE.search(t):
+        return "adresse e-mail"
+    if _TEL_RE.search(t):
+        return "numéro de téléphone"
+    mots = re.findall(r"[^\W\d_]+", t, re.UNICODE)
+    # Deux mots ou plus, tous capitalisés ou en majuscules, aucun mot courant : c'est une
+    # identité, pas une demande. « DUPONT Jean Marie », « Koffi Ablavi ».
+    if len(mots) >= 2 and len(mots) == len(re.findall(r"\S+", t)):
+        if all(m[:1].isupper() for m in mots) and not any(m.lower() in _MOTS_COURANTS for m in mots):
+            return "nom de personne"
+    return ""
+
+
 def _rapport_testeurs(jours: int = 7) -> str:
     """Rapport Markdown de tout ce que le terrain a appris, prêt à être corrigé.
 
@@ -867,16 +913,33 @@ def _rapport_testeurs(jours: int = 7) -> str:
         out.append("Par sujet : " + " · ".join(f"{f} {n}" for f, n in
                                                rt.par_famille([str(m.get("text", "")) for m in misses])))
         out.append("")
-        out.append(f"{len(misses)} message(s). **À coller dans `tests/jeu_routage.jsonl`**, "
+        # Le bloc est fait pour être collé sans relecture : il ne doit donc contenir aucune
+        # donnée personnelle. Les lignes écartées sont comptées, pas recopiées — même ici.
+        collables, ecartes = [], []
+        for m in misses[:40]:
+            raison = _donnee_personnelle(str(m.get("text", "")))
+            (ecartes if raison else collables).append((m, raison))
+        out.append(f"{len(collables)} message(s) sur {len(misses)}. "
+                   "**À coller dans `tests/jeu_routage.jsonl`**, "
                    "en remplissant `attendu` (`[]` si le conseiller doit répondre lui-même) :")
         out.append("")
         out.append("```jsonl")
-        for m in misses[:40]:
+        for m, _ in collables:
             txt = json.dumps(str(m.get("text", ""))[:160], ensure_ascii=False)
             out.append('{"msg": ' + txt + ', "attendu": [], "source": "terrain", '
                        + f'"note": "{m.get("kind", "?")} · {str(m.get("ts", ""))[:10]} · '
                        + f'{_etape_lisible(m.get("etape"))} · {rt.famille(str(m.get("text", "")))}"}}')
         out.append("```")
+        if ecartes:
+            out.append("")
+            motifs: dict = {}
+            for _, r in ecartes:
+                motifs[r] = motifs.get(r, 0) + 1
+            detail = ", ".join(f"{n} × {r}" for r, n in sorted(motifs.items(), key=lambda kv: -kv[1]))
+            out.append(f"> ⚠️ **{len(ecartes)} message(s) retiré(s) de ce bloc** : {detail}. "
+                       "Le dépôt est public ; ces messages ne doivent pas y être collés. "
+                       "Ils restent comptés dans le taux de compréhension ci-dessus, et "
+                       "consultables sur le serveur via `/misses`.")
     out.append("")
 
     # 3. Retours des gens
@@ -1296,7 +1359,39 @@ _ACQUIT_RE = re.compile(
     # est fermée : « merci de m'aider à trouver du travail » reste une vraie demande.
     r"(\s+(beaucoup|bien|infiniment|a\s+toi|à\s+toi|mon\s+frere|mon\s+frère|ma\s+sœur|ma\s+soeur|"
     r"hein|deh|oo|ooh|super|merci|ok|chef|boss|frero|frérot))*"
-    r"\s*[!?.…]*\s*$", re.I)
+    # Fin de message : tout ce qui n'est pas un mot. Le 20/12/2026, « Bonjour 👋 » est remonté
+    # dans les « sans route » parce que la fin n'acceptait que [!?.…] : un émoji après un
+    # bonjour en faisait un candidat à une nouvelle route. Le filtre ne doit pas dépendre de
+    # la ponctuation qu'une personne choisit.
+    r"[\W\s]*$", re.I)
+
+# Les gens étirent les mots : « Hellooo », « Merciii », « Salutttt ». Un dictionnaire ne les
+# connaît pas, et chacun de ces messages allait grossir la liste des ratés de routage.
+# On ne dégonfle qu'en FIN de mot : « bonne » et « nouvelle » gardent leur double lettre.
+_ETIRE_RE = re.compile(r"(\w)\1{1,}\b", re.U)
+
+
+def _degonfle(t: str) -> str:
+    """« Hellooo » → « Hello ». Sert UNIQUEMENT au filtre des politesses, pas au routage."""
+    return _ETIRE_RE.sub(r"\1", t or "")
+
+
+def _est_politesse(t: str) -> bool:
+    """Vrai si le message n'attend aucune action : politesse, acquittement, ou simple bruit.
+
+    Pourquoi une fonction et non le seul `_ACQUIT_RE` : le rapport terrain du 20/12/2026 a
+    remonté « Bonjour 👋 », « Hellooo » et « C » comme des messages NON COMPRIS. Les trois
+    sont du bruit. Trois ratés fictifs sur six, c'est la moitié du signal perdue — et le
+    signal sert justement à décider quelles routes écrire.
+    """
+    t = (t or "").strip()
+    if not t:
+        return True
+    # Un seul caractère ne porte aucune demande : « C », « a », « .ature ». Le journaliser
+    # comme un raté de routage dit qu'on n'a pas compris, alors qu'il n'y avait rien à comprendre.
+    if len(t) <= 1:
+        return True
+    return bool(_ACQUIT_RE.match(t) or _ACQUIT_RE.match(_degonfle(t)))
 
 # Compteur vivant du routage en production : la contrepartie du jeu d'évaluation.
 # Le test mesure sur des cas écrits ; ceci mesure sur les vrais messages.
@@ -1367,7 +1462,7 @@ def _journal_sans_route(session: dict, t: str) -> None:
     presque tout le monde pendant le lancement, comptait comme « compris » et n'entrait
     jamais dans /misses. Le journal était vide, et le taux de compréhension gonflé.
     """
-    if _ACQUIT_RE.match(t or ""):
+    if _est_politesse(t):
         return
     _note_routage("sans_route")
     if (t or "").strip() != (session.get("_dernier_miss") or ""):
@@ -6913,7 +7008,7 @@ JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"act
     # Le modèle sert donc de second filet — pour le JOURNAL seulement. La réponse visible
     # reste la sienne : un faux positif coûte une ligne de journal, jamais une demande perdue.
     _ton_llm = str(r.get("retour", "") or "").strip().lower()
-    if _ton_llm in ("négatif", "negatif", "positif") and not _ACQUIT_RE.match(t or ""):
+    if _ton_llm in ("négatif", "negatif", "positif") and not _est_politesse(t):
         _ton_llm = "négatif" if _ton_llm.startswith("n") else "positif"
         try:
             await _enregistre_retour(session, t, _ton_llm, repere=" · vu par le conseiller")
@@ -6937,7 +7032,7 @@ JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"act
     message = _sanitize_advisor_msg(message)
     if not _raw_msg:   # ni action ni réponse du LLM -> message pas compris : on le journalise.
         _log_miss(session, t, "nlu_fallback")
-    elif not _ACQUIT_RE.match(t or ""):
+    elif not _est_politesse(t):
         # Aucune action déclenchée : le déterministe n'a rien reconnu et le modèle a dû
         # improviser une réponse. Ce n'est pas forcément une faute — mais c'est toujours
         # un candidat à une nouvelle route, et c'est ce qui coûte des tokens et du délai.
@@ -7330,7 +7425,7 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     # messages attrapés par un handler précoce manquent à l'appel et le taux est faux.
     # Les appels internes passent une commande « /… » : ils ne sont donc jamais recomptés.
     if not low.startswith("/"):
-        _note_routage("acquit" if _ACQUIT_RE.match(t) else "vu")
+        _note_routage("acquit" if _est_politesse(t) else "vu")
     profil = session.get("profil", {}) or {}   # disponible pour TOUS les handlers (évite UnboundLocalError)
     # Gating modèles par TIER : premium (Tchavi) pour admin/payant, modèles gratuits pour les gratuits.
     set_allow_premium(_user_tier(session) != "free")

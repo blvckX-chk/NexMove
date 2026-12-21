@@ -428,7 +428,22 @@ _A_COTE = (
     r"il\s+manque|tu\s+as\s+oubli[ée]|t'?as\s+oubli[ée]|tu\s+oublies|"
     r"(deux|trois|quatre|plusieurs|\d+)\s+fois\s+que\s+(je|j')|je\s+t'?ai\s+"
     r"(d[ée]j[àa]\s+)?(dit|pos[ée]|demand[ée]|[ée]crit)\s+\w*\s*(deux|trois|plusieurs|\d+)\s+fois|"
-    r"est\s+(termin[ée]|fini|clos|expir[ée]|p[ée]rim[ée])|date\s+(est\s+)?pass[ée]e"
+    r"est\s+(termin[ée]|fini|clos|expir[ée]|p[ée]rim[ée])|date\s+(est\s+)?pass[ée]e|"
+    # Ce que le bot a PRODUIT est incomplet. Trouvé par le rapport terrain du 20/12/2026 :
+    # quelqu'un a écrit « t'as pas mis mon nom au complet » après avoir reçu son CV, et le
+    # rapport a affiché « Ce qui n'a pas marché : aucun ». La famille connaissait « oublier »
+    # et « il manque », pas « pas mis », « pas complet », « tronqué », « à moitié ».
+    # Le sujet doit être le bot : « je n'ai pas mis mon CV » est une phrase sur soi.
+    r"(tu\s+n'?as|t'?as|tu\s+as|vous\s+n'?avez)\s+pas\s+(mis|[ée]crit|not[ée]|repris|gard[ée]|"
+    r"affich[ée]|indiqu[ée]|retenu|conserv[ée])|"
+    r"(nom|pr[ée]nom|titre|texte|phrase|liste|r[ée]ponse|message|lettre|cv|adresse|num[ée]ro)\w*\s+"
+    # Accords et féminins : « la liste n'est pas complète » doit tomber comme « le texte n'est
+    # pas complet ». Un motif qui ne connaît qu'un seul genre ne couvre qu'une moitié de famille.
+    r"(n'?est\s+pas\s+(complet|compl[èe]te|entier|enti[èe]re)|"
+    r"pas\s+(complet|compl[èe]te|entier|enti[èe]re)|incomplet\w*|tronqu[ée]\w*|coup[ée]\w*)|"
+    r"(pas|non)\s+(au\s+complet|en\s+entier|compl[èe]?tement)|au\s+complet|"
+    r"incomplet\w*|tronqu[ée]\w*|[àa]\s+moiti[ée]|la\s+moiti[ée]\s+(de|du|des)|"
+    r"(il\s+)?(en\s+)?manque\s+(une|un|des|la|le|les|mon|ma|mes)"
 )
 
 # Signalement explicite : suffit seul, sans cible.

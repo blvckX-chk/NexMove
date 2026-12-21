@@ -81,3 +81,4 @@
 {"msg": "une formation gratuite en hacking", "attendu": ["/formations"], "source": "terrain"}
 {"msg": "est ce quil reste des programmes ouvert au canada pour les informaticiens auquel j epeux toujours postuler ?", "attendu": ["/canada"], "source": "terrain", "note": "partait en /postuler avec une cible vide"}
 {"msg": "tout ce qui peux me faire voyager", "attendu": ["/mobilite"], "source": "terrain", "note": "aucune route avant la v4.13"}
+{"msg": "Ce que tu m'as envoyé est-il pour les devops ?", "attendu": [], "source": "terrain", "note": "16/12/2026 · question sur les offres déjà reçues · le conseiller répond, aucune route"}

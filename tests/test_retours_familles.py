@@ -38,7 +38,14 @@ JEU = RACINE / "tests" / "jeu_retours.jsonl"
 
 # Planchers par lot, mesurés le 10/12/2026. Ils ne montent, jamais l'inverse : baisser un
 # plancher pour faire passer la CI, c'est se mentir (CLAUDE.md §2).
-PLANCHERS = {1: 1.0, 2: 0.86, 3: 0.58}
+PLANCHERS = {1: 1.0, 2: 0.86, 3: 0.58, 4: 1.0}
+
+# Lot 4 = TERRAIN : des messages réellement reçus, repris du rapport du bot. Comme le lot 1,
+# il est surappris par construction — le détecteur a été corrigé dessus — donc il ne mesure
+# rien : il empêche de reperdre ce qu'on a déjà vu casser en vrai. C'est le seul lot dont les
+# lignes ne sont pas inventées, et c'est à ce titre qu'il vaut le plus cher.
+# AUCUNE donnée personnelle n'y entre : le dépôt est public, et le rapport terrain contient
+# des noms, des numéros et des adresses que les gens écrivent au bot.
 
 # Le faux positif est l'erreur chère : répondre « merci de me le dire » à « je cherche une
 # bourse qui ne demande pas de frais » perd la demande, et la personne doit la retaper.
@@ -206,3 +213,45 @@ def test_un_acquittement_signale_par_le_conseiller_est_ignore(monkeypatch):
          "onboarding_complete": True, "profil": {}, "historique": []}
     _run(main.process_text_message(s, "merci beaucoup"))
     assert not [e for e in enregistres if "RETOUR-" in e], enregistres
+
+
+# ── Famille « ce que le bot a produit est incomplet » (v4.63) ────────────────────────────────
+# Ajoutée après le rapport terrain du 20/12/2026. Quelqu'un a reçu son CV rédigé par le bot et
+# a répondu « t'as pas mis mon nom au complet ». Le rapport de la semaine a affiché, en toutes
+# lettres : « 🔴 Ce qui n'a pas marché (dit spontanément) (0) · Aucun. »
+#
+# La famille connaissait « tu as oublié » et « il manque », pas « pas mis », « pas complet »,
+# « tronqué », « à moitié ». Elle connaissait le reproche, pas la façon la plus courante de le
+# dire quand c'est un DOCUMENT qu'on vient de recevoir.
+#
+# Ces lignes sont écrites contre le détecteur : elles ne mesurent pas, elles empêchent de
+# reperdre la famille. La seule ligne qui mesure est dans le jeu, lot 4, et elle vient du terrain.
+
+@pytest.mark.parametrize("msg", [
+    "T'as pas mis mon nom au complet",
+    "tu n'as pas mis mon prénom",
+    "t'as pas écrit mon numéro",
+    "tu n'as pas repris mes diplômes",
+    "mon nom est incomplet",
+    "le texte est tronqué",
+    "tu as coupé la lettre",
+    "il manque mon adresse",
+    "le CV est à moitié vide",
+    "la liste n'est pas complète",
+])
+def test_une_production_incomplete_est_un_retour_negatif(msg):
+    assert rt.retour_dit(msg) == "négatif", f"« {msg} » resterait invisible dans le rapport"
+
+
+@pytest.mark.parametrize("msg", [
+    "je n ai pas mis mon CV",                  # le sujet, c'est la personne, pas le bot
+    "mon dossier n est pas complet",           # sa vie, pas le produit
+    "donne moi la liste complete",             # une demande
+    "je cherche un travail à temps complet",   # « complet » dans un autre sens
+    "comment avoir un CV complet ?",           # une question
+    "est ce que le dossier doit etre complet ?",
+    "je veux une formation complete",
+])
+def test_la_famille_ne_mord_pas_sur_une_demande(msg):
+    """Le faux positif est l'erreur chère : il perd la demande et la personne doit la retaper."""
+    assert rt.retour_dit(msg) != "négatif", f"« {msg} » serait pris pour une plainte"
