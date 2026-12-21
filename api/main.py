@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.61"
+VERSION         = "4.62"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -256,6 +256,17 @@ ADZUNA_APP_KEY  = os.getenv("ADZUNA_APP_KEY", "")
 ADZUNA_COUNTRIES = [c.strip().lower() for c in os.getenv("ADZUNA_COUNTRY", "fr,ca,be,gb,de").split(",") if c.strip()][:8]
 # Requêtes de secours si aucun mot-clé utilisateur n'est disponible.
 ADZUNA_QUERIES  = [q.strip() for q in os.getenv("ADZUNA_QUERIES", "developpeur,data,ingenieur").split(",") if q.strip()]
+# ReliefWeb API v2 · emplois humanitaires / ONG, filtrables PAR PAYS (le flux RSS, lui, est mondial
+# et ne sert quasiment jamais le Bénin). L'« appname » est délivré par ReliefWeb sur demande ; il
+# identifie l'appelant pour leurs quotas. Il vit dans le .env du serveur, JAMAIS dans le dépôt.
+# Sans appname, fetch_reliefweb() ne fait aucun appel — on ne frappe pas leur API sans être identifié.
+RELIEFWEB_APPNAME = os.getenv("RELIEFWEB_APPNAME", "").strip()
+# Noms de pays tels que ReliefWeb les épelle (accents et apostrophes compris) — vérifiés par facette
+# le 21/12/2026, pas supposés. Un nom mal orthographié ne lève pas d'erreur : il remonte zéro offre.
+RELIEFWEB_PAYS = [p.strip() for p in os.getenv(
+    "RELIEFWEB_PAYS",
+    "Benin,Togo,Niger,Nigeria,Ghana,Senegal,Mali,Burkina Faso,Côte d'Ivoire,Cameroon,Chad,Guinea",
+).split(",") if p.strip()][:25]
 # Veille : par défaut, la collecte NE lance PAS un appel LLM (osint Tavily) par utilisateur · sinon les
 # quotas gratuits explosent (429) avec beaucoup de testeurs. Le digest s'appuie sur le pool de sources
 # (RSS + Adzuna + EURAXESS + arbeitnow) matché par profil. L'osint complet reste dispo à la demande (/mobilite).
@@ -13398,7 +13409,9 @@ SOURCE_CATALOG = [
     # Emplois (télétravail international, sans clé)
     {"url": "https://weworkremotely.com/remote-jobs.rss",     "type": "emploi",     "scope": "both"},
     {"url": "https://remotive.com/remote-jobs/feed",          "type": "emploi",     "scope": "both"},
-    # Humanitaire / ONG (emplois & consultances) · activable via ENABLE_RELIEFWEB=1
+    # Humanitaire / ONG (emplois & consultances) · activable via ENABLE_RELIEFWEB=1.
+    # Laissé désactivé par défaut même depuis l'approbation de l'API : ce flux est MONDIAL et non
+    # filtrable (20 entrées, 0 Bénin le 21/12/2026). C'est `fetch_reliefweb()` qui sert la région.
     {"url": "https://reliefweb.int/jobs/rss.xml",              "type": "ong",        "scope": "both",
      "active_env": "ENABLE_RELIEFWEB"},
     # ── BÉNIN · sources LOCALES (ajoutées en v4.16) ───────────────────────────────────────
@@ -13953,10 +13966,14 @@ SOURCE_CATALOG = [
 #   Essayés aussi sans le « www » : même refus, sauf opportunitiesforyouth.org, où le domaine
 #   nu répond là où le sous-domaine www échoue. Vérifier les deux formes coûte une requête.
 #
-# L'API existe mais demande une inscription — à demander, pas à contourner :
+# L'API existe mais demande une inscription — demandée, pas contournée :
 #   · api.reliefweb.int — la v1 est hors service, la v2 exige un « appname » approuvé.
-#     Ce serait la meilleure source ONG du catalogue : elle filtre par PAYS, donc par Bénin.
-#     Les flux RSS de ReliefWeb (emplois, formations) restent déclarés en attendant.
+#     Demandé le 20/12/2026 par leur formulaire, **approuvé le 21/12/2026**. Câblée dans
+#     `fetch_reliefweb()` ; l'appname vit dans le .env du serveur (RELIEFWEB_APPNAME), jamais ici.
+#     Mesure du 21/12/2026 qui justifie le détour : le flux RSS sert 20 entrées mondiales et
+#     **zéro mention du Bénin** ; l'API filtre par pays — 862 offres dans le monde, dont Nigeria 26,
+#     Tchad 12, Sénégal 9, Cameroun 6, Côte d'Ivoire 4, Mali 4, Ghana 3, Niger 3, Togo 2, Bénin 0
+#     ce jour-là. Le Bénin seul ne remplit pas une page : c'est la région qui fait la source.
 #
 # Le flux RSS a disparu, l'adresse ne répond plus (404, 410, 500) :
 #   · remoteok.com/index.rss (410 — mais son API répond, elle est déclarée plus haut)
@@ -14696,6 +14713,74 @@ async def fetch_themuse(pages: int = 1) -> list:
         logger.error(f"themuse: {e}")
         return out
 
+async def fetch_reliefweb() -> list:
+    """ReliefWeb API v2 · emplois ONG / humanitaire, filtrés PAR PAYS. https://api.reliefweb.int/v2/jobs
+
+    Pourquoi l'API et pas le flux RSS, qui est déjà au catalogue : mesuré le 21/12/2026, le flux
+    `reliefweb.int/jobs/rss.xml` sert 20 entrées mondiales et **zéro mention du Bénin**. L'API, elle,
+    filtre par pays — c'est toute la différence entre une source décorative et une source utile ici.
+
+    Un seul appel couvre toute la région (filtre OR sur RELIEFWEB_PAYS), pour ne pas marteler leur
+    API pays par pays. On ne garde que `type.name == "Job"` : ReliefWeb range aussi les appels
+    d'offres (« Tender/RFPs/EOIs ») dans le même endpoint, et un appel d'offres n'est pas une offre
+    d'emploi. Sans appname configuré, aucun appel n'est émis.
+    """
+    # Le .strip() est refait ici : la garde ne doit pas dépendre d'un nettoyage fait ailleurs.
+    # Un appname réduit à des espaces est un appname absent, pas une raison d'appeler à blanc.
+    appname = (RELIEFWEB_APPNAME or "").strip()
+    pays = [p for p in (p.strip() for p in RELIEFWEB_PAYS or []) if p]
+    if not appname or not pays:
+        return []
+    try:
+        r = await http().post(
+            "https://api.reliefweb.int/v2/jobs",
+            params={"appname": appname},
+            json={
+                "filter": {"operator": "AND", "conditions": [
+                    {"field": "country", "value": pays, "operator": "OR"},
+                    {"field": "type.name", "value": "Job"},
+                ]},
+                "fields": {"include": ["title", "url_alias", "date.created", "date.closing",
+                                       "source.name", "country.name", "career_categories.name",
+                                       "experience.name", "city.name"]},
+                # 62 offres ouvertes sur ces 12 pays le 21/12/2026 : une limite à 60 en coupait
+                # deux. 100 laisse de la marge sans tirer sur leur API ; le tri du plus récent au
+                # plus ancien fait que si le plafond est un jour atteint, ce sont les plus vieilles
+                # offres — donc les plus proches de leur date de clôture — qui tombent.
+                "sort": ["date.created:desc"], "limit": 100,
+            },
+            headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
+        if r.status_code != 200:
+            logger.warning(f"reliefweb: HTTP {r.status_code}")
+            return []
+        out = []
+        for j in (r.json().get("data") or []):
+            f = j.get("fields") or {}
+            titre = (f.get("title") or "").strip()
+            url = (f.get("url_alias") or "").strip()
+            if not (titre and url):
+                continue
+            pays_offre = ", ".join(c.get("name", "") for c in (f.get("country") or [])[:2])
+            ville = ", ".join(c.get("name", "") for c in (f.get("city") or [])[:1])
+            employeur = ", ".join(s.get("name", "") for s in (f.get("source") or [])[:1])
+            metier = ", ".join(c.get("name", "") for c in (f.get("career_categories") or [])[:1])
+            exp = ", ".join(e.get("name", "") for e in (f.get("experience") or [])[:1])
+            cloture = ((f.get("date") or {}).get("closing") or "")[:10]
+            bouts = [b for b in (ville or pays_offre, metier, exp and f"expérience {exp}",
+                                 cloture and f"candidature jusqu'au {cloture}") if b]
+            out.append({
+                "titre": f"{titre} · {employeur}" if employeur else titre,
+                "url": url, "resume": " · ".join(bouts)[:300], "type": "ong",
+                # Une offre AU Bénin est locale ; une offre au Niger ou au Nigeria ne l'est pas,
+                # même si elle reste à portée. On ne la range pas en « local » par commodité.
+                "scope": "local" if pays_offre.strip().lower().startswith("benin") else "both",
+                "date": ((f.get("date") or {}).get("created") or "")[:10],
+            })
+        return out
+    except Exception as e:
+        logger.error(f"reliefweb: {e}")
+        return []
+
 async def fetch_adzuna(query: str, country: str = "fr") -> list:
     """API emploi Adzuna (clés gratuites). Ne fait rien si non configurée."""
     if not (ADZUNA_APP_ID and ADZUNA_APP_KEY):
@@ -14854,9 +14939,10 @@ def _collect_user_queries(limit: int = 8) -> list:
 
 async def ingest_structured() -> int:
     """Ingère les offres d'emploi structurées (arbeitnow + RemoteOK + Remotive + Jobicy
-    + Adzuna si configuré + EURAXESS) dans le pool."""
+    + ReliefWeb si l'appname est configuré + Adzuna si configuré + EURAXESS) dans le pool."""
     total = 0
-    for fetch in (fetch_arbeitnow, fetch_remoteok, fetch_remotive, fetch_jobicy, fetch_himalayas, fetch_themuse):
+    for fetch in (fetch_arbeitnow, fetch_remoteok, fetch_remotive, fetch_jobicy, fetch_himalayas,
+                  fetch_themuse, fetch_reliefweb):
         try:
             for it in await fetch():
                 if opp_store.add_source(it):
@@ -16942,7 +17028,7 @@ async def health():
 @app.get("/api/admin/health")
 async def admin_health(_auth: bool = Depends(verify_api_key)):
     """Détail d'infra (protégé par la clé admin X-Forge-Nex-Key)."""
-    return {"status": "ok", "version": VERSION, "service": "nexmove-api", "llm_providers": [p["name"] for p in _LLM_PROVIDERS if p["key"]], "tavily_configured": bool(TAVILY_API_KEY), "telegram_configured": bool(TELEGRAM_TOKEN), "whatsapp_configured": bool(WHATSAPP_TOKEN and WHATSAPP_PHONE_ID), "messenger_configured": bool(MESSENGER_TOKEN), "ocr_configured": _ocr_available(), "docx_configured": _DOCX_OK, "semantic_matching": _embeddings_available(), "adzuna_configured": bool(ADZUNA_APP_ID and ADZUNA_APP_KEY), "adzuna_countries": ADZUNA_COUNTRIES, "euraxess_configured": bool(EURAXESS_RSS or EURAXESS_API), "rss_feeds": len(SOURCE_FEEDS), "remote_sources": ["arbeitnow", "remoteok", "remotive", "jobicy", "himalayas", "themuse"], "sessions_stored": session_manager.count(), "timestamp": datetime.now(timezone.utc).isoformat()}
+    return {"status": "ok", "version": VERSION, "service": "nexmove-api", "llm_providers": [p["name"] for p in _LLM_PROVIDERS if p["key"]], "tavily_configured": bool(TAVILY_API_KEY), "telegram_configured": bool(TELEGRAM_TOKEN), "whatsapp_configured": bool(WHATSAPP_TOKEN and WHATSAPP_PHONE_ID), "messenger_configured": bool(MESSENGER_TOKEN), "ocr_configured": _ocr_available(), "docx_configured": _DOCX_OK, "semantic_matching": _embeddings_available(), "adzuna_configured": bool(ADZUNA_APP_ID and ADZUNA_APP_KEY), "adzuna_countries": ADZUNA_COUNTRIES, "euraxess_configured": bool(EURAXESS_RSS or EURAXESS_API), "rss_feeds": len(SOURCE_FEEDS), "remote_sources": ["arbeitnow", "remoteok", "remotive", "jobicy", "himalayas", "themuse"], "reliefweb_configured": bool(RELIEFWEB_APPNAME), "reliefweb_pays": len(RELIEFWEB_PAYS) if RELIEFWEB_APPNAME else 0, "sessions_stored": session_manager.count(), "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/api/admin/llm")

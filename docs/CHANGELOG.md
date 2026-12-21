@@ -2,6 +2,56 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.62 — L'accès demandé a été accordé, et le flux qu'on attendait ne valait rien
+
+**L'appname ReliefWeb est arrivé.** Demandé le 20 décembre par leur formulaire, **approuvé le
+21 décembre**. L'accès a été demandé, pas contourné — c'était la règle posée quand l'API avait été
+écartée du catalogue.
+
+Le plan noté depuis était simple : « lever `ENABLE_RELIEFWEB` ». **Mesure faite avant de l'appliquer,
+et le plan était faux.**
+
+| | Ce qu'on en tire, le 21/12/2026 |
+| --- | --- |
+| Flux RSS `reliefweb.int/jobs/rss.xml` (déjà au catalogue) | 20 entrées, **mondiales**, **zéro mention du Bénin** |
+| API v2 avec appname, filtrée par pays | **62 offres ouvertes** sur 12 pays d'Afrique de l'Ouest et centrale |
+
+Lever le flag aurait ajouté vingt offres d'un peu partout dans le monde à quelqu'un qui cherche à
+Cotonou. Le flux reste donc **désactivé par défaut**, avec la mesure écrite à côté de la ligne qui
+le déclare, pour que personne ne refasse le raisonnement dans six mois.
+
+**`fetch_reliefweb()`** interroge l'API v2 à la place. Un seul appel couvre les douze pays (filtre
+`OR`), au lieu d'un appel par pays. Le filtre `type.name == "Job"` écarte les appels d'offres
+(« Tender/RFPs/EOIs »), que ReliefWeb range dans le même endpoint — un appel d'offres n'est pas une
+offre d'emploi. Chaque offre arrive avec sa ville, son employeur, sa catégorie de métier, le niveau
+d'expérience attendu et **sa date de clôture**, qui est ce qui périme une offre.
+
+**Le volume réel, par pays, le 21/12/2026** : Nigeria 26, Tchad 12, Sénégal 9, Cameroun 6, Côte
+d'Ivoire 4, Mali 4, Ghana 3, Niger 3, Togo 2, **Bénin 0**. Le Bénin seul ne remplit pas une page :
+c'est la région qui fait la source. C'est pour ça qu'une offre au Bénin est rangée en `local` et
+une offre au Niger en `both` — à portée, mais pas chez soi, et on ne range pas la région entière
+en « local » par commodité.
+
+**L'appname n'est pas dans le dépôt.** Il est lu dans `RELIEFWEB_APPNAME`, côté serveur. Sans lui,
+la fonction **n'émet aucun appel** — pas « un appel qui échoue », aucun appel : on ne frappe pas
+l'API de quelqu'un sans être identifié. Un test le vérifie en comptant les requêtes, et un autre
+relit le source pour s'assurer qu'aucune valeur par défaut n'y a été glissée.
+
+**Un détail corrigé au passage, trouvé par un test et pas par relecture** : la garde
+`if not RELIEFWEB_APPNAME` reposait sur un `.strip()` fait au chargement du module. Un appname
+réduit à des espaces passait la garde et partait en requête à blanc. Le nettoyage est refait dans
+la fonction — une garde ne doit pas dépendre d'un nettoyage fait ailleurs.
+
+`tests/test_reliefweb.py` — 28 tests : aucun appel sans appname (compté, pas déduit), un seul appel
+pour douze pays, filtre `Job` présent, périmètre local/régional, et cinq façons dont l'API peut mal
+répondre (401, 403, 429, 500, 503, JSON illisible, panne réseau, entrées incomplètes) sans que la
+collecte tombe.
+
+**Suite complète : 1606 passed, 1 skipped.** 1607 tests collectés, 56 fichiers.
+
+> **Reste à faire côté serveur** : poser `RELIEFWEB_APPNAME` dans le `.env` du VPS. Sans cette
+> ligne, le code ci-dessus ne fait rien du tout — et c'est voulu.
+
 ## v4.61 — Les crédits pouvaient s'épuiser sans que personne le sache
 
 **Question posée, réponse honnête : non, aucune alerte n'existait.** « Est-ce que j'ai une alerte
