@@ -176,6 +176,13 @@ l'argent disponible ne sert à personne ici.
   Pillow et tesseract.
 - Tout état en mémoire est **par worker** : il y en a deux. Un compteur en mémoire ne voit que
   la moitié du trafic. *Incident v4.12.*
+- **Sur le VPS, deux dossiers, un seul `.env`.** `~/infra/nexmove-src` est le clone git (le
+  code, rien d'autre). `~/infra/forge-nex-api` est le dossier de déploiement : **le `.env` de
+  production est `~/infra/forge-nex-api/.env`**, avec `data/`. `deploy.sh` copie le code de
+  l'un vers l'autre sans toucher au `.env`. Après une modification du `.env` :
+  `cd ~/infra/forge-nex-api && docker compose up -d` (un `docker restart` ne relit pas le
+  fichier). Une variable écrite dans `nexmove-src/.env` n'est lue par rien. *Erreur du
+  22/12/2026 : `RELIEFWEB_APPNAME` posé dans le mauvais dossier sur une consigne fausse.*
 - `docs/ETAT-ACTUEL.md` est la **seule référence** sur ce qu'est le système. En cas de
   contradiction avec un autre document, c'est elle qui fait foi, et le code tranche en dernier.
 - Le test d'orientation a **une seule source** : `api/orientation.py`. `web/orientation-data.js`
@@ -190,6 +197,15 @@ l'argent disponible ne sert à personne ici.
   la lecture des dates (corrigée dans une seule des deux fonctions) et les textes d'affiche
   (en dur dans `render.sh`, et dans le `textes.json` que lit le vérificateur). Quand on trouve
   une copie, on ne corrige pas les deux : on en supprime une.
+- **Les posts de la campagne ont une seule source : le kit de publication** (page Claude du
+  Propriétaire, modifiable, données dans son `posts.json`). Notion et le Drive ne portent plus
+  de texte de post. Le kit ne contient **que ce qui se publie** : date, heure, visuel, et un
+  texte par canal (Facebook, LinkedIn, statut WhatsApp, groupes WhatsApp, Telegram, TikTok)
+  avec son premier commentaire. **Aucune note de travail, aucun point bloquant, aucun
+  historique** : le Propriétaire s'y perd, et une note dans le kit devient vite un doublon.
+  Les liens s'écrivent `{wa}`, `{tg}`, `{site}` et deviennent `src_<mois>_<canal>_<JJMM>` à
+  l'affichage : déplacer un post déplace ses codes. Un canal sorti se coche dans le kit, canal
+  par canal. Le rappel quotidien lit ce même fichier. *Règle posée le 22/12/2026.*
 - **Ne jamais laisser croire qu'on lit les conversations.** « On lit tout chaque semaine »
   disait, sans le vouloir, qu'un humain ouvre les échanges. Un retour est *enregistré* et sert
   à corriger le bot — c'est ça qui est vrai, et c'est ça qu'on écrit. *Relevé le 14/12/2026.*
