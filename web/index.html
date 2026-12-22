@@ -392,7 +392,7 @@
           <p class="lead">Tu ne sais pas encore quoi faire ? NexMove t'aide d'abord à <strong>trouver ta voie</strong>. Tu as déjà un cap ? Il lit ton CV, trouve de <strong>vraies opportunités</strong> (locales et à l'étranger), les <strong>note selon ton profil</strong> et prépare chaque dossier. Dans ta messagerie, sans app.</p>
           <div class="cta-row">
             <a class="btn btn-amb js-start" data-src="src_tous_webhero" href="https://t.me/nex_move_bot?start=src_tous_webhero">Démarrer sur Telegram</a>
-            <a class="btn js-wa" href="https://wa.me/22962118761" style="background:#25D366;color:#06281a;border:none;font-weight:700">Ouvrir sur WhatsApp</a>
+            <a class="btn" href="/wa/src_tous_webherowa" style="background:#25D366;color:#06281a;border:none;font-weight:700">Ouvrir sur WhatsApp</a>
           </div>
           <div style="margin-top:.5rem;display:flex;gap:1.1rem;flex-wrap:wrap"><a class="btn btn-ghost" href="comment-ca-marche.html" style="padding:.3rem 0;background:none;border:none;color:var(--gris)">Voir trois vraies conversations →</a><a class="btn btn-ghost" href="#comment" style="padding:.3rem 0;background:none;border:none;color:var(--gris)">Comment ça marche ↓</a></div>
           <div class="trust">
@@ -616,7 +616,7 @@
         <div class="plan"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" style="margin-bottom:.3rem"><path d="M4 5h16v11H9l-5 4V5z" stroke="var(--bleu2)" stroke-width="2" stroke-linejoin="round"/></svg><p style="color:var(--txt);margin:.4rem 0"><em>« Prépare ma lettre pour cette offre »</em></p><p style="color:var(--gris)">Lettre + CV adaptés aux mots-clés du poste, prêts à relire.</p></div>
         <div class="plan"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" style="margin-bottom:.3rem"><path d="M4 5h16v11H9l-5 4V5z" stroke="var(--bleu2)" stroke-width="2" stroke-linejoin="round"/></svg><p style="color:var(--txt);margin:.4rem 0"><em>« Mes chances pour une bourse au Canada ? »</em></p><p style="color:var(--gris)">Il évalue, explique ce qui manque et te donne les étapes.</p></div>
       </div>
-      <div style="margin-top:22px"><a class="btn js-wa" href="https://wa.me/22962118761" style="background:#25D366;color:#06281a;border:none;font-weight:700">Essayer sur WhatsApp</a></div>
+      <div style="margin-top:22px"><a class="btn" href="/wa/src_tous_webetapeswa" style="background:#25D366;color:#06281a;border:none;font-weight:700">Essayer sur WhatsApp</a></div>
     </div>
   </section>
 
@@ -807,7 +807,7 @@
         <p>Études, emploi, ici ou ailleurs : ton conseiller pour ton prochain move. Gratuit pour démarrer.</p>
         <div class="cta-row" style="justify-content:center">
           <a class="btn btn-amb js-start" data-src="src_tous_webfin" href="https://t.me/nex_move_bot?start=src_tous_webfin">Démarrer sur Telegram</a>
-          <a class="btn js-wa" href="https://wa.me/22962118761" style="background:#25D366;color:#06281a;border:none;font-weight:700">Ouvrir sur WhatsApp</a>
+          <a class="btn" href="/wa/src_tous_webfinwa" style="background:#25D366;color:#06281a;border:none;font-weight:700">Ouvrir sur WhatsApp</a>
         </div>
       </div>
     </div>
@@ -834,7 +834,7 @@
         <a href="confidentialite.html">Confidentialité</a>
         <a href="mentions.html">Mentions légales</a>
         <a class="js-start" data-src="src_tous_webpied" href="https://t.me/nex_move_bot?start=src_tous_webpied">Telegram</a>
-        <a class="js-wa" href="https://wa.me/22962118761">WhatsApp</a>
+        <a href="/wa/src_tous_webpiedwa">WhatsApp</a>
       </div>
     </div>
     <p class="disc">NexMove est un conseiller conversationnel basé sur l'IA. NexMove n'est pas affilié à Campus France, à IRCC, aux ambassades ni à aucun organisme officiel ; il aide à préparer les démarches, sans s'y substituer. © <span id="y"></span> blvckUnlimited. Tous droits réservés.</p>
@@ -856,10 +856,8 @@
       var src = a.getAttribute('data-src') || 'src_tous_web';
       a.setAttribute('href', url + '?start=' + encodeURIComponent(src));
     });
-    // Liens vers le BOT WhatsApp (reponses auto)
-    document.querySelectorAll('.js-wa').forEach(function(a){
-      a.setAttribute('href', waLink(wa, a.getAttribute('data-msg') || ''));
-    });
+    // Les boutons vers le BOT WhatsApp passent par /wa/<code> (web/_redirects) : le message
+    // pré-rempli et le numéro y sont écrits une seule fois, pour les posts comme pour le site.
     // Liens de PAIEMENT -> numero perso (ou bot en secours si non configure)
     document.querySelectorAll('.js-pay').forEach(function(a){
       a.setAttribute('href', waLink(pay || wa, a.getAttribute('data-msg') || ''));

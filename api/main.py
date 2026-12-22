@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.63"
+VERSION         = "4.64"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -7417,8 +7417,46 @@ def signaux_arnaque_offre(opp: dict) -> list:
     return [nom for nom, motif in _SIGNAUX if motif.search(txt)]
 
 
+# Le message pré-rempli des liens /wa/ (voir web/_redirects) : « Bonjour NexMove 👋 (réf. src_…) ».
+# La page du test d'orientation y met le résultat : « (réf. ori_RIA) ».
+_REF_CAMPAGNE = re.compile(r"\(\s*r[ée]f\.?\s*:?\s*((?:src|ori)_[A-Za-z0-9_-]{1,64})\s*\)", re.I)
+# Ce qui reste autour quand la personne n'a rien ajouté : une salutation, des emojis, rien.
+_SALUT_SEUL = re.compile(r"(?:(?:bonjour|bonsoir|salut|hello|coucou)\b)?\W*(?:nexmove)?\W*", re.I)
+
+
+def _noter_source(session: dict, code: str) -> None:
+    """Attribution de campagne : on garde la PREMIÈRE source vue, jamais écrasée.
+    Le code est tapé (ou modifiable) par l'utilisateur et s'affiche dans l'admin : on ne
+    garde que [A-Za-z0-9_-]."""
+    if not session.get("source"):
+        session["source"] = re.sub(r"[^A-Za-z0-9_-]", "", code)[:64]
+
+
+def _session_entamee(session: dict) -> bool:
+    """Quelqu'un a déjà parlé au bot, ou lui a confié quelque chose."""
+    return bool(any(m.get("role") == "user" for m in (session.get("historique") or []))
+                or session.get("profil") or session.get("cv_parsed")
+                or session.get("onboarding_complete"))
+
+
 async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     t = (text or "").strip()
+    # Arrivée par un lien de campagne WhatsApp (/wa/<code> sur la vitrine). Le message
+    # pré-rempli était « /start src_dec_wa_2212 » : une commande que la personne voit et
+    # doit envoyer elle-même, qui a l'air d'un code et la fait hésiter (relevé le 22/12/2026).
+    # C'est désormais une phrase, « Bonjour NexMove 👋 (réf. src_…) ». Laissée telle quelle,
+    # elle vaut /start <code> ; si la personne a ajouté sa question, on garde la source et on
+    # répond à la question.
+    _ref = _REF_CAMPAGNE.search(t)
+    if _ref:
+        _reste = (t[:_ref.start()] + t[_ref.end():]).strip()
+        # Un résultat de test a son propre accueil, qui reprend le résultat : la phrase
+        # qui l'accompagne (« j'ai fait le test… ») n'a pas besoin d'autre réponse.
+        if _SALUT_SEUL.fullmatch(_reste) or _ref.group(1).lower().startswith("ori_"):
+            t = f"/start {_ref.group(1)}"
+        else:
+            _noter_source(session, _ref.group(1))
+            t = _reste
     low = t.lower()
     now = datetime.now(timezone.utc).isoformat()
     # Compteur de routage : on compte à l'ENTRÉE, pas en fin de chaîne — sinon tous les
@@ -7458,12 +7496,17 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
                            depuis=_ai.index + 1)
 
     if low.startswith("/start"):
-        session["etape"] = "ATTENTE_CV"; session["profil"] = {}; session["historique"] = []
-        session["cv_parsed"] = False; session["cv_file_id"] = None
-        session["onboarding_complete"] = False; session["pref_current"] = None
         # /start <code> : résultat du test web (ori_...), source de campagne (src_...) ou parrainage (Pxxxxx).
         parts = t.split(maxsplit=1)
         arg = (parts[1].strip() if len(parts) > 1 else "")
+        # Un lien de campagne ou de test ne remet personne à zéro. /start vide le profil et
+        # l'historique, et chaque post en porte un : un testeur qui recliquait un lien perdait
+        # sa conversation (relevé le 22/12/2026). Seul /start tapé seul repart de zéro.
+        _revient = arg.lower().startswith(("src_", "ori_")) and _session_entamee(session)
+        if not _revient:
+            session["etape"] = "ATTENTE_CV"; session["profil"] = {}; session["historique"] = []
+            session["cv_parsed"] = False; session["cv_file_id"] = None
+            session["onboarding_complete"] = False; session["pref_current"] = None
         if arg.lower().startswith("ori_"):
             # Lien venu de la page /orientation.html : la personne a déjà fait le test, on ne le refait pas.
             code = _orient_code_depuis_lien(arg[4:])
@@ -7473,9 +7516,11 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
                 memo["riasec_source"] = "web"     # pas de réponses détaillées : on ne peut pas « prolonger »
                 _orient_touch(session)
                 session["source"] = session.get("source") or "web_test_orientation"
-                msg = ("👋 *Bienvenue sur NexMove !*\n"
-                       "Tu arrives du test d'orientation. J'ai ton résultat, on ne recommence pas.\n\n"
-                       + ori.format_result(code) + "\n\n"
+                msg = (("👋 *Content de te revoir.* J'ajoute ton résultat à ton profil, sans rien "
+                        "effacer.\n\n") if _revient else
+                       ("👋 *Bienvenue sur NexMove !*\n"
+                        "Tu arrives du test d'orientation. J'ai ton résultat, on ne recommence pas.\n\n"))
+                msg += (ori.format_result(code) + "\n\n"
                        "👉 *Dis-moi maintenant où tu en es* : ta classe et ta série, ton diplôme, "
                        "ou ton métier actuel. Et ce qui compte pour toi : le budget, la ville, "
                        "le nombre d'années d'études que tu peux tenir.")
@@ -7488,10 +7533,13 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
                 return msg, session
             arg = ""   # code illisible : on continue sur l'accueil normal, sans rien inventer
         if arg.lower().startswith("src_"):
-            # Attribution marketing : on garde la PREMIÈRE source vue (ne pas écraser).
-            if not session.get("source"):
-                # Texte libre tapé par l'utilisateur : on ne garde que [A-Za-z0-9_-] (affiché dans l'admin).
-                session["source"] = re.sub(r"[^A-Za-z0-9_-]", "", arg)[:64]
+            _noter_source(session, arg)
+            if _revient:
+                msg = ("👋 *Content de te revoir.*\n\n"
+                       "Ton profil et notre échange sont toujours là. Reprends où tu veux, "
+                       "ou tape /aide pour voir ce que je sais faire.")
+                _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+                return msg, session
         elif arg:
             arg = arg.replace("ref_", "").replace("ref-", "")
             try:

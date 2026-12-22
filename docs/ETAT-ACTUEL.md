@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.63** · 21 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.64** · 22 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -75,7 +75,7 @@ API      api-nexmove.blvckunlimited.space
 | Mesurer la compréhension | `/misses` (taux + messages sans route) · `/misses jeu` (au format du jeu d'évaluation) · `/misses reset` (fenêtre propre) |
 | Suivre le terrain | `/rapport` → fichier `.md` de **la semaine** envoyé sur Telegram (`/rapport 30` un mois, `/rapport jour` pour vérifier un correctif). **Hebdomadaire uniquement** : automatique le dimanche via `scripts/nex-cron.sh rapport` (crontab, voir l'en-tête du script). Plus de rapport du soir : au volume actuel, une journée ne dit rien. |
 | Piloter les bannières | `/banniere` (file + état) · `/banniere valider <id>` · `/banniere rafraichir [Pays, Pays]` (cherche maintenant ; sans argument, le balayage du cron sur 40 pays) · `/banniere ajouter Pays \| Titre \| URL \| AAAA-MM-JJ [\| ouverture]` · `/banniere retirer <id>`. Alimentation automatique : `scripts/nex-cron.sh banniere`, à valider avant publication. |
-| Mesurer la campagne | `/srcstats` : arrivées par source. **Chaque lien vers le bot porte un code** `?start=src_<cible>_<canal>` — vitrine : un code par bouton (`src_tous_webhero`, `src_tous_webfin`, `src_tous_webbandeau`…) ; posts : `src_<mois>_<canal>_<jjmm>` (ex. `src_dec_fb_0312`). La première source vue est conservée. |
+| Mesurer la campagne | `/srcstats` : arrivées par source. **Chaque lien vers le bot porte un code** `?start=src_<cible>_<canal>` — vitrine : un code par bouton (`src_tous_webhero`, `src_tous_webfin`, `src_tous_webbandeau`…) ; posts : `src_<mois>_<canal>_<jjmm>` (ex. `src_dec_fb_0312`). La première source vue est conservée. Sur WhatsApp, les liens `/wa/<code>` pré-remplissent une phrase, « Bonjour NexMove 👋 (réf. src_…) », que le bot lit comme `/start <code>` ; le test d'orientation y met `(réf. ori_…)`. **Un lien de campagne ou de test n'efface jamais une conversation entamée** : seul `/start` tapé seul repart de zéro (v4.64). |
 | Recruter des testeurs | `/gencodes testeur 60 10` · le testeur tape `/mission` pour savoir quoi essayer |
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
