@@ -34,6 +34,12 @@ story(){
 mkdir -p out
 python3 tools/build_print.py                        # QR + coordonnées (contact.json) -> gabarits imprimés
 node tools/shot.js "$B/hero.html" out/HERO_v2.png 1080 1080
+# Vœux (brief du Propriétaire, 22/12/2026) : 4:5 pour Facebook et LinkedIn, 9:16 pour les statuts.
+mkdir -p out/story
+node tools/shot.js "$B/voeux.html?v=noel" out/VOEUX_noel.png 1080 1350
+node tools/shot.js "$B/voeux.html?v=noel&f=story" out/story/VOEUX_noel.png 1080 1920
+node tools/shot.js "$B/voeux.html?v=an&a=2027" out/VOEUX_2027.png 1080 1350
+node tools/shot.js "$B/voeux.html?v=an&a=2027&f=story" out/story/VOEUX_2027.png 1080 1920
 DSF=1 node tools/shot.js "$B/og.html" out/og.png 1200 630
 # Set de campagne de décembre 2026 — 6 posts. Textes vérifiés le 27/11/2026, revus le 01/12/2026 :
 # - POST_02 remplacé : l'ancien disait « places limitées » (faux, le programme est ouvert à tous

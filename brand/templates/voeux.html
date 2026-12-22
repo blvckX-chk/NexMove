@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- Visuels de vœux. Paramètres d'URL :
+     v = noel | an        f = story (1080×1920) ; sinon 4:5 (1080×1350)
+     a = année affichée sur le visuel du Nouvel An (défaut 2027)
+
+     Brief du Propriétaire, 22/12/2026 :
+     - Noël : fond bleu nuit #0B1326, « Joyeux Noël » avec « Noël » en or, étoiles et lumières
+       dorées en haut, logo blanc en bas. Pas de neige (Cotonou, 30 °C).
+     - Nouvel An : fond crème, « 2027 » très grand en or #B57A00, confettis or et bleu nuit,
+       « Bonne et heureuse année » en bleu nuit, logo sombre.
+     Aucun texte de plus, aucun lien, aucune signature : les vœux parlent au nom de NexMove.
+
+     Décor : guirlande et confettis tirés d'un générateur À GRAINE FIXE, pour que deux rendus
+     donnent la même image. Ils évitent la zone du texte (mesurée après chargement des polices).
+     Pas de lueur ni de flou : règle « anti-slop » de _base.css. -->
+<html lang="fr"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;600;700&display=block" rel="stylesheet">
+<link rel="stylesheet" href="_base.css">
+<style>
+:root{--or:#E0A020;--or-an:#B57A00;--creme:#F4F1EA}
+html,body{width:1080px;height:1350px;margin:0}
+html.f-story,html.f-story body{height:1920px}
+.p{width:1080px;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.p.noel{background:var(--nuit);color:var(--off)}
+.p.an{background:var(--creme);color:var(--nuit)}
+svg.deco{position:absolute;inset:0;width:100%;height:100%;z-index:1}
+.txt{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center}
+.display{font-family:'Big Shoulders',sans-serif;font-weight:800;line-height:.92;letter-spacing:-.01em}
+.noel .l1{font-size:150px}
+.noel .l2{font-size:330px;color:var(--or)}
+html.f-story .noel .l1{font-size:170px}
+html.f-story .noel .l2{font-size:380px}
+.an .annee{font-size:420px;color:var(--or-an);letter-spacing:-.03em;line-height:.86}
+.an .voeu{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:86px;line-height:1;margin-top:24px}
+html.f-story .an .annee{font-size:470px}
+html.f-story .an .voeu{font-size:84px;margin-top:40px}
+.mark{position:absolute;z-index:2;left:50%;transform:translateX(-50%);bottom:72px;height:120px;width:auto}
+html.f-story .mark{bottom:240px;height:136px}
+</style></head>
+<body>
+<div class="p" id="p">
+  <svg class="deco" id="deco" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="txt" id="txt"></div>
+  <img class="mark" id="mark" alt="">
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const V = q.get('v') === 'an' ? 'an' : 'noel', STORY = q.get('f') === 'story';
+if (STORY) document.documentElement.classList.add('f-story');
+const W = 1080, H = STORY ? 1920 : 1350;
+const p = document.getElementById('p'), txt = document.getElementById('txt'), svg = document.getElementById('deco');
+p.classList.add(V);
+const mark = document.getElementById('mark');
+mark.src = V === 'an' ? '../assets/mark-sombre.png' : '../assets/mark.png';   // même cadrage (test_logo_variantes)
+if (V === 'noel') {
+  txt.innerHTML = '<div class="display l1">Joyeux</div><div class="display l2">Noël</div>';
+} else {
+  const a = (q.get('a') || '2027').replace(/[^0-9]/g, '').slice(0, 4);
+  txt.innerHTML = '<div class="display annee">' + a + '</div><div class="voeu">Bonne et heureuse année</div>';
+}
+// Générateur à graine fixe (mulberry32) : même image à chaque rendu.
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const NS = 'http://www.w3.org/2000/svg';
+const el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; };
+function etoile(x, y, r, fill){ // étoile à quatre branches, pointes fines
+  const k = r * .28;
+  el('path', {d:`M${x} ${y-r} L${x+k} ${y-k} L${x+r} ${y} L${x+k} ${y+k} L${x} ${y+r} L${x-k} ${y+k} L${x-r} ${y} L${x-k} ${y-k}Z`, fill});
+}
+function decor(){
+  const box = txt.getBoundingClientRect(), mb = mark.getBoundingClientRect();
+  const pad = 40, hors = (x, y, m) => !(x > box.left - pad - m && x < box.right + pad + m && y > box.top - pad - m && y < box.bottom + pad + m)
+                                  && !(x > mb.left - 30 && x < mb.right + 30 && y > mb.top - 30 && y < mb.bottom + 30);
+  if (V === 'noel') {
+    const r = rng(25122026), top = STORY ? 150 : 40;
+    // Deux guirlandes en chaînette, accrochées en haut ; des ampoules dorées le long du fil.
+    [[top + 90, 150, 0], [top + 190, 120, 1]].forEach(([y0, sag, i]) => {
+      const pts = []; for (let x = -20; x <= W + 20; x += 8) { const u = (x / W) * 2 - 1; pts.push([x, y0 + sag * (1 - u * u) - (i ? 30 : 0)]); }
+      el('path', {d: 'M' + pts.map(p => p.join(' ')).join(' L'), fill: 'none', stroke: '#3a4870', 'stroke-width': 3});
+      for (let x = 40 + i * 45; x < W; x += 90) {
+        const u = (x / W) * 2 - 1, y = y0 + sag * (1 - u * u) - (i ? 30 : 0);
+        el('rect', {x: x - 7, y: y - 2, width: 14, height: 12, rx: 2, fill: '#5a6688'});
+        el('ellipse', {cx: x, cy: y + 26, rx: 13, ry: 17, fill: r() < .25 ? '#F4D58A' : 'var(--or)'});
+        el('ellipse', {cx: x - 4, cy: y + 20, rx: 3.5, ry: 6, fill: '#FFF3D0', opacity: .7});
+      }
+    });
+    // Étoiles dorées au-dessus de la guirlande et autour du titre.
+    let n = 0, essais = 0;
+    while (n < 26 && essais++ < 2000) {
+      const x = 30 + r() * (W - 60), y = (STORY ? 90 : 20) + r() * (box.top - (STORY ? 90 : 20) - 20);
+      if (y > top + 50 && y < top + 300) continue;  // jamais sur la guirlande
+      if (!hors(x, y, 20)) continue;
+      const big = r() < .22; etoile(x, y, big ? 22 + r() * 10 : 6 + r() * 7, big ? 'var(--or)' : (r() < .5 ? '#F4D58A' : '#9FAAC6'));
+      n++;
+    }
+  } else {
+    const r = rng(1012027), cols = ['var(--or-an)', '#E0A020', '#0B1326', '#1B52B0'];
+    // Les confettis tombent en pluie depuis le haut et s'amassent en bas : denses près des
+    // bords, clairsemés vers le texte. Une pluie uniforme donnait un semis de poussière.
+    let n = 0, essais = 0;
+    while (n < (STORY ? 120 : 90) && essais++ < 8000) {
+      const x = r() * W, haut = r() < .58;
+      const d = Math.pow(r(), 1.8) * (haut ? box.top : H - box.bottom);   // distance au bord
+      const y = haut ? d : H - d, s = 14 + r() * 18;
+      if (!hors(x, y, 18)) continue;
+      const c = cols[Math.floor(r() * cols.length)], rot = Math.floor(r() * 180);
+      if (r() < .6) el('rect', {x: x - s / 2, y: y - s / 4, width: s, height: s / 2.4, rx: 2, fill: c, transform: `rotate(${rot} ${x} ${y})`});
+      else if (r() < .5) el('circle', {cx: x, cy: y, r: s / 3.4, fill: c});
+      else el('path', {d: `M${x - s / 2} ${y} q ${s / 4} ${-s / 2} ${s / 2} 0 t ${s / 2} 0`, fill: 'none', stroke: c, 'stroke-width': 4, 'stroke-linecap': 'round', transform: `rotate(${rot} ${x} ${y})`});
+      n++;
+    }
+  }
+}
+Promise.all([document.fonts.ready, new Promise(ok => mark.complete ? ok() : (mark.onload = mark.onerror = ok))]).then(decor);
+</script>
+</body></html>
