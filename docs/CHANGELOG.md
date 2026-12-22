@@ -2,6 +2,50 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.64 — Un lien WhatsApp qui disait bonjour, et qui n'effaçait plus rien
+
+**Le constat du Propriétaire, le 22 décembre.** En ouvrant le lien du statut WhatsApp du jour,
+la zone de saisie affichait `/start src_dec_wa_2212`. Une commande que la personne voit, qu'elle
+doit envoyer elle-même, et qui a l'air d'un code : le genre de message qu'on efface, ou qu'on
+n'ose pas envoyer à un numéro qu'on ne connaît pas.
+
+**Ce qui est pré-rempli maintenant** : « Bonjour NexMove 👋 (réf. src_dec_wa_2212) ». Une phrase
+qu'on envoie sans réfléchir, avec une référence lisible comme celle d'une commande. Le bot la
+lit comme `/start <code>`. Si la personne ajoute sa question à la suite, la source est notée,
+la référence retirée, et on répond à la question.
+
+**En lisant le code, un défaut plus grave.** `/start` vide le profil, le CV et l'historique. Or
+chaque post porte un lien qui envoie `/start`. Un testeur qui recliquait un lien de campagne,
+sur WhatsApp ou sur Telegram, **perdait sa conversation**, sans avertissement. Désormais, un
+`/start` qui porte un code de campagne ou un résultat de test, envoyé par quelqu'un qui a déjà
+parlé au bot, ne remet rien à zéro : « Content de te revoir », la première source reste.
+`/start` tapé seul reste la façon de repartir de zéro.
+
+**La même logique pour les autres liens (famille).**
+- Les quatre boutons WhatsApp de l'accueil ouvraient une conversation **vide, sans code** : on
+  ne pouvait pas savoir combien de gens venaient du site par WhatsApp. Ils passent par
+  `/wa/<code>` (`src_tous_webherowa`, `…webetapeswa`, `…webfinwa`, `…webpiedwa`), comme les
+  posts. Le message et le numéro ne sont plus écrits qu'à un endroit, `web/_redirects`.
+- Le bouton WhatsApp du test d'orientation envoyait une phrase que le bot ne reconnaissait pas :
+  le résultat du test était perdu sur WhatsApp, alors que Telegram le récupérait. La phrase
+  porte maintenant `(réf. ori_…)`, et le résultat arrive dans le profil.
+- Telegram n'est pas concerné : `?start=` y est invisible, c'est un bouton « Démarrer ».
+
+**Tests** : `tests/test_mesure_campagne.py`, +9, sur la famille. Aucun lien vers le bot WhatsApp
+dans les pages sans référence ; le texte pré-rempli est lu dans `web/_redirects`, pas recopié ;
+une conversation entamée survit à un lien de campagne et à un résultat de test.
+Suite complète : 1675 passed, 1 skipped.
+
+**Une faille Pillow publiée le jour même** (CVE-2026-137940, divisions de `ImageMath`) a fait
+échouer le job `audit`. Aucune version corrigée n'est encore sortie, et NexMove n'importe que
+`PIL.Image` : la faille est inatteignable. Elle est ignorée **par son seul identifiant**, avec
+sa raison dans `ci.yml`, et `tests/test_audit_exceptions.py` casse si le code se met à utiliser
+`ImageMath` ou si Pillow change de version sans que l'exception soit retirée.
+
+**Non mesuré avant/après sur données réelles** : le nombre de conversations effacées par un
+recliquage n'est pas journalisé. À vérifier après déploiement avec `/srcstats` (les codes
+`…wa` du site doivent apparaître).
+
 ## v4.63 — Le rapport qui devait nous apprendre quelque chose publiait un nom
 
 **Trois défauts, un seul rapport.** Le bot produit chaque semaine un rapport terrain : ce que

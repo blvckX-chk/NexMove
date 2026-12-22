@@ -108,3 +108,105 @@ def test_la_premiere_source_n_est_pas_ecrasee():
     _, s = _run(main.process_text_message(s, "/start src_dec_fb_0312"))
     _, s = _run(main.process_text_message(s, "/start src_tous_webhero"))
     assert s.get("source") == "src_dec_fb_0312"
+
+
+# ── Arrivée par un lien /wa/ (22/12/2026) ─────────────────────────────────────────────────
+# Le message pré-rempli était « /start src_… » : une commande visible qui faisait hésiter.
+# C'est maintenant une phrase. Et un lien de campagne ne remet plus personne à zéro.
+
+def _neuf(uid):
+    return {"user_id": uid, "channel": "whatsapp", "chat_id": uid,
+            "etape": "ACCUEIL", "profil": {}, "historique": []}
+
+
+def _texte_prerempli(code):
+    """Le texte exact que WhatsApp pré-remplit, lu dans web/_redirects (pas recopié)."""
+    import urllib.parse
+    ligne = next(lg for lg in (WEB / "_redirects").read_text(encoding="utf-8").splitlines()
+                 if lg.startswith("/wa/*"))
+    cible = ligne.split()[1]
+    texte = urllib.parse.unquote(cible.split("?text=", 1)[1])
+    return texte.replace(":splat", code)
+
+
+def test_le_message_prerempli_n_est_pas_une_commande():
+    for ligne in (WEB / "_redirects").read_text(encoding="utf-8").splitlines():
+        if ligne.startswith("/wa"):
+            assert "%2Fstart" not in ligne and "text=/start" not in ligne, ligne
+    assert _texte_prerempli("src_dec_wa_2212").startswith("Bonjour NexMove")
+
+
+def test_la_phrase_prerempli_vaut_start_et_garde_la_source():
+    s = _neuf("u-phrase")
+    msg, s = _run(main.process_text_message(s, _texte_prerempli("src_dec_wa_2212")))
+    assert s.get("source") == "src_dec_wa_2212"
+    assert "Bienvenue sur NexMove" in msg
+
+
+def test_une_question_ajoutee_garde_la_source_et_perd_la_ref(monkeypatch):
+    """Si la personne écrit sa question à la suite, on y répond : la référence est notée puis
+    retirée du texte, le reste suit le chemin normal."""
+    vu = []
+    monkeypatch.setattr(main, "_push", lambda sess, role, txt: vu.append((role, txt)))
+    s = _neuf("u-question")
+    texte = _texte_prerempli("src_dec_fb_2212") + " je cherche une bourse au Canada"
+    _, s = _run(main.process_text_message(s, texte))
+    assert s.get("source") == "src_dec_fb_2212"
+    assert "Bienvenue sur NexMove" not in " ".join(t for _, t in vu)
+    assert all("réf." not in t and "src_" not in t for r, t in vu if r == "user")
+
+
+def test_aucun_lien_whatsapp_vers_le_bot_sans_reference():
+    """Famille : tout ce qui ouvre le BOT sur WhatsApp passe par /wa/<code> (phrase + source),
+    ou construit lui-même une phrase « (réf. …) ». Avant le 22/12/2026, les quatre boutons
+    WhatsApp de l'accueil n'avaient ni l'un ni l'autre : conversation vide, source perdue."""
+    fautifs = []
+    for page in _pages():
+        html = page.read_text(encoding="utf-8")
+        for m in re.finditer(r"wa\.me/22962118761[^\"'\s]*", html):
+            fautifs.append(f"{page.name} : {m.group(0)}")
+    # orientation.html garde le numéro dans une variable : la phrase doit porter la référence.
+    ori = (WEB / "orientation.html").read_text(encoding="utf-8")
+    fautifs = [f for f in fautifs if not f.startswith("orientation.html")]
+    assert "(réf. ori_\" + code + \")" in ori
+    assert not fautifs, fautifs
+    for code in re.findall(r'href="/wa/([^"]+)"', (WEB / "index.html").read_text(encoding="utf-8")):
+        assert CODE_OK.match(code) and code.startswith("src_"), code
+
+
+def test_le_resultat_du_test_arrive_aussi_par_whatsapp():
+    texte = "Bonjour NexMove 👋 J'ai fait le test d'orientation, peux-tu m'aider à choisir ? (réf. ori_RIA)"
+    s = _neuf("u-ori")
+    msg, s = _run(main.process_text_message(s, texte))
+    assert main._orient_memo(s).get("riasec") == "RIA"
+    assert "test d'orientation" in msg
+
+
+def test_le_resultat_du_test_n_efface_pas_une_conversation():
+    s = _neuf("u-ori-ancien")
+    s.update({"profil": {"diplome": "BAC"}, "historique": [{"role": "user", "content": "salut"}]})
+    msg, s = _run(main.process_text_message(s, "/start ori_SE"))
+    assert s["profil"]["diplome"] == "BAC"            # le résultat s'ajoute au profil existant
+    assert main._orient_memo(s).get("riasec") == "SE"
+    assert "sans rien effacer" in msg
+
+
+@pytest.mark.parametrize("arrivee", ["/start src_dec_tg_2212", None])
+def test_un_lien_de_campagne_n_efface_pas_une_conversation(arrivee):
+    s = _neuf("u-ancien")
+    s.update({"profil": {"diplome": "Licence"}, "cv_parsed": True, "onboarding_complete": True,
+              "historique": [{"role": "user", "content": "salut"}], "source": "src_dec_fb_0312"})
+    texte = arrivee or _texte_prerempli("src_dec_wa_2212")
+    msg, s = _run(main.process_text_message(s, texte))
+    assert s["profil"] == {"diplome": "Licence"} and s["cv_parsed"] is True
+    assert s["source"] == "src_dec_fb_0312"          # la première source reste
+    assert "Content de te revoir" in msg
+
+
+def test_start_seul_remet_toujours_a_zero():
+    """/start tapé à la main reste la façon de repartir de zéro : seul un lien de campagne
+    (src_…) est épargné."""
+    s = _neuf("u-zero")
+    s.update({"profil": {"diplome": "Licence"}, "historique": [{"role": "user", "content": "x"}]})
+    _, s = _run(main.process_text_message(s, "/start"))
+    assert s["profil"] == {}

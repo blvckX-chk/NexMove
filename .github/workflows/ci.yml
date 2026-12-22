@@ -140,5 +140,13 @@ jobs:
           python-version: "3.11"
       - name: Installer pip-audit
         run: python -m pip install --quiet --upgrade pip pip-audit
+      # Exceptions : UNE ligne par faille, avec sa raison, et un test qui la garde vraie
+      # (tests/test_audit_exceptions.py). Une exception n'est jamais générale.
+      #  · CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 (Pillow ≤ 13.0.0, publiée le 22/12/2026) :
+      #    division et modulo de ImageMath. NexMove n'importe que PIL.Image, jamais ImageMath,
+      #    donc la faille est inatteignable. Correctif fusionné chez Pillow, pas encore publié :
+      #    l'exception tombe dès que Pillow change de version (le test l'exige).
       - name: Auditer les dépendances de production
-        run: pip-audit -r api/requirements.txt --progress-spinner off --strict
+        run: >-
+          pip-audit -r api/requirements.txt --progress-spinner off --strict
+          --ignore-vuln CVE-2026-137940 --ignore-vuln GHSA-rr9w-vmjp-9cg9
