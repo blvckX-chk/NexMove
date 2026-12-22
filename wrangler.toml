@@ -9,3 +9,10 @@ directory = "./web"
 # Lien cassé -> page 404 de marque (web/404.html) au lieu de la page d'erreur générique.
 not_found_handling = "404-page"
 # Chaque fichier est servi par son chemin : / -> web/index.html, /admin.html, /cgu.html, etc.
+
+# Builds des branches autres que main : Cloudflare y lance `npx wrangler preview`, qui exige
+# ce bloc, même vide (journal du build d7634beb, 21/12/2026 : « Your Wrangler configuration is
+# missing a `previews` block »). Sans lui, chaque push sur une branche de travail affichait un
+# build en échec sur GitHub, alors que la production (`wrangler deploy` sur main) passait.
+# Les assets et la compatibilité restent au niveau racine : rien à répéter ici.
+[previews]
