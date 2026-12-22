@@ -2,6 +2,50 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.64 — Les textes de campagne ont enfin un test
+
+**Le constat.** Le 20 décembre, quatorze textes de campagne sur vingt-cinq ont été corrigés :
+marqueurs d'écriture automatique, « nous » d'entreprise, codes de source incohérents, hashtags
+absents. Le 22, la moitié de ces corrections avaient disparu. Elles avaient été écrites dans
+Notion ; le kit de publication portait une copie plus ancienne ; et sur le post du bootcamp, une
+relecture du soir avait été rebâtie sur la version du matin **d'avant** corrections. Notion se
+contredisait lui-même, chaque version portant la moitié des corrections.
+
+Personne ne l'a vu, parce que rien ne le vérifiait. Le code a plus de 1 600 tests ; les textes
+lus en premier par le public n'en avaient aucun.
+
+**La correction porte sur la cause, pas sur les quatorze textes.**
+
+- **`campagne/posts.json` devient la source de vérité des textes.** Uniquement ce qui est destiné
+  à être publié : titre, date, canaux, texte, premier commentaire, version statut. Ni stratégie,
+  ni arbitrages, ni chemins Drive — le dépôt est public. Le kit et Notion en sont des vues.
+- **`tests/test_campagne.py` applique les règles éditoriales, par famille**, à chaque texte :
+  hashtags selon le canal (3 à 5 LinkedIn, 1 à 2 Facebook, aucun sur WhatsApp et Telegram) ;
+  aucune flèche ; aucun tiret cadratin hors citation ; aucune clôture de modèle (« Voilà. »,
+  « C'est tout. », « Ce que je retiens ») ; aucune voix d'entreprise ; code de source cohérent
+  avec le lien (`/wa/` exige `wa`) et avec le mois de publication ; aucune promesse de résultat ;
+  aucune donnée personnelle ; seules les échéances réelles et sourcées ; trous `{…}` connus.
+
+**Mesuré avant/après, sur les vrais textes.** Le test lancé sur le kit du 20 décembre :
+**32 échecs**, répartis 16 hashtags, 6 clôtures, 3 voix d'entreprise, 3 tirets, 2 flèches.
+Sur le kit corrigé : **0 échec**, 256 assertions.
+
+**Les faux positifs ont été traités comme des bugs du test, pas comme des exceptions.** Cinq
+sont apparus au premier passage. Chacun a été lu, et la règle resserrée plutôt que contournée :
+- « exactement ce **qui** s'est passé » rapporte un fait ; seul « exactement ce **que** » appuie.
+- « Savoir ce **qu'on** a construit empêche de le voir » est une maxime, pas NexMove qui parle.
+  L'exception est limitée à cette tournure : « ce qu'on **demande** en échange » reste détecté.
+- « **on te garantit** le résultat », cité comme signe d'arnaque, est une mise en garde.
+- Deux posts portent un trou `{…}` légitime : le bilan (chiffres du 29 décembre) et le relais
+  WhatsApp du 18, dont le lien n'a jamais été noté — on ne l'invente pas après coup.
+
+Le premier resserrement de la voix d'entreprise en ratait deux sur cinq sur le kit du
+20 décembre : « **nous le dire** » (un pronom s'intercalait) et « ce **qu'on demande** » (l'exception
+de la maxime couvrait tous les verbes au lieu d'un seul). Mesuré, corrigé, remesuré : **5 sur 5**.
+
+**Ce que ce test ne fait pas.** Il ne juge pas si un texte est bon. Il garantit qu'une règle
+déjà décidée ne se perd plus en route.
+
 ## v4.63 — Le rapport qui devait nous apprendre quelque chose publiait un nom
 
 **Trois défauts, un seul rapport.** Le bot produit chaque semaine un rapport terrain : ce que

@@ -1,0 +1,315 @@
+{
+ "_lire_avant_de_modifier": "Source de vérité des TEXTES de campagne. Le kit de publication et Notion en sont des vues. tests/test_campagne.py fait échouer la CI si une règle du projet est enfreinte ici.",
+ "_regles_testees": [
+  "hashtags : 3 a 5 sur LinkedIn, 1 a 2 sur Facebook, aucun sur statut WhatsApp / groupes / Telegram",
+  "aucune fleche -> ni tiret cadratin hors citation",
+  "aucune cloture en Voila. ou C'est tout.",
+  "aucun 'nous' ni 'on' d'entreprise : NexMove est tenu par une personne seule",
+  "le code de source porte le canal du lien : /wa/ exige wa, /tg/ exige fb ou li ou tg",
+  "aucune promesse de resultat, aucun chiffre non mesure"
+ ],
+ "mis_a_jour": "2026-12-22",
+ "posts": [
+  {
+   "id": "ce-que-nexmove-ne-fera-pas-pour-toi",
+   "titre": "Ce que NexMove ne fera pas pour toi",
+   "groupe": "dec",
+   "date": "2026-12-21",
+   "canaux": [
+    "fb",
+    "wa",
+    "grp",
+    "tg"
+   ],
+   "texte": "Ce que NexMove ne fera pas pour toi.\n\nIl ne t'obtiendra pas un visa. Personne ne le peut, et quiconque te le promet te ment.\n\nIl ne postule pas à ta place. Il prépare ton dossier, tu l'envoies.\n\nIl ne remplace pas Campus France, ni une ambassade, ni une université. Il t'aide à préparer ce qu'elles vont te demander.\n\nIl ne garde pas tes données pour les revendre. Elles restent dans l'Union européenne et /supprimer efface tout.\n\nIl se trompe encore. C'est pour ça qu'il est en test, et que je demande à ceux qui s'en servent de me le dire quand ça arrive.\n\nEt quand il ne sait pas, il le dit. Demande-lui un programme qu'il ne trouve pas. Voici sa réponse, mot pour mot : « Je n'ai rien trouvé de fiable sous ce nom — ni site officiel, ni appel à candidatures en cours. Je préfère te le dire que t'inventer une réponse. » Puis il te demande où tu l'as vu passer, pour aller lire la page lui-même.\n\n#Bénin #Emploi",
+   "premier_commentaire": "📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_dec_wa_2112\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_dec_fb_2112\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": "Ce que NexMove ne fera pas pour toi :\n\nIl ne t'obtiendra pas un visa. Personne ne le peut.\nIl ne postule pas à ta place.\nIl ne revend pas tes données.\nEt quand il ne sait pas, il le dit.\n\nLe détail est sur la page Facebook.\n👉 nexmove.blvckunlimited.space/wa/src_dec_wa_2112"
+  },
+  {
+   "id": "reprise-un-compte-qui-dort-n-est-pas-un-compte-n",
+   "titre": "Reprise : un compte qui dort n'est pas un compte neutre",
+   "groupe": "dec",
+   "date": "2026-12-21",
+   "canaux": [
+    "li"
+   ],
+   "texte": "Mon premier vrai post sur LinkedIn a tenu quelques heures.\n\nPublié un mardi matin. Suspendu le jour même, pour activité inhabituelle.\n\nL'algorithme avait raison. Ce compte existe depuis des années. J'y avais mis un titre, un poste, et plus rien. Pas de post, pas de commentaire, presque pas de connexions. Un profil qui dort.\n\nPuis un mardi, ce compte endormi se réveille, écrit un texte long, met un lien externe, et se met à recevoir des réponses. Tout ça dans la même matinée. La machine a vu exactement ce qui s'est passé. Elle l'a juste pris pour autre chose.\n\nLe silence n'est pas une position d'attente. C'est une absence de preuve.\n\nJ'ai mis des mois à oser publier parce que je voulais que ce soit parfait. Résultat : j'ai construit un profil qui ne ressemblait à personne, et le jour où j'ai parlé, on ne m'a pas reconnu.\n\nJe reprends. Je parlerai de ce que je construis, de ce qui marche et de ce qui casse.\n\nSi vous avez un profil dans cet état, commencez par un commentaire. Un seul. C'est moins risqué que le silence.",
+   "premier_commentaire": null,
+   "version_statut": null
+  },
+  {
+   "id": "tout-est-ouvert-jusqu-au-1er-mars-en-change-de-t",
+   "titre": "Tout est ouvert jusqu'au 1er mars, en échange de tes retours",
+   "groupe": "dec",
+   "date": "2026-12-22",
+   "canaux": [
+    "fb",
+    "wa"
+   ],
+   "texte": "Jusqu'au 1er mars, tout est ouvert : analyse de CV, lettre de motivation, projet d'études, préparation d'entretien, recherche d'offres et de bourses. Sans quota. Sans carte bancaire.\n\nEn échange, j'ai besoin que tu acceptes d'être testeur.\n\nQuand quelque chose ne marche pas, ou que ma réponse tombe à côté, tu me le dis sur le moment. Deux mots suffisent : « ça marche pas », « j'ai pas compris ».\n\nPas de formulaire, pas de réunion, et tu arrêtes quand tu veux.\n\nPourquoi ce marché ? Parce que les tests trouvent ce qu'on a pensé à vérifier, et les utilisateurs trouvent le reste. Les défauts qui m'ont le plus coûté, ce sont des gens qui s'en servaient qui les ont vus, pas moi en relisant mon code. Je préfère payer ça en accès qu'en publicité.\n\nComment faire, concrètement :\n\n1. ouvre le bot et tape /testeur\n2. tape /mission, il te propose cinq choses à essayer\n3. quand ça coince, écris-le avec tes mots : « ça marche pas », « j'ai pas compris »\n\n👉 Ou écris simplement « je veux être testeur ».\n\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_dec_wa_2212\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_dec_fb_2212\n🌐 nexmove.blvckunlimited.space\n\n#Bénin #Emploi",
+   "premier_commentaire": "Et après le 1er mars ? Les formules reprennent, elles sont déjà affichées sur /offres. Rien ne se transformera en piège : ce qui est gratuit aujourd'hui porte une date, et cette date est écrite partout.\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": "Tout est ouvert sur NexMove jusqu'au 1er mars 2027. Pour tester : tape /testeur, puis /mission. Quand ça coince, dis-le au bot avec tes mots.\n👉 nexmove.blvckunlimited.space/wa/src_dec_wa_2212"
+  },
+  {
+   "id": "les-recrutements-de-l-tat-arrivent-dans-le-bot",
+   "titre": "Les recrutements de l'État arrivent dans le bot",
+   "groupe": "dec",
+   "date": "2026-12-23",
+   "canaux": [
+    "fb",
+    "wa",
+    "grp",
+    "tg"
+   ],
+   "texte": "Les recrutements publiés par l'État béninois arrivent maintenant dans le bot.\n\nAvec une précision qui compte : les avis de marché sont écartés. Si tu cherches un poste, tu ne dois pas recevoir un appel d'offres pour du mobilier de bureau. Ça demandait un tri. Je l'ai fait.\n\nQuatre autres sources béninoises à côté, et les sites régionaux quand tu vises plus loin.\n\n👉 nexmove.blvckunlimited.space/tg/src_dec_fb_2312\n\n#Bénin #Emploi",
+   "premier_commentaire": null,
+   "version_statut": null
+  },
+  {
+   "id": "tech-builders-bootcamp-ce-que-j-en-ai-fait-cinq-",
+   "titre": "Tech Builders Bootcamp : ce que j'en ai fait, cinq semaines après",
+   "groupe": "dec",
+   "date": "2026-12-23",
+   "canaux": [
+    "li"
+   ],
+   "texte": "Il y a cinq semaines, j'étais à l'American Corner d'Abomey-Calavi pour le Tech Builders Bootcamp : trois jours sur la superintelligence, le cloud sécurisé et la cybersécurité, à l'invitation de l'ambassade des États-Unis au Bénin.\n\nJe n'ai pas posté en sortant. Je voulais d'abord voir ce que j'allais en faire.\n\nJe m'attendais à en retirer de la technique. J'en ai retiré une question de méthode, et je ne l'avais pas vue venir.\n\nJe suis ingénieur en sécurité. Quand je conçois, je pars du système : ce qu'il sait, ce qu'il protège, ce qu'il peut faire. Partir de la personne et de ce qu'elle dit, c'est un principe que je connaissais de nom. Je ne l'avais jamais appliqué chez moi.\n\nÇa a l'air d'une évidence. Ça ne l'est pas, et j'en avais la preuve dans mon propre produit.\n\nJe construis NexMove, un conseiller emploi, études et bourses qui répond dans WhatsApp et Telegram. Un jour, je lui ai écrit moi-même, pour répondre à quelqu'un qui cherchait des pistes en devops. Il m'a servi trois résultats sans aucun rapport, notés 81, 76 et 73 sur 100.\n\nLe mot « devops » n'était jamais entré dans la recherche. Mon système avait cherché à partir de ce qu'il savait du profil enregistré, pas à partir de ce que la personne venait d'écrire. Et il affichait des notes rassurantes à côté de réponses fausses.\n\nDeux choses ont changé, et le délai entre les deux est la vraie leçon.\n\nLa première est partie dans la semaine qui a suivi le bootcamp. Les vrais messages sont devenus la mesure, à la place de mes cas de test. Le bot routait le langage libre avec 218 mots-clés dans une cascade de 21 branches, et aucun chiffre ne disait si ça marchait. J'ai ajouté un jeu d'évaluation, un seuil qui fait échouer la CI, et un journal des ratés alimenté par la production. Première mesure : 55 %. Après corrections : 100 %, sur le lot que j'avais écrit moi-même. Un second lot, écrit ensuite sans regarder mon routeur, est tombé à 70 %. Un jeu écrit par celui qui code le routeur mesure sa mémoire, pas la compréhension du bot.\n\nLa seconde a mis cinq semaines. Ce que la personne écrit passe désormais avant ce que le système croit savoir d'elle : c'est la demande qui pilote la recherche. Il a fallu cette conversation ratée pour que je voie que le principe que j'avais ramené en novembre ne s'appliquait toujours pas à l'endroit qui comptait le plus.\n\nOn peut connaître un principe par cœur, l'appliquer quelque part, et ne pas le voir manquer ailleurs. Savoir ce qu'on a construit empêche de le voir.\n\nMerci à l'ambassade des États-Unis au Bénin et à l'American Corner de l'Université d'Abomey-Calavi, où j'ai fait mes études d'informatique. Revenir y apprendre quelque chose a un goût particulier.\n\nEt à ceux de la promotion qui liront ça : qu'est-ce que vous avez changé chez vous en rentrant ?\n\n#TechBuilders2026 #USinBenin #Benin",
+   "premier_commentaire": "🌐 nexmove.blvckunlimited.space · La demande du 8 décembre tient toujours : dites-moi quand ça ne marche pas.",
+   "version_statut": null
+  },
+  {
+   "id": "compte-rebours-vers-le-1er-mars",
+   "titre": "Compte à rebours vers le 1er mars",
+   "groupe": "dec",
+   "date": "2026-12-24",
+   "canaux": [
+    "wa",
+    "tg"
+   ],
+   "texte": "(Image seule. La légende porte le lien.)",
+   "premier_commentaire": null,
+   "version_statut": "Accès libre à NexMove jusqu'au 1er mars 2027.\n👉 nexmove.blvckunlimited.space/wa/src_dec_wa_2412"
+  },
+  {
+   "id": "merci-et-le-bot-reste-ouvert-pendant-les-f-tes",
+   "titre": "Merci, et le bot reste ouvert pendant les fêtes",
+   "groupe": "dec",
+   "date": "2026-12-26",
+   "canaux": [
+    "fb",
+    "wa"
+   ],
+   "texte": "Merci à celles et ceux qui ont essayé NexMove ce mois-ci, et surtout à ceux qui m'ont dit ce qui n'allait pas. Chaque retour a été lu.\n\nPendant les fêtes, le bot reste ouvert. Si tu as un peu de temps pour avancer sur ton CV ou ton projet, c'est le bon moment : tout est ouvert jusqu'au 1er mars 2027.\n\nBonnes fêtes 🎄\n\n#Bénin #Emploi",
+   "premier_commentaire": "📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_dec_wa_2612\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_dec_fb_2612\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": "Pendant les fêtes, NexMove reste ouvert. Un peu de temps pour ton CV ou ton dossier ?\n👉 nexmove.blvckunlimited.space/wa/src_dec_wa_2612"
+  },
+  {
+   "id": "un-retour-mode-d-emploi",
+   "titre": "Un retour, mode d'emploi",
+   "groupe": "dec",
+   "date": "2026-12-29",
+   "canaux": [
+    "fb",
+    "wa"
+   ],
+   "texte": "Tu testes NexMove et quelque chose cloche. Dis-le, ça prend dix secondes.\n\nQuelque chose est cassé : tape /bug, puis décris en une phrase. Une capture d'écran suffit, tu n'as pas besoin d'expliquer techniquement.\n\nUne idée, un manque, une question : tape /contact.\n\nÇa t'a servi : tape /avis, une phrase suffit.\n\nEt si tu ne sais pas quoi taper, écris-le comme tu le dirais à quelqu'un : « ça marche pas », « j'ai pas compris ». C'est noté quand même.\n\nC'est ce que je demande en échange de l'accès libre jusqu'au 1er mars.\n\n#Bénin #Emploi",
+   "premier_commentaire": "📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_dec_wa_2912\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_dec_fb_2912\nUn retour prend dix secondes et change la version suivante.",
+   "version_statut": null
+  },
+  {
+   "id": "bilan-honn-te-du-mois",
+   "titre": "Bilan honnête du mois",
+   "groupe": "dec",
+   "date": "2026-12-30",
+   "canaux": [
+    "li",
+    "fb"
+   ],
+   "texte": "LINKEDIN\n\nIl y a trois semaines, je vous présentais NexMove ici. Voici ce qui s'est passé, sans arrondir.\n\n• {N} personnes ont ouvert le bot depuis le 8 décembre ({répartition par canal})\n• {T} ont accepté d'être testeurs\n• {R} retours reçus, {C} corrections faites grâce à eux\n\n{une phrase vraie, même si les chiffres sont petits}.\n\nEn janvier, je change ceci : {une décision concrète}.\n\nMerci à celles et ceux qui ont pris le temps de me dire ce qui n'allait pas. C'est ce dont ce projet a besoin.\n\n#EmploiBénin #Cotonou #IA\n\nFACEBOOK\n\nTrois semaines de NexMove. Les chiffres, tels quels :\n• {N} personnes ont ouvert le bot\n• {T} testeurs\n• {C} corrections faites grâce à vos retours\n\nMerci. Et tout reste ouvert jusqu'au 1er mars 2027.\n\n#Bénin #Emploi",
+   "premier_commentaire": "Merci pour vos retours ce mois-ci 🙏 L'objectif fixé pour fin 2027 : 500 utilisateurs actifs et 200 abonnés. Si NexMove peut aider quelqu'un autour de toi 👇\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_dec_li_3012\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_dec_wa_3012",
+   "version_statut": null
+  },
+  {
+   "id": "le-parcours-du-combattant",
+   "titre": "Le parcours du combattant",
+   "groupe": "jan",
+   "date": "2027-01-05",
+   "canaux": [
+    "fb"
+   ],
+   "texte": "Tu envoies ton CV partout. Personne ne répond.\n\nCe n'est pas toujours toi. De plus en plus d'entreprises, surtout les grandes et celles qui recrutent à l'international, trient les candidatures avec un logiciel avant qu'un humain les voie. Un CV sans les bons mots-clés, ou que le logiciel lit mal, disparaît sans bruit.\n\nEnvoie ton CV à NexMove. Il te dit ce qui coince, puis il cherche des offres qui collent à ton profil et te dit pourquoi chacune te correspond.\n\nEt si tu n'as pas envie de confier ton CV à un outil que tu découvres : tu n'as rien à envoyer pour commencer. Pose ta question, il cherche. Tu décides après.\n\n👉 Lien en commentaire.\n\n#Bénin #Emploi",
+   "premier_commentaire": "Envoie ton CV 👇\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_fb_0501\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_0501\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": null
+  },
+  {
+   "id": "un-m-tier-a-s-apprend",
+   "titre": "Un métier, ça s'apprend",
+   "groupe": "jan",
+   "date": "2027-01-07",
+   "canaux": [
+    "fb",
+    "wa",
+    "grp",
+    "tg"
+   ],
+   "texte": "Chercher du travail, c'est une chose. Pouvoir se former, c'en est une autre.\n\nTape /formations suivi de ce que tu veux apprendre : sécurité incendie, comptabilité, logistique, prévention des risques au travail, couture, soudure.\n\nIl cherche des formations réelles, en français, et il te dit lesquelles sont gratuites.\n\nEt si tu ne sais pas encore quoi apprendre, dis-lui simplement où tu en es : il t'aide à choisir avant de chercher.\n\n👉 nexmove.blvckunlimited.space/tg/src_jan_fb_0701\n\n#Bénin #Formation",
+   "premier_commentaire": null,
+   "version_statut": null
+  },
+  {
+   "id": "parcoursup-mentionn-parmi-les-portes-de-janvier",
+   "titre": "Parcoursup, mentionné parmi les portes de janvier",
+   "groupe": "jan",
+   "date": "2027-01-12",
+   "canaux": [
+    "fb"
+   ],
+   "texte": "Tu as le bac ou tu le passes cette année, et tu veux une licence en France ?\n\nParcoursup ouvre le 18 janvier. Tu as jusqu'au 11 mars pour formuler tes vœux, puis jusqu'au 1er avril pour les confirmer et compléter ton dossier avec ta lettre et tes bulletins.\n\nAttention : si tu candidates en BTS, DCG ou DSP, c'est 3 vœux maximum par catégorie pour les candidats internationaux. Choisir devient la vraie question.\n\nC'est là que je peux servir : quelles formations correspondent vraiment à ton dossier, dans quel ordre les mettre, et comment écrire une lettre qui ne ressemble pas aux mille autres.\n\n👉 nexmove.blvckunlimited.space/tg/src_jan_fb_1201\n\n#Bénin #Études",
+   "premier_commentaire": null,
+   "version_statut": null
+  },
+  {
+   "id": "un-visa-ne-s-ach-te-pas",
+   "titre": "Un visa ne s'achète pas",
+   "groupe": "jan",
+   "date": "2027-01-16",
+   "canaux": [
+    "fb",
+    "grp"
+   ],
+   "texte": "« Il connaît quelqu'un à l'ambassade. »\n\nSi tu entends cette phrase, et qu'ensuite on te parle d'argent, arrête-toi.\n\nUn vrai employeur, une vraie école, une vraie ambassade ne demandent jamais d'argent pour t'obtenir un emploi, un visa ou une admission. Les seuls frais qui existent se paient au guichet officiel, avec un reçu à ton nom.\n\nLes signes qui ne trompent pas : on te garantit le résultat, on te presse, on te fait payer avant le moindre document, et ton interlocuteur n'a ni adresse ni structure vérifiable.\n\nNexMove te le dit dès que tu poses la question. C'est une règle écrite dans le bot, il répond la même chose à tout le monde. Si tu lui colles une annonce, il relève aussi ce qui cloche dedans avant de la commenter.\n\nTransfère ça à quelqu'un qui prépare un départ. Ça peut lui éviter des mois d'économies.\n\nCommente « VISA » et je t'envoie la liste des signes d'arnaque en message privé.\n\n#Bénin #Études",
+   "premier_commentaire": "Pose-lui la question toi-même 👇\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_1601\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_fb_1601\nÉcris : « on me demande de l'argent pour un visa, c'est normal ? »",
+   "version_statut": null
+  },
+  {
+   "id": "ma-on-couturi-re-aide-soignante",
+   "titre": "Maçon, couturière, aide-soignante",
+   "groupe": "jan",
+   "date": "2027-01-26",
+   "canaux": [
+    "fb",
+    "wa",
+    "grp",
+    "tg"
+   ],
+   "texte": "On m'a dit : « ton bot c'est pour ceux qui partent à l'étranger ».\n\nPas seulement.\n\nTu écris « je suis maçon, il y a du travail ? ». Il cherche.\nTu écris « je veux une formation en couture ». Il cherche.\nSoudeur, aide-soignante, chauffeur, coiffeuse, comptable, agent de sécurité, éleveur : il connaît le métier et il sait où regarder.\n\nEt tu n'as rien à lui envoyer pour commencer. Pose ta question, rien de plus. Si tu veux qu'il affine, tu lui donnes ton CV après, ou il t'en fait un.\n\n👉 Telegram : nexmove.blvckunlimited.space/tg/src_jan_fb_2601\n👉 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_2601\n\n#Bénin #Formation",
+   "premier_commentaire": null,
+   "version_statut": null
+  },
+  {
+   "id": "linkedin-2-comment-nexmove-note-les-opportunit-s",
+   "titre": "LinkedIn #2 — Comment NexMove note les opportunités selon TON profil",
+   "groupe": "stock",
+   "date": null,
+   "canaux": [
+    "li"
+   ],
+   "texte": "Dans mon métier, une alerte sans explication ne sert à rien.\n\nEn sécurité, quand un outil affiche « risque élevé » sans dire pourquoi, l'équipe ne sait pas quoi corriger. Elle finit par ignorer l'alerte, ou par tout bloquer.\n\nJe retrouve le même défaut dans beaucoup d'outils d'emploi : un pourcentage de compatibilité, et rien derrière. Score haut ? On postule partout. Score bas ? On abandonne. Dans les deux cas, on n'a rien appris.\n\nDans NexMove, j'ai appliqué la règle de mon métier. Chaque offre proposée vient avec son explication :\n• les compétences du poste que tu as déjà ;\n• celles qui manquent ;\n• ce que tu peux faire pour combler l'écart.\n\nLe score n'est pas le produit. L'explication, si.\n\nQuestion aux recruteurs et à celles et ceux qui accompagnent des jeunes vers l'emploi : qu'est-ce qui manque à ce genre d'outil pour vous être vraiment utile ?\n\n#EmploiBénin #RechercheEmploi #Cotonou #IA",
+   "premier_commentaire": "nexmove.blvckunlimited.space/comment-ca-marche\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_li_JJMM\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_JJMM\nEnvoie ton CV, puis écris : « trouve-moi des offres ».\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": null
+  },
+  {
+   "id": "linkedin-pourquoi-nexmove-est-gratuit-jusqu-en-m",
+   "titre": "LinkedIn — Pourquoi NexMove est gratuit jusqu'en mars (et pas « gratuit »)",
+   "groupe": "stock",
+   "date": null,
+   "canaux": [
+    "li"
+   ],
+   "texte": "Je suis ingénieur en sécurité. Mon réflexe, c'est de chercher la faille moi-même, en relisant.\n\nAvec NexMove, ce réflexe n'a pas suffi. C'est pour ça que je l'ai ouvert gratuitement jusqu'au 1er mars 2027. Pas par générosité, et pas « pour acquérir des utilisateurs ».\n\nLes tests trouvent ce qu'on a pensé à vérifier. Les utilisateurs trouvent le reste. Sur les défauts sérieux corrigés ces deux derniers mois, une partie vient bien d'une relecture ou d'une mesure que j'ai lancée. Les plus coûteux, non : ceux-là sont venus de quelqu'un qui utilisait l'outil et qui a dit « là ça va pas ».\n\nUn exemple. Quelqu'un demande, en substance, n'importe quel moyen de partir à l'étranger. Le bot lui propose trois postes de développeur Python. Techniquement, tout fonctionnait : l'intention était classée, la recherche lancée, les résultats notés. Et le résultat était inutile. Aucun test automatique ne pouvait voir ça. Il fallait quelqu'un pour le dire.\n\nUn autre. Les seize sources de veille étaient toutes internationales. Quelqu'un qui cherchait du travail à Cotonou recevait des bourses pour l'Europe. Évident, une fois dit. Invisible pendant des mois.\n\nDonc jusqu'au 1er mars 2027, l'accès complet contre ceci : me dire quand ça ne marche pas. Une phrase, même mal tournée, suffit.\n\nJ'échange de l'accès contre de l'information que je ne peux obtenir d'aucune autre façon.\n\n#EmploiBénin #Cotonou #IA",
+   "premier_commentaire": "🌐 nexmove.blvckunlimited.space\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_li_JJMM\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_JJMM\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": null
+  },
+  {
+   "id": "facebook-lancement-localis-pour-nous",
+   "titre": "Facebook — Lancement localisé « pour nous »",
+   "groupe": "stock",
+   "date": null,
+   "canaux": [
+    "fb",
+    "wa"
+   ],
+   "texte": "J'ai construit NexMove ici, à Cotonou.\n\nC'est un conseiller qui te répond dans ta messagerie, Telegram ou WhatsApp, quand tu cherches un emploi, une formation ou une bourse, ici ou ailleurs. Tu lui écris comme tu parles. Il lit ton CV, te dit ce qui le fait écarter, cherche des offres réelles et t'aide à préparer ton dossier.\n\nJe ne vais pas te dire qu'il fait des miracles. Je préfère que tu le voies travailler avant de lui faire confiance : j'ai mis trois vraies conversations sur le site, de bout en bout.\n\nJusqu'au 1er mars 2027, tout est ouvert. En échange, me dire quand ça ne marche pas.\n\n👉 Lien en commentaire.\n\n#Bénin #Emploi",
+   "premier_commentaire": "📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_JJMM\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_fb_JJMM\n🌐 Les trois conversations : nexmove.blvckunlimited.space/comment-ca-marche\nÉcris-lui : « je cherche du travail dans le commerce à Cotonou ».\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": "NexMove : le conseiller emploi, études et bourses, dans ta messagerie. Construit à Cotonou. Regarde-le travailler avant de lui faire confiance.\n👉 nexmove.blvckunlimited.space/wa/src_jan_wa_JJMM"
+  },
+  {
+   "id": "facebook-regarde-le-travailler-carrousel",
+   "titre": "Facebook — « Regarde-le travailler » (carrousel)",
+   "groupe": "stock",
+   "date": null,
+   "canaux": [
+    "fb"
+   ],
+   "texte": "Avant de confier ton CV ou ton projet d'études à un outil, tu as raison de vouloir le voir à l'œuvre.\n\nAlors voici trois situations, telles qu'elles se passent :\n\n1. Tu ne sais pas par où commencer. Il te pose une seule question pour démêler ton projet.\n2. Tu envoies ton CV. Il te dit ce qui le fait écarter avant qu'un humain le lise.\n3. Quelqu'un te demande de l'argent pour « garantir » ton visa. Il t'arrête.\n\nLes messages ont été réécrits pour ne reprendre les mots de personne ; les réponses sont celles du bot.\n\n#Bénin #Emploi",
+   "premier_commentaire": "📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_JJMM\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_fb_JJMM\n🌐 Les trois conversations : nexmove.blvckunlimited.space/comment-ca-marche\nÉcris : « je ne sais pas par où commencer ».\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": null
+  },
+  {
+   "id": "facebook-un-dossier-c-est-aussi-une-bataille-de-",
+   "titre": "Facebook — Un dossier, c'est aussi une bataille de fichiers",
+   "groupe": "stock",
+   "date": null,
+   "canaux": [
+    "fb",
+    "wa"
+   ],
+   "texte": "Un dossier Campus France, c'est aussi une bataille de fichiers.\n\nLe relevé en trois photos qu'il faut réunir en un seul PDF. Le passeport scanné qui pèse 12 Mo alors que la limite est à 2. La lettre en français qu'on te demande en anglais.\n\nNexMove fait tout ça dans la conversation :\n\n- plusieurs photos deviennent un seul PDF\n- un PDF trop lourd est compressé\n- un document est traduit\n- un gros PDF est découpé pour n'envoyer que les bonnes pages\n\nTu envoies le fichier, tu dis ce que tu veux.\n\nEnregistre ce post, tu en auras besoin au moment de déposer ton dossier.\n\n#Bénin #Études",
+   "premier_commentaire": "📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_JJMM\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_fb_JJMM\nEnvoie-lui le fichier et dis ce que tu veux.\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": null
+  },
+  {
+   "id": "statut-9-16-compte-rebours-vers-le-1er-mars-r-p-",
+   "titre": "Statut 9:16 — compte à rebours vers le 1er mars (à répéter)",
+   "groupe": "stock",
+   "date": null,
+   "canaux": [
+    "wa",
+    "tg"
+   ],
+   "texte": "(Image seule. Deux lignes dans la légende, avec le lien.)",
+   "premier_commentaire": null,
+   "version_statut": "Accès libre à NexMove jusqu'au 1er mars 2027.\n👉 nexmove.blvckunlimited.space/wa/src_jan_wa_JJMM"
+  },
+  {
+   "id": "linkedin-1-pr-sentation-de-nexmove",
+   "titre": "LinkedIn #1 — Présentation de NexMove",
+   "groupe": "done",
+   "date": null,
+   "canaux": [
+    "li"
+   ],
+   "texte": "Ça fait des mois que je repousse ce post, parce que j'avais peur de me lancer publiquement.\n\nJe suis IT Manager à Cotonou et ingénieur en sécurité informatique. Mon travail consiste à repérer ce qui peut mal tourner avant que ça arrive.\n\nJ'ai appliqué ce réflexe à un problème qui n'a rien de technique : chercher un emploi, une formation ou une bourse quand on part d'ici. Les CV restent sans réponse, les informations sont éparpillées, beaucoup de liens sont morts, et il y a toujours quelqu'un qui « connaît quelqu'un à l'ambassade » et demande de l'argent.\n\nJ'ai construit NexMove pour ça. On lui écrit dans Telegram ou WhatsApp :\n\n- il lit ton CV et te dit ce qui le fait écarter ;\n- il cherche de vraies offres et explique pourquoi chacune te correspond ;\n- il t'aide à préparer ta lettre, ton dossier, ton entretien ;\n- et il t'arrête quand on te demande de l'argent pour un visa.\n\nL'outil est en test. J'ai mis sur le site trois conversations complètes pour que vous puissiez juger sur pièce.\n\nJusqu'au 1er mars 2027, tout est ouvert. En échange, je vous demande de me dire quand ça ne marche pas.\n\nQu'est-ce qui vous a le plus bloqué, vous ou un proche, dans une recherche d'emploi ou d'études ?\n\nLes liens sont en premier commentaire.\n\n#NexMove #Bénin #Emploi #Orientation",
+   "premier_commentaire": "Voici l'accès 👇\nTrois conversations, de bout en bout : nexmove.blvckunlimited.space/comment-ca-marche\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_dec_li_0812\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_dec_wa_0812\nDis-moi franchement ce que tu en penses 🙏\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": null
+  },
+  {
+   "id": "whatsapp-le-compte-est-revenu-voici-le-post-que-",
+   "titre": "WhatsApp — Le compte est revenu, voici le post que vous n'avez pas pu voir",
+   "groupe": "done",
+   "date": null,
+   "canaux": [
+    "wa",
+    "grp",
+    "tg"
+   ],
+   "texte": "Le 8 décembre, j'ai enfin présenté NexMove sur LinkedIn.\n\nQuelques heures plus tard, mon compte était suspendu. Le post est resté invisible une dizaine de jours.\n\nC'est rétabli. Si vous ne l'aviez pas vu, il est là 👇\n{lien du post}\n\nNexMove est ouvert à tous jusqu'au 1er mars, et la demande n'a pas changé : dites-moi quand ça ne marche pas.\nnexmove.blvckunlimited.space",
+   "premier_commentaire": null,
+   "version_statut": "(Le texte ci-dessus EST la légende du statut : un statut n'a pas de commentaire, le lien n'est cliquable que là.)"
+  },
+  {
+   "id": "d-mo-vid-o-ton-cv-des-offres-not-es",
+   "titre": "Démo vidéo : ton CV, des offres notées",
+   "groupe": "jan",
+   "date": "2027-01-21",
+   "canaux": [
+    "fb",
+    "wa",
+    "tk"
+   ],
+   "texte": "Tu envoies ton CV. NexMove te répond avec des offres réelles, chacune notée selon ton profil, et la raison de chaque note.\n\n👉 Essaie avec le tien, lien en commentaire.\n\n#Bénin #Emploi",
+   "premier_commentaire": "Essaie avec le tien 👇\n📱 WhatsApp : nexmove.blvckunlimited.space/wa/src_jan_wa_2101\n💬 Telegram : nexmove.blvckunlimited.space/tg/src_jan_fb_2101\n🌐 La vitrine : nexmove.blvckunlimited.space\nEnvoie ton CV, puis écris : « trouve-moi des offres ».\nTes données restent dans l'Union européenne, ne sont jamais revendues, et /supprimer efface tout.",
+   "version_statut": null
+  }
+ ]
+}
