@@ -36,6 +36,12 @@ dans les pages sans référence ; le texte pré-rempli est lu dans `web/_redirec
 une conversation entamée survit à un lien de campagne et à un résultat de test.
 Suite complète : 1675 passed, 1 skipped.
 
+**Une faille Pillow publiée le jour même** (CVE-2026-137940, divisions de `ImageMath`) a fait
+échouer le job `audit`. Aucune version corrigée n'est encore sortie, et NexMove n'importe que
+`PIL.Image` : la faille est inatteignable. Elle est ignorée **par son seul identifiant**, avec
+sa raison dans `ci.yml`, et `tests/test_audit_exceptions.py` casse si le code se met à utiliser
+`ImageMath` ou si Pillow change de version sans que l'exception soit retirée.
+
 **Non mesuré avant/après sur données réelles** : le nombre de conversations effacées par un
 recliquage n'est pas journalisé. À vérifier après déploiement avec `/srcstats` (les codes
 `…wa` du site doivent apparaître).
