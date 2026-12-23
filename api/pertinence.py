@@ -1,0 +1,360 @@
+"""Classer le pool d'offres pour UNE personne : vocabulaire, adéquation, accès, diversité.
+
+Module PUR (aucun réseau, aucun LLM, aucune base) : db.py lui donne les offres, il rend les
+meilleures dans l'ordre.
+
+POURQUOI, mesuré le 23/12/2026. L'ancien classement regardait les 80 dernières offres reçues
+et comptait des sous-chaînes. Trois conséquences :
+  · une seule collecte un peu grosse (l'ONU publie 513 postes d'un coup) chassait tout le reste
+    de la fenêtre : les bourses devenaient introuvables jusqu'au lendemain ;
+  · les profils sont en français et les organismes publient en anglais : « infirmière » ne
+    trouvait jamais « Nurse » ;
+  · « pas pour toi » (nationalité, niveau, poste interne) n'intervenait qu'APRÈS la coupe à
+    dix, donc une offre fermée prenait la place d'une offre ouverte.
+"""
+from __future__ import annotations
+
+import math
+import re
+from functools import lru_cache
+from urllib.parse import urlparse
+
+import sources_officielles as so
+
+plie = so.plie
+
+# ── Vocabulaire ─────────────────────────────────────────────────────────────────────────────
+# Une ligne = un métier. À gauche de « | », le métier lui-même (français et anglais) ; à droite,
+# son domaine, qui compte beaucoup moins. « * » = tout mot qui commence ainsi.
+# Couvre le public de NexMove, pas seulement les métiers de bureau (CLAUDE.md § 2).
+_METIERS = """
+infirmier*;infirmiere*;nurse*;nursing;soins infirmiers|sante;health;medical;clinic*;hopital;hospital
+sage-femme*;sage femme*;sages-femmes;midwi*;maieutique|sante;health;maternal;reproductive
+medecin*;docteur en medecine;physician*;medical officer;medical doctor;medico|sante;health;medical;clinic*
+aide-soignant*;aide soignant*;nurse assistant*;nursing assistant*;caregiver*;auxiliaire de vie|sante;health
+pharmac*|sante;health;medical;drug*
+laborantin*;laboratoire*;laborator*;biologiste*;technicien de laboratoire|sante;health;biolog*
+nutrition*;dietetic*|sante;health;food security;securite alimentaire
+sante;sante publique;public health;health|medical;hiv;epidemi*;immuniz*
+psycholog*;mhpss;sante mentale;mental health|social;protection;counsel*
+travailleur social;travailleuse sociale;assistant* social*;social worker*;action sociale|social;protection;community
+comptab*;accounts;account assistant*;accountant*;accounting|finance*;audit*;tresor*;fiscal*;budget*
+finance*;financier*;financial;tresor*;treasury|comptab*;accounting;accountant*;budget*;bank*;investment*
+audit*;controle interne;internal control|finance*;comptab*;accounting;compliance
+banque*;bancaire*;banking;microfinance|finance*;credit*
+droit;juriste*;juridique*;avocat*;legal;lawyer*;law|justice;human rights;droits de l'homme
+ressources humaines;rh;human resources;hr;recruteur*;recruitment officer|administrati*;talent
+secretaire*;secretariat;assistant* de direction;assistant* administrati*;administrative assistant*;administrative associate*;executive assistant*|administrati*;office
+administrat*;administration publique;public administration|gouvernance;governance;office
+macon*;ouvrier* du batiment;mason*;bricklay*|btp;batiment;construction;chantier*;civil works
+btp;batiment*;genie civil;travaux publics;construction;civil engineer*;site engineer*;civil works|chantier*;infrastructure*;architect*
+architect*;urbanis*;urban planning|construction;batiment;infrastructure*
+topograph*;geometre*;surveyor*|cartograph*;gis;sig;geospatial
+electricien*;electricite;electrician*;electrical|energie;energy;power;solar;solaire
+plombier*;plomberie;plumber*;plumbing|wash;water;batiment;construction
+soudeur*;soudure;welder*;welding;metallier*|mecani*;construction
+menuisier*;menuiserie;carpenter*;carpentry;charpent*|construction;batiment;bois
+mecanicien*;mecanique*;mechanic*;mechanical|maintenance;automobile;vehicle*;fleet
+frigoriste*;climatisation;froid;refrigeration;hvac|maintenance;electric*
+couture;couturier*;couturiere*;tailor*;sewing;seamstress*;styliste*;stylisme;la mode;mode et;fashion design*;textile*;garment*|artisan*
+coiffure;coiffeu*;hairdress*;esthetique;esthetic*;beauty|artisan*
+agricult*;agricole*;farm*;agripreneur*|rural;food security;securite alimentaire;agro*
+agronom*;agrono*;agroecolog*|agricult*;agricole*;rural;food security;environnement
+elevage;eleveu*;livestock;animal production;avicult*;poultry;zootechn*|agricult*;veterinar*;rural
+veterinar*|elevage;livestock;animal health;sante animale
+peche*;pecheu*;pisciculture;aquacult*;fisher*|agricult*;maritime
+agroalimentaire*;transformation alimentaire;food processing;food technolog*|agricult*;food;qualite
+maraich*;horticult*;greenhouse*;jardin*|agricult*;farm*
+chauffeur*;conducteur*;driver*|transport*;logisti*;fleet
+logisti*;supply chain;approvisionnement*;chaine d'approvisionnement|transport*;procurement;achat*;warehouse*;magasin*
+achat*;acheteu*;procurement;purchasing;passation de marches|logisti*;supply
+magasinier*;magasiniere*;warehouse*;storekeeper*;gestion de stock*|logisti*;supply
+transport*;transit;douane*;customs;freight|logisti*
+commercial*;vente*;vendeu*;sales;business development|commerce;marketing;client*
+commerce;commercant*;trade|commercial*;vente*;marketing;private sector
+marketing;marketing digital;digital marketing;community manager;community management|communication*;media*;commercial*
+communication*;charge de communication;communications officer;relations publiques;public information|media*;journalis*;marketing
+journalis*;redacteu*;redaction;reporter*;editor*|communication*;media*
+graphis*;graphic design*;designer*;infographi*;design|communication*;multimedia;art*
+photograph*;video*;audiovisuel*|communication*;media*
+cuisin*;cook;cooking;kitchen;chef de cuisine;restauration;catering;patissi*;boulang*|hotel*;food;tourisme
+hotel*;tourism*;reception*;hospitality|restauration;catering;travel
+menage;agent d'entretien;cleaner*;cleaning;nettoyage;femme de menage|facility;facilities;service*
+securite;agent de securite;gardien*;security guard*;security officer*;security associate*;security assistant*|surveillance;safety
+hse;qhse;hygiene;environmental health and safety|securite;safety;qualite
+qualite;quality;assurance qualite;quality assurance|hse;controle;compliance
+enseignant*;enseignement;professeur*;professor*;tutor;repetiteur*;instituteur*;institutrice*;teacher*;teaching;lecturer*|education*;school*;formation
+education*;pedagog*;educat*|enseign*;teacher*;school*;formation;training
+formateur*;formatrice*;trainer*;capacity building|education*;training
+informatique*;informaticien*;information technolog*;ict;tic;it officer*;it support;computer*|software;systeme*;system*;digital;numerique
+developpeu*;developer*;software;programmeu*;programmation;full stack;frontend;backend|informatique*;ict;digital;web
+devops;sysadmin;administrateur systeme*;system administrator*;cloud;linux|ict;informatique*;reseau*;network*;infrastructure
+cybersecurite;cyber securite;cybersecurity;cyber security;information security;soc;pentest*;securite informatique|ict;informatique*;information technolog*;reseau*
+reseau*;network engineer*;network administrator*;telecom*|ict;informatique*;system*
+data;donnees;data analyst*;data scientist*;analyste de donnees;statisti*;information management|analyst*;ict;monitoring
+intelligence artificielle;ia;artificial intelligence;ai;machine learning|data;informatique*;digital
+projet*;chef de projet;cheffe de projet;gestion de projet*;project manager*;project officer*;project management;programme officer*|programme*;coordinat*
+suivi-evaluation;suivi evaluation;suivi et evaluation;monitoring and evaluation;m&e;meal|programme*;data;evaluation
+environnement*;environment*;climat*;climate|biodivers*;durable;sustainab*;energy;resilience
+eau;wash;assainissement;water;sanitation;hydraul*|environnement*;hygiene
+energie*;energy;solaire*;solar;renouvelable*;renewable*|electric*;environnement*;climat*
+petrole*;oil and gas;mines;minier*;mining;geolog*|energie*;energy
+humanitaire*;humanitarian;emergency;urgence*|protection;refug*;relief
+droits de l'homme;droits humains;human rights|juridique*;legal;protection
+genre;gender;femmes;women;vbg;gbv|protection;social
+economi*;economist*|finance*;development;developpement;policy
+relations internationales;international relations;diplomat*;political affairs;science politique;political science|governance;gouvernance;policy
+traduct*;traductrice*;translator*;interpret*|langue*;language*;linguist*
+artisan*;artisanat;craft*|couture;menuiserie;design
+sport*;coach sportif|jeunesse;youth
+recherche;chercheu*;researcher*;research|science*;scientifi*;universit*
+"""
+
+
+def _regex_terme(t: str) -> str:
+    """Un terme en motif, bornes de mot comprises. Court = exact ; long = accord toléré."""
+    corps = r"[\s-]+".join(re.escape(m) for m in t.rstrip("*").split())
+    if t.endswith("*"):
+        fin = r"[a-z]*"
+    else:
+        fin = r"(?:s|x|es)?"
+    return rf"{corps}{fin}(?![a-z0-9])"
+
+
+def _motif(noms) -> re.Pattern:
+    """Plusieurs termes en un motif. La borne de gauche est factorisée : essayée une fois par
+    lettre et non une fois par terme, elle divise le temps de recherche par trois."""
+    # Tout début de terme est une lettre ou un chiffre : le dire d'abord évite d'essayer le reste.
+    return re.compile(r"(?<![a-z0-9])(?=[a-z0-9])(?:" + "|".join(map(_regex_terme, noms)) + ")")
+
+
+_GROUPES = []
+for _l in _METIERS.strip().splitlines():
+    _exact, _, _large = _l.partition("|")
+    _GROUPES.append((tuple(_exact.split(";")), tuple(x for x in _large.split(";") if x)))
+_RECO = [_motif(e) for e, _ in _GROUPES]
+
+# Ces mots disent QUEL GENRE d'opportunité on cherche, ou à quel endroit : jamais dans quoi.
+# Le type et le pays sont traités à part ; les compter ici ferait remonter n'importe quoi.
+_GENERIQUES = frozenset(plie(x) for x in """
+emploi emplois job jobs travail travailler poste postes stage stages alternance recrutement boulot
+bourse bourses scholarship scholarships etude etudes etudier formation formations former financement
+opportunite opportunites offre offres mission missions international internationale internationaux
+etranger local locale tous tout aucun aucune partout afrique europe asie amerique monde master
+licence doctorat bachelor fellowship universite pays recherche cherche trouver niveau annee
+junior senior debutant confirme experience professionnel professionnelle temps plein partiel
+teletravail remote distance urgent gestion charge responsable assistant agent technicien service
+mobilite programme candidature postuler entreprise secteur domaine
+""".split())
+_VIDES = frozenset("de des du la le les l d et en a au aux un une pour avec dans sur ou the of and for in".split())
+
+
+class Terme:
+    """Un mot-clé de la personne, prêt à être cherché dans des milliers d'offres."""
+    __slots__ = ("mot", "exact", "voisin", "partiel", "large", "noms")
+
+    def __init__(self, mot: str):
+        self.mot = plie(mot)
+        exacts, larges = [], []
+        # Le métier reconnu apporte ses équivalents français ET anglais. On retient les lignes
+        # dont le mot EST le métier ; à défaut celles qu'il contient (« comptable junior »).
+        entiers = [i for i, r in enumerate(_RECO) if r.fullmatch(self.mot)]
+        for i in entiers or [i for i, r in enumerate(_RECO) if r.search(self.mot)][:2]:
+            exacts += _GROUPES[i][0]
+            larges += _GROUPES[i][1]
+        self.exact = _motif([self.mot])
+        self.voisin = _motif(exacts) if exacts else None
+        bouts = [w for w in re.split(r"[^a-z0-9+#]+", self.mot)
+                 if len(w) >= 4 and w not in _VIDES and w not in _GENERIQUES]
+        self.partiel = (_motif([b + ("*" if len(b) >= 6 else "") for b in bouts])
+                        if bouts and not entiers else None)
+        self.large = _motif(larges) if larges else None
+        self.noms = {self.mot, *exacts, *larges, *(b + ("*" if len(b) >= 6 else "") for b in bouts)}
+
+    def force(self, titre: str, resume: str) -> float:
+        """0 à 1 : dans le titre plutôt que le résumé, le métier plutôt que son domaine."""
+        for motif, poids in ((self.exact, 1.0), (self.voisin, 0.9), (self.partiel, 0.55), (self.large, 0.35)):
+            if motif is None:
+                continue
+            if motif.search(titre):
+                return poids
+            if poids > 0.35 and motif.search(resume):
+                return poids * 0.5
+        return 0.0
+
+
+def termes(mots) -> list:
+    """Mots-clés utiles : dédoublonnés, sans les mots génériques ni les noms de pays."""
+    out, vus = [], set()
+    for m in mots or []:
+        p = plie(m)
+        if len(p) < 2 or p in vus or p in _VIDES:
+            continue
+        utiles = [w for w in re.split(r"[^a-z0-9+#&]+", p) if w and w not in _VIDES]
+        if not utiles or all(w in _GENERIQUES for w in utiles) or (so.pays_dans(p) and len(utiles) <= 3):
+            continue
+        if len(p) == 2 and not any(r.fullmatch(p) for r in _RECO):
+            continue
+        vus.add(p)
+        out.append(Terme(m))
+    return out[:8]
+
+
+# ── Langue d'une annonce, lue sur son titre ─────────────────────────────────────────────────
+_INDICES_LANGUE = {
+    "es": re.compile(r"\b(?:del|el|los|las|para|y|con|consultor|consultora|asistente|asociad[oa]|analista|coordinador|coordinadora|medico internista|beca|becas|especialista)\b"),
+    "pt": re.compile(r"\b(?:para|uma|dos|das|bolsa|bolsas|pesquisa|exterior|gestao|servicos|em|vaga|vagas)\b"),
+    "fr": re.compile(r"\b(?:et|des|du|les|pour|le|aux|bourse|bourses|charge|chargee|responsable|recrutement|conseiller|conseillere|un|une|expert|experte|assistante|dans|etudes|chef|cheffe)\b"),
+    "en": re.compile(r"\b(?:and|of|the|for|officer|manager|assistant|associate|specialist|intern|internship|engineer|scholarship|scholarships|fellowship|coordinator|advisor|head|chief|with|analyst|senior)\b"),
+}
+
+
+def langue_du_titre(titre: str) -> str:
+    """« fr », « en », « es », « pt » ou "" quand le titre ne le dit pas."""
+    t = plie(titre)
+    notes = {k: len(set(r.findall(t))) for k, r in _INDICES_LANGUE.items()}
+    if re.search(r"ñ|ción\b", titre.lower()):
+        notes["es"] += 2
+    if re.search(r"ção\b|ões\b", titre.lower()):
+        notes["pt"] += 2
+    k = max(notes, key=notes.get)
+    return k if notes[k] and sorted(notes.values())[-2] < notes[k] else ""
+
+
+def langues_lues(preference: str, autres: str = "") -> set:
+    """Langues que la personne accepte. Sans réponse : français et anglais."""
+    p, a = plie(preference), plie(autres)
+    out = set()
+    if "franc" in p:
+        out.add("fr")
+    if "angl" in p:
+        out.add("en")
+    if not out or "deux" in p:
+        out |= {"fr", "en"}
+    if "espagnol" in p + a:
+        out.add("es")
+    if "portug" in p + a:
+        out.add("pt")
+    return out
+
+
+# ── Classement ──────────────────────────────────────────────────────────────────────────────
+_PLANCHER = 0.3        # sous ce seuil, le seul lien est un mot de domaine perdu dans un résumé
+_LARGE = 0.5           # le métier hors du titre, ou le domaine seul (« santé » pour une sage-femme)
+_COMPLEMENT = 3        # ces offres-là complètent une réponse maigre, elles ne la remplissent pas
+_NOTE_MIN = 0.2        # après bonus et malus : mieux vaut trois offres justes que dix douteuses
+_APPUI = re.compile(r"\b(?:assistant|assistante|associate|driver|clerk|chauffeur|storekeeper)\b(?!.*\((?:con|p)\))")
+# Sites de télétravail : justes pour un développeur, hors de propos pour un maçon qui cherche ici.
+_A_DISTANCE = ("weworkremotely.com", "jobicy.com", "remoteok.com", "remotive.com", "himalayas.app",
+               "workingnomads.com", "arbeitnow.com")
+_POSTES = ("emploi", "stage", "ong")
+_PAR_HOTE = 3          # sans plafond, un organisme qui publie 500 postes prend toute la réponse
+
+
+_EMPLOYEUR = re.compile(r"^(?!.*multipostes)(.*\brecrutement\b.{8,}?) (pour (?:le |la |les |l'|une? |des ).*)$")
+
+
+@lru_cache(maxsize=10000)
+def _plis(titre: str, resume: str) -> tuple:
+    """(titre, résumé) prêts à comparer. Gardés en mémoire : le pool change deux fois par jour,
+    les recherches le relisent en entier, et plier les accents coûtait plus que chercher."""
+    t, r = plie(titre), plie(resume)
+    # « Recrutement d'un comptable pour la Société de la Logistique » : l'employeur n'est pas
+    # le métier. Il descend dans le résumé.
+    m = _EMPLOYEUR.match(t)
+    return (m.group(1), f"{m.group(2)} {r}") if m else (t, r)
+
+
+def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = None,
+           vises=(), candidat: dict | None = None, langues=None, garde=None,
+           refuses: list | None = None, a_distance: bool = False) -> list:
+    """Les `limite` meilleures offres pour cette personne.
+
+    offres    : dicts titre, url, resume, type, scope, officiel, pays, eligibles, niveaux…
+    vises     : codes ISO des pays demandés (vide = pas de pays demandé)
+    candidat  : voir `sources_officielles.refus`
+    garde     : filtre supplémentaire de l'appelant, vrai = on garde
+    refuses   : si fourni, reçoit (offre, raison) pour le journal et les mesures
+    """
+    if not mots:
+        return []
+    ts = termes(mots)
+    vises, candidat = set(vises or ()), candidat or {}
+    chez_lui = {x for x in (candidat.get("residence") or candidat.get("iso"),) if x}
+    # Un seul motif pour écarter d'un coup les neuf offres sur dix qui ne parlent pas du sujet.
+    noms = {n for t in ts for n in t.noms}
+    crible = _motif(sorted(noms)) if noms else None
+    notes, df = [], [0] * len(ts)
+    for o in offres:
+        titre, resume = _plis(str(o.get("titre") or ""), str(o.get("resume") or ""))
+        if crible and not o.get("tous_domaines") and not crible.search(titre) and not crible.search(resume):
+            continue
+        f = [t.force(titre, resume) for t in ts]
+        for i, x in enumerate(f):
+            df[i] += x > 0
+        # Une bourse « tous domaines » convient à tout le monde, sans nommer aucun métier.
+        ouvert = 0.4 if o.get("tous_domaines") else 0.0
+        if ts and max(f, default=0) < _PLANCHER and not ouvert:
+            continue
+        notes.append((o, f, ouvert))
+    n = len(offres) or 1
+    # Un mot présent partout distingue peu : « projet » pèse moins que « sage-femme ».
+    poids = [min(1.0, max(0.35, math.log((n + 1) / (d + 1)) / math.log(n + 1) * 1.5)) for d in df]
+    scores = []
+    for rang, (o, f, ouvert) in enumerate(notes):
+        base = max(sum(sorted((x * p for x, p in zip(f, poids, strict=True)), reverse=True)[:3]), ouvert) if ts else 0.4
+        raison = so.refus(o, candidat)
+        if not raison and langues:
+            lg = langue_du_titre(str(o.get("titre") or ""))
+            if lg in ("es", "pt") and lg not in langues:
+                raison = "annonce en " + {"es": "espagnol", "pt": "portugais"}[lg]
+            elif lg and lg not in langues:
+                base -= 0.3
+        if not raison and garde and not garde(o):
+            raison = "filtre de l'appelant"
+        if raison:
+            if refuses is not None:
+                refuses.append((o, raison))
+            continue
+        lieu, portee = o.get("pays") or "", o.get("scope") or "both"
+        if prefer_scope and portee != "both":
+            base += 0.6 if portee == prefer_scope else -0.5
+        if vises and lieu:
+            base += 0.6 if lieu in vises else -0.5
+        elif lieu:
+            # Un poste local d'un autre pays est loin ; un organisme, lui, recrute partout.
+            base += 0.35 if lieu in chez_lui else -0.1 if o.get("officiel") or o.get("type") not in _POSTES else -0.3
+        if not a_distance and (vises or prefer_scope == "local") and any(
+                h in str(o.get("url") or "").lower() for h in _A_DISTANCE):
+            base -= 0.5
+        if o.get("officiel"):
+            base += 0.2
+            # Usage des organismes : assistants, associés et chauffeurs sont recrutés sur place,
+            # même quand l'annonce ne le dit pas. Un indice, donc un recul, pas une exclusion.
+            if lieu and lieu not in chez_lui and not o.get("national") and _APPUI.search(plie(o.get("titre"))):
+                base -= 0.45
+        if o.get("eligibles") and candidat.get("iso"):
+            base += 0.3                       # la liste officielle le nomme : c'est un vrai oui
+        if ts and base < _NOTE_MIN:
+            continue
+        # Le métier d'abord, le domaine ensuite : aucun bonus de pays ne doit faire passer un
+        # poste de comptable « à la Société de la Logistique » devant un poste de chauffeur.
+        large = bool(ts) and max(f, default=0) <= _LARGE and not ouvert
+        scores.append((large, -base, rang, o))
+    scores.sort(key=lambda x: x[:3])
+    out, par_hote, vus = [], {}, set()
+    for large, _, _, o in scores:
+        if large and len(out) >= _COMPLEMENT:
+            break
+        cle = (plie(o.get("titre")), o.get("pays") or "")
+        if cle in vus:                        # le même poste publié deux fois, deux numéros
+            continue
+        vus.add(cle)
+        hote = urlparse(str(o.get("url") or "")).netloc.lower().removeprefix("www.")
+        if hote and par_hote.get(hote, 0) >= _PAR_HOTE:
+            continue
+        par_hote[hote] = par_hote.get(hote, 0) + 1
+        out.append(o)
+        if len(out) >= limite:
+            break
+    return out

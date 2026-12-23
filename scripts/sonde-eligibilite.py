@@ -38,11 +38,7 @@ import main   # le chemin sys.path doit être posé avant cet import (E402 n'est
 async def _lire(s: dict) -> list:
     """Lit une source avec SON lecteur. Une erreur n'arrête pas la sonde : on compte ce qu'on a."""
     try:
-        if s.get("kind") == "html":
-            return await main.fetch_html_listing(s["url"], s["motif"])
-        if s.get("kind") == "json":
-            return await main.fetch_json_listing(s["url"], s["chemin"], s["champs"])
-        return await main.fetch_rss(s["url"])
+        return await main.lire_source(s)
     except Exception as e:
         print(f"   (illisible : {s['url']} — {e})", file=sys.stderr)
         return []

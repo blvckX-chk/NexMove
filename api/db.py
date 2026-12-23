@@ -8,6 +8,8 @@ import os, json, sqlite3, hashlib, time, secrets
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
+import pertinence
+
 # Alphabet du code de récupération : sans caractères ambigus (0/O, 1/I/L).
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
@@ -155,7 +157,18 @@ class OppStore:
                     "ALTER TABLE sources_offres ADD COLUMN scope TEXT DEFAULT 'both'",
                     # 17/12/2026 : l'échéance, calculée UNE FOIS à l'écriture par main.py
                     # (lecteur unique de la v4.44). Vide = pas de date sûre = jamais retirée.
-                    "ALTER TABLE sources_offres ADD COLUMN deadline_iso TEXT DEFAULT ''"):
+                    "ALTER TABLE sources_offres ADD COLUMN deadline_iso TEXT DEFAULT ''",
+                    # 23/12/2026 : ce que les sources OFFICIELLES disent et que l'on jetait.
+                    # `eligibles` = codes ISO admis, `niveaux` = licence,master… (vide = inconnu).
+                    "ALTER TABLE sources_offres ADD COLUMN officiel INTEGER DEFAULT 0",
+                    "ALTER TABLE sources_offres ADD COLUMN national INTEGER DEFAULT 0",
+                    "ALTER TABLE sources_offres ADD COLUMN tous_domaines INTEGER DEFAULT 0",
+                    "ALTER TABLE sources_offres ADD COLUMN pays TEXT DEFAULT ''",
+                    "ALTER TABLE sources_offres ADD COLUMN organisme TEXT DEFAULT ''",
+                    "ALTER TABLE sources_offres ADD COLUMN eligibles TEXT DEFAULT ''",
+                    "ALTER TABLE sources_offres ADD COLUMN niveaux TEXT DEFAULT ''",
+                    # Dernier jour où la source publiait encore cette annonce.
+                    "ALTER TABLE sources_offres ADD COLUMN vu_le TEXT DEFAULT ''"):
             try:
                 con.execute(ddl)
             except Exception:
@@ -186,17 +199,34 @@ class OppStore:
             return ""
 
     # ---- sources (pool global de veille) ----
+    _FAITS = ("officiel", "national", "tous_domaines", "pays", "organisme", "eligibles", "niveaux")
+    # Une annonce SANS date limite n'est servie que si sa source la publiait encore récemment.
+    # Avant, elle l'était indéfiniment : seul le hasard de la fenêtre de 80 lignes la cachait.
+    _JOURS_SANS_DATE = 45
+
     def add_source(self, it) -> bool:
+        """Ajoute une annonce. Rend False si on la connaissait (sa présence est alors rafraîchie)."""
         oid = hashlib.sha1(str(it.get("url", "")).encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+        jour = datetime.now(timezone.utc).date()
+        faits = [it.get(k) or (0 if k in ("officiel", "national", "tous_domaines") else "") for k in self._FAITS]
         con = sqlite3.connect(self._path, timeout=10)
         try:
-            if con.execute("SELECT 1 FROM sources_offres WHERE id=?", (oid,)).fetchone():
+            deja = con.execute("SELECT vu_le,deadline_iso FROM sources_offres WHERE id=?", (oid,)).fetchone()
+            if deja:
+                # Écrire à chaque passage coûterait une transaction par annonce et par collecte.
+                # Tous les trois jours suffit, sauf si la source a repoussé la clôture.
+                fin = str(it.get("deadline_iso") or "")[:10]
+                if (deja[0] or "") < (jour - timedelta(days=3)).isoformat() or (fin and fin != deja[1]):
+                    con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, "
+                                + ", ".join(f"{k}=?" for k in self._FAITS) + " WHERE id=?",
+                                (jour.isoformat(), fin or deja[1] or "", *faits, oid))
+                    con.commit()
                 return False
-            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at)"
-                        " VALUES(?,?,?,?,?,?,?,?,?)",
+            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at,vu_le,"
+                        + ",".join(self._FAITS) + ") VALUES(" + ",".join("?" * (10 + len(self._FAITS))) + ")",
                         (oid, it.get("titre", ""), it.get("url", ""), it.get("resume", ""), it.get("date", ""),
                          it.get("type", "bourse"), it.get("scope", "both"),
-                         self._echeance(it), datetime.now(timezone.utc).isoformat()))
+                         self._echeance(it), datetime.now(timezone.utc).isoformat(), jour.isoformat(), *faits))
             con.commit(); return True
         finally:
             con.close()
@@ -222,32 +252,30 @@ class OppStore:
         con.commit(); con.close()
         return out
 
-    def search_sources(self, keywords, limit=80, prefer_scope=None):
-        """Recherche par mots-clés dans le pool de veille.
-        `prefer_scope` ('local'/'intl') fait remonter les sources du bon périmètre (filtrage adaptatif)."""
-        con = sqlite3.connect(self._path, timeout=10)
+    def search_sources(self, keywords, limit=10, prefer_scope=None, types=None, **profil):
+        """Les meilleures annonces du pool pour cette personne (classement : pertinence.py).
+
+        `types` : types admis, filtrés AVANT la coupe. `profil` : vises, candidat, langues,
+        garde, refuses, transmis tels quels à `pertinence.classe`.
+        """
         # On ne ressert JAMAIS une offre dont l'échéance est passée. Une échéance vide veut
-        # dire « aucune date sûre lue » : dans le doute on garde, on ne fait pas disparaître.
-        _auj = datetime.now(timezone.utc).date().isoformat()
-        rows = con.execute("SELECT titre,url,resume,type,scope FROM sources_offres"
-                           " WHERE deadline_iso='' OR deadline_iso>=?"
-                           " ORDER BY created_at DESC LIMIT ?", (_auj, limit)).fetchall()
+        # dire « aucune date sûre lue » : on garde tant que la source la publiait récemment.
+        auj = datetime.now(timezone.utc).date()
+        colonnes = ("titre", "url", "resume", "type", "scope", "deadline_iso", *self._FAITS)
+        sql = (f"SELECT {','.join(colonnes)} FROM sources_offres WHERE (deadline_iso>=? OR (deadline_iso='' AND"
+               " COALESCE(NULLIF(vu_le,''),substr(created_at,1,10))>=?))")
+        args = [auj.isoformat(), (auj - timedelta(days=self._JOURS_SANS_DATE)).isoformat()]
+        if types:
+            sql += f" AND type IN ({','.join('?' * len(types))})"
+            args += list(types)
+        con = sqlite3.connect(self._path, timeout=10)
+        # 8 000 : garde-fou de mémoire, pas un réglage de pertinence.
+        rows = con.execute(sql + " ORDER BY created_at DESC LIMIT 8000", args).fetchall()
         con.close()
-        kws = [str(k).lower() for k in keywords if k and len(str(k)) > 2]
-        scored = []
-        for (titre, url, resume, typ, scope) in rows:
-            txt = (str(titre) + " " + str(resume)).lower()
-            sc = sum(1 for k in kws if k in txt)
-            if sc <= 0:
-                continue
-            scope = scope or "both"
-            # Bonus/malus adaptatif selon le périmètre visé par l'utilisateur.
-            if prefer_scope and scope != "both":
-                sc += 2 if scope == prefer_scope else -1
-            scored.append((sc, {"titre": titre, "url": url, "resume": resume,
-                                "type": typ or "bourse", "scope": scope}))
-        scored.sort(key=lambda x: -x[0])
-        return [d for sc, d in scored[:10] if sc > 0]
+        offres = [dict(zip(colonnes, r, strict=True)) for r in rows]
+        for o in offres:
+            o["type"], o["scope"] = o["type"] or "bourse", o["scope"] or "both"
+        return pertinence.classe(offres, keywords, limite=limit, prefer_scope=prefer_scope, **profil)
 
     # ---- candidatures (dossiers suivis) ----
     def add_candidature(self, user_id, cible, deadline="", deadline_iso=""):

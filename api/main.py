@@ -15,7 +15,7 @@ import html as _htmlmod
 import email.utils as _eut
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
-from urllib.parse import quote, urlparse, urljoin
+from urllib.parse import quote, unquote, urlparse, urljoin
 import ipaddress, socket
 from datetime import datetime, timezone, timedelta, date, time as dtime
 from typing import Optional
@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.64"
+VERSION         = "4.65"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -430,6 +430,8 @@ from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_mess
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
+import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
+import pertinence             # classement du pool pour une personne (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
@@ -4158,17 +4160,38 @@ def _echeance_de_loffre(titre: str, resume: str = "") -> str:
     Quand plusieurs échéances sont annoncées, c'est la DERNIÈRE qui ferme l'offre — même
     règle que `_deadline_is_past`, pour la même raison (les Sony Awards et leurs trois dates).
     """
-    txt = f"{titre or ''} {resume or ''}"
-    if not txt.strip():
-        return ""
+    trouvees = _dates_annoncees(f"{titre or ''} {resume or ''}")
+    return max(trouvees).isoformat() if trouvees else ""
+
+
+def _dates_annoncees(txt: str) -> list:
+    """Toutes les dates qui suivent un mot d'échéance."""
     trouvees = []
-    for m in _MOTS_ECHEANCE.finditer(txt):
+    for m in _MOTS_ECHEANCE.finditer(txt or ""):
         fenetre = txt[m.end():m.end() + _FENETRE_ECHEANCE]
         # `sans_annee` est sûr ICI, et seulement ici : la fenêtre suit déjà un mot d'échéance.
         trouvees += _lit_dates_limite(fenetre, sans_annee=True)
-    if not trouvees:
+    return trouvees
+
+
+# « chaque master fixe sa propre date limite » : l'article en donne une, elle n'est pas LA sienne.
+_ECHEANCES_MULTIPLES = re.compile(r"propre (?:date|échéance)|dates? varie|deadlines? var(?:y|ies)|"
+                                  r"different deadlines|échelonne|s['’]étale|depends? on the", re.I)
+
+
+def _echeance_du_corps(titre: str, corps: str) -> str:
+    """Clôture lue dans l'ARTICLE ENTIER, "" au moindre doute.
+
+    POURQUOI (23/12/2026). On ne gardait que 300 caractères de résumé, or la date est presque
+    toujours plus bas. La Direction des Bourses du Bénin écrit la sienne dans chaque article :
+    dix annonces, aucune date lue, dont trois déjà closes.
+    POURQUOI UNE SEULE DATE. Un article long en cite plusieurs, et un palmarès (« Top 10
+    Scholarships ») en cite dix. Une clôture fausse affichée est pire qu'aucune clôture.
+    """
+    if not corps or re.match(r"\s*(?:top\s+)?\d+\+?\s", titre or "", re.I) or _ECHEANCES_MULTIPLES.search(corps):
         return ""
-    return max(trouvees).isoformat()
+    dates = set(_dates_annoncees(corps))
+    return dates.pop().isoformat() if len(dates) == 1 else ""
 
 
 # Le magasin calcule l'échéance lui-même, sur CHAQUE écriture, sans que les treize points
@@ -7264,13 +7287,9 @@ def _rang(o: dict) -> tuple:
     """Lequel des doublons garder. L'ordre répond à l'exigence du Propriétaire : le PROFIL
     décide d'abord. On garde l'offre la mieux notée pour CETTE personne, puis la source la
     plus officielle, puis la fiche la plus complète."""
-    # Le motif exigeait un point AVANT « gouv » : « gouv.bj » n'était donc pas reconnu, et
-    # un agrégateur passait devant le site officiel béninois à score égal. Relevé par un
-    # test le 13/12/2026. On teste maintenant les ÉTIQUETTES du domaine, pas une sous-chaîne.
-    _d = _domaine(o.get("url", ""))
-    _etiquettes = set(_d.split("."))
-    officiel = 1 if (_etiquettes & {"gouv", "gov", "int", "edu", "unesco", "un", "who"}
-                     or _d.endswith((".org", ".int", ".edu"))) else 0
+    # Une seule définition d'« officiel », celle du registre. Celle d'ici comptait tout « .org »
+    # pour officiel : n'importe qui en achète un.
+    officiel = 1 if so.est_officiel(o.get("url", "")) else 0
     return (int(o.get("score", 0) or 0), officiel, len(str(o.get("resume", "") or "")),
             1 if o.get("deadline") else 0)
 
@@ -8968,14 +8987,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                 for _src in SOURCE_CATALOG:
                     if _src.get("type") != "formation" or not _source_active(_src):
                         continue
-                    _k = _src.get("kind")
-                    if _k == "html":
-                        _items = await fetch_html_listing(_src["url"], _src["motif"])
-                    elif _k == "json":
-                        _items = await fetch_json_listing(_src["url"], _src.get("chemin", "objects"),
-                                                          _src.get("champs", {}))
-                    else:
-                        _items = await fetch_rss(_src["url"])
+                    _items = await lire_source(_src)
                     _cat += [{"title": i.get("titre", ""), "url": i.get("url", ""),
                               "content": i.get("resume", "")} for i in _items[:8]]
             except Exception as e:
@@ -12888,6 +12900,14 @@ _GEO_ALIASES = {
     "turquie": "turquie", "georgie": "georgie", "géorgie": "georgie",
     "cedeao": "cedeao", "cédéao": "cedeao",
 }
+# Tous les autres pays, tirés du registre (23/12/2026). Avant, « oublie le Japon » n'excluait
+# rien : la table n'en connaissait que vingt. Les formes canoniques ci-dessus ne bougent pas,
+# elles sont déjà enregistrées dans des profils.
+for _iso in so.PAYS:
+    _noms = {a for x in so.alias_du_pays(_iso) for a in (x, so.plie(x))}
+    _canon = next((_GEO_ALIASES[a] for a in sorted(_noms) if a in _GEO_ALIASES), so.plie(so.nom_pays(_iso)))
+    for _a in _noms:
+        _GEO_ALIASES.setdefault(_a, _canon)
 # canonique -> alias à détecter dans un texte (pour filtrer les résultats)
 _GEO_CANON_ALIASES: dict = {}
 for _a, _c in _GEO_ALIASES.items():
@@ -12897,15 +12917,14 @@ _NEG_TRIGGERS = ("oubli", "sauf", "exclu", "hormis", "hors ", "à part", "a part
                  "autre que", "autres que", "sans ", "pas de ", "pas la ", "pas le ",
                  "pas en ", "pas au ", "pas aux ", "évit", "evit", " ni ")
 _WORD_EDGE = "a-zàâäéèêëïîôöùûüç0-9"
+# Le plus long d'abord, et chaque lettre lue une seule fois : « Guinée-Bissau » n'est pas la
+# Guinée, « RD Congo » n'est pas le Congo.
+_GEO_RE = re.compile(rf"(?<![{_WORD_EDGE}])(" + "|".join(
+    re.escape(a) for a in sorted(_GEO_ALIASES, key=len, reverse=True)) + rf")(?![{_WORD_EDGE}])")
 
 def _geo_terms_in(text: str) -> set:
     """Formes canoniques des lieux reconnus présents dans `text` (frontières de mot)."""
-    low = (text or "").lower()
-    found = set()
-    for alias, canon in _GEO_ALIASES.items():
-        if re.search(rf"(?<![{_WORD_EDGE}]){re.escape(alias)}(?![{_WORD_EDGE}])", low):
-            found.add(canon)
-    return found
+    return {_GEO_ALIASES[m.group(1)] for m in _GEO_RE.finditer((text or "").lower())}
 
 def _parse_pays_prefs(text: str):
     """Sépare les lieux VISÉS des lieux EXCLUS dans une phrase libre.
@@ -12965,12 +12984,25 @@ def _result_pays_exclu(src: dict, exclus: set) -> bool:
 #   3. ON NE VIDE JAMAIS LE POOL. L'appelant garde la liste d'origine si le filtre a tout pris.
 
 # Pays membres du Commonwealth : « Commonwealth » n'est PAS une exclusion en soi — un Ghanéen
-# ou un Nigérian y est éligible, un Béninois non. La liste est volontairement limitée aux pays
-# que `_NAT_PAYS` sait reconnaître ; pour tout autre, la règle 2 s'applique et on s'abstient.
+# ou un Nigérian y est éligible, un Béninois non. Les 56 membres, depuis le 23/12/2026 : la
+# liste n'en portait que 19, et « Nigeria » y était écrit autrement que dans la table des
+# nationalités (« Nigéria »). Un Nigérian se voyait donc retirer les offres « for Nigerians ».
+# La comparaison se fait désormais sur le CODE du pays, jamais sur son orthographe.
 _COMMONWEALTH = {
-    "Afrique du Sud", "Cameroun", "Gabon", "Ghana", "Kenya", "Nigeria", "Ouganda", "Rwanda",
-    "Tanzanie", "Togo", "Zambie", "Canada", "Inde", "Royaume-Uni", "Australie", "Bangladesh",
-    "Pakistan", "Singapour", "Malaisie",
+    "Afrique du Sud", "Botswana", "Cameroun", "Eswatini", "Gabon", "Gambie", "Ghana", "Kenya",
+    "Lesotho", "Malawi", "Maurice", "Mozambique", "Namibie", "Nigeria", "Ouganda", "Rwanda",
+    "Seychelles", "Sierra Leone", "Tanzanie", "Togo", "Zambie", "Bangladesh", "Brunei", "Inde",
+    "Malaisie", "Maldives", "Pakistan", "Singapour", "Sri Lanka", "Antigua-et-Barbuda", "Bahamas",
+    "Barbade", "Belize", "Canada", "Dominique", "Grenade", "Guyana", "Jamaïque", "Sainte-Lucie",
+    "Saint-Christophe-et-Niévès", "Saint-Vincent-et-les-Grenadines", "Trinité-et-Tobago", "Chypre",
+    "Malte", "Royaume-Uni", "Australie", "Fidji", "Kiribati", "Nauru", "Nouvelle-Zélande",
+    "Papouasie-Nouvelle-Guinée", "Samoa", "Îles Salomon", "Tonga", "Tuvalu", "Vanuatu",
+}
+_UNION_EUROPEENNE = {
+    "Allemagne", "Autriche", "Belgique", "Bulgarie", "Chypre", "Croatie", "Danemark", "Espagne",
+    "Estonie", "Finlande", "France", "Grèce", "Hongrie", "Irlande", "Italie", "Lettonie",
+    "Lituanie", "Luxembourg", "Malte", "Pays-Bas", "Pologne", "Portugal", "Tchéquie", "Roumanie",
+    "Slovaquie", "Slovénie", "Suède",
 }
 
 # Chaque motif décrit une restriction EXPLICITE et nomme les pays qu'elle admet. Les motifs
@@ -12990,7 +13022,7 @@ _RESTRICTIONS_NATIONALITE: list[tuple[str, set]] = [
      {"Afrique du Sud"}),
     (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", {"États-Unis"}),
     (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b",
-     {"France", "Allemagne", "Belgique", "Espagne", "Italie", "Portugal", "Pays-Bas"}),
+     _UNION_EUROPEENNE),
     (r"\bcommonwealth\b", _COMMONWEALTH),
 ]
 
@@ -13028,9 +13060,12 @@ def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
            f"{(src.get('content') or src.get('resume') or '')[:200].lower()} ")
     if re.search(_INCLUSION_LARGE, hay):
         return ""                       # règle 1 : l'inclusion bat la restriction
+    iso = so.iso_du_nom(pays_candidat)
+    if not iso:
+        return ""                       # règle 2 encore : un pays illisible n'est pas une preuve
     for motif, admis in _RESTRICTIONS_NATIONALITE:
         m = re.search(motif, hay)
-        if m and pays_candidat not in admis:
+        if m and iso not in {so.iso_du_nom(p) for p in admis}:
             quoi = sorted(admis)[0] if len(admis) == 1 else "un autre groupe de pays"
             # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de
             # production ni la sonde ne peuvent dire POURQUOI une offre a été écartée, et on
@@ -13038,6 +13073,11 @@ def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
             # ou « in South Africa » (un lieu, qui n'exclut personne). Posé le 20/12/2026 après
             # avoir perdu du temps sur exactement cette question.
             return f"{quoi} · sur « {m.group(0).strip()} »"
+    # La FAMILLE (23/12/2026) : « for Pakistani Students », « Ugandan citizens »… Les motifs
+    # ci-dessus ne nommaient que cinq nationalités ; le registre en connaît soixante.
+    nommes, vu = so.pays_reserves(hay)
+    if nommes and iso not in nommes:
+        return f"{so.nom_pays(sorted(nommes)[0])} · sur « {vu} »"
     return ""
 
 async def tavily_search(query: str, max_results: int = 7) -> list:
@@ -13621,7 +13661,8 @@ SOURCE_CATALOG = [
     #    et les sélections de bénéficiaires. Filtrer sur l'URL est grossier mais vérifiable ;
     #    mieux vaut rater un poste que livrer une commande de mobilier de bureau.
     {"url": "https://www.gouv.bj/opportunites",                "type": "emploi",     "scope": "local",
-     "kind": "html", "motif": r"/opportunite/\d+/[a-z0-9.-]*recrut[a-z0-9.-]*/?$"},
+     "kind": "html", "motif": r"/opportunite/\d+/[a-z0-9.-]*recrut[a-z0-9.-]*/?$",
+     "officiel": 1, "national": 1, "pays": "bj", "organisme": "Gouvernement du Bénin"},
     # 2) emploisbenin.bj — RENVERSE LE REFUS DE NOVEMBRE, et il faut le dire franchement : en
     #    v4.16 j'ai écrit que ce site construisait sa liste en JavaScript. C'était faux, ou ce
     #    n'est plus vrai. Remesuré le 11/12/2026 : 15 liens au motif /post/<id>, 15 titrés côté
@@ -13678,7 +13719,8 @@ SOURCE_CATALOG = [
              "?page=1&perPage=50&type=a2f369b7-1806-4831-9889-762198fe7b0f"),
      "type": "emploi", "scope": "local", "kind": "json", "chemin": "data",
      "champs": {"titre": "name", "url": "media.0", "resume": "content"},
-     "base_liens": "https://anip.bj", "titre_min": 6},
+     "base_liens": "https://anip.bj", "titre_min": 6,
+     "officiel": 1, "national": 1, "pays": "bj", "organisme": "ANIP Bénin"},
     # ── FORMATIONS · le trou le plus large du catalogue, comblé le 13/12/2026 ────────────
     # Constat de l'audit du 12/12 : SOURCE_CATALOG ne contenait AUCUNE source de type
     # « formation ». Tout ce que `/formations` renvoyait venait de la recherche web, et
@@ -14038,7 +14080,83 @@ SOURCE_CATALOG = [
     # « 100 Global Scholarships… Closing Soon »). Sept offres réelles sur dix, c'est au-dessus
     # de ce qu'on exige, mais si la part d'auto-promotion monte, elle part.
     {"url": "https://opportunitydesk.org/category/grants/feed/", "type": "financement", "scope": "both"},
+
+    # ══ SOURCES OFFICIELLES, mesurées le 23/12/2026 ══════════════════════════════════════
+    # La question du Propriétaire : les sources officielles de chaque pays et les organismes
+    # internationaux sont-ils pris en compte ? Réponse mesurée ce jour-là : non, quatre
+    # domaines sur 134 sources. Chaque entrée ci-dessous a été lue, titres compris, avec son
+    # robots.txt. Ce qu'on ne LIT pas mais où l'on ENVOIE vit dans sources_officielles.PORTAILS.
+    #
+    # ── Bourses ──
+    # Direction des Bourses du Bénin : les bourses de coopération ouvertes aux Béninois (Chine,
+    # BID, Égypte…), publiées par l'État. Le flux le plus utile de tout ce lot.
+    {"url": "https://bourses.enseignementsuperieur.gouv.bj/feed/", "type": "bourse", "scope": "both",
+     "officiel": 1, "national": 1, "eligibles": "bj", "organisme": "Direction des Bourses du Bénin",
+     # « Bourse chinoise 2027-2028 » ne nomme aucun domaine : sans ceci, une étudiante en droit
+     # ne la verrait jamais. Le séminaire et les inscriptions, eux, ne sont pas des bourses.
+     "tous_domaines": 1, "sauf": r"(?i)s[ée]minaire|sélections? à titre payant|allocations universitaires"},
+    # CampusBourses : 378 programmes, dont 30 encore ouverts, avec la LISTE des nationalités
+    # admises. Les programmes clos sont écartés à la lecture (voir lire_campusbourses).
+    {"url": "https://bourses-api.campusfrance.org/sgetgrants/fr", "type": "bourse", "scope": "intl",
+     "kind": "campusbourses", "officiel": 1, "organisme": "Campus France"},
+    # ── Organismes internationaux ──
+    {"url": "https://careers.un.org/jobfeed", "type": "emploi", "scope": "intl", "kind": "onu",
+     "officiel": 1, "organisme": "Nations unies"},
+    *[{"url": (f"{_h}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList"
+               f"&finder=findReqs;siteNumber={_s},limit=200,sortBy=POSTING_DATES_DESC"),
+       "type": "emploi", "scope": "intl", "kind": "oracle", "site": _s, "officiel": 1, "organisme": _o}
+      for _h, _s, _o in (
+        ("https://estm.fa.em2.oraclecloud.com", "CX_2003", "FNUAP (ONU)"),
+        ("https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1001", "OIM (ONU)"),
+    )],
+    # Leur flux RSS vit sous /services/, que leur robots.txt interdit : on lit la page de
+    # recherche, autorisée. Pour l'UA et l'OIT, elle est en JavaScript : on lit le plan du site,
+    # publié pour les robots.
+    *[{"url": f"https://{_h}/search/?q=&sortColumn=referencedate&sortDirection=desc", "type": "emploi",
+       "scope": "intl", "kind": "html", "motif": r"/job/[^/]+/\d+/?$", "officiel": 1, "organisme": _o}
+      for _h, _o in (
+        ("careers.unesco.org", "UNESCO"), ("jobs.itu.int", "UIT (ONU)"), ("careers.icrc.org", "CICR"),
+        ("careers.unido.org", "ONUDI"), ("jobs.enabel.be", "Enabel (Belgique)"),
+    )],
+    {"url": "https://jobs.au.int/sitemap.xml", "type": "emploi", "scope": "intl", "kind": "sitemap",
+     "motif": r"/job/([^/]+)/\d+/?$", "officiel": 1, "organisme": "Union africaine",
+     "eligibles": ",".join(sorted(i for i, p in so.PAYS.items() if p["continent"] == "AF"))},
+    {"url": "https://jobs.ilo.org/sitemap.xml", "type": "emploi", "scope": "intl", "kind": "sitemap",
+     "motif": r"/job/([^/]+)/\d+/?$", "officiel": 1, "organisme": "OIT (ONU)"},
+    # ── Coopérations et services publics de l'emploi ──
+    {"url": "https://careers.luxdev.lu/go/Tous-les-postes/8586955/", "type": "emploi", "scope": "intl",
+     "kind": "html", "motif": r"/job/[^/]+/\d+/?$", "officiel": 1, "organisme": "LuxDev (Luxembourg)"},
+    {"url": "https://expertise-france.gestmax.fr/search/list", "type": "emploi", "scope": "intl",
+     "kind": "html", "requete": True, "motif": r"gestmax\.fr/\d+/1/[a-z0-9-]+/fr_FR$",
+     "officiel": 1, "organisme": "Expertise France"},
+    # Guichet-Emplois : le filtre fsrc=32 ne garde que les offres ouvertes aux candidats
+    # étrangers. Trois le jour de la mesure : peu, mais toutes accessibles.
+    {"url": "https://www.jobbank.gc.ca/jobsearch/feed/jobSearchRSSfeed?fsrc=32&sort=D&rows=100",
+     "type": "emploi", "scope": "intl", "officiel": 1, "national": 1, "pays": "ca",
+     "organisme": "Guichet-Emplois Canada"},
+    {"url": "https://euraxess.ec.europa.eu/job-feed", "type": "emploi", "scope": "intl",
+     "officiel": 1, "organisme": "EURAXESS (UE)"},
+    # Agences nationales de l'emploi des pays voisins : c'est là que vivent les métiers manuels
+    # que les organismes internationaux ne publient jamais.
+    {"url": "https://anpetogo.org/offres", "type": "emploi", "scope": "both", "kind": "html",
+     "motif": r"/offres/[a-z0-9-]{8,}$", "officiel": 1, "national": 1, "pays": "tg", "organisme": "ANPE Togo"},
+    {"url": "https://fnecm.org/offres", "type": "emploi", "scope": "both", "kind": "html",
+     "motif": r"/offre/[A-Z0-9-]{4,}$", "officiel": 1, "national": 1, "pays": "cm", "organisme": "FNE Cameroun"},
+    {"url": "https://nelex.gov.ng/jobs", "type": "emploi", "scope": "both", "kind": "html",
+     "motif": r"/job/[a-z0-9-]{8,}$", "officiel": 1, "national": 1, "pays": "ng", "organisme": "NELEX Nigéria"},
+    {"url": "https://onape.td/feed/?post_type=job_listing", "type": "emploi", "scope": "both",
+     "officiel": 1, "national": 1, "pays": "td", "organisme": "ONAPE Tchad"},
+    {"url": "https://anpe-mali.org/feed/?post_type=job_listing", "type": "emploi", "scope": "both",
+     "officiel": 1, "national": 1, "pays": "ml", "organisme": "ANPE Mali"},
 ]
+# ── SOURCES OFFICIELLES REFUSÉES le 23/12/2026, chacune avec sa raison ────────────────────
+#   · PNUD (jobs.undp.org) — robots.txt « Disallow: / ». Son API répond sur un autre hôte :
+#     passer par là serait contourner le refus. On y envoie la personne, on ne la lit pas.
+#   · BID (jobs.iadb.org) — lisible, mais réservée aux ressortissants de ses pays membres.
+#   · OCDE et institutions de l'UE — ressortissants des membres seulement.
+#   · UNICEF, HCR, PAM, AUF, BAD, FMI — mur anti-robot (202, 403, 429).
+#   · CEDEAO, OIF, CAMES, AfCFTA, IGAD : leurs flux servent des ACTUALITÉS, pas des postes.
+#   · COMESA (gelée depuis 2024) · Congo ACPE (liens sans titre) · ANPE Niger (403).
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
 # Cette liste existe pour qu'on ne redemande pas deux fois la même chose, et pour qu'on sache
 # quoi reprendre si un site change. Tous restent atteignables par la recherche web (Tavily),
@@ -14570,7 +14688,15 @@ async def fetch_rss(url: str) -> list:
                 desc = _texte_de_flux(_champ_de_flux(it, "description", "summary", "content"))[:300]
                 pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
-                    items.append({"titre": titre, "url": link, "resume": desc, "date": pub})
+                    offre = {"titre": titre, "url": link, "resume": desc, "date": pub}
+                    if not _echeance_de_loffre(titre, desc):
+                        corps = next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), "")
+                        fin = _echeance_du_corps(titre, _texte_de_flux(corps)[:20000])
+                        if fin:
+                            offre["deadline_iso"] = fin
+                    items.append(offre)
+                    if len(items) >= 30:       # au-delà, la coupe finale jetait le travail
+                        break
         except Exception:
             items = _rss_regex(r.text)   # feed mal formé -> parseur tolérant
         # Un XML VALIDE mais dont on n'a su tirer aucune entrée mérite le parseur tolérant
@@ -14583,13 +14709,16 @@ async def fetch_rss(url: str) -> list:
         logger.warning(f"RSS {url}: {e}")
         return []
 
-async def fetch_html_listing(url: str, motif: str) -> list:
+async def fetch_html_listing(url: str, motif: str, requete: bool = False) -> list:
     """Lit une page de LISTE et en extrait les offres, pour les sites sans flux RSS.
 
     La plupart des sites d'emploi ouest-africains n'ont pas de RSS. Ceux dont la liste est
     rendue par le serveur restent lisibles : on prend les liens qui correspondent au motif
     d'URL d'une offre, et le texte du lien comme titre. Les sites dont la liste est construite
     par JavaScript ne sont PAS lisibles ainsi — on ne les ajoute pas en prétendant le contraire.
+
+    `requete` : lire aussi les liens qui portent « ?… » (Expertise France y met son retour de
+    navigation). Le motif s'applique alors à l'adresse sans sa requête, et c'est elle qu'on garde.
     """
     try:
         r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
@@ -14598,12 +14727,13 @@ async def fetch_html_listing(url: str, motif: str) -> list:
         base = re.match(r"https?://[^/]+", url)
         base = base.group(0) if base else ""
         vus, out = set(), []
-        for m in re.finditer(r'<a[^>]+href="([^"#?]+)"[^>]*>(.*?)</a>', r.text, re.S | re.I):
+        _href = r'<a[^>]+href="([^"#?]+)' + (r'(?:[?#][^"]*)?' if requete else "") + r'"[^>]*>(.*?)</a>'
+        for m in re.finditer(_href, r.text, re.S | re.I):
             lien, texte = m.group(1), m.group(2)
             if not re.search(motif, lien):
                 continue
             lien = lien if lien.startswith("http") else base + lien
-            titre = _texte_de_flux(texte)
+            titre = re.sub(r"\s*\((?:nouvelle fenêtre|new window)\)$", "", _texte_de_flux(texte), flags=re.I)
             # Un lien de catégorie ou de pagination n'a pas de titre d'offre : on l'écarte.
             if len(titre) < 15 or lien in vus:
                 continue
@@ -14690,24 +14820,82 @@ async def fetch_json_listing(url: str, chemin: str, champs: dict,
                     "resume": resume[:300].strip(), "date": ""})
     return out
 
+async def _corps(url: str, delai: float = 30.0) -> str:
+    """Le corps d'une source officielle, "" si elle refuse ou dépasse la taille admise."""
+    r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=delai, follow_redirects=True)
+    if r.status_code != 200 or len(r.content) > _FLUX_MAX_OCTETS:
+        logger.warning(f"[officiel] {url[:80]} : HTTP {r.status_code}, {len(r.content)} octets")
+        return ""
+    return r.text
+
+
+async def lire_source(s: dict) -> list:
+    """Lit UNE source du catalogue avec le bon lecteur, au format commun.
+
+    Le seul endroit qui associe un `kind` à son lecteur. Ce choix était recopié six fois (la
+    collecte, `/formations`, trois sondes) et une copie oubliait `base_liens` et `titre_min` :
+    la sonde d'éligibilité lisait l'ANIP autrement que la production.
+    """
+    url, kind = s["url"], s.get("kind") or "rss"
+    if kind == "rss":
+        return await fetch_rss(url)
+    if kind == "html":
+        # Le troisième argument n'est passé que s'il sert.
+        return await (fetch_html_listing(url, s["motif"], True) if s.get("requete")
+                      else fetch_html_listing(url, s["motif"]))
+    if kind == "json":
+        return await fetch_json_listing(url, s.get("chemin", "objects"), s.get("champs", {}),
+                                        base_liens=s.get("base_liens", ""),
+                                        titre_min=int(s.get("titre_min", 15)))
+    try:
+        brut = await _corps(url)
+        if not brut:
+            return []
+        if kind == "onu":
+            return so.lire_onu(brut)
+        if kind == "sitemap":
+            return so.lire_plan_du_site(brut, s["motif"])
+        data = json.loads(brut)
+        if kind == "campusbourses":
+            return so.lire_campusbourses(data)
+        if kind == "oracle":
+            hote = urlparse(url)
+            return so.lire_oracle(data, f"{hote.scheme}://{hote.netloc}", s["site"])
+    except Exception as e:                      # une source qui change de forme n'arrête pas la collecte
+        logger.warning(f"[officiel] {url[:80]} : {type(e).__name__} {e}")
+        return []
+    raise ValueError(f"lecteur inconnu : {kind}")
+
+
+# Ce que l'annonce hérite de sa source quand elle ne le dit pas elle-même.
+_FAITS_DE_SOURCE = ("officiel", "national", "pays", "organisme", "eligibles", "tous_domaines")
+
+
+def _enrichit(it: dict, meta: dict) -> dict:
+    it.setdefault("type", meta.get("type", "bourse"))
+    it.setdefault("scope", meta.get("scope", "both"))
+    for k in _FAITS_DE_SOURCE:
+        if meta.get(k) and not it.get(k):
+            it[k] = meta[k]
+    if it.get("pays"):
+        return it
+    titre, url = str(it.get("titre") or ""), str(it.get("url") or "")
+    poste = it["type"] in ("emploi", "stage", "ong")
+    # Les organismes mettent la ville dans le titre ou dans l'adresse de l'annonce.
+    lieu = f"{titre} | " + (unquote(urlparse(url).path).replace("-", " ") if it.get("officiel") else "")
+    it["pays"] = ((so.pays_dans(lieu, phrase=False) or [""])[0]
+                  or (so.pays_du_site(url) if poste else so.iso_nationalite(titre) if it.get("officiel") else ""))
+    return it
+
+
 async def ingest_feeds() -> int:
     total = 0
     for url in SOURCE_FEEDS:
-        meta = _SOURCE_META.get(url, {})
-        _kind = meta.get("kind")
-        if _kind == "html":
-            items = await fetch_html_listing(url, meta["motif"])
-        elif _kind == "json":
-            items = await fetch_json_listing(url, meta.get("chemin", "objects"),
-                                             meta.get("champs", {}),
-                                             base_liens=meta.get("base_liens", ""),
-                                             titre_min=int(meta.get("titre_min", 15)))
-        else:
-            items = await fetch_rss(url)
-        for it in items:
-            it.setdefault("type", meta.get("type", "bourse"))   # type/scope hérités de la source
-            it.setdefault("scope", meta.get("scope", "both"))
-            if opp_store.add_source(it):
+        meta = _SOURCE_META.get(url) or {"url": url}
+        for it in await lire_source(meta):
+            if meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")):
+                continue
+            if opp_store.add_source(_enrichit(it, meta)):
                 total += 1
     return total
 
@@ -15136,7 +15324,7 @@ _DOMAINES_OFFICIELS = frozenset({
     "ec.europa.eu", "auf.org", "chevening.org", "cscuk.fcdo.gov.uk", "commonwealth.org",
     "coursera.org", "edx.org", "openclassrooms.com", "fun-mooc.fr",
     "cisco.com", "aws.amazon.com", "cloud.google.com", "microsoft.com", "isc2.org",
-})
+}) | so.domaines_officiels()
 
 def _url_racine(url: str) -> str:
     d = _domain(url)
@@ -15368,26 +15556,11 @@ def _url_specificity(url: str) -> int:
         score -= 4   # ressemble à une page de recherche générique
     return score
 
-# Nationalité -> pays (pour proposer aussi des opportunités LOCALES, pas seulement à l'étranger)
-_NAT_PAYS = {
-    "béninoise": "Bénin", "beninoise": "Bénin", "ivoirienne": "Côte d'Ivoire", "sénégalaise": "Sénégal",
-    "senegalaise": "Sénégal", "togolaise": "Togo", "burkinabé": "Burkina Faso", "burkinabe": "Burkina Faso",
-    "malienne": "Mali", "nigérienne": "Niger", "nigerienne": "Niger", "nigériane": "Nigéria",
-    "camerounaise": "Cameroun", "guinéenne": "Guinée", "guineenne": "Guinée", "gabonaise": "Gabon",
-    "congolaise": "Congo", "tchadienne": "Tchad", "centrafricaine": "Centrafrique", "marocaine": "Maroc",
-    "tunisienne": "Tunisie", "algérienne": "Algérie", "algerienne": "Algérie",
-}
-
-# Indicatifs téléphoniques -> pays (le numéro WhatsApp révèle le pays réel de l'utilisateur,
-# sans rien lui demander). Couvre la sous-région CEDEAO/UEMOA + voisins + diaspora courante.
-_PHONE_CC = {
-    "229": "Bénin", "225": "Côte d'Ivoire", "221": "Sénégal", "228": "Togo", "226": "Burkina Faso",
-    "223": "Mali", "227": "Niger", "224": "Guinée", "245": "Guinée", "237": "Cameroun", "234": "Nigéria",
-    "233": "Ghana", "235": "Tchad", "241": "Gabon", "242": "Congo", "243": "Congo", "222": "Mauritanie",
-    "220": "Gambie", "231": "Liberia", "232": "Sierra Leone", "238": "Cap-Vert",
-    "212": "Maroc", "216": "Tunisie", "213": "Algérie",
-    "33": "France", "32": "Belgique", "41": "Suisse", "1": "Canada",
-}
+# Indicatif téléphonique -> pays : le numéro WhatsApp révèle où vit la personne, sans rien lui
+# demander. Tiré du registre depuis le 23/12/2026 (l'ancienne table rangeait la Guinée-Bissau
+# en Guinée et la RD Congo au Congo). « 1 » est partagé par toute l'Amérique du Nord : on garde
+# le Canada, première destination de notre public, et on le sait approximatif.
+_PHONE_CC = {**{p["indicatif"]: p["nom"] for p in so.PAYS.values() if p["indicatif"]}, "1": "Canada"}
 
 def _pays_from_phone(number: str) -> str:
     """Déduit le pays à partir d'un numéro international (ex. WhatsApp 22962… -> Bénin)."""
@@ -15400,13 +15573,30 @@ def _pays_from_phone(number: str) -> str:
     return ""
 
 def _pays_from_nat(nat: str) -> str:
-    n = str(nat or "").strip().lower()
-    if n in _NAT_PAYS:
-        return _NAT_PAYS[n]
-    for k, v in _NAT_PAYS.items():
-        if k in n or v.lower() in n:
-            return v
-    return ""
+    """« béninoise », « je suis togolais » -> nom du pays, "" si illisible."""
+    return so.nom_pays(so.iso_nationalite(nat))
+
+
+def _candidat(profil: dict, user_id: str = "", channel: str = "", demande: str = "") -> dict:
+    """Ce que le profil PROUVE, sous la forme que les règles d'accès attendent.
+
+    Un champ absent reste absent : les règles s'abstiennent au lieu de supposer.
+    """
+    prefs = (profil or {}).get("preferences") or {}
+    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel in ("whatsapp", "messenger") else ""
+    iso = so.iso_nationalite(prefs.get("nationalite") or "") or vit or "bj"   # public de NexMove
+    niveau = so.plie(prefs.get("niveau") or "")
+    diplomes = " ".join(str(f.get("diplome") or "") for f in (profil or {}).get("formation") or []
+                        if isinstance(f, dict))
+    return {"iso": iso, "residence": vit or iso,
+            "niveaux": so.niveaux_vises(f"{diplomes} {niveau}", demande),
+            "annees_max": 2 if "debut" in niveau else 7 if "intermed" in niveau else None}
+
+
+def _langues_du_profil(profil: dict) -> set:
+    prefs = (profil or {}).get("preferences") or {}
+    langues = ((profil or {}).get("identite") or {}).get("langues") or ""
+    return pertinence.langues_lues(prefs.get("langues_opportunite") or "", str(langues))
 
 # Portails d'emploi LOCAUX réels (vérifiés) par pays · pour ancrer la veille locale sans flux RSS.
 # Complétable via env LOCAL_SOURCES_EXTRA_<PAYS> (ex. LOCAL_SOURCES_EXTRA_BENIN=site1.com,site2.com).
@@ -15495,26 +15685,42 @@ def _attach_feedback(session, opps, hors_sujet: bool = False):
         session["last_offers"] = lo
         session["_feedback_kb"] = kb
 
-# Portails RÉELS et vérifiables, utilisés UNIQUEMENT en repli quand la recherche web ne renvoie rien.
-# Objectif : ne jamais inventer d'opportunité · on oriente vers des sources officielles.
+# Portails RÉELS, utilisés UNIQUEMENT en repli quand la recherche ne rend rien.
+# Objectif : ne jamais inventer d'opportunité, orienter vers une source officielle.
+# Depuis le 23/12/2026 ils dépendent du PAYS demandé. Avant, « bourse en Turquie » et « bourse au
+# Japon » recevaient la même liste (France, Allemagne, Royaume-Uni), et la liste des emplois,
+# annoncée « officielle », se composait de LinkedIn, Indeed et Jobberman.
+def _portail(p: dict, typ: str) -> dict:
+    return {"titre": p["titre"], "url": p["url"], "type": typ, "organisation": _domain(p["url"]),
+            "confiance": "officiel", "score_composite": 0, "_portail": True,
+            "raison": "Portail officiel à consulter directement."}
+
+
 _REAL_SCHOLARSHIP_PORTALS = [
-    {"titre": "Campus France · études & bourses en France", "url": "https://www.campusfrance.org", "type": "formation", "organisation": "campusfrance.org"},
-    {"titre": "Bourses d'excellence Eiffel (master/doctorat)", "url": "https://www.campusfrance.org/fr/eiffel-programme-bourses-excellence", "type": "bourse", "organisation": "campusfrance.org"},
-    {"titre": "DAAD · bourses pour l'Allemagne", "url": "https://www.daad.de/fr/", "type": "bourse", "organisation": "daad.de"},
-    {"titre": "Erasmus Mundus · masters conjoints (bourse complète)", "url": "https://www.eacea.ec.europa.eu/scholarships/erasmus-mundus-catalogue_en", "type": "bourse", "organisation": "ec.europa.eu"},
-    {"titre": "Chevening · bourses Royaume-Uni", "url": "https://www.chevening.org", "type": "bourse", "organisation": "chevening.org"},
-    {"titre": "Mastercard Foundation Scholars", "url": "https://mastercardfdn.org/all/scholars/", "type": "bourse", "organisation": "mastercardfdn.org"},
-    {"titre": "AUF · Agence universitaire de la Francophonie", "url": "https://www.auf.org/les_services/appels-offre/", "type": "bourse", "organisation": "auf.org"},
-    {"titre": "EduCanada · bourses d'études au Canada", "url": "https://www.educanada.ca/scholarships-bourses/", "type": "bourse", "organisation": "educanada.ca"},
+    *[_portail(p, "bourse") for p in reversed(so.portails("fr", "etudes"))],
+    {**_portail({"titre": "Erasmus Mundus · masters conjoints (bourse complète)",
+                 "url": "https://www.eacea.ec.europa.eu/scholarships/erasmus-mundus-catalogue_en"}, "bourse")},
+    *[_portail(p, "bourse") for i in ("de", "ca") for p in so.portails(i, "etudes")],
 ]
 _REAL_JOB_PORTALS = [
-    {"titre": "LinkedIn Emplois", "url": "https://www.linkedin.com/jobs/", "type": "emploi", "organisation": "linkedin.com"},
-    {"titre": "RemoteOK · emplois 100% télétravail", "url": "https://remoteok.com", "type": "emploi", "organisation": "remoteok.com"},
-    {"titre": "Jobberman (Afrique de l'Ouest)", "url": "https://www.jobberman.com", "type": "emploi", "organisation": "jobberman.com"},
-    {"titre": "ReliefWeb Jobs (ONG / humanitaire)", "url": "https://reliefweb.int/jobs", "type": "emploi", "organisation": "reliefweb.int"},
-    {"titre": "Emploi Bénin", "url": "https://www.emploibenin.com", "type": "emploi", "organisation": "emploibenin.com"},
-    {"titre": "Indeed", "url": "https://www.indeed.com", "type": "emploi", "organisation": "indeed.com"},
+    _portail({"titre": "ReliefWeb Jobs (ONG et humanitaire, ONU)", "url": "https://reliefweb.int/jobs"}, "emploi"),
+    *[_portail(o, "emploi") for o in so.ORGANISMES if o["besoin"] == "emploi"],
 ]
+
+
+def _portails_de_repli(bourse: bool, vises: list, residence: str, limite: int = 6) -> list:
+    """Portails du pays demandé, puis du pays où la personne vit, puis les généraux."""
+    besoin, typ = ("etudes", "bourse") if bourse else ("emploi", "emploi")
+    out = []
+    for iso in list(vises)[:3] + ([residence] if residence and residence not in vises else []):
+        out += [_portail(p, typ) for p in so.portails(iso, besoin)[:3]]
+    if bourse:
+        out += [_portail(o, typ) for o in so.ORGANISMES if o["besoin"] == "etudes"][:0 if vises else 2]
+    vus, uniques = set(), []
+    for p in out + (_REAL_SCHOLARSHIP_PORTALS if bourse else _REAL_JOB_PORTALS):
+        if p["url"] not in vus:
+            vus.add(p["url"]); uniques.append(p)
+    return [dict(p) for p in uniques[:limite]]
 
 # Nombre de requêtes web PARALLÈLES par tier (free 2, premium 3, pro 4, vip 5, admin = max).
 _TIER_QUERIES = {"free": 2, "premium": 3, "pro": 4, "vip": 5, "admin": 8}
@@ -15652,7 +15858,8 @@ def _profil_search_terms(profil: dict, demande: str = "") -> dict:
             "_source": "profil"}
 
 def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
-                         local_pays: str, type_emploi: str, veut_local: bool, remote: bool = False) -> list:
+                         local_pays: str, type_emploi: str, veut_local: bool, remote: bool = False,
+                         officiels: list | None = None) -> list:
     """Construit une liste ORDONNÉE de requêtes complémentaires (angles différents).
     Les comptes gratuits en prennent les 2 premières (les plus utiles), les premium plus."""
     domaine = terms["domaine"]; kws = terms["keywords"]; year = datetime.now(timezone.utc).year
@@ -15685,6 +15892,12 @@ def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
         Q.append(f"{domaine} {z} {type_emploi} emploi recrutement "
                  f"site:linkedin.com/jobs OR site:fr.indeed.com OR site:fr.jooble.org "
                  f"OR site:glassdoor.com OR site:goafricaonline.com")
+    if officiels:
+        # Les portails d'État du pays demandé. Pour une bourse, tout de suite : c'est là qu'elle
+        # se publie. Pour un emploi, après les agrégateurs, qui indexent bien mieux les postes.
+        _off = f"{'scholarship OR bourse' if not _is_job else 'emploi OR job'} {domaine} {z} " + \
+               " OR ".join(f"site:{d}" for d in officiels[:4])
+        Q.insert(len(Q) if _is_job else 1, _off)
     if veut_local and local_pays:
         locs = " OR ".join(p.split()[0] for p in LOCAL_JOB_SOURCES.get(local_pays, [])[:3])
         Q.append(f"{type_mot} {domaine} {local_pays} {locs}")
@@ -15712,32 +15925,61 @@ def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
             seen.add(q.lower()); out.append(q)
     return out
 
-def _feed_candidates(kws: list, type_mot: str, prefer_scope) -> list:
-    """Flux structurés (SOURCE_CATALOG déjà ingérés) ACTIVÉS selon la requête : on ne remonte
-    que les items du bon TYPE (emploi vs bourse), convertis au format des résultats web."""
+# Ce qu'on sert à qui demande… Filtré AVANT la coupe, dans la base (23/12/2026) : après, les
+# dix places pouvaient partir au mauvais type et la personne ne recevait rien.
+# SÉPARATION DU 19/12/2026 : « ong » est un emploi (un poste dans une ONG). « financement »
+# (subvention de PROJET) et « benevolat » n'en sont pas, et ne sont pas non plus des bourses
+# d'ÉTUDES : quelqu'un qui demandait un emploi recevait des appels à projets.
+_TYPES_PAR_BESOIN = {
+    "emploi": ("emploi", "stage", "ong", "both"),
+    "bourse": ("bourse", "fellowship", "both"),
+}
+
+
+def _feed_candidates(kws: list, type_mot: str, prefer_scope, **profil) -> list:
+    """Annonces du pool pour CETTE personne, au format des résultats web.
+
+    `profil` : vises, candidat, langues, garde (voir pertinence.classe).
+    """
+    types = _TYPES_PAR_BESOIN.get(type_mot)
     try:
-        srcs = opp_store.search_sources([k for k in kws if k], prefer_scope=prefer_scope)
+        srcs = opp_store.search_sources([k for k in kws if k], prefer_scope=prefer_scope, types=types, **profil)
     except Exception as e:
         logger.warning(f"[feeds] search_sources: {e}")
         return []
-    out = []
-    for s in srcs:
-        st = (s.get("type") or "").lower()
-        # SÉPARATION DU 19/12/2026 : « ong » reste ici — un poste dans une ONG EST un emploi.
-        # « financement » (subvention de projet) et « benevolat » (engagement non rémunéré) en
-        # sortent : ils y entraient tant qu'ils s'appelaient « ong », et quelqu'un qui demandait
-        # un emploi recevait des appels à projets et des appels à bénévoles. Ils ne rejoignent
-        # pas « bourse » non plus : une subvention de projet n'est pas une bourse d'études.
-        if type_mot == "emploi" and st and st not in ("emploi", "ong", "both"):
-            continue
-        if type_mot == "bourse" and st and st not in ("bourse", "fellowship", "both"):
-            continue
-        url = s.get("url", "")
-        if not url:
-            continue
-        out.append({"title": s.get("titre", ""), "url": url,
-                    "content": (s.get("resume") or "")[:300], "_feed": True})
-    return out
+    return [{**s, "title": s.get("titre", ""), "content": (s.get("resume") or "")[:300], "_feed": True}
+            for s in srcs
+            if s.get("url") and (not types or (s.get("type") or "both") in types)]
+
+
+def _faits_officiels(s: dict, iso: str) -> str:
+    """Ce que la source affirme, pour le sélecteur : des faits, pas une impression."""
+    bouts = []
+    if s.get("officiel"):
+        bouts.append(f"OFFICIEL {s.get('organisme') or ''}".strip())
+    if s.get("pays"):
+        bouts.append(f"lieu {so.nom_pays(s['pays'])}")
+    if s.get("deadline_iso"):
+        bouts.append(f"clôture {s['deadline_iso']}")
+    if iso and iso in str(s.get("eligibles") or "").split(","):
+        bouts.append("nationalité du candidat admise")
+    return f" [{' · '.join(bouts)}]" if bouts else ""
+
+
+def _fenetre(grounded: list, taille: int, reserve: int = 4) -> list:
+    """Les `taille` premiers, avec au moins `reserve` annonces du pool si elles existent.
+
+    Le web rend seize résultats et passe devant : sans places réservées, l'annonce datée et
+    vérifiée du pool n'arrivait jamais devant le sélecteur.
+    """
+    tete, reste = grounded[:taille], [s for s in grounded[taille:] if s.get("_feed")]
+    manque = min(reserve - sum(1 for s in tete if s.get("_feed")), len(reste))
+    if manque <= 0:
+        return tete
+    web = [s for s in tete if not s.get("_feed")]
+    sortent = {id(s) for s in web[-manque:]}
+    return [s for s in tete if id(s) not in sortent] + reste[:len(sortent)]
+
 
 async def _qc_review_offers(profil_txt: str, domaine: str, opps: list, want_type: str, today: str):
     """RELECTURE systématique (#3) : une passe LLM légère qui relit les offres DÉJÀ sélectionnées
@@ -15886,6 +16128,14 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     terms = _profil_search_terms(profil, cible)
     domaine = terms["domaine"]; mots_list = terms["mots_list"]
     type_emploi = prefs.get("type_emploi") or ""
+    # DANS QUEL PAYS ? Ce que la phrase nomme maintenant l'emporte sur le pays enregistré, et
+    # « je quitte Lomé pour Cotonou » vise Cotonou. Avant le 23/12/2026, la phrase n'était
+    # comparée qu'aux DIX pays de VISA_DB : « emploi au Gabon » lançait la recherche au Bénin.
+    _exclus_iso = {so.iso_du_nom(x) for x in pays_exclus} - {""}
+    _dem_iso = [i for i in so.destinations(cible) if i not in _exclus_iso]
+    vises = _dem_iso or [i for i in so.destinations(pays_eff) if i not in _exclus_iso]
+    # Une région (« en Asie », « CEDEAO ») sert au classement, pas à écrire une requête web.
+    vises_large = set(vises) or ((so.zone_visee(cible) or so.zone_visee(pays_eff)) - _exclus_iso)
     # Lus ici pour la première fois : ces deux champs étaient demandés à l'utilisateur pendant
     # l'onboarding, affichés dans son récapitulatif, et n'atteignaient AUCUN prompt (20/12/2026).
     niveau = prefs.get("niveau") or ""
@@ -15893,9 +16143,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     cible = cible or f"{domaine} {pays_eff}".strip() or "opportunités"
     cible_lower = cible.lower()
     # Un pays EXCLU ne peut jamais être détecté comme cible (garde-fou anti-inversion).
-    pays_detecte = next((p for p in VISA_DB if p != "default" and p not in pays_exclus
-                         and (p in cible_lower or p in pays_eff.lower())), None)
-    visa_info = VISA_DB.get(pays_detecte, VISA_DB["default"])
+    pays_detecte = " ".join(so.nom_pays(i) for i in vises[:3])
+    visa_info = next((v for i in vises for p, v in VISA_DB.items() if so.iso_du_nom(p) == i), VISA_DB["default"])
     # Champ élargi : proposer aussi des opportunités LOCALES (pas seulement à l'étranger)
     # Pays RÉEL de l'utilisateur : d'abord l'indicatif du numéro (WhatsApp/Messenger), sinon la nationalité.
     phone_pays = _pays_from_phone(user_id) if channel in ("whatsapp", "messenger") else ""
@@ -15903,6 +16152,13 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     _pc_low = (pays_eff or "").lower()
     _pc_vide = (not pays_cibles) or _pc_low in ("tous", "local", "sur place", "mon pays", "")
     veut_local = _pc_vide or "afrique" in _pc_low or (local_pays and local_pays.lower() in (_pc_low + " " + cible_lower))
+    local_iso = so.iso_du_nom(local_pays)
+    if _dem_iso and local_iso not in _dem_iso:
+        veut_local = False                 # « emploi au Gabon » ne demande pas le Bénin
+    # Pour un tiers, le profil enregistré est celui du demandeur : ni son diplôme ni ses années
+    # d'expérience ne doivent fermer une offre au candidat.
+    candidat = _candidat({"preferences": {"nationalite": nationalite}} if _tiers else profil,
+                         user_id, channel, "" if terms.get("_source") != "demande" else cible)
     today = datetime.now(timezone.utc).date().isoformat()
     # ORDRE CORRIGÉ le 20/12/2026, et c'est la correction la plus discrète de la journée.
     # Cette chaîne était construite dans l'autre sens : résumé, formations, expériences,
@@ -15944,20 +16200,21 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         zone = ""                      # remote = sans pays
     else:
         zone = local_pays if veut_local else ""
-    prefer_scope = "intl" if remote else (None if _vise_international(prefs) else ("local" if _is_travail(objectif) else None))
+    prefer_scope = "intl" if remote else (None if vises or _vise_international(prefs) else ("local" if _is_travail(objectif) else None))
 
-    grounded = []
+    grounded, seen_u = [], set()
     if TAVILY_API_KEY:
         # Multi-requêtes PARALLÈLES : nombre selon le tier (free 2 … admin 8), filtrage commun ensuite.
         nq = n_queries if isinstance(n_queries, int) and n_queries > 0 else _TIER_QUERIES.get(tier, 2)
         conc = _TIER_CONC.get(tier, 2)
-        queries = _build_osint_queries(terms, objectif, type_mot, zone, local_pays, type_emploi, veut_local, remote)[:nq]
+        _off = [_domain(p["url"]) for i in vises[:2] for p in so.portails(i, "etudes" if type_mot in ("bourse", "fellowship") else "emploi")]
+        queries = _build_osint_queries(terms, objectif, type_mot, zone, local_pays, type_emploi, veut_local, remote,
+                                       officiels=list(dict.fromkeys(_off)))[:nq]
         sem = asyncio.Semaphore(max(1, conc))
         async def _one_query(q):
             async with sem:
                 return await tavily_search(q, 8)
         batches = await asyncio.gather(*[_one_query(q) for q in queries], return_exceptions=True)
-        seen_u = set()
         for b in batches:
             if isinstance(b, Exception) or not b:
                 continue
@@ -15965,10 +16222,21 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
                 u = s.get("url", "")
                 if u and u not in seen_u:
                     seen_u.add(u); grounded.append(s)
-        # Flux structurés ACTIVÉS selon la requête (emploi vs bourse), fusionnés au pool.
-        for fc in _feed_candidates(terms["keywords"] + [domaine], type_mot, prefer_scope):
-            if fc["url"] not in seen_u:
-                seen_u.add(fc["url"]); grounded.append(fc)
+    # Le pool collecté, trié pour CETTE personne. Il ne dépend plus de la recherche web : une
+    # clé Tavily absente ou épuisée rendait muettes des centaines d'annonces déjà en base.
+    # Tout ce qui ferme une offre est jugé AVANT la coupe à dix.
+    def _garde(o):
+        vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
+        return (o.get("url") not in exclude_urls and o.get("pays") not in _exclus_iso
+                and not _result_pays_exclu(vue, pays_exclus)
+                and not (local_pays and _restriction_de_nationalite(vue, so.nom_pays(candidat["iso"]))))
+    # Dans un fil à part : trier quelques milliers d'annonces prend une fraction de seconde, et
+    # pendant ce temps les autres conversations n'ont pas à attendre.
+    for fc in await asyncio.to_thread(_feed_candidates, terms["keywords"] + [domaine], type_mot, prefer_scope, vises=vises_large,
+                               candidat=candidat, langues=_langues_du_profil(profil), garde=_garde,
+                               a_distance=remote):
+        if fc["url"] not in seen_u:
+            seen_u.add(fc["url"]); grounded.append(fc)
 
     # Respect des EXCLUSIONS : on retire les résultats portant clairement sur un pays écarté.
     if pays_exclus and grounded:
@@ -16005,8 +16273,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
                 s["_sim"] = sim
             grounded = sorted(grounded, key=lambda s: s.get("_sim", 0.0), reverse=True)
         # Fenêtre de sélection élargie selon le tier (plus de requêtes -> plus de candidats à trier).
-        grounded = grounded[:min(14, 6 + _TIER_QUERIES.get(tier, 2) * 2)]
-        sources_txt = "\n".join(f"[{i}] {s.get('title','')} · {(s.get('content','') or '')[:200]}"
+        grounded = _fenetre(grounded, min(14, 6 + _TIER_QUERIES.get(tier, 2) * 2))
+        sources_txt = "\n".join(f"[{i}] {s.get('title','')}{_faits_officiels(s, candidat['iso'])} · {(s.get('content','') or '')[:200]}"
                                 for i, s in enumerate(grounded))
         system = ("Tu es expert en orientation, emploi et mobilité (LOCALE ou internationale). On te fournit des "
                   "RÉSULTATS WEB numérotés. Choisis UNIQUEMENT ceux vraiment PERTINENTS pour le PARCOURS RÉEL du "
@@ -16049,7 +16317,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
 DOMAINE VISÉ: {domaine} · PAYS: {'TÉLÉTRAVAIL / à distance — AUCUNE restriction géographique (ne privilégie PAS le pays local)' if remote else (pays_detecte or pays_eff or (local_pays + ' (local) + international' if local_pays else 'indifférent'))}
 {diversite}{type_emploi_txt}{local_txt}{exclus_txt}DATE DU JOUR: {today}.
 ⛔ ÉCHÉANCES : EXCLUS impérativement toute opportunité dont la date limite de candidature est ANTÉRIEURE à {today} (édition déjà close, bourse d'une année passée). En cas de doute sur une date passée, NE la sélectionne PAS. Quand une date limite À VENIR est visible dans le résultat, renseigne-la dans "deadline" (texte) ET "deadline_iso" (AAAA-MM-JJ) ; sinon laisse les deux vides (n'invente jamais de date).
-RÉSULTATS WEB (choisis par INDEX):
+RÉSULTATS WEB (choisis par INDEX). Ce qui est entre crochets après un titre vient de la source elle-même
+et a été vérifié : à pertinence égale, préfère OFFICIEL et une clôture lointaine.
 {sources_txt}
 Sélectionne 3 à 5 résultats PERTINENTS pour CE profil. Donne l'index de chacun.
 RÈGLES DE RÉDACTION : "raison" = 1 phrase courte et COMPLÈTE (≤ 20 mots). "conseil_principal" = 1 à 2 phrases
@@ -16067,8 +16336,17 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 src = grounded[idx]
                 o["titre"] = src.get("title", "")
                 o["url"] = src.get("url", "")
-                o["organisation"] = _domain(src.get("url", ""))
+                o["organisation"] = src.get("organisme") or _domain(src.get("url", ""))
                 o["_sim"] = src.get("_sim")
+                # Ce que la source affirme prime sur ce que le modèle a lu dans un extrait.
+                o["_officiel"] = bool(src.get("officiel")) or so.est_officiel(src.get("url", ""))
+                if src.get("officiel") and src.get("type") in ("emploi", "stage", "bourse"):
+                    o["type"] = src["type"]
+                if src.get("deadline_iso"):
+                    o["deadline_iso"] = src["deadline_iso"]
+                    o["deadline"] = _date_fr_courte(src["deadline_iso"])
+                if src.get("pays"):
+                    o["pays"] = so.nom_pays(src["pays"])
                 clean.append(o)
         # Mélange du score LLM avec la similarité sémantique + feedback appris de l'utilisateur
         for o in clean:
@@ -16091,9 +16369,16 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         clean.sort(key=lambda o: o.get("score_composite", 0), reverse=True)
         # Dé-doublonnage par domaine : on ne garde qu'UNE offre par site (la mieux notée et
         # la plus spécifique), pour éviter 3 liens du même portail de recherche.
-        best_by_dom = {}
+        # Exception (23/12/2026) : un organisme officiel publie de VRAIES annonces distinctes
+        # sous un seul domaine. Deux au plus, pour ne pas lui laisser toute la réponse.
+        best_by_dom, _n_off = {}, {}
         for o in clean:
             dom = _domain(o.get("url", ""))
+            if o.get("_officiel") and not _est_page_de_liste(o.get("titre", ""), o.get("url", "")):
+                _n_off[dom] = _n_off.get(dom, 0) + 1
+                if _n_off[dom] <= 2:
+                    best_by_dom[f"{dom}#{_n_off[dom]}"] = o
+                continue
             prev = best_by_dom.get(dom)
             if prev is None or _url_specificity(o.get("url", "")) > _url_specificity(prev.get("url", "")):
                 best_by_dom[dom] = o
@@ -16110,10 +16395,9 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         veut_bourse = any(k in (str(domaine) + " " + str(cible) + " " + str(pays_cibles)).lower()
                           for k in ("bourse", "étude", "etude", "master", "licence", "doctorat", "formation",
                                     "universit", "scholarship", "fellowship", "campus"))
-        portals = _REAL_SCHOLARSHIP_PORTALS if veut_bourse else _REAL_JOB_PORTALS
+        veut_bourse = want_type == "bourse" or (veut_bourse and want_type != "emploi")
         result = {
-            "opportunites": [dict(p, confiance="officiel", score_composite=0,
-                                  raison="Portail officiel à consulter directement.") for p in portals[:6]],
+            "opportunites": _portails_de_repli(veut_bourse, vises, candidat["residence"]),
             "conseil_principal": ("Je n'ai pas pu charger de résultats en direct à l'instant · alors je ne t'invente "
                                   "rien. Voici des portails OFFICIELS fiables : cherche-y ta cible, puis colle-moi un "
                                   "lien précis et je l'analyse (admissibilité + comment postuler). Ou réessaie /veille dans un moment."),
@@ -16224,6 +16508,9 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
             meta = f"   {_type_label(opp.get('type',''))} · {score}/100 {conf}".rstrip()
             if deadline:
                 meta += f" · 📅 {deadline}"
+        # Un fait, pas une note : l'annonce vient du site de l'État ou de l'organisme lui-même.
+        if opp.get("_officiel") and not _liste:
+            meta += " · 🏛️ source officielle"
         # Une opportunité publiée sur plusieurs sites indépendants est plus crédible qu'une
         # annonce isolée. On ne jette pas l'information quand on dédoublonne : on la montre.
         _vu = int(opp.get("vu_sur", 0) or 0)
@@ -16273,6 +16560,13 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
             msg += f"💡 *Conseil :* {_md_clean(_coupe_lisible(_cons, 260))}\n\n"
     if not opps:
         msg += "Aucune opportunité pertinente trouvée. Précise un domaine : /mobilite <pays> <domaine>.\n\n"
+    # La porte d'entrée de l'État du pays demandé. Elle vaut même quand on ne LIT pas ce portail :
+    # c'est là que la personne vérifie une annonce, et c'est gratuit.
+    _besoin = "etudes" if type_mot in ("bourse", "fellowship") else "emploi"
+    _portes = [p for i in (vises[:2] or ([] if opps else [candidat["residence"]])) for p in so.portails(i, _besoin)[:1]]
+    if grounded and _portes:
+        msg += "🏛️ *Portail officiel :*\n" + "\n".join(
+            f"   {_md_clean(p['titre'])} · {_offer_link(p['url'], channel)}" for p in _portes) + "\n\n"
     # Si au moins une offre porte un signal, on explique une fois, en bas — pas à chaque
     # ligne. Répéter l'avertissement dix fois le rendrait invisible.
     _tous = sorted({x for o in opps for x in signaux_arnaque_offre(o)})
@@ -16609,12 +16903,26 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                     logger.error(f"[collect] osint user={s.get('user_id')}: {e}")
             try:
                 kws = []
-                for key in ("mots_cles", "objectif", "pays_cibles"):
-                    kws += str(prefs.get(key, "")).replace(",", " ").split()
+                # Coupé sur les séparateurs, pas sur les espaces : « génie civil » est UN métier.
+                # Objectif et pays n'y sont plus : ils passent par le type et les pays visés.
+                kws += [m.strip() for m in re.split(r"[,;/·\n]+", str(prefs.get("mots_cles") or "")) if m.strip()]
                 kws += (profil.get("competences", {}).get("techniques", []))[:6]
                 # Filtrage adaptatif : privilégie le périmètre visé (local si job local, sinon intl).
                 prefer = None if _vise_international(prefs) else ("local" if _is_travail(prefs.get("objectif")) else None)
-                srcs = opp_store.search_sources(kws, prefer_scope=prefer)
+                _inc, _exc = _parse_pays_prefs(str(prefs.get("pays_cibles") or ""))
+                _exc |= {str(x).lower() for x in (prefs.get("pays_exclus") or [])}
+                _exc_iso = {so.iso_du_nom(x) for x in _exc} - {""}
+                _cand = _candidat(profil, s.get("user_id") or "", s.get("channel") or "")
+                _pays_c = so.nom_pays(_cand["iso"])
+                def _garde(o, _exc=_exc, _exc_iso=_exc_iso, _pays_c=_pays_c):
+                    vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
+                    return (o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)
+                            and not _restriction_de_nationalite(vue, _pays_c))
+                srcs = await asyncio.to_thread(
+                    opp_store.search_sources, kws, prefer_scope=prefer, types=_TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or "")),
+                    vises=so.zone_visee(" ".join(sorted(_inc)) or str(prefs.get("pays_cibles") or "")) - _exc_iso,
+                    candidat=_cand, langues=_langues_du_profil(profil), garde=_garde,
+                    a_distance=_is_remote_profil(prefs, ""))
                 comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
                 # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux
                 # autres chaînes de profil). Celle-ci n'alimente pas un juge d'éligibilité mais
@@ -16633,9 +16941,11 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                     else:
                         score = 62
                     styp = src.get("type", "bourse")
-                    orga = "Offre d'emploi" if styp == "emploi" else "Source vérifiée"
+                    orga = src.get("organisme") or ("Offre d'emploi" if styp == "emploi" else "Source vérifiée")
                     opp = {"titre": src["titre"], "organisation": orga, "type": styp,
-                           "url": src["url"], "raison": (src.get("resume") or "")[:150], "score_composite": score}
+                           "url": src["url"], "raison": (src.get("resume") or "")[:150], "score_composite": score,
+                           "deadline_iso": src.get("deadline_iso") or "", "deadline": _date_fr_courte(src.get("deadline_iso") or ""),
+                           "pays": so.nom_pays(src.get("pays") or "")}
                     delta = opp_store.feedback_delta(s.get("user_id"), _offer_signal(opp))
                     if delta <= -20:      # l'utilisateur a rejeté ce type d'offres à répétition
                         continue

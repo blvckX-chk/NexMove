@@ -2,6 +2,58 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.65 — Les sources officielles d'abord, et la bonne pour chacun
+
+**La question du Propriétaire, le 23 décembre** : les sources officielles de chaque pays et des
+organismes internationaux sont-elles prises en compte, et servent-elles selon le profil ?
+**La réponse mesurée : presque pas.** Quatre domaines officiels sur 134 sources.
+
+**Ce qui entre.** 21 sources officielles, lues une par une avec leur robots.txt : la Direction des
+Bourses du Bénin, Campus France, l'ONU, le FNUAP, l'OIM, l'OIT, l'UIT, l'UNESCO, l'ONUDI, le CICR,
+l'Union africaine, Enabel, LuxDev, Expertise France, EURAXESS, le Guichet-Emplois du Canada et les
+agences de l'emploi du Togo, du Cameroun, du Nigéria, du Tchad et du Mali. Plus un registre de
+198 pays : 114 ont au moins un portail d'État vérifié, les autres sont reconnus, sans plus.
+
+**Ce qu'on a trouvé en cherchant pourquoi rien n'arrivait.**
+- La recherche ne regardait que les **80 dernières annonces** reçues. L'ONU en publie 513 d'un
+  coup : la brancher telle quelle aurait vidé la recherche de tout le reste.
+- « Infirmière » ne trouvait jamais « Nurse ». Le lexique couvre 80 métiers et domaines dans les deux
+  langues, du maçon à la sage-femme.
+- « Emploi au Gabon » cherchait **au Bénin** : dix pays seulement étaient reconnus.
+- Un Nigérian se voyait retirer les offres « for Nigerians », à cause d'un accent. Un numéro de
+  Guinée-Bissau était rangé en Guinée, un numéro de RD Congo au Congo.
+- Le filtre de nationalité passait **après** la coupe à dix, et ne nommait que cinq nationalités.
+- Les annonces collectées n'étaient pas lues du tout si la recherche web était coupée.
+- La réponse de secours appelait « officiels » LinkedIn, Indeed et Jobberman, et donnait la même
+  liste pour la Turquie et le Japon.
+- Les dates de l'ONU sont américaines : « 01/03 » est le 3 janvier.
+- La date limite des articles est souvent plus bas que les 300 caractères qu'on gardait. On lit
+  l'article entier, et on ne retient la date que si elle est seule.
+
+**Ce que la personne voit.** « 🏛️ source officielle » sur l'annonce, la clôture donnée par la
+source et non par l'IA, et le portail de l'État du pays demandé.
+
+**Mesuré sur 3 076 vraies annonces, 15 profils inventés** (infirmière, maçon, couturière, chauffeur,
+étudiante en droit…) : l'ancien moteur rendait 0 à 8 annonces **en tout**, 12 profils ou plus sur 15
+repartaient sans rien. Le nouveau en rend 82, dont 44 officielles, et aucun profil ne repart sans
+rien. Temps de tri : 119 ms au pire, dans un fil à part.
+
+**Ce qui reste faible, à dire franchement.** La sage-femme n'a qu'une annonce, l'agronome deux, la
+couturière trois : le classement ne crée pas d'offres, il en manque. Les organismes internationaux
+publient peu de métiers manuels. L'Algérie, la Tunisie, la Chine et l'Arabie saoudite n'ont pas
+répondu depuis notre session.
+
+**Tests** : `tests/test_sources_officielles.py` et `tests/test_pertinence.py`, +43. Suite complète :
+1724 passed, 1 skipped.
+
+**Non mesuré** : l'effet sur les vraies conversations, et la lecture des nouvelles sources **depuis
+le serveur**. `careers.un.org` a fini par nous refuser après plusieurs lectures rapprochées : une
+lecture par collecte, pas davantage.
+
+**Trouvé au passage, pas corrigé ici** : deux tests de `test_routage.py` échouent si on lance
+certains fichiers sans les autres. Même échec sur la v4.64 : un test antérieur laisse la base
+dans un autre état. La suite complète, celle de la CI, passe.
+
 ## v4.64 — Un lien WhatsApp qui disait bonjour, et qui n'effaçait plus rien
 
 **Le constat du Propriétaire, le 22 décembre.** En ouvrant le lien du statut WhatsApp du jour,

@@ -2696,7 +2696,7 @@ def test_tier_query_counts():
     assert main._TIER_QUERIES["admin"] >= 6   # "le plus possible" pour l'admin
 
 def test_feed_candidates_filtre_par_type(monkeypatch):
-    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, prefer_scope=None: [
+    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, **_: [
         {"titre": "Emploi dev", "url": "https://a.co/1", "resume": "x", "type": "emploi", "scope": "both"},
         {"titre": "Bourse master", "url": "https://b.co/2", "resume": "y", "type": "bourse", "scope": "intl"},
     ])
@@ -2731,7 +2731,7 @@ def test_run_osint_multirequete_integration(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "tavily_search", fake_tavily)
     monkeypatch.setattr(main, "semantic_scores", fake_sem)
     monkeypatch.setattr(main, "call_groq", fake_groq)
-    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, prefer_scope=None: [])
+    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, **_: [])
     monkeypatch.setattr(main.opp_store, "feedback_delta", lambda *a, **k: 0)
     monkeypatch.setattr(main, "SHORT_LINK_BASE", "https://api.example")
     profil = {"preferences": {"objectif": "travailler", "mots_cles": "python", "pays_cibles": "Canada"}}
@@ -2842,7 +2842,7 @@ def test_run_osint_filtre_type_emploi(monkeypatch):
     monkeypatch.setattr(main, "tavily_search", fake_tavily)
     monkeypatch.setattr(main, "semantic_scores", fake_sem)
     monkeypatch.setattr(main, "call_groq", fake_groq)
-    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, prefer_scope=None: [])
+    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, **_: [])
     monkeypatch.setattr(main.opp_store, "feedback_delta", lambda *a, **k: 0)
     # demande explicite d'emploi -> la bourse doit être écartée même si mieux notée
     res = _run(main.run_osint({"preferences": {"objectif": "tous"}}, "je cherche un emploi", "u1", tier="free"))
@@ -3213,7 +3213,7 @@ def test_run_osint_local_depuis_numero(monkeypatch):
     monkeypatch.setattr(main, "tavily_search", fake_tavily)
     monkeypatch.setattr(main, "semantic_scores", fake_sem)
     monkeypatch.setattr(main, "call_groq", fake_groq)
-    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, prefer_scope=None: [])
+    monkeypatch.setattr(main.opp_store, "search_sources", lambda kws, **_: [])
     monkeypatch.setattr(main.opp_store, "feedback_delta", lambda *a, **k: 0)
     # numéro ivoirien, emploi local (pas remote, pas de pays précisé) -> requêtes doivent viser la Côte d'Ivoire
     profil = {"preferences": {"objectif": "travailler", "mots_cles": "développeur"}}
