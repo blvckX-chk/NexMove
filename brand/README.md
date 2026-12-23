@@ -22,7 +22,7 @@ il allait donc sur **dans**, le mot le plus vide de la phrase. Relevé par le Pr
 | 05 | Un **visa** ne **s'achète pas**. | nom + verbe (« ne » reste noir) |
 | 07 | Ton **scan** fait **12 Mo**. La limite est à **2**. | le contraste EST le message |
 | 09 | **Dis-le** dans le **bot**. | verbe + nom |
-| 12 | Les **recrutements** de **l'État**. | nom + nom (« de » reste noir) |
+| 12 | Les **recrutements** de **gouv.bj**. | nom + nom (« de » reste noir) |
 | 13 | Un **métier**, ça **s'apprend**. | nom + verbe |
 
 `tests/test_affiches_couleur.py` interdit la chose précise qui s'était produite : un groupe

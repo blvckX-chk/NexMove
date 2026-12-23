@@ -102,7 +102,17 @@ def _stat(nom: str) -> dict:
 # C'est la différence qu'on code ici.
 _STATUT_NON_TRANSITOIRE = {401: "cle_refusee", 402: "credits_epuises", 403: "acces_refuse"}
 _FOURNISSEURS_BLOQUES: dict = {}
+# 23/12/2026 — Cerebras, premier de la cascade, a répondu 402. Il était rappelé à CHAQUE message :
+# un aller-retour perdu avant toute réponse, tant que personne ne paie. Un fournisseur bloqué
+# passe donc en DERNIER pendant ce délai, puis on le réessaie à sa place. En dernier et non
+# écarté : si tous les autres tombent, il reste une chance.
+_PAUSE_BLOQUE_S = 600
+_REFUS_A: dict = {}        # nom -> instant du dernier refus, pour la mise en pause
 _ALERTE_CB = None
+
+
+def _en_pause(nom: str) -> bool:
+    return nom in _FOURNISSEURS_BLOQUES and time.monotonic() - _REFUS_A.get(nom, 0) < _PAUSE_BLOQUE_S
 
 
 def set_alerte_fournisseur(cb) -> None:
@@ -129,6 +139,7 @@ def _signaler(nom: str, code: int, detail: str) -> None:
     _FOURNISSEURS_BLOQUES[nom] = {"code": code, "motif": motif, "detail": detail[:200],
                                   "depuis": (deja or {}).get("depuis")
                                   or datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    _REFUS_A[nom] = time.monotonic()
     if deja and deja.get("code") == code:
         return
     if _ALERTE_CB:
@@ -327,6 +338,7 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
     # Compte gratuit : on retire les fournisseurs PREMIUM (même logique, modèles gratuits).
     if not _premium_allowed():
         providers = [p for p in providers if p["name"] not in _PREMIUM_PROVIDER_NAMES]
+    providers = sorted(providers, key=lambda p: _en_pause(p["name"]))   # tri stable
     for prov in providers:
         if not prov["key"]:
             continue

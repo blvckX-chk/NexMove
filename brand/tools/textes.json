@@ -55,9 +55,9 @@
     "b": "Dis ce que tu fais, avec tes mots : « je suis maçon, il y a du travail ? », « je veux une formation en couture ». Il cherche sur des sources réelles, au Bénin et ailleurs, et note chaque offre selon ton profil. Pas de CV ? Il t'en fait un."
   },
   "12": {
-    "k": "Sources locales",
-    "t": "Les *recrutements*|de *l'État*.",
-    "b": "Les avis de recrutement publiés sur gouv.bj arrivent dans le bot, avec le lien vers la page officielle. Les avis de marché sont écartés : tu cherches un poste, pas un appel d'offres. Plusieurs autres sources béninoises à côté, et les sites régionaux quand tu vises plus loin."
+    "k": "Sources officielles",
+    "t": "Les *recrutements*|de *gouv.bj*.",
+    "b": "Les avis de recrutement publiés sur gouv.bj arrivent dans le bot, avec le lien vers la page officielle. Les avis de marché sont écartés : tu cherches un poste, pas un appel d'offres. Et si tu vises plus loin, il lit aussi des offres d'organismes de l'ONU et d'agences publiques de l'emploi d'autres pays."
   },
   "13": {
     "k": "Se former, pas seulement postuler",

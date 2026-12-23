@@ -71,7 +71,7 @@ def test_le_jsonld_reste_un_json_valide():
 # sous une autre forme. Un chiffre faux sur une page publique est pire qu'un chiffre absent :
 # il engage, et personne ne le relit.
 #
-# FORME CHOISIE : la page annonce un PLANCHER (« plus de 120 », « près de 20 »), et le test
+# FORME CHOISIE : la page annonce un PLANCHER (« plus de 170 », « plus de 130 »), et le test
 # vérifie que la réalité est au-dessus. Un chiffre exact serait faux au prochain ajout de
 # source ; un plancher reste vrai pendant que le catalogue grandit, et le test n'attrape que
 # le cas où il devient faux — celui qui compte.
@@ -86,7 +86,7 @@ def _main():
 
 
 def test_le_nombre_de_sources_annonce_au_public_est_vrai():
-    """« Plus de 120 sources » doit rester en dessous du compte réel. Si le catalogue tombe
+    """« Plus de 170 sources » doit rester en dessous du compte réel. Si le catalogue tombe
     sous ce plancher, la vitrine ment et la CI doit le dire avant un visiteur."""
     import re
     src = PAGE.read_text(encoding="utf-8")
@@ -100,17 +100,17 @@ def test_le_nombre_de_sources_annonce_au_public_est_vrai():
 
 
 def test_le_nombre_de_pays_annonce_au_public_est_vrai():
-    """« Près de 20 pays » = l'union des pays couverts, DÉDOUBLONNÉE. C'est ce dédoublonnage
-    qui manquait : le compte brut donnait 20 en comptant le Nigeria deux fois."""
-    main = _main()
-    pays = {p.strip().lower().replace("é", "e")
-            for p in list(main.VISA_DB) + list(main.LOCAL_JOB_SOURCES) if p != "default"}
-    assert len(pays) >= 19, (
-        f"la vitrine annonce « près de 20 pays » et il n'y en a que {len(pays)} distincts : "
-        f"{sorted(pays)}")
-    assert "près de 20 pays" in PAGE.read_text(encoding="utf-8"), (
-        "la formulation a changé : si la couverture dépasse nettement 20 pays, réécris la page "
-        "ET ce test plutôt que de laisser « près de 20 » devenir un euphémisme")
+    """La page disait « près de 20 pays ». Depuis la v4.66, 136 pays ont un portail d'État dans
+    le code : l'ancienne phrase était devenue un euphémisme, et ce test demandait de la réécrire.
+    Compté par code ISO, donc un pays ne peut plus compter deux fois sous deux orthographes."""
+    import re
+    _main()
+    import sources_officielles
+    annonces = [int(n) for n in re.findall(r"plus de (\d+) pays", PAGE.read_text(encoding="utf-8"))]
+    assert annonces, "la vitrine n'annonce plus de nombre de pays, ou sa formulation a changé"
+    reel = len([iso for iso, liste in sources_officielles.PORTAILS.items() if liste])
+    for n in annonces:
+        assert reel > n, f"la vitrine annonce « plus de {n} pays », le code n'en a que {reel}"
 
 
 def test_la_vitrine_annonce_ce_que_le_produit_sait_vraiment_faire():

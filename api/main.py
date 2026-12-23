@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.66"
+VERSION         = "4.67"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -407,7 +407,7 @@ class MobilityRequest(BaseModel):
 from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_allow_premium,
                  build_profile_consensus, profile_source_hash,
                  analyze_screenshot_vision, analyze_image_question, extract_text_vision,
-                 transcribe_audio, _embeddings_available, _LLM_PROVIDERS,
+                 transcribe_audio, _embeddings_available, _LLM_PROVIDERS, _STATUT_NON_TRANSITOIRE,
                  GEMINI_API_KEY, TCHAVI_API_KEY,
                  set_alerte_fournisseur, fournisseurs_bloques)
 # Ré-exportés seulement : main ne les appelle pas, les tests les atteignent sous `main.X`.
@@ -17774,6 +17774,11 @@ _MOTIF_FOURNISSEUR = {
 }
 
 
+def _fermer_blocage(nom: str) -> bool:
+    """Referme l'épisode de panne de ce fournisseur. Vrai si c'est nous qui l'avons refermé."""
+    return any([cache.rendre(f"_fournisseur_bloque:{nom}:{code}") for code in _STATUT_NON_TRANSITOIRE])
+
+
 async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: str) -> None:
     """Prévient l'admin qu'un fournisseur IA ne répond plus pour une raison qui ne passera pas
     toute seule. Branché sur `llm.set_alerte_fournisseur` au démarrage.
@@ -17784,8 +17789,14 @@ async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: st
     précisément le genre de panne qu'on ne voit pas sans alerte.
     """
     premium = nom.split("-")[0] in ("tchavi", "openrouter")
+    # `llm.py` compte les épisodes dans SA mémoire, or il y a deux workers : sans ce passage par
+    # la base, chacun annoncerait la même panne, puis le même rétablissement.
     if motif == "retabli":
+        if not _fermer_blocage(nom):
+            return
         await _alert_admin(f"✅ *{nom} répond de nouveau.* La cascade IA est revenue à la normale.")
+        return
+    if not cache.prendre(f"_fournisseur_bloque:{nom}:{code}", ttl=30 * 86400):
         return
     quoi = _MOTIF_FOURNISSEUR.get(motif, f"refus {code}")
     suite = ("\n\nLe bot continue de répondre : la cascade est passée aux modèles gratuits. "
@@ -17888,8 +17899,12 @@ async def _startup_alert():
     # être posée même sans admin Telegram, sinon un ADMIN_CHAT_ID ajouté plus tard ne recevrait rien.
     set_alerte_fournisseur(_alerte_fournisseur_bloque)
     try:
-        if (_ADMIN_IDS or ADMIN_CHAT_ID) and TELEGRAM_TOKEN and not cache.get("_startup_ping"):
-            cache.set("_startup_ping", 1, ttl=90)   # évite le doublon entre les 2 workers uvicorn
+        # Un redémarrage rouvre les épisodes : mieux vaut redire une panne que la taire.
+        for f in _LLM_PROVIDERS:
+            for nom in (f["name"], f["name"] + "-gen"):
+                _fermer_blocage(nom)
+        # `prendre` et non get + set : un seul des 2 workers uvicorn l'obtient.
+        if (_ADMIN_IDS or ADMIN_CHAT_ID) and TELEGRAM_TOKEN and cache.prendre("_startup_ping", ttl=90):
             warn = []
             if (WHATSAPP_TOKEN or MESSENGER_TOKEN) and not META_APP_SECRET:
                 warn.append("⚠️ `META_APP_SECRET` absent : webhooks WhatsApp/Messenger NON signés "

@@ -188,3 +188,79 @@ def test_lexception_porte_le_code():
     assert b.code == 402 and b.nom == "tchavi"
     assert "insufficient credits" in b.detail
     assert "402" in str(b)
+
+
+# ── 4 · Deux workers, un seul message (v4.67) ────────────────────────────────────────────────
+
+def _cache(tmp_path):
+    import db
+    return db.Cache(str(tmp_path / "c.db"))
+
+
+def test_une_reservation_na_quun_gagnant_meme_en_simultane(tmp_path):
+    """Le 23/12/2026, l'admin a reçu deux fois « NexMove en ligne » : `get` puis `set`, et les
+    deux workers lisaient « absent » en même temps."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    c = _cache(tmp_path)
+    for tour in range(20):
+        depart = Barrier(8)
+
+        def worker(_, depart=depart, cle=f"ping{tour}"):
+            depart.wait()
+            return c.prendre(cle, ttl=90)
+        with ThreadPoolExecutor(8) as ex:
+            assert sum(ex.map(worker, range(8))) == 1
+
+
+def test_une_reservation_expiree_se_reprend_et_une_rendue_aussi(tmp_path):
+    c = _cache(tmp_path)
+    assert c.prendre("k", ttl=-1) and c.prendre("k", ttl=90) and not c.prendre("k", ttl=90)
+    assert c.rendre("k") and not c.rendre("k")
+    assert c.prendre("k", ttl=90)
+
+
+def test_deux_workers_nannoncent_la_panne_et_le_retour_quune_fois(tmp_path, monkeypatch):
+    import main
+    envoyes = []
+
+    async def faux(texte):
+        envoyes.append(texte)
+    monkeypatch.setattr(main, "cache", _cache(tmp_path))
+    monkeypatch.setattr(main, "_alert_admin", faux)
+
+    async def _scenario():
+        for _ in range(2):                                   # chaque worker, de son côté
+            await main._alerte_fournisseur_bloque("cerebras", 402, "credits_epuises", "x")
+        await main._alerte_fournisseur_bloque("cerebras", 401, "cle_refusee", "x")   # autre problème
+        for _ in range(2):
+            await main._alerte_fournisseur_bloque("cerebras", 0, "retabli", "")
+        await main._alerte_fournisseur_bloque("cerebras", 402, "credits_epuises", "x")  # nouvel épisode
+    asyncio.run(_scenario())
+    assert ["402" in t or "401" in t for t in envoyes] == [True, True, False, True], envoyes
+
+
+# ── 5 · Un fournisseur bloqué ne ralentit pas chaque réponse (v4.67) ─────────────────────────
+
+def test_un_fournisseur_bloque_passe_en_dernier_puis_est_reessaye(monkeypatch):
+    appels = []
+
+    async def faux(prov, *a, **k):
+        appels.append(prov["name"])
+        if prov["name"] == "un":
+            raise llm._LLMBloque("un", 402, "payment required")
+        return "ok"
+    monkeypatch.setattr(llm, "_llm_openai", faux)
+    monkeypatch.setattr(llm, "SMART_LEAD_PROVIDER", "")
+    monkeypatch.setattr(llm, "_LLM_PROVIDERS", [
+        {"name": n, "key": "k", "model": "m", "api": "openai", "max_ctx": 99999, "url": ""}
+        for n in ("un", "deux")])
+
+    def demande():
+        appels.clear()
+        assert asyncio.run(llm.call_groq("s", "u", json_mode=False)) == "ok"
+        return list(appels)
+    assert demande() == ["un", "deux"]
+    assert demande() == ["deux"], "bloqué : on ne paie plus l'aller-retour à chaque message"
+    llm._REFUS_A["un"] -= llm._PAUSE_BLOQUE_S + 1
+    assert demande() == ["un", "deux"], "le délai passé, on le réessaie à sa place"

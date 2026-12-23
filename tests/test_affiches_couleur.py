@@ -18,7 +18,7 @@ Ses exemples, qui sont la référence :
     08  « Ce qu'il ne *fera pas*. »             le verbe nié en entier, « ne » reste noir
     09  « *Dis-le* dans le *bot*. »             verbe + nom ; « dans » redevient noir
     10  « Pas de *CV* ? *Il en fait un.* »      nom + la réponse entière
-    12  « Les *recrutements* de *l'État*. »     nom + nom ; « de » reste noir
+    12  « Les *recrutements* de *gouv.bj*. »   nom + nom ; « de » reste noir
     13  « Un *métier*, ça *s'apprend*. »        nom + verbe
 
 Ce test ne juge pas le goût. Il interdit UNE chose, celle qui s'était produite : qu'un groupe

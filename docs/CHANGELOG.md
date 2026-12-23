@@ -2,6 +2,38 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.67 — Un seul message pour deux workers, et l'affiche 12 à jour
+
+**La capture du Propriétaire, le 23 décembre** : « NexMove en ligne » reçu deux fois à la même
+minute, puis Cerebras bloqué, HTTP 402.
+
+**Le doublon.** Les deux workers lisaient « personne n'a encore prévenu » avant que l'un l'écrive.
+`Cache.prendre` réserve en une seule instruction SQLite : un seul gagnant. La même faiblesse
+touchait l'alerte « fournisseur bloqué », comptée dans la mémoire de chaque worker : elle promettait
+« une seule alerte par épisode » et pouvait en envoyer deux. Corrigée avec le même outil, au
+blocage comme au rétablissement. Un redémarrage rouvre l'épisode : une panne redite vaut mieux
+qu'une panne tue.
+
+**Le 402.** La documentation de Cerebras, lue le 23 décembre, dit qu'il n'y a pas d'offre gratuite
+permanente : un crédit d'essai, puis l'accès s'arrête jusqu'à un achat. Premier de la cascade, il
+était donc rappelé pour rien à chaque message. Un fournisseur bloqué passe maintenant en dernier
+pendant dix minutes, puis on le réessaie à sa place.
+
+**L'affiche 12**, titre validé par le Propriétaire : « Les recrutements de gouv.bj ». Elle disait
+« de l'État », plus large que ce qu'on lit. Son texte cite les organismes de l'ONU et les agences
+publiques de l'emploi, ajoutés en v4.65 et v4.66.
+
+**La vitrine** annonçait « plus de 120 sources » et « près de 20 pays ». Elle dit « plus de 170
+sources » (178 actives) et « le portail officiel pour plus de 130 pays » (136). Les tests comparent
+ces deux planchers au code.
+
+**Écarté** : Jooble. Le Propriétaire rapporte que l'inscription demande un numéro américain.
+
+**Tests** : quatre de plus dans `tests/test_alerte_fournisseur.py`. Suite complète : 1777 passed,
+1 skipped.
+
+**Non mesuré** : le temps gagné par message sur le serveur, faute d'y avoir accès.
+
 ## v4.66 — Tous les continents, toutes les nationalités, et les portes ouvertes d'à côté
 
 **La demande du Propriétaire, le 23 décembre** : contourner le blocage des sites écartés, couvrir
