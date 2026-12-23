@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import date
+from datetime import date, datetime, timezone
 from html import unescape
 from urllib.parse import unquote, urlparse
 
@@ -875,7 +875,7 @@ def lire_campusbourses(data: dict, aujourdhui: date | None = None) -> list:
     au lieu de deviner. Les programmes clos sont écartés ici. Le 23/12/2026, l'annuaire en
     servait 378, dont 348 clos : les garder aurait fait postuler dans le vide.
     """
-    jour = (aujourdhui or date.today()).isoformat()
+    jour = (aujourdhui or datetime.now(timezone.utc).date()).isoformat()
     out = []
     for p in (data or {}).get("programs") or []:
         fin = str(p.get("endAt") or "")[:10]

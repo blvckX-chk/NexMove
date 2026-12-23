@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "api"))
-import sources_officielles as so  # noqa: E402
+import sources_officielles as so
 
 AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
@@ -30,8 +30,10 @@ AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) 
 def lit(url: str, delai: int = 20) -> dict:
     """Une lecture, certificat vérifié. curl : il suit les redirections comme un navigateur."""
     try:
-        r = subprocess.run(
-            ["curl", "-sL", "--compressed", "-m", str(delai), "--max-filesize", "8000000", "-A", AGENT,
+        # Pas d'interpréteur de commandes, et les adresses viennent du registre, jamais d'un
+        # utilisateur : rien d'extérieur n'entre dans cette ligne.
+        r = subprocess.run(  # noqa: S603
+            ["curl", "-sL", "--compressed", "-m", str(delai), "--max-filesize", "8000000", "-A", AGENT,  # noqa: S607
              "-w", "\n@@%{http_code} %{url_effective}", url],
             capture_output=True, timeout=delai + 5)
     except (subprocess.TimeoutExpired, OSError):
