@@ -598,7 +598,41 @@ om|emploi|Ministère du Travail d'Oman|https://www.mol.gov.om/
 ae|emploi|Portail officiel des Émirats, emploi|https://u.ae/en/information-and-services/jobs
 bh|emploi|Ministère du Travail de Bahreïn|https://www.mol.gov.bh/
 au|emploi|Workforce Australia|https://www.workforceaustralia.gov.au/
+dz|etudes|Ministère de l'Enseignement supérieur d'Algérie|https://www.mesrs.dz/
+tn|emploi|Ministère de l'Emploi de Tunisie|https://www.emploi.gov.tn/
+ga|emploi|PNPE, pôle de l'emploi du Gabon|https://pnpe.ga/
+ga|emploi|Ministère de la Fonction publique du Gabon|https://www.fonction-publique.gouv.ga/
+mg|etudes|Ministère de l'Enseignement supérieur de Madagascar|https://www.mesupres.gov.mg/
+mr|etudes|Ministère de l'Enseignement supérieur de Mauritanie|https://www.mesrs.gov.mr/
+ug|emploi|Ministère de la Fonction publique d'Ouganda|https://www.publicservice.go.ug/
+zm|etudes|HELSB, prêts et bourses de Zambie|https://www.helsb.gov.zm/
+na|etudes|NSFAF, aide aux étudiants de Namibie|https://www.nsfaf.na/
+gb|emploi|Find a job, service public britannique|https://www.gov.uk/find-a-job
+al|emploi|AKPA, agence de l'emploi d'Albanie|https://akpa.gov.al/
+ar|emploi|Ministère du Travail d'Argentine|https://www.argentina.gob.ar/trabajo
+ar|etudes|Campus Argentina Global, bourses|https://www.argentina.gob.ar/educacion/campusglobal
+co|etudes|Minciencias, appels et bourses de Colombie|https://www.minciencias.gov.co/
+ec|etudes|SENESCYT, services aux étudiants d'Équateur|https://siau.senescyt.gob.ec/
+gt|emploi|Ministère du Travail du Guatemala|https://www.mintrabajo.gob.gt/
+gy|emploi|Ministère du Travail du Guyana|https://labour.gov.gy/
+cn|etudes|Campus China, bourses du gouvernement chinois|https://www.campuschina.org/
+sa|emploi|Ministère des Ressources humaines d'Arabie saoudite|https://hrsd.gov.sa/en
+sa|etudes|Bourses des universités publiques saoudiennes|https://moe.gov.sa/en/education/admission-and-registration/publicuniversitiesscholarships
+pk|emploi|Ministère des Pakistanais de l'étranger et des Ressources humaines|https://ophrd.gov.pk/
+ph|emploi|Department of Migrant Workers (Philippins partant travailler à l'étranger)|https://dmw.gov.ph/
+ph|etudes|TESDA, formation professionnelle des Philippines|https://www.tesda.gov.ph/
+th|etudes|TICA, bourses de coopération de Thaïlande|https://tica-thaigov.mfa.go.th/en/
+am|emploi|Ministère du Travail d'Arménie|https://www.mlsa.am/
+ge|etudes|Ministère de l'Éducation de Géorgie|https://www.mes.gov.ge/
+nz|emploi|NZ Government Jobs|https://jobs.govt.nz/
+nz|etudes|Manaaki, bourses du gouvernement néo-zélandais|https://www.mfat.govt.nz/en/aid-and-development/new-zealand-government-scholarships
+de|emploi|Make it in Germany, travailler en Allemagne|https://www.make-it-in-germany.com/en/
 """
+
+# Deux de ces portails montrent un mur aux robots et s'ouvrent dans un navigateur : Campus China
+# (HTTP 412) et Make it in Germany. On ne les LIT pas, on y ENVOIE la personne. Leur adresse est
+# confirmée ailleurs : l'ambassade de Chine aux États-Unis donne campuschina.org comme site de
+# candidature des bourses 2027-2028 (relevé le 23/12/2026).
 
 PORTAILS: dict[str, list] = {}
 for _l in _TABLE_PORTAILS.strip().splitlines():
@@ -609,12 +643,11 @@ for _l in _TABLE_PORTAILS.strip().splitlines():
 # (connexion coupée, certificat invalide, 403, 503). On ne les propose pas. Ils sont nommés
 # pour être re-sondés depuis le serveur : un refus vu d'un centre de données n'est pas une mort.
 PORTAILS_NON_LUS = {
-    "de": "https://www.make-it-in-germany.com/fr/",   # mur anti-robot, s'ouvre dans un navigateur
     "dz": "https://www.anem.dz/", "ma": "https://www.anapec.org/",
     "tn": "https://www.emploi.nat.tn/", "bw": "https://www.gov.bw/",
     "zm": "https://www.mlss.gov.zm/", "ug": "https://www.psc.go.ug/",
     "mr": "https://techghil.mr/", "bf": "https://www.anpe.bf/",
-    "gb": "https://findajob.dwp.gov.uk/", "cn": "https://www.campuschina.org/",
+    "gb": "https://findajob.dwp.gov.uk/",
     "pk": "https://www.hec.gov.pk/", "ph": "https://philjobnet.gov.ph/",
     "co": "https://www.serviciodeempleo.gov.co/", "ec": "https://encuentraempleo.trabajo.gob.ec/",
     "gt": "https://tuempleo.mintrabajo.gob.gt/", "th": "https://www.doe.go.th/",
@@ -629,6 +662,8 @@ ORGANISMES = [
     {"titre": "Nations unies, carrières", "url": "https://careers.un.org/", "besoin": "emploi"},
     {"titre": "Union africaine, carrières", "url": "https://jobs.au.int/", "besoin": "emploi"},
     {"titre": "PNUD, offres d'emploi", "url": "https://jobs.undp.org/cj_view_jobs.cfm", "besoin": "emploi"},
+    {"titre": "HCR, carrières", "url": "https://www.unhcr.org/careers", "besoin": "emploi"},
+    {"titre": "PAM, offres d'emploi", "url": "https://www.wfp.org/careers/job-openings", "besoin": "emploi"},
     {"titre": "UNICEF, offres d'emploi", "url": "https://jobs.unicef.org/jobs/search", "besoin": "emploi"},
     {"titre": "Banque mondiale, bourses", "url": "https://www.worldbank.org/en/programs/scholarships", "besoin": "etudes"},
     {"titre": "Banque islamique de développement, bourses", "url": "https://www.isdb.org/scholarships", "besoin": "etudes"},
@@ -755,6 +790,16 @@ def reserve_aux_nationaux(titre: str, resume: str = "", organisme: bool = False)
     return organisme and bool(_RE_NATIONAUX_ORG.search(plie(titre)))
 
 
+# Un site d'emploi du Golfe dit la région, pas le pays : on garde ce qu'il dit, sans deviner.
+GOLFE = frozenset(("sa", "ae", "qa", "kw", "bh", "om"))
+REGION_GOLFE = "Pays du Golfe"
+
+# « NO SPONSORSHIP » : l'employeur ne fera pas de visa de travail. Mesuré le 23/12/2026 : c'était
+# la première offre servie à une infirmière de Lagos qui vise le Royaume-Uni.
+_RE_SANS_VISA = re.compile(r"\bno (?:visa )?sponsorship|sponsorship (?:is )?(?:not|un)[ -]?(?:available|offered|provided)|"
+                           r"\b(?:unable|not able) to (?:offer |provide )?(?:visa )?sponsor|does not (?:offer |provide )?(?:visa )?sponsor", re.I)
+
+
 def refus(offre: dict, candidat: dict) -> str:
     """Raison qui ferme cette offre à ce candidat, "" si elle lui reste ouverte.
 
@@ -770,6 +815,8 @@ def refus(offre: dict, candidat: dict) -> str:
     eligibles = {x for x in str(offre.get("eligibles") or "").split(",") if x}
     if iso and eligibles and iso not in eligibles:
         return "nationalité hors de la liste officielle"
+    if chez_lui and lieu and lieu not in chez_lui and _RE_SANS_VISA.search(f"{titre} | {resume}"):
+        return f"pas de visa de travail ({nom_pays(lieu)})"
     if iso and lieu and lieu != iso and reserve_aux_nationaux(titre, resume, org):
         return f"réservé aux ressortissants ({nom_pays(lieu)})"
     if chez_lui and org and lieu and lieu not in chez_lui and _RE_LOCAUX.search(f"{titre} | {resume[:120]}"):
@@ -964,15 +1011,22 @@ def lire_oracle(data: dict, base: str, site: str) -> list:
     return out
 
 
-def lire_plan_du_site(xml: str, motif: str) -> list:
+def lire_plan_du_site(xml: str, motif: str, limite: int = 0) -> list:
     """Offres nommées dans un sitemap : le titre vit dans l'adresse.
 
     Pour l'Union africaine et l'OIT, dont la page de liste est construite en JavaScript et dont
     le flux RSS (/services/) est interdit par robots.txt. Le plan du site, lui, est publié
     exprès pour les robots. Pas de date : son <lastmod> date la carte, pas l'annonce.
+    `limite` : ne garder que les adresses touchées le plus récemment. careersingulf.com publie
+    16 675 annonces dans son plan, archives comprises : tout prendre remplirait le pool deux fois.
     """
     out, vus = [], set()
-    for bloc in re.findall(r"<url>(.*?)</url>", xml or "", re.S):
+    blocs = re.findall(r"<url>(.*?)</url>", xml or "", re.S)
+    if limite:
+        blocs = [b for b in blocs if (m := re.search(r"<loc>\s*([^<]+?)\s*</loc>", b)) and re.search(motif, unescape(m.group(1)))]
+        blocs.sort(key=lambda b: (re.search(r"<lastmod>([^<]+)", b) or ["", ""])[1], reverse=True)
+        blocs = blocs[:limite]
+    for bloc in blocs:
         m = re.search(r"<loc>\s*([^<]+?)\s*</loc>", bloc)
         if not m:
             continue
@@ -983,6 +1037,8 @@ def lire_plan_du_site(xml: str, motif: str) -> list:
         vus.add(lien)
         titre = re.sub(r"\s+", " ", unquote(n.group(1)).replace("-", " ").replace("_", ".")).strip()
         titre = re.sub(r"(?: [A-Z]{2})? \d+$", "", titre)       # code postal ou de doublon collé
+        if titre.islower():
+            titre = titre[:1].upper() + titre[1:]
         if len(titre) < 8:
             continue
         # Ces adresses commencent par la ville : elle décrit le lieu, pas le poste.
@@ -991,6 +1047,70 @@ def lire_plan_du_site(xml: str, motif: str) -> list:
             lieu, titre = titre[:ville.end()], titre[ville.end():].strip(" -,")
         out.append({"titre": titre[:180], "url": lien, "resume": lieu, "date": "",
                     "pays": _LIEUX[ville.group(1)] if ville else (pays_dans(titre, phrase=False) or [""])[0]})
+    return out
+
+
+def lire_unicef(xml: str) -> list:
+    """Postes de l'UNICEF, lus dans le plan du site qu'il publie pour les robots.
+
+    Sa page de recherche a un mur anti-robot ; son plan, non, et son robots.txt l'annonce.
+    L'adresse se termine par le pays : « security-manager-p-4-ft-063635-abuja-nigeria-wcar-nigeria ».
+    Le numéro, le contrat et le bureau régional ne disent rien à personne : on les retire.
+    """
+    out = []
+    for o in lire_plan_du_site(xml, r"/jobs/([a-z0-9-]{12,})/?$"):
+        brut = o["url"].rstrip("/").rsplit("/", 1)[-1].replace("-", " ")
+        o["pays"] = (pays_dans(brut, phrase=False) or [""])[-1]
+        t = re.sub(r"\b(?:re advertisement|internal external|readvertisement|\d{5,}|wcar|esar|esaro|wcaro|eapro|lacro|ecaro|"
+                   r"ecamena|mena|menaro|rosa|req|ft|ta)\b", " ", brut, flags=re.I)
+        t = re.sub(r"\b(no|p|g|gs|d) (\d)\b", lambda m: f"{m.group(1).upper()}-{m.group(2)}", t)
+        t = re.sub(r"\s+", " ", t).strip()
+        mots = t.split()
+        if len(mots) > 2 and mots[-1] in mots[:-1]:       # « nigeria … nigeria »
+            t = " ".join(mots[:-1])
+        o["titre"] = (t[:1].upper() + t[1:])[:170]
+        o["resume"] = t[:300] if len(t) > 170 else ""     # « nationals only » vit souvent à la fin
+        out.append(o)
+    return out
+
+
+def lire_nhs(xml: str) -> list:
+    """NHS Jobs, le service public de santé britannique, par son API XML ouverte."""
+    out = []
+    for bloc in re.findall(r"<vacancyDetails>(.*?)</vacancyDetails>", xml or "", re.S):
+        def _v(nom, bloc=bloc):
+            m = re.search(rf"<{nom}>(.*?)</{nom}>", bloc, re.S)
+            return _texte(m.group(1)) if m else ""
+        titre, lien, qui = _v("title"), _v("url"), _v("employer")
+        if not titre or not lien.startswith("https://"):
+            continue
+        out.append({"titre": f"{titre} · {qui}"[:180] if qui else titre, "url": lien,
+                    "resume": " · ".join(x for x in (_v("location"), _v("salary"), _v("type"), _v("description")) if x)[:300],
+                    "date": _v("postDate")[:10], "deadline_iso": _v("closeDate")[:10], "pays": "gb"})
+    return out
+
+
+def lire_unvacancies(xml: str) -> list:
+    """Postes du système des Nations unies relayés par unvacancies.org.
+
+    C'est la voie qui remplace les portails fermés aux robots (PNUD, HCR, PAM, Banque mondiale).
+    On ne contourne rien : ce site indépendant OFFRE ce flux aux autres sites (« no account or
+    agreement »), son robots.txt autorise l'indexation avec renvoi, et chaque fiche mène au
+    portail officiel, où se fait la candidature. On dit donc « via unvacancies.org ».
+    """
+    out = []
+    for bloc in re.findall(r"<item>(.*?)</item>", xml or "", re.S):
+        def _v(nom, bloc=bloc):
+            m = re.search(rf"<{nom}(?: [^>]*)?>(.*?)</{nom}>", bloc, re.S)
+            return _texte(re.sub(r"<!\[CDATA\[|\]\]>", "", m.group(1))) if m else ""
+        titre, lien, org = _v("title"), _v("link"), _v("category")
+        if not titre or not lien.startswith("https://"):
+            continue
+        resume = re.sub(r"^Closes [^.]*\. ?", "", _v("description"))
+        out.append({"titre": titre[:180], "url": lien, "resume": resume[:300], "date": "",
+                    "deadline_iso": _v("schema:validThrough")[:10],
+                    "pays": (pays_dans(titre, phrase=False) or [""])[0],
+                    "organisme": f"{org} (via unvacancies.org)" if org else "Nations unies (via unvacancies.org)"})
     return out
 
 

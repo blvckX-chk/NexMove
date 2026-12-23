@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.65** · 23 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.66** · 23 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,16 +39,16 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 9 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne) |
-| Taille | ~22 700 lignes au total, dont **~17 700 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 10 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises) |
+| Taille | ~23 400 lignes au total, dont **~17 900 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
 | Fournisseurs IA | Cerebras → Groq → Gemini → OpenRouter → Tchavi, **en cascade** : si l'un tombe, le suivant prend le relais |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **1667**, exécutés en ~57 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 57, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1774**, exécutés en ~75 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 61, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -80,33 +80,44 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**155 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **146 actives** et 9 derrière une
-variable d'environnement. Par type, **sources actives** : **81 emplois**, 27 bourses,
-22 formations, 9 fellowships, 3 financements, 2 ONG, 2 bénévolat.
-Par portée : 5 locales, 115 mixtes, 26 purement
+**187 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **178 actives** et 9 derrière une
+variable d'environnement. Par type, **sources actives** : **111 emplois**, 27 bourses,
+22 formations, 9 fellowships, 3 financements, 3 ONG, 2 bénévolat, 1 stage.
+Par portée : 5 locales, 128 mixtes, 45 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
 purement local.
+
+**Plus 70 employeurs lus à la source** (v4.66, `api/employeurs.py`) : l'API ouverte de leur
+logiciel de recrutement (Greenhouse, Lever, Ashby, Recruitee, Breezy). 1 740 offres le 23/12/2026,
+sur tous les continents. C'est la réponse à « comment avoir les offres de LinkedIn » : LinkedIn
+interdit la lecture automatique et n'a pas d'API publique de recherche, mais beaucoup de ses
+annonces ne sont que la copie de celles-ci. Pour le reste, l'administrateur colle le texte et le
+lien d'un post dans `/offre`.
+
+**« Local » se juge par rapport à la personne**, pas au Bénin. Son pays se lit dans l'indicatif de
+son numéro, puis dans son CV, jamais dans un défaut : sans indice, NexMove le demande.
 
 **Sondé le 19/12/2026 : les 30 rubriques ajoutées ce jour-là servent toutes des éléments
 RÉCENTS**, et aucune source active du catalogue n'est gelée. La seule qui ne sert rien répond
 200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par choix assumé
 depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
 
-### Sources officielles : trois niveaux, à ne pas confondre (v4.65)
+### Sources officielles : trois niveaux, à ne pas confondre (v4.66)
 
 | Niveau | Ce que ça veut dire | Combien |
 |---|---|---|
-| **Lue** | NexMove collecte ses annonces | 23 sources : Bénin (gouv.bj, ANIP, Direction des Bourses), agences de l'emploi du Togo, Cameroun, Nigéria, Tchad et Mali, Campus France, ONU, FNUAP, OIM, OIT, UIT, UNESCO, ONUDI, CICR, Union africaine, Enabel, LuxDev, Expertise France, EURAXESS, Guichet-Emplois Canada |
-| **Orientée** | on ne lit pas, mais on donne le bon portail d'État, vérifié | 114 pays sur 198 |
-| **Reconnue** | le pays est compris dans une phrase, sans portail sûr à donner | les 84 autres |
+| **Lue** | NexMove collecte ses annonces | 33 sources : Bénin (gouv.bj, ANIP, Direction des Bourses), agences de l'emploi du Togo, Cameroun, Nigéria, Tchad et Mali, Campus France, ONU, FNUAP, OIM, OIT, UIT, UNESCO, ONUDI, CICR, Union africaine, Enabel, LuxDev, Expertise France, EURAXESS, Guichet-Emplois Canada, UNICEF (plan du site), NHS Jobs, service public suédois de l'emploi, et par le flux partenaire d'unvacancies.org : PNUD, HCR, PAM, stages de l'ONU |
+| **Orientée** | on ne lit pas, mais on donne le bon portail d'État, vérifié | 136 pays sur 198 |
+| **Reconnue** | le pays est compris dans une phrase, sans portail sûr à donner | les 62 autres |
 
-Pays avec un portail : Afrique 32/54, Europe 40/46, Amériques 19/35, Asie 22/49, Océanie 1/14.
+Pays avec un portail : Afrique 40/54, Europe 41/46, Amériques 24/35, Asie 29/49, Océanie 2/14.
 `python3 scripts/sonde-officiels.py` relit chaque adresse ; `--non-lus` retente les portails
 officiels connus qui ne répondaient pas depuis notre session, **à lancer depuis le serveur**.
-Refusés avec leur raison sous `SOURCE_CATALOG` : le PNUD (robots.txt), la BID (membres
-seulement), UNICEF, HCR, PAM et AUF (mur anti-robot).
+Refusés avec leur raison sous `SOURCE_CATALOG` : la BID (membres seulement), l'AUF, la BAD et le FMI
+(mur anti-robot, aucune autre voie trouvée). Le PNUD, le HCR et le PAM refusent toujours les robots
+chez eux : on passe par le relais qui offre leurs postes, et on dit « via unvacancies.org ».
 
 **Classement** : `api/pertinence.py`. Tout le pool est lu, le métier est cherché en français et
 en anglais, et ce qui ferme une offre (nationalité, niveau, années, poste interne, pays exclu)

@@ -254,7 +254,7 @@ _PAR_HOTE = 3          # sans plafond, un organisme qui publie 500 postes prend 
 _EMPLOYEUR = re.compile(r"^(?!.*multipostes)(.*\brecrutement\b.{8,}?) (pour (?:le |la |les |l'|une? |des ).*)$")
 
 
-@lru_cache(maxsize=10000)
+@lru_cache(maxsize=14000)      # plus que le plafond de lecture du pool (db.py), sinon il se vide en boucle
 def _plis(titre: str, resume: str) -> tuple:
     """(titre, résumé) prêts à comparer. Gardés en mémoire : le pool change deux fois par jour,
     les recherches le relisent en entier, et plier les accents coûtait plus que chercher."""
@@ -310,18 +310,29 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
                 raison = "annonce en " + {"es": "espagnol", "pt": "portugais"}[lg]
             elif lg and lg not in langues:
                 base -= 0.3
-        if not raison and garde and not garde(o):
-            raison = "filtre de l'appelant"
         if raison:
             if refuses is not None:
                 refuses.append((o, raison))
             continue
         lieu, portee = o.get("pays") or "", o.get("scope") or "both"
+        # « local » dépend de la personne. Le catalogue l'écrit pour le Bénin : pour une
+        # Sénégalaise, une offre de Dakar est locale et une offre de Cotonou ne l'est pas.
+        # Sans pays connu, on garde ce que dit la source : c'est à l'appelant de ne pas demander
+        # du « local » pour quelqu'un dont on ignore où il vit.
+        if chez_lui and portee == "local" and not lieu:
+            lieu = "bj"                       # annonces collectées avant que la source ne dise son pays
+        if lieu and chez_lui and (portee == "local" or o.get("type") in _POSTES):
+            portee = "local" if lieu in chez_lui else "intl" if portee == "local" else portee
         if prefer_scope and portee != "both":
             base += 0.6 if portee == prefer_scope else -0.5
-        if vises and lieu:
+        golfe = not lieu and str(o.get("resume") or "").startswith(so.REGION_GOLFE)
+        if golfe and vises:                   # le site dit la région, jamais le pays
+            base += 0.6 if vises & so.GOLFE else -0.5
+        elif golfe and chez_lui:
+            base += 0.35 if chez_lui & so.GOLFE else -0.3
+        elif vises and lieu:
             base += 0.6 if lieu in vises else -0.5
-        elif lieu:
+        elif lieu and chez_lui:               # sans savoir où vit la personne, rien n'est « loin »
             # Un poste local d'un autre pays est loin ; un organisme, lui, recrute partout.
             base += 0.35 if lieu in chez_lui else -0.1 if o.get("officiel") or o.get("type") not in _POSTES else -0.3
         if not a_distance and (vises or prefer_scope == "local") and any(
@@ -352,6 +363,12 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
         vus.add(cle)
         hote = urlparse(str(o.get("url") or "")).netloc.lower().removeprefix("www.")
         if hote and par_hote.get(hote, 0) >= _PAR_HOTE:
+            continue
+        # Le filtre de l'appelant se paie ICI, sur la douzaine d'offres qu'on allait servir, et non
+        # sur les huit cents qui parlaient du sujet : il prenait un tiers du temps (23/12/2026).
+        if garde and not garde(o):
+            if refuses is not None:
+                refuses.append((o, "filtre de l'appelant"))
             continue
         par_hote[hote] = par_hote.get(hote, 0) + 1
         out.append(o)

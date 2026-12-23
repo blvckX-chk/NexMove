@@ -2,6 +2,56 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.66 — Tous les continents, toutes les nationalités, et les portes ouvertes d'à côté
+
+**La demande du Propriétaire, le 23 décembre** : contourner le blocage des sites écartés, couvrir
+les autres continents, servir n'importe quel pays et pas seulement les Béninois, savoir quoi faire
+des annonces de LinkedIn, puis ajouter les sites privés.
+
+**Contourner, oui ; forcer, non.** Quand une page est fermée aux robots, on a cherché ce que
+l'éditeur ouvre lui-même à côté :
+- **UNICEF** : son plan du site, publié pour les robots, liste ses 223 postes.
+- **PNUD, HCR, PAM, stages de l'ONU** : le flux qu'unvacancies.org offre aux autres sites. On écrit
+  « via unvacancies.org » : ce n'est pas l'organisme qui parle.
+- **ReliefWeb** : le monde entier en un appel, au lieu de douze pays d'Afrique de l'Ouest.
+- **Restent sans voie** : AUF, BAD, FMI.
+
+**LinkedIn, franchement.** Son robots.txt interdit toute lecture automatique et il n'a pas d'API
+publique pour chercher des offres. Trois réponses :
+- **70 employeurs lus à la source**, dans le logiciel où ils publient avant LinkedIn : 1 740 offres,
+  de Moniepoint à Médecins Sans Frontières.
+- **`/offre` accepte un post collé tel quel** : titre, type, pays, clôture et lien sont lus sans IA.
+- **Un lien LinkedIn envoyé par un utilisateur** reçoit une explication et la marche à suivre, sans
+  consommer son quota.
+
+**32 sources de plus au catalogue**, lues une par une : Nigéria, Kenya, Ouganda, Afrique du Sud,
+RD Congo, Sénégal, Madagascar, Zimbabwe, Algérie, Égypte, pays du Golfe, Royaume-Uni, Suède,
+institutions de Bruxelles, Amérique latine. **136 pays sur 198 ont un portail d'État**, contre 114.
+
+**Plus personne n'est béninois par défaut.** Une personne qui n'avait rien dit l'était : une
+Haïtienne sur Telegram perdait les bourses ouvertes à Haïti. Le pays vient du numéro, du CV, ou
+d'une question. Et le filtre de nationalité jugeait sur le pays de résidence.
+
+**Mesuré sur le même pool, avant et après, 17 profils inventés de 15 pays** : 12 offres situées dans
+le bon pays avant, 36 après. Pool de 3 000 à 6 000 annonces, tri de 138 à 221 ms au pire.
+
+**Trouvé en mesurant, et corrigé :**
+- Une offre « NO SPONSORSHIP » sortait première pour une infirmière de Lagos visant Londres.
+- Écrire les annonces dans le pool bloquait le fil qui répond aux messages. Il ne bloque plus.
+- Un tiers du temps de tri partait dans un filtre passé sur des offres jamais servies.
+
+**Ce qui reste faible, à dire franchement.** Camerounais chauffeur, Marocain logisticien, sage-femme
+au Bénin : aucune offre dans leur pays. Les sites du Golfe disent la région, pas le pays. Rekrute, Bayt, Seek, emploi.ci et les autres sites fermés aux robots restent fermés, avec leur raison
+dans le code.
+
+**Écarté en route** : SmartRecruiters. Je l'ai interrogé avant de lire son robots.txt, qui l'interdit.
+Plus aucun appel, et rien de lui dans le code.
+
+**Tests** : `tests/test_employeurs.py`. Suite complète : 1773 passed, 1 skipped.
+
+**Non mesuré** : la lecture depuis le serveur, ReliefWeb mondial en réel (l'appname vit sur le
+serveur), et l'effet sur les vraies conversations.
+
 ## v4.65 — Les sources officielles d'abord, et la bonne pour chacun
 
 **La question du Propriétaire, le 23 décembre** : les sources officielles de chaque pays et des
