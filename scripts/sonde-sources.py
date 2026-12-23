@@ -51,15 +51,7 @@ async def _sonde(source: dict) -> dict:
     kind = source.get("kind")
     debut = time.time()
     try:
-        if kind == "html":
-            items = await main.fetch_html_listing(url, source["motif"])
-        elif kind == "json":
-            items = await main.fetch_json_listing(
-                url, source.get("chemin", "objects"), source.get("champs", {}),
-                base_liens=source.get("base_liens", ""),
-                titre_min=int(source.get("titre_min", 15)))
-        else:
-            items = await main.fetch_rss(url)
+        items = await main.lire_source(source)
         n = len(items)
         detail = ""
         if items and main.flux_gele(items):

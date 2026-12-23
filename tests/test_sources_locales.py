@@ -1079,20 +1079,24 @@ def test_un_financement_nest_pas_servi_a_qui_demande_un_emploi():
     Ce test ne porte pas sur les sources mais sur le FILTRE, parce que c'est lui le défaut :
     remettre demain « financement » dans la branche emploi referait exactement le même tort,
     quelles que soient les sources déclarées."""
-    import inspect
-    src = inspect.getsource(main._feed_candidates)
-    emploi = re.search(r'type_mot == "emploi".*?not in \(([^)]*)\)', src, re.S)
-    assert emploi, "la branche « emploi » de _feed_candidates a changé de forme"
-    admis = {m.strip('" ') for m in emploi.group(1).split(",")}
+    admis = main._TYPES_PAR_BESOIN["emploi"]
     assert "ong" in admis, "un poste DANS une ONG est un emploi : il doit rester admis"
     for exclu in ("financement", "benevolat"):
         assert exclu not in admis, (
             f"« {exclu} » ne doit pas remonter à qui demande un emploi : une subvention de projet "
             "et un engagement non rémunéré ne sont pas des postes salariés")
-    bourse = re.search(r'type_mot == "bourse".*?not in \(([^)]*)\)', src, re.S)
-    assert bourse, "la branche « bourse » de _feed_candidates a changé de forme"
-    assert "financement" not in {m.strip('" ') for m in bourse.group(1).split(",")}, (
+    assert "financement" not in main._TYPES_PAR_BESOIN["bourse"], (
         "une subvention de PROJET n'est pas une bourse d'ÉTUDES")
+    # Et la table est bien celle qui sert : même si la base rendait tout, rien ne passe.
+    tout = [{"titre": t, "url": f"https://exemple.test/{t}", "type": t}
+            for t in ("emploi", "ong", "stage", "bourse", "financement", "benevolat", "formation")]
+    ancien = main.opp_store.search_sources
+    main.opp_store.search_sources = lambda kws, **_: tout
+    try:
+        assert {o["type"] for o in main._feed_candidates(["x"], "emploi", None)} == {"emploi", "ong", "stage"}
+        assert {o["type"] for o in main._feed_candidates(["x"], "bourse", None)} == {"bourse"}
+    finally:
+        main.opp_store.search_sources = ancien
 
 
 def test_la_nomenclature_des_types_vit_en_un_seul_endroit():

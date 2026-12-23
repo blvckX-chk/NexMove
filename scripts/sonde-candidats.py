@@ -128,15 +128,7 @@ async def _robots(url: str, agent: str) -> tuple:
 
 
 async def _lit(source: dict) -> list:
-    kind = source.get("kind")
-    if kind == "html":
-        return await main.fetch_html_listing(source["url"], source["motif"])
-    if kind == "json":
-        return await main.fetch_json_listing(
-            source["url"], source.get("chemin", "objects"), source.get("champs", {}),
-            base_liens=source.get("base_liens", ""),
-            titre_min=int(source.get("titre_min", 15)))
-    return await main.fetch_rss(source["url"])
+    return await main.lire_source(source)
 
 
 # La mesure de fraîcheur vit dans api/main.py, aux côtés des lecteurs de flux : les DEUX

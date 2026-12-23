@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.64** · 22 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.65** · 23 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,8 +39,8 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 7 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py` |
-| Taille | ~16 900 lignes au total, dont **~13 800 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 9 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne) |
+| Taille | ~22 700 lignes au total, dont **~17 700 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
 | Fournisseurs IA | Cerebras → Groq → Gemini → OpenRouter → Tchavi, **en cascade** : si l'un tombe, le suivant prend le relais |
 
@@ -80,10 +80,10 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**134 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **125 actives** et 9 derrière une
-variable d'environnement. Par type, **sources actives** : **62 emplois**, 25 bourses,
+**155 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **146 actives** et 9 derrière une
+variable d'environnement. Par type, **sources actives** : **81 emplois**, 27 bourses,
 22 formations, 9 fellowships, 3 financements, 2 ONG, 2 bénévolat.
-Par portée : 5 locales, 109 mixtes, 11 purement
+Par portée : 5 locales, 115 mixtes, 26 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
@@ -93,6 +93,24 @@ purement local.
 RÉCENTS**, et aucune source active du catalogue n'est gelée. La seule qui ne sert rien répond
 200 sans rien offrir — `novojob.com/benin`, vide depuis novembre, déclarée par choix assumé
 depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
+
+### Sources officielles : trois niveaux, à ne pas confondre (v4.65)
+
+| Niveau | Ce que ça veut dire | Combien |
+|---|---|---|
+| **Lue** | NexMove collecte ses annonces | 23 sources : Bénin (gouv.bj, ANIP, Direction des Bourses), agences de l'emploi du Togo, Cameroun, Nigéria, Tchad et Mali, Campus France, ONU, FNUAP, OIM, OIT, UIT, UNESCO, ONUDI, CICR, Union africaine, Enabel, LuxDev, Expertise France, EURAXESS, Guichet-Emplois Canada |
+| **Orientée** | on ne lit pas, mais on donne le bon portail d'État, vérifié | 114 pays sur 198 |
+| **Reconnue** | le pays est compris dans une phrase, sans portail sûr à donner | les 84 autres |
+
+Pays avec un portail : Afrique 32/54, Europe 40/46, Amériques 19/35, Asie 22/49, Océanie 1/14.
+`python3 scripts/sonde-officiels.py` relit chaque adresse ; `--non-lus` retente les portails
+officiels connus qui ne répondaient pas depuis notre session, **à lancer depuis le serveur**.
+Refusés avec leur raison sous `SOURCE_CATALOG` : le PNUD (robots.txt), la BID (membres
+seulement), UNICEF, HCR, PAM et AUF (mur anti-robot).
+
+**Classement** : `api/pertinence.py`. Tout le pool est lu, le métier est cherché en français et
+en anglais, et ce qui ferme une offre (nationalité, niveau, années, poste interne, pays exclu)
+est jugé **avant** la coupe à dix. Une source se lit par `main.lire_source`, et nulle part ailleurs.
 
 ## Profilage : un champ demandé doit SERVIR
 
@@ -519,7 +537,7 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~13 800 lignes : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~17 700 lignes : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne
