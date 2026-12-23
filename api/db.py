@@ -269,8 +269,9 @@ class OppStore:
             sql += f" AND type IN ({','.join('?' * len(types))})"
             args += list(types)
         con = sqlite3.connect(self._path, timeout=10)
-        # 8 000 : garde-fou de mémoire, pas un réglage de pertinence.
-        rows = con.execute(sql + " ORDER BY created_at DESC LIMIT 8000", args).fetchall()
+        # 12 000 : garde-fou de mémoire, pas un réglage de pertinence. S'il mord un jour, ce sont
+        # les annonces privées que leur source ne publie plus qui tombent, pas les officielles.
+        rows = con.execute(sql + " ORDER BY officiel DESC, vu_le DESC, created_at DESC LIMIT 12000", args).fetchall()
         con.close()
         offres = [dict(zip(colonnes, r, strict=True)) for r in rows]
         for o in offres:

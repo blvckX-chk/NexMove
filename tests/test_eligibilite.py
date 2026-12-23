@@ -121,7 +121,7 @@ def test_le_filtre_ne_vide_jamais_le_pool():
     src = inspect.getsource(main)
     # Le DERNIER appel, pas le premier : le premier est la définition de la fonction elle-même.
     # La version naïve de ce test lisait sa propre définition et passait sans rien vérifier.
-    i = src.rfind("_restriction_de_nationalite(s, local_pays)")
+    i = src.rfind("_restriction_de_nationalite(s, _nation)")
     assert i > 0, "l'appel du filtre dans la recherche a changé de forme"
     bloc = src[i:i + 500]
     assert "_kept and _motifs" in bloc, (

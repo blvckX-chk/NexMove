@@ -77,7 +77,8 @@ def test_exclure_un_pays_marche_pour_tous_les_pays():
 def test_couverture_minimale_par_continent():
     """Un plancher, pour qu'un ménage du registre ne vide pas un continent sans bruit."""
     c = so.couverture()
-    for code, emploi, etudes in (("Afrique", 30, 13), ("Europe", 28, 30), ("Amériques", 14, 9), ("Asie", 19, 9)):
+    for code, emploi, etudes in (("Afrique", 33, 18), ("Europe", 31, 32), ("Amériques", 17, 12), ("Asie", 23, 14),
+                                 ("Océanie", 2, 1)):
         assert c[code]["emploi"] >= emploi and c[code]["etudes"] >= etudes, (code, c[code])
 
 
@@ -153,9 +154,9 @@ def test_campusbourses_ecarte_les_programmes_clos():
 
 
 def test_chaque_source_a_un_lecteur_et_les_officielles_se_nomment():
-    lecteurs = {"rss", "html", "json", "onu", "sitemap", "campusbourses", "oracle"}
+    lecteurs = {"rss", "html", "json", "onu", "sitemap", "campusbourses", "oracle", *main._LECTEURS_SIMPLES}
     officielles = [s for s in main.SOURCE_CATALOG if s.get("officiel")]
-    assert len(officielles) >= 23
+    assert len(officielles) >= 33
     for s in main.SOURCE_CATALOG:
         assert (s.get("kind") or "rss") in lecteurs, s["url"]
     for s in officielles:

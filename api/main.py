@@ -101,7 +101,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.65"
+VERSION         = "4.66"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -261,12 +261,11 @@ ADZUNA_QUERIES  = [q.strip() for q in os.getenv("ADZUNA_QUERIES", "developpeur,d
 # identifie l'appelant pour leurs quotas. Il vit dans le .env du serveur, JAMAIS dans le dépôt.
 # Sans appname, fetch_reliefweb() ne fait aucun appel — on ne frappe pas leur API sans être identifié.
 RELIEFWEB_APPNAME = os.getenv("RELIEFWEB_APPNAME", "").strip()
-# Noms de pays tels que ReliefWeb les épelle (accents et apostrophes compris) — vérifiés par facette
-# le 21/12/2026, pas supposés. Un nom mal orthographié ne lève pas d'erreur : il remonte zéro offre.
-RELIEFWEB_PAYS = [p.strip() for p in os.getenv(
-    "RELIEFWEB_PAYS",
-    "Benin,Togo,Niger,Nigeria,Ghana,Senegal,Mali,Burkina Faso,Côte d'Ivoire,Cameroon,Chad,Guinea",
-).split(",") if p.strip()][:25]
+# « * » = le monde entier, en UN appel (v4.66). Avant, douze pays d'Afrique de l'Ouest : une
+# personne vivant en Haïti, au Liban ou en RD Congo n'y trouvait rien. 862 offres mondiales le
+# 21/12/2026, sous le plafond de 1 000 par appel. Un pays nommé restreint, avec l'orthographe de
+# ReliefWeb (accents et apostrophes) : un nom mal écrit ne lève pas d'erreur, il rend zéro offre.
+RELIEFWEB_PAYS = [p.strip() for p in os.getenv("RELIEFWEB_PAYS", "*").split(",") if p.strip()][:25]
 # Veille : par défaut, la collecte NE lance PAS un appel LLM (osint Tavily) par utilisateur · sinon les
 # quotas gratuits explosent (429) avec beaucoup de testeurs. Le digest s'appuie sur le pool de sources
 # (RSS + Adzuna + EURAXESS + arbeitnow) matché par profil. L'osint complet reste dispo à la demande (/mobilite).
@@ -431,6 +430,7 @@ from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_mess
 import orientation as ori   # orientation professionnelle (module pur, testable)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
+import employeurs as emp       # offres prises chez l'employeur, annonces transmises (module pur)
 import pertinence             # classement du pool pour une personne (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
@@ -8920,14 +8920,37 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         parts = t.split(maxsplit=1)
         raw = parts[1].strip() if len(parts) > 1 else ""
         champs = [c.strip() for c in raw.split("|")]
-        if raw and len(champs) >= 3:
+        if raw and len(champs) < 3:
+            # Un post copié tel quel (LinkedIn, groupe WhatsApp…). On lit, on n'invente pas.
+            lue = emp.lire_annonce_collee(raw)
+            if lue.get("manque") == "lien":
+                msg = ("🔗 Il manque le *lien* de l'annonce. Renvoie `/offre` avec le texte *et* le lien, "
+                       "de préférence celui de l'employeur : sans lui, personne ne peut postuler.")
+            elif lue.get("manque"):
+                msg = ("📋 Je n'ai que le lien, et LinkedIn interdit aux robots de lire ses pages.\n"
+                       "Copie le *texte* du post et renvoie-le avec le lien : `/offre <texte et lien>`."
+                       if emp.est_linkedin(lue.get("url", "")) else
+                       "📋 Je n'ai que le lien. Renvoie `/offre` avec le *texte* de l'annonce et son lien.")
+            else:
+                lue["deadline_iso"] = _echeance_du_corps(lue["titre"], raw)
+                try:
+                    added = opp_store.add_source(lue)
+                except Exception as e:
+                    logger.error(f"[offre] {e}"); added = False
+                _faits = " · ".join(x for x in (lue["type"], so.nom_pays(lue["pays"]),
+                                                lue["deadline_iso"] and f"clôture {lue['deadline_iso']}") if x)
+                msg = (f"✅ Offre ajoutée au pool de veille ({_faits}).\n*{_md_clean(lue['titre'])}*\n{lue['url']}\n\n"
+                       "Un détail est faux ? Refais-la au format complet : "
+                       "`/offre <type> | <titre> | <url> | <description> | <local|intl>`"
+                       if added else "ℹ️ Cette offre (même URL) est déjà dans le pool.")
+        elif raw and len(champs) >= 3:
             typ_in = champs[0].lower()
             # « financement » et « benevolat » ajoutés le 19/12/2026 avec la séparation du type
             # « ong ». L'ordre compte : on teste par inclusion, donc le mot le plus long d'abord
             # quand l'un contient l'autre. Ici aucun ne contient l'autre, mais la règle reste.
             typ = next((x for x in TYPES_DE_SOURCE if x in typ_in), "emploi")
             titre = champs[1]
-            url = champs[2]
+            url = emp.nettoie_lien(champs[2])
             resume = champs[3] if len(champs) > 3 else ""
             scope_in = (champs[4].lower() if len(champs) > 4 else "")
             scope = "local" if scope_in.startswith(("loc", "ben")) else ("intl" if scope_in.startswith(("int", "etr", "étr")) else "both")
@@ -8937,7 +8960,9 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             else:
                 try:
                     added = opp_store.add_source({"titre": titre, "url": url, "resume": resume,
-                                                  "type": typ, "scope": scope, "date": ""})
+                                                  "type": typ, "scope": scope, "date": "",
+                                                  "pays": "bj" if scope == "local" else
+                                                  (so.pays_dans(titre, phrase=False) or [""])[0]})
                 except Exception as e:
                     logger.error(f"[offre] {e}"); added = False
                 msg = (f"✅ Offre ajoutée au pool de veille ({typ}, {scope}).\n*{_md_clean(titre)}*\n"
@@ -8945,6 +8970,9 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                        if added else "ℹ️ Cette offre (même URL) est déjà dans le pool.")
         else:
             msg = ("➕ *Ajouter une offre manuellement*\n"
+                   "*Le plus simple* : copie le texte d'un post (LinkedIn, WhatsApp…) avec son lien, et envoie "
+                   "`/offre <texte collé>`. Je lis le titre, le type, le pays et la clôture.\n\n"
+                   "*Format complet* :\n"
                    "`/offre <type> | <titre> | <url> | <description> | <local|intl>`\n\n"
                    "Types : emploi, stage, bourse, fellowship, formation, ong, financement, benevolat.\n"
                    "_ong_ = un poste DANS une ONG · _financement_ = une subvention pour un projet · _benevolat_ = un engagement non rémunéré.\n"
@@ -13356,6 +13384,14 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
     """Analyse un lien d'opportunité envoyé par l'utilisateur : extrait les infos, note la
     compatibilité avec le profil, et propose postuler / chances / suivre."""
     uid = session.get("user_id")
+    if emp.est_linkedin(url):
+        # Avant le quota : on ne fait pas payer un refus connu d'avance. LinkedIn interdit la
+        # lecture automatique de ses pages (robots.txt) ; la personne, elle, voit l'annonce.
+        msg = ("🔒 LinkedIn interdit aux robots de lire ses pages, donc je ne peux pas ouvrir ce lien.\n\n"
+               "Copie le *texte* de l'annonce et colle-le ici : je l'analyse avec toi. "
+               "Si l'annonce renvoie vers le site de l'employeur, envoie-moi plutôt *ce lien-là*.")
+        _push(session, "user", url); _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
+        return msg, session
     ok, used_credit, reste = _quota_or_credit(session, "lien", FREE_LINK_DAILY)
     if not ok:
         msg = _quota_exceeded_msg("l'analyse de liens") + "\n🎟️ Ou utilise des *crédits* : /credits."
@@ -14148,13 +14184,95 @@ SOURCE_CATALOG = [
      "officiel": 1, "national": 1, "pays": "td", "organisme": "ONAPE Tchad"},
     {"url": "https://anpe-mali.org/feed/?post_type=job_listing", "type": "emploi", "scope": "both",
      "officiel": 1, "national": 1, "pays": "ml", "organisme": "ANPE Mali"},
+
+    # ══ LES AUTRES VOIES ET LES AUTRES CONTINENTS, mesurés le 23/12/2026 (v4.66) ══════════
+    # La demande du Propriétaire : trouver comment servir les sites écartés, « tous les
+    # continents », et « pas seulement pour les recherches des Béninois ». Chaque entrée a été
+    # lue, titres compris, robots.txt vérifié. Aucune ne contourne un refus : quand la page est
+    # fermée, on prend la voie que l'éditeur ouvre lui-même (plan du site, flux, API).
+    #
+    # ── Organismes écartés en v4.65 ──
+    {"url": "https://jobs.unicef.org/sitemap.xml", "type": "emploi", "scope": "intl", "kind": "unicef",
+     "officiel": 1, "organisme": "UNICEF"},
+    *[{"url": f"https://unvacancies.org/feed.xml{_q}", "type": _t, "scope": "intl", "kind": "unvacancies",
+       "officiel": 1, "organisme": "Système des Nations unies (via unvacancies.org)"}
+      for _q, _t in (("", "emploi"), ("?organization=undp", "emploi"), ("?organization=wfp", "emploi"),
+                     ("?organization=unhcr", "emploi"), ("?grade=intern", "stage"))],
+    # ── Services publics ouverts aux étrangers ──
+    # NHS Jobs : la santé britannique. Les titres de sage-femme et d'infirmière n'existaient
+    # presque nulle part dans le pool.
+    *[{"url": f"https://www.jobs.nhs.uk/api/v1/search_xml?keyword={_k}", "type": "emploi", "scope": "intl",
+       "kind": "nhs", "officiel": 1, "national": 1, "pays": "gb", "organisme": "NHS Jobs (Royaume-Uni)"}
+      for _k in ("midwife", "nurse", "sponsorship")],
+    # Service public suédois. « english » écarte l'essentiel des annonces qui exigent le suédois.
+    {"url": "https://jobsearch.api.jobtechdev.se/search?q=english&limit=40", "type": "emploi", "scope": "intl",
+     "kind": "json", "chemin": "hits", "titre_min": 6,
+     "champs": {"titre": "headline", "url": "webpage_url", "resume": "workplace_address.municipality"},
+     "sauf": r"[åäöÅÄÖ]",                  # un titre en suédois annonce un poste en suédois
+     "officiel": 1, "national": 1, "pays": "se", "organisme": "Arbetsförmedlingen (Suède)"},
+    # ── Afrique ──
+    *[{"url": f"https://www.myjobmag.{_d}/jobsxml.xml", "type": "emploi", "scope": "both", "pays": _p}
+      for _d, _p in (("com", "ng"), ("co.ke", "ke"), ("co.za", "za"), ("co.uk", "gb"))],
+    *[{"url": f"https://www.brightermonday.co.{_p}/jobs", "type": "emploi", "scope": "both", "pays": _p,
+       "kind": "html", "motif": r"/listings/[a-z0-9][a-z0-9-]{8,}$"} for _p in ("ke", "ug")],
+    {"url": "https://www.mediacongo.net/emplois.html", "type": "emploi", "scope": "both", "pays": "cd",
+     "kind": "html", "motif": r"emploi-societe-\d+_[a-z0-9_]+\.html$"},
+    {"url": "https://senjob.com/sn/offres-d-emploi.php", "type": "emploi", "scope": "both", "pays": "sn",
+     "kind": "html", "motif": r"/jobseekers/[a-z0-9-]+_e_\d+\.html$"},
+    {"url": "https://www.asako.mg/sitemap-jobs.xml", "type": "emploi", "scope": "both", "pays": "mg",
+     "kind": "sitemap", "motif": r"/annonces/([a-z0-9-]+?)-[0-9a-f]{8}$", "limite": 80},
+    {"url": "https://vacancymail.co.zw/jobs/", "type": "emploi", "scope": "both", "pays": "zw",
+     "kind": "html", "motif": r"/jobs/[a-z0-9-]+-\d{4,}/$", "titre_adresse": r"/jobs/([a-z0-9-]+)-\d{4,}/$"},
+    {"url": "https://www.emploitic.com/offres-d-emploi", "type": "emploi", "scope": "both", "pays": "dz",
+     "kind": "html", "motif": r"/offres-d-emploi/[a-z0-9-]+/[a-z0-9-]+-[a-z0-9]{5}$",
+     "titre_adresse": r"/([a-z0-9-]+)-[a-z0-9]{5}$"},
+    {"url": "https://wuzzuf.net/sitemap-job-1.xml", "type": "emploi", "scope": "both",
+     "kind": "sitemap", "motif": r"/jobs/p/[a-z0-9]{8,}-([a-z0-9-]{8,})$", "limite": 80, "pays_en_fin": 1},
+    # ── Moyen-Orient : hôtellerie, santé, chantier, là où l'on recrute le plus à l'étranger ──
+    {"url": "https://careersingulf.com/jb-xml-sitemap.php", "type": "emploi", "scope": "intl",
+     "kind": "sitemap", "motif": r"/job/[a-z0-9-]+/([a-z0-9-]{6,})/\d+$", "limite": 200,
+     "region": so.REGION_GOLFE},
+    {"url": "https://www.arabjobs.com", "type": "emploi", "scope": "intl",
+     "kind": "html", "motif": r"/en/jobs/j/[a-z0-9-]+/[a-z-]+/\d+$",
+     "titre_adresse": r"/j/([a-z0-9-]+)/[a-z-]+/\d+$"},
+    # ── Europe et monde ──
+    {"url": "https://eurobrussels.com/jobs", "type": "emploi", "scope": "intl",
+     "kind": "html", "motif": r"/job_display/\d+/[^/]{8,}$"},
+    {"url": "https://www.jobs.ac.uk/search/?keywords=phd", "type": "emploi", "scope": "intl", "pays": "gb",
+     "kind": "html", "motif": r"/job/[A-Z]{3}\d{3}/[a-z0-9-]{8,}$"},
+    {"url": "https://www.environmentjob.co.uk/jobs.rss", "type": "emploi", "scope": "intl", "pays": "gb"},
+    {"url": "https://www.devnetjobs.org/", "type": "ong", "scope": "both",
+     "kind": "html", "garde_requete": True, "motif": r"/jobdescription\.aspx$"},
+    # ── Amériques : le premier site d'emploi numérique d'Amérique latine, par son API publique ──
+    *[{"url": f"https://www.getonbrd.com/api/v0/categories/{_c}/jobs?per_page=40", "type": "emploi", "scope": "intl",
+       "kind": "json", "chemin": "data", "titre_min": 6,
+       "champs": {"titre": "attributes.title", "url": "links.public_url", "resume": "attributes.functions"}}
+      for _c in ("programming", "customer-support", "operations-management")],
+    # ── Télétravail ──
+    {"url": "https://www.workingnomads.com/api/exposed_jobs/", "type": "emploi", "scope": "intl",
+     "kind": "json", "chemin": "", "titre_min": 6,
+     "champs": {"titre": "title", "url": "url", "resume": "category_name"}},
 ]
 # ── SOURCES OFFICIELLES REFUSÉES le 23/12/2026, chacune avec sa raison ────────────────────
 #   · PNUD (jobs.undp.org) — robots.txt « Disallow: / ». Son API répond sur un autre hôte :
 #     passer par là serait contourner le refus. On y envoie la personne, on ne la lit pas.
 #   · BID (jobs.iadb.org) — lisible, mais réservée aux ressortissants de ses pays membres.
 #   · OCDE et institutions de l'UE — ressortissants des membres seulement.
-#   · UNICEF, HCR, PAM, AUF, BAD, FMI — mur anti-robot (202, 403, 429).
+#   · HCR, PAM, AUF, BAD, FMI — mur anti-robot (202, 403, 429).
+#   VOIES TROUVÉES en v4.66, le même jour. UNICEF : son plan du site, publié pour les robots,
+#   liste ses postes. PNUD, HCR, PAM, Banque mondiale : le flux qu'unvacancies.org offre aux
+#   autres sites, et l'API de ReliefWeb. Restent sans voie : AUF, BAD, FMI.
+# ── SITES PRIVÉS REFUSÉS le 23/12/2026 (v4.66) ──
+#   · LinkedIn — « strictly prohibited » en tête du robots.txt, Disallow: /. Voir employeurs.py.
+#   · SmartRecruiters, Rekrute, Jobzella, Akhtaboot, landing.jobs, jobspresso, emprego.co.mz,
+#     jobsrwanda.com — interdits par robots.txt.
+#   · Bayt, GulfTalent, Seek, JobStreet, Fuzu, Careers24, Impactpool, emploi.ci,
+#     emploi.cm, africawork.com, Dreamjob, Jobillico, CharityJob, HelloWork, Apec — mur (403).
+#   · freejobalert.com — concours de l'État indien, fermés aux étrangers et bavards.
+#   · catererglobal.com — laisse nos lectures sans réponse jusqu'au délai (deux fois sur deux).
+#   · hosco.com (4 annonces dans la page servie), sciencecareers.org (chaires universitaires),
+#     realworkfromanywhere.com (XML invalide) — lus, et sans utilité.
+#   · jobsinchina.com — annonces sans aucune date : impossible de savoir si elles vivent encore.
 #   · CEDEAO, OIF, CAMES, AfCFTA, IGAD : leurs flux servent des ACTUALITÉS, pas des postes.
 #   · COMESA (gelée depuis 2024) · Congo ACPE (liens sans titre) · ANPE Niger (403).
 # ── SITES NON AJOUTÉS, chacun avec la raison RELEVÉE le 11/12/2026 ────────────────────────
@@ -14709,7 +14827,8 @@ async def fetch_rss(url: str) -> list:
         logger.warning(f"RSS {url}: {e}")
         return []
 
-async def fetch_html_listing(url: str, motif: str, requete: bool = False) -> list:
+async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_requete: bool = False,
+                             titre_adresse: str = "") -> list:
     """Lit une page de LISTE et en extrait les offres, pour les sites sans flux RSS.
 
     La plupart des sites d'emploi ouest-africains n'ont pas de RSS. Ceux dont la liste est
@@ -14719,26 +14838,36 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False) -> lis
 
     `requete` : lire aussi les liens qui portent « ?… » (Expertise France y met son retour de
     navigation). Le motif s'applique alors à l'adresse sans sa requête, et c'est elle qu'on garde.
+    `garde_requete` : la requête EST l'identifiant (« jobdescription.aspx?job_id=326761 »).
+    `titre_adresse` : motif dont le groupe 1 est le titre. Quand le lien enveloppe toute la carte,
+    son texte colle l'intitulé, l'employeur et le début de l'annonce : l'adresse, elle, est nette.
     """
     try:
         r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
         if r.status_code != 200:
             return []
-        base = re.match(r"https?://[^/]+", url)
-        base = base.group(0) if base else ""
         vus, out = set(), []
-        _href = r'<a[^>]+href="([^"#?]+)' + (r'(?:[?#][^"]*)?' if requete else "") + r'"[^>]*>(.*?)</a>'
+        _href = r'<a[^>]+href="([^"#?]+)' + (r'([?#][^"]*)?' if requete or garde_requete else "()") + r'"[^>]*>(.*?)</a>'
         for m in re.finditer(_href, r.text, re.S | re.I):
-            lien, texte = m.group(1), m.group(2)
+            lien, texte = m.group(1), m.group(3)
             if not re.search(motif, lien):
                 continue
-            lien = lien if lien.startswith("http") else base + lien
+            # `urljoin` et non `base + lien` : « emploi-societe-34626… », sans barre au début,
+            # donnait « mediacongo.netemploi-societe… ».
+            lien = urljoin(url, lien) + (_htmlmod.unescape(m.group(2) or "") if garde_requete else "")
+            # Certains sites glissent leur feuille de style DANS le lien (hôtellerie, 23/12) : le titre
+            # devenait « .res-1cmogz{box-sizing… ».
+            texte = re.sub(r"<(style|script|noscript)\b.*?</\1>", " ", texte, flags=re.S | re.I)
             titre = re.sub(r"\s*\((?:nouvelle fenêtre|new window)\)$", "", _texte_de_flux(texte), flags=re.I)
+            carte = ""
+            if titre_adresse and (n := re.search(titre_adresse, lien)):
+                carte, titre = titre, unquote(n.group(1)).replace("-", " ").strip()
+                titre = titre[:1].upper() + titre[1:]
             # Un lien de catégorie ou de pagination n'a pas de titre d'offre : on l'écarte.
-            if len(titre) < 15 or lien in vus:
+            if len(titre) < (6 if carte else 15) or lien in vus:
                 continue
             vus.add(lien)
-            out.append({"titre": titre[:180], "url": lien, "resume": "", "date": ""})
+            out.append({"titre": titre[:180], "url": lien, "resume": carte[:300], "date": ""})
             if len(out) >= 30:
                 break
         return out
@@ -14829,6 +14958,26 @@ async def _corps(url: str, delai: float = 30.0) -> str:
     return r.text
 
 
+def _pays_du_plan(offres: list, s: dict) -> list:
+    """Le pays d'une annonce lue dans un plan de site.
+
+    Un site national publie chez lui : « téléconseiller France » sur un site malgache est un
+    poste à Antananarivo. Et quand l'adresse FINIT par le pays (`pays_en_fin`), le dernier nommé
+    est le bon : « store manager san jose united states » n'est pas au Costa Rica.
+    """
+    for o in offres:
+        if s.get("pays"):
+            o["pays"] = s["pays"]
+        elif s.get("pays_en_fin"):
+            o["pays"] = (so.pays_dans(o["titre"], phrase=False) or [""])[-1]
+        if s.get("region") and not o.get("pays"):
+            o["resume"] = s["region"]
+    return offres
+
+
+_LECTEURS_SIMPLES = {"unicef": so.lire_unicef, "nhs": so.lire_nhs, "unvacancies": so.lire_unvacancies}
+
+
 async def lire_source(s: dict) -> list:
     """Lit UNE source du catalogue avec le bon lecteur, au format commun.
 
@@ -14840,9 +14989,9 @@ async def lire_source(s: dict) -> list:
     if kind == "rss":
         return await fetch_rss(url)
     if kind == "html":
-        # Le troisième argument n'est passé que s'il sert.
-        return await (fetch_html_listing(url, s["motif"], True) if s.get("requete")
-                      else fetch_html_listing(url, s["motif"]))
+        # Les options ne sont passées que si elles servent.
+        return await fetch_html_listing(url, s["motif"], **{k: s[k] for k in ("requete", "garde_requete", "titre_adresse")
+                                                            if s.get(k)})
     if kind == "json":
         return await fetch_json_listing(url, s.get("chemin", "objects"), s.get("champs", {}),
                                         base_liens=s.get("base_liens", ""),
@@ -14854,7 +15003,9 @@ async def lire_source(s: dict) -> list:
         if kind == "onu":
             return so.lire_onu(brut)
         if kind == "sitemap":
-            return so.lire_plan_du_site(brut, s["motif"])
+            return _pays_du_plan(so.lire_plan_du_site(brut, s["motif"], int(s.get("limite", 0))), s)
+        if kind in _LECTEURS_SIMPLES:
+            return _LECTEURS_SIMPLES[kind](brut)
         data = json.loads(brut)
         if kind == "campusbourses":
             return so.lire_campusbourses(data)
@@ -14879,7 +15030,12 @@ def _enrichit(it: dict, meta: dict) -> dict:
             it[k] = meta[k]
     if it.get("pays"):
         return it
+    if meta.get("scope") == "local":           # « local », dans le catalogue, veut dire : au Bénin
+        it["pays"] = "bj"
+        return it
     titre, url = str(it.get("titre") or ""), str(it.get("url") or "")
+    if meta.get("titre_adresse"):              # le lieu est resté dans la carte, pas dans l'adresse
+        titre += " | " + str(it.get("resume") or "")
     poste = it["type"] in ("emploi", "stage", "ong")
     # Les organismes mettent la ville dans le titre ou dans l'adresse de l'annonce.
     lieu = f"{titre} | " + (unquote(urlparse(url).path).replace("-", " ") if it.get("officiel") else "")
@@ -14888,15 +15044,21 @@ def _enrichit(it: dict, meta: dict) -> dict:
     return it
 
 
+async def _range_au_pool(offres: list) -> int:
+    """Écrit un lot d'annonces dans un fil à part. Rend le nombre d'annonces nouvelles.
+
+    Une transaction par annonce, 1,8 ms chacune : les 1 740 offres d'employeurs auraient tenu
+    trois secondes le fil qui répond aux messages, et davantage sur le disque du serveur.
+    """
+    return await asyncio.to_thread(lambda: sum(bool(opp_store.add_source(o)) for o in offres))
+
+
 async def ingest_feeds() -> int:
     total = 0
     for url in SOURCE_FEEDS:
         meta = _SOURCE_META.get(url) or {"url": url}
-        for it in await lire_source(meta):
-            if meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")):
-                continue
-            if opp_store.add_source(_enrichit(it, meta)):
-                total += 1
+        total += await _range_au_pool([_enrichit(it, meta) for it in await lire_source(meta)
+                                       if not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))])
     return total
 
 # ---------- Sources d'emplois structurées (APIs open data) ----------
@@ -15051,8 +15213,9 @@ async def fetch_reliefweb() -> list:
     `reliefweb.int/jobs/rss.xml` sert 20 entrées mondiales et **zéro mention du Bénin**. L'API, elle,
     filtre par pays — c'est toute la différence entre une source décorative et une source utile ici.
 
-    Un seul appel couvre toute la région (filtre OR sur RELIEFWEB_PAYS), pour ne pas marteler leur
-    API pays par pays. On ne garde que `type.name == "Job"` : ReliefWeb range aussi les appels
+    Un seul appel couvre tout (« * », ou un filtre OR sur RELIEFWEB_PAYS), pour ne pas marteler
+    leur API pays par pays. C'est aussi une voie ouverte vers le PNUD, le HCR, le PAM et les ONG
+    dont le portail refuse les robots : ils publient eux-mêmes ici. On ne garde que `type.name == "Job"` : ReliefWeb range aussi les appels
     d'offres (« Tender/RFPs/EOIs ») dans le même endpoint, et un appel d'offres n'est pas une offre
     d'emploi. Sans appname configuré, aucun appel n'est émis.
     """
@@ -15068,17 +15231,16 @@ async def fetch_reliefweb() -> list:
             params={"appname": appname},
             json={
                 "filter": {"operator": "AND", "conditions": [
-                    {"field": "country", "value": pays, "operator": "OR"},
+                    *([] if "*" in pays else [{"field": "country", "value": pays, "operator": "OR"}]),
                     {"field": "type.name", "value": "Job"},
                 ]},
                 "fields": {"include": ["title", "url_alias", "date.created", "date.closing",
                                        "source.name", "country.name", "career_categories.name",
                                        "experience.name", "city.name"]},
-                # 62 offres ouvertes sur ces 12 pays le 21/12/2026 : une limite à 60 en coupait
-                # deux. 100 laisse de la marge sans tirer sur leur API ; le tri du plus récent au
-                # plus ancien fait que si le plafond est un jour atteint, ce sont les plus vieilles
-                # offres — donc les plus proches de leur date de clôture — qui tombent.
-                "sort": ["date.created:desc"], "limit": 100,
+                # Le tri du plus récent au plus ancien fait que, si le plafond de l'API est un jour
+                # atteint, ce sont les plus vieilles offres, donc les plus proches de leur clôture,
+                # qui tombent.
+                "sort": ["date.created:desc"], "limit": 1000,
             },
             headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
         if r.status_code != 200:
@@ -15106,6 +15268,8 @@ async def fetch_reliefweb() -> list:
                 # même si elle reste à portée. On ne la range pas en « local » par commodité.
                 "scope": "local" if pays_offre.strip().lower().startswith("benin") else "both",
                 "date": ((f.get("date") or {}).get("created") or "")[:10],
+                "deadline_iso": cloture, "organisme": employeur,
+                "pays": so.iso_du_nom((f.get("country") or [{}])[0].get("name", "")),
             })
         return out
     except Exception as e:
@@ -15268,25 +15432,67 @@ def _collect_user_queries(limit: int = 8) -> list:
     qs = [w for w, _ in c.most_common(limit)]
     return qs or ADZUNA_QUERIES
 
+# Pays où Adzuna publie. Un code absent d'ici rendrait une erreur et brûlerait un appel du quota.
+_ADZUNA_SERVIS = frozenset("at au be br ca ch de es fr gb in it mx nl nz pl sg us za".split())
+
+
+def _pays_des_profils(limite: int = 12) -> list:
+    """Pays où nos utilisateurs vivent ou veulent aller, les plus fréquents d'abord.
+
+    La collecte suivait une liste écrite pour un public béninois. Elle suit désormais les gens.
+    """
+    from collections import Counter
+    c = Counter()
+    for s in session_manager.list_active():
+        profil = s.get("profil") or {}
+        cibles = str((profil.get("preferences") or {}).get("pays_cibles") or "")
+        inclus, _exc = _parse_pays_prefs(cibles)
+        c.update(set(so.destinations(" ".join(sorted(inclus)) or cibles)[:4]))
+        vit = _candidat(profil, s.get("user_id") or "", s.get("channel") or "")["residence"]
+        if vit:
+            c[vit] += 1
+    return [iso for iso, _ in c.most_common(limite)]
+
+
+async def fetch_employeurs() -> list:
+    """Les offres publiées par les employeurs eux-mêmes. Voir employeurs.py pour le pourquoi.
+
+    Un logiciel après l'autre serait lent, tous ensemble serait brutal : les cinq avancent de
+    front, et chacun ne reçoit qu'une requête à la fois, espacée d'une seconde (Crawl-delay: 1
+    chez Lever, appliqué à tous).
+    """
+    async def _un_logiciel(ceux: list) -> list:
+        out = []
+        for n, e in enumerate(ceux):
+            if n:
+                await asyncio.sleep(1)
+            try:
+                brut = await _corps(emp.API[e["logiciel"]].format(e["id"]), 20.0)
+                out += emp.lire(e, json.loads(brut)) if brut else []
+            except Exception as ex:               # un employeur qui change de forme n'arrête pas les autres
+                logger.warning(f"[employeurs] {e['nom']} : {type(ex).__name__} {ex}")
+        return out
+    lots = await asyncio.gather(*[_un_logiciel([e for e in emp.EMPLOYEURS if e["logiciel"] == k]) for k in emp.API])
+    return [o for lot in lots for o in lot]
+
+
 async def ingest_structured() -> int:
     """Ingère les offres d'emploi structurées (arbeitnow + RemoteOK + Remotive + Jobicy
-    + ReliefWeb si l'appname est configuré + Adzuna si configuré + EURAXESS) dans le pool."""
+    + ReliefWeb si l'appname est configuré + employeurs + Adzuna si configuré + EURAXESS) dans le pool."""
     total = 0
     for fetch in (fetch_arbeitnow, fetch_remoteok, fetch_remotive, fetch_jobicy, fetch_himalayas,
-                  fetch_themuse, fetch_reliefweb):
+                  fetch_themuse, fetch_reliefweb, fetch_employeurs):
         try:
-            for it in await fetch():
-                if opp_store.add_source(it):
-                    total += 1
+            total += await _range_au_pool(await fetch())
         except Exception as e:
             logger.error(f"ingest {getattr(fetch, '__name__', '?')}: {e}")
     if ADZUNA_APP_ID and ADZUNA_APP_KEY:
         queries = _collect_user_queries()          # requêtes adaptées aux mots-clés réels
-        for country in (ADZUNA_COUNTRIES or ["fr"]):
+        # Les pays des profils d'abord, puis la liste par défaut, dans le même budget de huit.
+        for country in list(dict.fromkeys([p for p in _pays_des_profils() if p in _ADZUNA_SERVIS]
+                                          + (ADZUNA_COUNTRIES or ["fr"])))[:8]:
             for q in queries:
-                for it in await fetch_adzuna(q, country):
-                    if opp_store.add_source(it):
-                        total += 1
+                total += await _range_au_pool([{**it, "pays": country} for it in await fetch_adzuna(q, country)])
     total += await ingest_euraxess()
     return total
 
@@ -15577,14 +15783,33 @@ def _pays_from_nat(nat: str) -> str:
     return so.nom_pays(so.iso_nationalite(nat))
 
 
+def _residence(profil: dict, user_id: str = "", channel: str = "") -> str:
+    """Code ISO du pays où la personne VIT, "" si rien ne le dit.
+
+    Du plus sûr au moins sûr : l'indicatif de son numéro, l'adresse de son CV, le téléphone de
+    son CV. La nationalité n'y est pas : un Camerounais de Dakar cherche d'abord à Dakar.
+    """
+    ident = (profil or {}).get("identite") or {}
+    ident = ident if isinstance(ident, dict) else {}
+    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel in ("whatsapp", "messenger") else ""
+    if not vit:
+        vit = (so.pays_dans(str(ident.get("localisation") or ""), phrase=False) or [""])[0]
+    tel = str(ident.get("telephone") or "").strip()
+    if not vit and tel.startswith(("+", "00")):          # sans indicatif, un numéro ne dit rien
+        vit = so.iso_du_nom(_pays_from_phone(tel))
+    return vit
+
+
 def _candidat(profil: dict, user_id: str = "", channel: str = "", demande: str = "") -> dict:
     """Ce que le profil PROUVE, sous la forme que les règles d'accès attendent.
 
-    Un champ absent reste absent : les règles s'abstiennent au lieu de supposer.
+    Un champ absent reste absent : les règles s'abstiennent au lieu de supposer. Jusqu'à la
+    v4.65, une personne qui n'avait rien dit était comptée béninoise : une Haïtienne sur
+    Telegram perdait les bourses ouvertes à Haïti et recevait celles réservées au Bénin.
     """
     prefs = (profil or {}).get("preferences") or {}
-    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel in ("whatsapp", "messenger") else ""
-    iso = so.iso_nationalite(prefs.get("nationalite") or "") or vit or "bj"   # public de NexMove
+    vit = _residence(profil, user_id, channel)
+    iso = so.iso_nationalite(prefs.get("nationalite") or "") or vit
     niveau = so.plie(prefs.get("niveau") or "")
     diplomes = " ".join(str(f.get("diplome") or "") for f in (profil or {}).get("formation") or []
                         if isinstance(f, dict))
@@ -15642,9 +15867,22 @@ _ACCENTS = str.maketrans("àâäéèêëïîôöùûüçÀÂÄÉÈÊËÏÎÔÖÙ
 def _env_key(pays: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "_", str(pays or "").translate(_ACCENTS)).upper()
 
+def _sites_locaux(pays: str) -> list:
+    """Sites d'emploi d'un pays : la table vérifiée à la main, sinon ses portails d'État et les
+    sites du catalogue qui le servent. Dix pays avaient une réponse ; tous les autres, aucune."""
+    if pays in LOCAL_JOB_SOURCES:
+        return list(LOCAL_JOB_SOURCES[pays])
+    iso = so.iso_du_nom(pays)
+    if not iso:
+        return []
+    urls = [s["url"] for s in SOURCE_CATALOG if s.get("pays") == iso and s["type"] == "emploi"] \
+        + [p["url"] for p in so.portails(iso, "emploi")]
+    return list(dict.fromkeys(_domain(u) for u in urls))
+
+
 def _local_sources_txt(pays: str) -> str:
     """Snippet de prompt : liste des portails locaux réels à privilégier pour la veille locale."""
-    locales = list(LOCAL_JOB_SOURCES.get(pays, []))
+    locales = _sites_locaux(pays)
     extra = os.getenv("LOCAL_SOURCES_EXTRA_" + _env_key(pays), "")
     locales += [s.strip() for s in extra.split(",") if s.strip()]
     src = locales + _REGIONAL_JOB_SOURCES
@@ -15899,7 +16137,7 @@ def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
                " OR ".join(f"site:{d}" for d in officiels[:4])
         Q.insert(len(Q) if _is_job else 1, _off)
     if veut_local and local_pays:
-        locs = " OR ".join(p.split()[0] for p in LOCAL_JOB_SOURCES.get(local_pays, [])[:3])
+        locs = " OR ".join(p.split()[0] for p in _sites_locaux(local_pays)[:3])
         Q.append(f"{type_mot} {domaine} {local_pays} {locs}")
     if type_mot != "emploi" or objectif in ("tous", "tout", ""):
         Q.append(f"bourse {domaine} {z} site:campusfrance.org OR DAAD OR Erasmus Mundus OR Chevening")
@@ -16086,7 +16324,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
             pass
     alertes = alertes or []
     prefs = profil.get("preferences", {}) or {}
-    nationalite = prefs.get("nationalite") or "béninoise"
+    nationalite = prefs.get("nationalite") or "non précisée"
     financement = prefs.get("financement") or "non précisé"
     pays_cibles = prefs.get("pays_cibles") or ""
     objectif = prefs.get("objectif") or "tous"
@@ -16147,8 +16385,9 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     visa_info = next((v for i in vises for p, v in VISA_DB.items() if so.iso_du_nom(p) == i), VISA_DB["default"])
     # Champ élargi : proposer aussi des opportunités LOCALES (pas seulement à l'étranger)
     # Pays RÉEL de l'utilisateur : d'abord l'indicatif du numéro (WhatsApp/Messenger), sinon la nationalité.
-    phone_pays = _pays_from_phone(user_id) if channel in ("whatsapp", "messenger") else ""
-    local_pays = phone_pays or _pays_from_nat(nationalite)
+    # Pour un tiers, le CV enregistré est celui du demandeur ; son numéro reste le meilleur indice.
+    local_pays = (so.nom_pays(_residence({} if _tiers else profil, user_id, channel))
+                  or _pays_from_nat(prefs.get("nationalite") or ""))
     _pc_low = (pays_eff or "").lower()
     _pc_vide = (not pays_cibles) or _pc_low in ("tous", "local", "sur place", "mon pays", "")
     veut_local = _pc_vide or "afrique" in _pc_low or (local_pays and local_pays.lower() in (_pc_low + " " + cible_lower))
@@ -16157,7 +16396,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         veut_local = False                 # « emploi au Gabon » ne demande pas le Bénin
     # Pour un tiers, le profil enregistré est celui du demandeur : ni son diplôme ni ses années
     # d'expérience ne doivent fermer une offre au candidat.
-    candidat = _candidat({"preferences": {"nationalite": nationalite}} if _tiers else profil,
+    candidat = _candidat({"preferences": {"nationalite": prefs.get("nationalite") or ""}} if _tiers else profil,
                          user_id, channel, "" if terms.get("_source") != "demande" else cible)
     today = datetime.now(timezone.utc).date().isoformat()
     # ORDRE CORRIGÉ le 20/12/2026, et c'est la correction la plus discrète de la journée.
@@ -16200,7 +16439,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         zone = ""                      # remote = sans pays
     else:
         zone = local_pays if veut_local else ""
-    prefer_scope = "intl" if remote else (None if vises or _vise_international(prefs) else ("local" if _is_travail(objectif) else None))
+    prefer_scope = "intl" if remote else (None if vises or _vise_international(prefs) or not local_iso
+                                         else ("local" if _is_travail(objectif) else None))
 
     grounded, seen_u = [], set()
     if TAVILY_API_KEY:
@@ -16229,7 +16469,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
         return (o.get("url") not in exclude_urls and o.get("pays") not in _exclus_iso
                 and not _result_pays_exclu(vue, pays_exclus)
-                and not (local_pays and _restriction_de_nationalite(vue, so.nom_pays(candidat["iso"]))))
+                and not _restriction_de_nationalite(vue, so.nom_pays(candidat["iso"])))
     # Dans un fil à part : trier quelques milliers d'annonces prend une fraction de seconde, et
     # pendant ce temps les autres conversations n'ont pas à attendre.
     for fc in await asyncio.to_thread(_feed_candidates, terms["keywords"] + [domaine], type_mot, prefer_scope, vises=vises_large,
@@ -16247,13 +16487,16 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # ÉLIGIBILITÉ PAR NATIONALITÉ (20/12/2026). Ce filtre-ci ne retire pas ce que l'utilisateur
     # ne VEUT pas, mais ce à quoi il ne peut pas prétendre. Voir `_restriction_de_nationalite` :
     # il s'abstient dès qu'il ne peut pas conclure, et on ne vide jamais le pool.
-    if grounded and local_pays:
-        _ecartes = [(s, _restriction_de_nationalite(s, local_pays)) for s in grounded]
+    # La NATIONALITÉ décide, pas l'adresse : un Togolais de Paris n'a pas droit aux aides réservées
+    # aux Français. On jugeait ici sur le pays de résidence jusqu'à la v4.65.
+    _nation = so.nom_pays(candidat["iso"])
+    if grounded and _nation:
+        _ecartes = [(s, _restriction_de_nationalite(s, _nation)) for s in grounded]
         _kept = [s for s, r in _ecartes if not r]
         _motifs = [(s, r) for s, r in _ecartes if r]
         if _kept and _motifs:
             for _s, _r in _motifs[:5]:
-                logger.info(f"[eligibilite] écartée ({_r} ≠ {local_pays}) : "
+                logger.info(f"[eligibilite] écartée ({_r} ≠ {_nation}) : "
                             f"{str(_s.get('title') or _s.get('titre') or '')[:70]}")
             grounded = _kept
 
@@ -16285,8 +16528,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         diversite = (f"MOTS-CLÉS À COUVRIR (varie les résultats entre ces thèmes, pas tous sur le même) : {', '.join(mots_list)}.\n"
                      if len(mots_list) > 1 else "")
         type_emploi_txt = f"TYPE DE POSTE souhaité : {type_emploi}.\n" if type_emploi else ""
-        local_txt = ((f"IMPORTANT : inclus AUSSI des opportunités LOCALES au {local_pays} (emplois, formations comme "
-                      f"l'ASIN, bourses locales), pas seulement à l'étranger.\n" + _local_sources_txt(local_pays))
+        local_txt = ((f"IMPORTANT : inclus AUSSI des opportunités LOCALES, dans ce pays : {local_pays} (emplois, "
+                      f"formations, bourses locales), pas seulement à l'étranger.\n" + _local_sources_txt(local_pays))
                      if veut_local and local_pays else "")
         exclus_txt = (f"⛔ PAYS À EXCLURE : {', '.join(sorted(pays_exclus))}. Ne sélectionne AUCUNE "
                       f"opportunité située dans ces pays, même si elle apparaît dans les résultats.\n"
@@ -16467,6 +16710,10 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 _mem_add_event(session, "recherche", _md_clean(domaine)[:40])
         except Exception as e:
             logger.warning(f"[mem] osint: {e}")
+    # Rien ne dit où vit la personne ni quel pays elle vise : on le demande au lieu de supposer.
+    if not local_pays and not vises_large and not remote and not _tiers:
+        footer = ("🌍 _Dis-moi dans quel pays tu vis et ta nationalité : je trierai ce qui est près de "
+                  "toi et ce qui t'est vraiment ouvert._\n" + footer).rstrip("\n")
     titre_aff = _md_clean(domaine)[:40]
     conf_emoji = {"haute": "🟢", "moyenne": "🟡", "faible": "🔴"}
     msg = f"🌍 *NexMove · {titre_aff}*\n━━━━━━━━━━━━━━━━━━\n"
@@ -16908,12 +17155,13 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                 kws += [m.strip() for m in re.split(r"[,;/·\n]+", str(prefs.get("mots_cles") or "")) if m.strip()]
                 kws += (profil.get("competences", {}).get("techniques", []))[:6]
                 # Filtrage adaptatif : privilégie le périmètre visé (local si job local, sinon intl).
-                prefer = None if _vise_international(prefs) else ("local" if _is_travail(prefs.get("objectif")) else None)
                 _inc, _exc = _parse_pays_prefs(str(prefs.get("pays_cibles") or ""))
                 _exc |= {str(x).lower() for x in (prefs.get("pays_exclus") or [])}
                 _exc_iso = {so.iso_du_nom(x) for x in _exc} - {""}
                 _cand = _candidat(profil, s.get("user_id") or "", s.get("channel") or "")
                 _pays_c = so.nom_pays(_cand["iso"])
+                prefer = "local" if (_cand["residence"] or _cand["iso"]) and _is_travail(prefs.get("objectif")) \
+                    and not _vise_international(prefs) else None
                 def _garde(o, _exc=_exc, _exc_iso=_exc_iso, _pays_c=_pays_c):
                     vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
                     return (o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)

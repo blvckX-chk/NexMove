@@ -458,7 +458,8 @@ def test_tout_motif_html_exige_une_marque_doffre_individuelle():
         # désormais N'IMPORTE QUEL quantificateur de longueur, pas deux caractères choisis.
         assert re.search(r"\{\d", m) or any(
             marque in m for marque in (r"\d", "0-9a-f", "emploi-", "recrut",
-                                       "formation-", r"\.html")), (s["url"], m)
+                                       "formation-", r"\.html")) or s.get("garde_requete"), (s["url"], m)
+        # `garde_requete` : l'identifiant vit après le « ? », hors du motif, et on le garde.
 
 
 def test_chaque_source_declare_un_type_et_un_scope_connus():
@@ -476,15 +477,8 @@ def test_chaque_source_declare_un_type_et_un_scope_connus():
 
 # Les types de la nomenclature qu'AUCUNE source du catalogue ne porte, et la raison.
 # Un type listé ici est un choix ; un type absent du catalogue ET d'ici est un oubli.
-TYPES_SANS_SOURCE_ASSUMES = {
-    "stage": (
-        "Aucune source ne se consacre aux stages, et c'est voulu : `_requested_type` range une "
-        "demande de stage avec l'emploi (api/main.py ~l.4120), et les sources d'emploi servent "
-        "les deux. Le type reste dans la nomenclature parce qu'un administrateur peut typer une "
-        "source ainsi en l'ajoutant à la main (api/main.py:8747). Il ne doit PAS se lire comme "
-        "un domaine à zéro source : les stages sont couverts par les sources d'emploi."
-    ),
-}
+# Vide depuis la v4.66 : « stage » en est sorti le jour où les stages de l'ONU ont eu leur flux.
+TYPES_SANS_SOURCE_ASSUMES: dict = {}
 
 
 def test_chaque_type_est_porte_par_une_source_ou_assume_vide():
