@@ -102,7 +102,7 @@ def test_le_commonwealth_est_une_appartenance_et_non_une_exclusion():
     assert main._restriction_de_nationalite(offre, "Bénin")
     for membre in ("Ghana", "Nigeria", "Kenya", "Inde"):
         assert not main._restriction_de_nationalite(offre, membre), membre
-        assert membre in main._COMMONWEALTH
+        assert main.so.iso_du_nom(membre) in main._COMMONWEALTH
 
 
 def test_le_filtre_sabstient_quand_il_ne_peut_pas_savoir():
@@ -115,17 +115,15 @@ def test_le_filtre_sabstient_quand_il_ne_peut_pas_savoir():
 
 def test_le_filtre_ne_vide_jamais_le_pool():
     """Règle 3. Si TOUTES les offres trouvées sont fermées au candidat, mieux vaut les lui
-    montrer avec leur restriction que lui répondre « rien trouvé » : il peut vérifier lui-même,
-    et un pool vide ferme la conversation. Le garde-fou vit chez l'appelant, pas dans le filtre
-    — ce test vérifie qu'il y est toujours."""
-    src = inspect.getsource(main)
-    # Le DERNIER appel, pas le premier : le premier est la définition de la fonction elle-même.
-    # La version naïve de ce test lisait sa propre définition et passait sans rien vérifier.
-    i = src.rfind("_restriction_de_nationalite(s, _nation)")
-    assert i > 0, "l'appel du filtre dans la recherche a changé de forme"
-    bloc = src[i:i + 500]
-    assert "_kept and _motifs" in bloc, (
-        "l'appelant doit garder la liste d'origine quand le filtre a tout pris")
+    montrer AVEC leur restriction que lui répondre « rien trouvé » : il peut vérifier lui-même,
+    et un pool vide ferme la conversation. Jusqu'à la v4.74 ce test lisait le code source, et la
+    restriction, elle, n'était jamais dite."""
+    fermees = [_offre("Scholarship 2027 For Nigerians Only"), _offre("Bourses pour les étudiants marocains")]
+    gardes = main._ouvertes_a(fermees, "bj")
+    assert len(gardes) == 2 and all("autres nationalités" in g["_a_verifier"] for g in gardes)
+    ouverte = _offre("Bourse de master à Dakar")
+    assert main._ouvertes_a([*fermees, ouverte], "bj") == [ouverte]
+    assert main._ouvertes_a(fermees, "") == fermees, "nationalité inconnue : on ne filtre rien"
 
 
 # ── LA FAMILLE PLUS LARGE : un champ demandé doit SERVIR ──────────────────────────────────

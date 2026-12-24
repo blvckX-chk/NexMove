@@ -28,7 +28,8 @@ VERIFIE_LE = "2026-12-23"      # dernier passage de scripts/sonde-officiels.py
 def plie(s) -> str:
     """Minuscules sans accents, apostrophes et espaces normalisés."""
     s = str(s or "").lower().replace("’", "'").replace("œ", "oe")
-    s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+    if not s.isascii():
+        s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -807,12 +808,116 @@ _RE_DEMONYME = re.compile(
     + "|".join(d.replace(" ", r"[\s-]+") for d in _DEMONYMES_EN) + r")\s+(?:" + _QUI + r"))\b", re.I)
 
 
+# Le FRANÇAIS. Jusqu'au 24/12/2026 la règle ne lisait que l'anglais : sur seize annonces réservées
+# écrites comme on les écrit ici (« réservée aux jeunes Ivoiriens », « être de nationalité
+# camerounaise »), treize passaient. Les nationalités viennent du registre, pas d'une seconde liste.
+_DEM = r"(?:" + "|".join(re.escape(d).replace(r"\-", r"[\s-]") for d in sorted(
+    (d for d in _NATIONALITES if "(" not in d), key=len, reverse=True)) + r")"
+_LISTE_DEM = _DEM + r"s?(?:\s*(?:,|/|\bet\b|\bou\b)\s*(?:(?:les|aux)\s+)?" + _DEM + r"s?)*(?![a-z-])"
+_QUI_FR = (r"(?:etudiant|eleve|lyceen|bachelier|diplome|jeune|candidat|citoyen|ressortissant|national|femme|fille|homme|entrepreneur|"
+           r"entrepreneuse|chercheur|chercheuse|enseignant|artisan|artiste|agriculteur|agricultrice|journaliste|travailleur|chomeur|"
+           r"demandeur|professionnel|cadre|fonctionnaire|participant)(?:e|ne|ere|le)?s")
+# Les formules qui ne disent rien d'autre qu'une condition : on les croit partout dans le texte.
+_RE_FORT_FR = re.compile(
+    r"\bnationalites?\s+(" + _LISTE_DEM + r")|"
+    r"\b(?:reserve|exclusivement\s+ouvert|uniquement\s+ouvert)(?:e|s|es)?\s+(?:exclusivement\s+|uniquement\s+)?aux\s+(?:seule?s\s+|jeunes\s+|" + _QUI_FR + r"\s+)*(" + _LISTE_DEM + r")|"
+    r"\b(?:citoyen|ressortissant)(?:ne|e)?s?\s+(" + _LISTE_DEM + r")")
+# « Bourses pour les étudiants sénégalais » : vrai d'un titre, pas d'une phrase au milieu d'un article.
+_RE_TITRE_FR = re.compile(
+    r"\b" + _QUI_FR + r"\s+(" + _LISTE_DEM + r")|"
+    r"\b(?:pour\s+les|aux)\s+(?:seule?s\s+|jeunes\s+)*(?!philippines)(" + _LISTE_DEM + r")")
+# « Ressortissants du Mali et du Niger », « citizens of Ghana only », « nationals of the EU ».
+_RE_FORT_PAYS = re.compile(r"\b(?:ressortissant|citoyen)(?:ne|e)?s?\s+(?:du|de\s+la|de\s+l'|des|de|d')\s*([^.;:!?|]{2,90})|"
+                           r"\b(?:citizens?|nationals?)\s+of\s+([^.;:!?|]{2,90})")
+_RE_FORT_EN = re.compile(r"\bmust\s+be\s+(?:an?\s+)?(" + "|".join(d.replace(" ", r"[\s-]+") for d in _DEMONYMES_EN) + r")\b(?!\s+(?:speak|language))")
+UNION_EUROPEENNE = frozenset("de at be bg cy hr dk es ee fi fr gr hu ie it lv lt lu mt nl pl pt cz ro sk si se".split())
+_ENSEMBLES = (("uemoa", _REGIONS["uemoa"]), ("cedeao|ecowas", _REGIONS["cedeao"]), ("cemac", {"cm", "cf", "cg", "ga", "gq", "td"}),
+              ("asean", {"bn", "id", "kh", "la", "mm", "my", "ph", "sg", "th", "vn"}),
+              (r"ue|eu|union europeenne|european union", UNION_EUROPEENNE))
+# Un professeur « pour étudiants chinois » n'a pas à être chinois : c'est le public du poste.
+_RE_PUBLIC_DU_POSTE = re.compile(r"\b(?:professeur|enseignante?|tut(?:eur|rice|or)|format(?:eur|rice)|conseill\w+|animat\w+|mentor|coach|teacher|"
+                                 r"instructor|advis[eo]r|counsell?or|accompagn\w+)\b[^.|:;]{0,50}$")
+
+
+# Chercher quatre cents nationalités dans chaque annonce coûte cher ; regarder d'abord si l'un de ses
+# mots en est une, presque rien. Pour « sud-africain », le dernier mot suffit.
+_MOTS_DEM = frozenset(f"{re.split(r'[ -]', d)[-1]}{s}" for d in (*_NATIONALITES, *_DEMONYMES_EN) if "(" not in d for s in ("", "s"))
+
+
+def _isos_nommes(fragment: str) -> set:
+    isos = set()
+    for m in re.finditer(r"(?<![a-z-])(" + _DEM + r")s?(?![a-z-])", fragment):
+        d = re.sub(r"\s", "-", m.group(1))
+        isos |= {"cg", "cd"} if d.startswith("congolais") else {_NATIONALITES.get(d) or _NATIONALITES.get(m.group(1), "")}
+    return isos - {""}
+
+
+_RE_EXCEPTION = re.compile(r"\b(?:other\s+than|except|excluding|sauf|hors|a\s+l'exception|autres?\s+que)\b")
+
+
+_RE_LISTE_OUVERTE = re.compile(r"\b(?:including|such\s+as|notamment|y\s+compris|tel(?:le)?s?\s+que|dont|par\s+exemple)\b")
+
+
+def _isos_du_groupe(fragment: str) -> set:
+    fragment = _RE_EXCEPTION.split(fragment)[0]      # « citizens of ASEAN countries other than Singapore »
+    if _RE_LISTE_OUVERTE.search(fragment):           # « countries in Asia and the Pacific, including Russia »
+        return set()
+    isos = {_VERS_ISO[m.group(1)] for m in _RE_PAYS.finditer(fragment)}
+    for noms, membres in _ENSEMBLES:
+        if re.search(rf"\b(?:{noms})\b", fragment):
+            isos |= membres
+    return isos
+
+
+# « Les ressortissants de l'UE n'ont pas besoin de visa », « EU citizens pay no tuition fees » : on
+# parle d'eux, on ne leur réserve rien.
+# « Étudiants français et étrangers », « de nationalité ivoirienne ou étrangère ». « À l'étranger » est un lieu.
+OUVERT_A_TOUS = (r"\b(?:all|any)\s+(?:nationalit|countr)|\binternational\s+(?:students?|applicants?|candidates?)\b|"
+                 r"\b(?:etudiants|candidats|eleves|chercheurs|talents|jeunes|et|ou)\s+(?:etrangers|etrangere|internationaux)\b|"
+                 r"\btoutes?\s+(?:les\s+)?nationalites?\b|\bquelle\s+que\s+soit\s+(?:la|leur|ta|votre)\s+nationalite\b")
+_RE_OUVERT_A_TOUS = re.compile(OUVERT_A_TOUS)
+RE_PAS_UNE_CONDITION = re.compile(     # une dispense, pas le simple mot « visa » ou « fees » : une bourse les couvre souvent
+    r"\bdispens|\bexoner|\bexempt|\bvisa[\s-]free\b|\bsans\s+visa\b|\bpas\s+(?:besoin|de\s+frais|de\s+visa)|\bne\s+paient\s+pas\b|"
+    r"\b(?:no|free)\s+tuition\b|\bpay\s+no\b|\bnot\s+(?:need|require|have\s+to|pay)\b|\bno\s+visa\b")
+_RE_CONDITION = re.compile(r"\breserve|\bexclusi|\buniquement\b|\bseule?s\b|\bonly\b|\bmust\b|\bexige|\brequi[sr]|\bcondition|\bcritere|\beligib|\bdoi(?:t|vent)\b|"
+                           r"\betre\s+(?:de\s+nationalite|ressortissant|citoyen)|\b(?:open|ouverte?s?)\s+(?:to|aux?)\b")
+
+
+def pays_exiges(texte: str, corps: bool = False) -> tuple:
+    """(codes ISO, fragment) pour les seules formules qui énoncent une CONDITION.
+
+    `corps` : le texte d'une page, et non un titre. Il faut alors que la phrase dise que c'en est une."""
+    t, isos, vu = plie(texte), set(), ""
+    if corps and _RE_OUVERT_A_TOUS.search(t):
+        return isos, vu                   # l'article parle aussi des autres : on s'abstient
+    motifs = [(_RE_FORT_PAYS, _isos_du_groupe)]
+    if not _MOTS_DEM.isdisjoint(re.findall(r"[a-z]+", t)):
+        motifs += [(_RE_FORT_FR, _isos_nommes), (_RE_FORT_EN, lambda f: {_DEMONYMES_EN[re.sub(r"[\s-]+", " ", f)]})]
+    for motif, lit in motifs:
+        for m in motif.finditer(t):
+            autour = t[max(0, m.start() - 70):m.end() + 60]
+            if RE_PAS_UNE_CONDITION.search(autour) or (corps and not _RE_CONDITION.search(autour)):
+                continue
+            trouves = lit(next(g for g in m.groups() if g))
+            isos |= trouves
+            vu = vu or (m.group(0)[:60] if trouves else "")
+    return isos, vu.strip()
+
+
 def pays_reserves(texte: str) -> tuple:
     """(codes ISO nommés comme destinataires, fragment lu). Vide si l'annonce ne le dit pas."""
-    isos, vu = set(), ""
-    for m in _RE_DEMONYME.finditer(texte or ""):
-        isos.add(_DEMONYMES_EN[re.sub(r"[\s-]+", " ", (m.group(1) or m.group(2)).lower())])
-        vu = vu or m.group(0)
+    isos, vu = pays_exiges(texte)
+    t = plie(texte)
+    if _MOTS_DEM.isdisjoint(re.findall(r"[a-z]+", t)):
+        return isos, vu
+    for m in _RE_DEMONYME.finditer(t):
+        if not _RE_PUBLIC_DU_POSTE.search(t[:m.start()]):
+            isos.add(_DEMONYMES_EN[re.sub(r"[\s-]+", " ", m.group(1) or m.group(2))])
+            vu = vu or m.group(0)
+    for m in _RE_TITRE_FR.finditer(t):
+        if not _RE_PUBLIC_DU_POSTE.search(t[:m.start()]):
+            isos |= _isos_nommes(m.group(1) or m.group(2))
+            vu = vu or m.group(0)
     return isos, vu.strip()
 
 

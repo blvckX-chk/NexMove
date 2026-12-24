@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.74** · 24 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.75** · 24 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **2288**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Tests | **2338**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 64, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -137,9 +137,14 @@ France », et pas du tout « je suis béninois, cette bourse est réservée aux 
 **Ce que ça coûtait, mesuré** : sur 30 sources et 452 titres des domaines bourse, fellowship,
 financement et formation, **16 offres (3,5 %) sont fermées à un candidat béninois** — Commonwealth
 (le Bénin n'en est pas membre), « (India) », « For Nigerians », « for South African Students ».
-Elles cessent d'être proposées. Le chiffre est un **plancher** : on ne lit que le titre, l'URL et
-le début de l'extrait, alors qu'une restriction vit le plus souvent dans le corps de l'annonce.
-`scripts/sonde-eligibilite.py` le reproduit.
+Elles cessent d'être proposées. Le chiffre était un **plancher** : on ne lisait que le titre, l'URL
+et le début de l'extrait, et seulement en anglais.
+
+**Depuis la v4.75**, la règle lit aussi le français, et la collecte lit la condition dans l'article
+entier quand le flux le livre (`sources_officielles.pays_exiges`). Elle est rangée dans `eligibles`,
+que tout le classement respecte. **Une liste montrée à quelqu'un passe par `main._ouvertes_a`** :
+le filtre ne vivait que dans la recherche d'offres, et `/formations` l'ignorait.
+`scripts/sonde-eligibilite.py` mesure le tout.
 
 **Pourquoi on exclut ici alors qu'ailleurs on préfère avertir** : une offre réservée à une autre
 nationalité n'est pas *moins pertinente*, elle est **impossible**. La proposer, c'est faire

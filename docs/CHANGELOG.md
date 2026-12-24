@@ -2,6 +2,38 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.75 — Une formation réservée à d'autres ne sort plus
+
+**Le défaut.** Le filtre de nationalité ne servait que dans la recherche d'offres : `/formations` et
+les conseils sur les écoles ne l'appelaient pas. En le branchant, on a trouvé plus grave : il ne lisait
+que l'anglais. Sur seize annonces réservées, écrites en majorité en français (« réservée aux jeunes
+Ivoiriens », « être de nationalité camerounaise »), treize passaient.
+
+**Ce qui change :**
+
+- La règle lit le français et l'anglais, à partir du registre des 198 pays. Elle comprend aussi les
+  groupes (UEMOA, CEDEAO, CEMAC, Union européenne, ASEAN) et les deux Congo.
+- Elle s'applique partout : offres, bourses, formations, conseils sur les écoles et le logement.
+- La collecte lit la condition dans l'article entier, déjà livré avec le flux : aucune requête de plus.
+- Pour un résultat du web, si seule la page pose la condition, le bot le dit : « La page pose une
+  condition de nationalité (Côte d'Ivoire) : vérifie que tu y as droit. »
+- Si tout ce qu'on trouve est réservé à d'autres, le bot le montre en le disant. Avant, il le montrait
+  sans rien dire.
+
+**Mesuré le 24/12/2026 :**
+
+| | avant | après |
+|---|---|---|
+| 19 phrases qui réservent à d'autres | 3 repérées | 19 |
+| 29 phrases ouvertes à un Béninois | 28 gardées | 29 |
+| 317 annonces de bourses et formations, lues en direct | l'article n'était pas lu | 14 fermées d'après lui, vérifiées une à une |
+| trier 6 147 annonces | 0,81 s | 0,77 s |
+
+**Limites.** Une condition de résidence (« habiter en Île-de-France ») n'est pas lue. Une condition
+écrite seulement sur une page que nous n'ouvrons pas passe encore. Les phrases de mesure sont de nous.
+
+**Tests** : `tests/test_nationalite_partout.py`. Onze défauts réintroduits un par un, onze attrapés. Suite complète : 2337 passed, 1 skipped.
+
 ## v4.74 — Des conversations entières, du premier message au résultat
 
 **La méthode.** 44 personnes inventées (un maçon, une sage-femme, un père qui écrit pour son fils, un

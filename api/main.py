@@ -102,7 +102,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.74"
+VERSION         = "4.75"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -9625,10 +9625,13 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             # Les formations du catalogue viennent du POOL, triées pour ce métier. On relisait ici
             # les 21 sources en direct, l'une après l'autre (13 s le 24/12/2026), pour n'en garder
             # que la première : la coupe à 14 jetait toutes les autres.
-            grounded = await _sans_les_clos((grounded or [])[:6]) + await asyncio.to_thread(
+            _cand = _candidat(profil, session.get("user_id") or "", session.get("channel") or "")
+            _nation = so.nom_pays(_cand["iso"])
+            _du_pool = await asyncio.to_thread(
                 _feed_candidates, _sujets_formation(domaine), "formation", None, limit=8,
-                candidat=_candidat(profil, session.get("user_id") or "", session.get("channel") or ""),
-                langues=_langues_du_profil(profil))
+                candidat=_cand, langues=_langues_du_profil(profil),
+                garde=lambda o: not _restriction_de_nationalite(o, _nation))
+            grounded = await _sans_les_clos(_ouvertes_a((grounded or [])[:6] + _du_pool, _cand["iso"]), _cand["iso"])
             sources = "\n".join(
                 f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:180]}"
                 for s in grounded[:14]) if grounded else "(pas de résultat web)"
@@ -13171,7 +13174,7 @@ def _profil_txt_court(profil: dict) -> str:
 async def conseil_grounded(profil: dict, titre_aff: str, tavily_query: str, consigne: str, cta: str = "") -> str:
     """Conseil personnalisé façon conseiller senior, ancré sur le web (Tavily) · réutilisé par
     /ecoles, /logement, /entretien, /canada. Liens réels uniquement, jamais d'échéance passée."""
-    grounded = await tavily_search(tavily_query, 6)
+    grounded = _ouvertes_a(await tavily_search(tavily_query, 6), _candidat(profil)["iso"])
     sources = "\n".join(f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:180]}"
                         for s in grounded[:6]) if grounded else "(pas de résultat web · n'utilise que des organismes/plateformes RÉELS et connus, sans inventer d'URL)"
     system = (CONSEILLER_PERSONA + " " + consigne +
@@ -13729,7 +13732,7 @@ def _result_pays_exclu(src: dict, exclus: set) -> bool:
 # liste n'en portait que 19, et « Nigeria » y était écrit autrement que dans la table des
 # nationalités (« Nigéria »). Un Nigérian se voyait donc retirer les offres « for Nigerians ».
 # La comparaison se fait désormais sur le CODE du pays, jamais sur son orthographe.
-_COMMONWEALTH = {
+_COMMONWEALTH = frozenset(so.iso_du_nom(p) for p in (
     "Afrique du Sud", "Botswana", "Cameroun", "Eswatini", "Gabon", "Gambie", "Ghana", "Kenya",
     "Lesotho", "Malawi", "Maurice", "Mozambique", "Namibie", "Nigeria", "Ouganda", "Rwanda",
     "Seychelles", "Sierra Leone", "Tanzanie", "Togo", "Zambie", "Bangladesh", "Brunei", "Inde",
@@ -13738,34 +13741,21 @@ _COMMONWEALTH = {
     "Saint-Christophe-et-Niévès", "Saint-Vincent-et-les-Grenadines", "Trinité-et-Tobago", "Chypre",
     "Malte", "Royaume-Uni", "Australie", "Fidji", "Kiribati", "Nauru", "Nouvelle-Zélande",
     "Papouasie-Nouvelle-Guinée", "Samoa", "Îles Salomon", "Tonga", "Tuvalu", "Vanuatu",
-}
-_UNION_EUROPEENNE = {
-    "Allemagne", "Autriche", "Belgique", "Bulgarie", "Chypre", "Croatie", "Danemark", "Espagne",
-    "Estonie", "Finlande", "France", "Grèce", "Hongrie", "Irlande", "Italie", "Lettonie",
-    "Lituanie", "Luxembourg", "Malte", "Pays-Bas", "Pologne", "Portugal", "Tchéquie", "Roumanie",
-    "Slovaquie", "Slovénie", "Suède",
-}
+))
 
-# Chaque motif décrit une restriction EXPLICITE et nomme les pays qu'elle admet. Les motifs
-# sont volontairement étroits : on préfère laisser passer une offre restreinte (l'utilisateur
-# le verra sur la page) que bloquer une offre ouverte (il ne la verra jamais).
-_RESTRICTIONS_NATIONALITE: list[tuple[str, set]] = [
-    (r"\bfor\s+indians?\b|\(\s*india\s*\)|\bindian\s+(startups?|students?|nationals?|citizens?)\b", {"Inde"}),
-    (r"\bfor\s+nigerians?\b|\(\s*nigeria\s*\)|\bnigerian\s+(students?|citizens?|nationals?)\b", {"Nigeria"}),
-    (r"\bfor\s+ghanaians?\b|\(\s*ghana\s*\)|\bghanaian\s+(students?|citizens?)\b", {"Ghana"}),
-    (r"\bfor\s+kenyans?\b|\(\s*kenya\s*\)|\bkenyan\s+(students?|citizens?)\b", {"Kenya"}),
-    # « driver entrepreneurs » figurait ici : un motif écrit sur UN titre observé. Remplacé par
-    # une liste de qualifiants courants — on vise la forme « South African <qui> », pas un cas.
-    # [\s-] et non \s : « South-African » (trait d'union) échappait au motif. Trouvé par un
-    # test le 20/12/2026, pas par une relecture — et c'est bien pour ça qu'on écrit les tests.
-    (r"\bfor\s+south[\s-]+africans?\b|"
-     r"\bsouth[\s-]+african\s+(students?|citizens?|nationals?|residents?|entrepreneurs?|youth)\b",
-     {"Afrique du Sud"}),
-    (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", {"États-Unis"}),
-    (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b",
-     _UNION_EUROPEENNE),
+# Ce que `so.pays_reserves` ne peut pas lire : un pays entre parenthèses, un groupe de pays.
+# Les nationalités, elles, viennent du registre. Jusqu'à la v4.74, cinq d'entre elles étaient aussi
+# écrites ici, chacune avec son motif : la même règle à deux endroits.
+# Les motifs sont volontairement étroits : on préfère laisser passer une offre restreinte
+# (l'utilisateur le verra sur la page) que bloquer une offre ouverte (il ne la verra jamais).
+_RESTRICTIONS_NATIONALITE: list[tuple[str, frozenset]] = [
+    (r"\(\s*india\s*\)", frozenset({"in"})), (r"\(\s*nigeria\s*\)", frozenset({"ng"})),
+    (r"\(\s*ghana\s*\)", frozenset({"gh"})), (r"\(\s*kenya\s*\)", frozenset({"ke"})),
+    (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", frozenset({"us"})),
+    (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b", so.UNION_EUROPEENNE),
     (r"\bcommonwealth\b", _COMMONWEALTH),
 ]
+_UNE_RESTRICTION = re.compile("|".join(m for m, _ in _RESTRICTIONS_NATIONALITE))
 
 # Une marque d'INCLUSION : si elle est là, on ne filtre pas, quelle que soit la restriction
 # trouvée à côté. Le Bénin est africain, francophone, et pays en développement ; ces mots
@@ -13781,10 +13771,20 @@ _RESTRICTIONS_NATIONALITE: list[tuple[str, set]] = [
 # demanderait d'énumérer les pays de chaque région, et une liste fausse exclurait à tort —
 # on s'abstient plutôt que de deviner. À reprendre avec la liste sous la main.
 _INCLUSION_LARGE = (
-    r"\ball\s+nationalit|\bany\s+nationalit|\bworldwide\b|\binternational\s+students?\b|"
-    r"\bdeveloping\s+countr|\bsub-?saharan\b|\bfrancophon|\bwest\s+africa|\bafrique\b|"
-    r"\bouverte?\s+[àa]\s+tous\b|(?<!south )(?<!south-)\bafrican?\b"
+    r"\bworldwide\b|"
+    r"\bdeveloping\s+countr|\bsub-?saharan\b|\bfrancophon|\bwest\s+africa|\bafrique\b(?!\s+du\s+sud)|"
+    r"\bouverte?s?\s+a\s+tous\b|(?<!south )(?<!south-)\bafrican?\b|"
+    + so.OUVERT_A_TOUS
 )
+_UN_TITRE_ET_SON_SITE = re.compile(r"\s+[|–—-]\s+([^|–—]{3,60})$")
+
+
+def _sans_nom_du_site(titre: str, url: str) -> str:
+    """« Scholarships for Kenyans | Opportunities For Africans » : le nom du SITE n'ouvre rien à personne."""
+    m = _UN_TITRE_ET_SON_SITE.search(titre)
+    lettres = re.sub(r"[^a-z0-9]", "", so.plie(m.group(1))) if m else ""
+    return titre[:m.start()] if lettres and lettres in re.sub(r"[^a-z0-9]", "", _domain(url)) else titre
+
 
 def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
     """Nom de la restriction qui ferme cette offre au candidat, ou "" si elle lui reste ouverte.
@@ -13796,30 +13796,56 @@ def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
     # champ vide. Trouvé par un test le 20/12/2026.
     if not (pays_candidat or "").strip():
         return ""                       # règle 2 : on ne sait pas, on ne filtre pas
-    hay = (f" {(src.get('title') or src.get('titre') or '').lower()} "
-           f"{(src.get('url') or '').lower()} "
-           f"{(src.get('content') or src.get('resume') or '')[:200].lower()} ")
-    if re.search(_INCLUSION_LARGE, hay):
-        return ""                       # règle 1 : l'inclusion bat la restriction
     iso = so.iso_du_nom(pays_candidat)
     if not iso:
         return ""                       # règle 2 encore : un pays illisible n'est pas une preuve
-    for motif, admis in _RESTRICTIONS_NATIONALITE:
-        m = re.search(motif, hay)
-        if m and iso not in {so.iso_du_nom(p) for p in admis}:
-            quoi = sorted(admis)[0] if len(admis) == 1 else "un autre groupe de pays"
-            # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de
-            # production ni la sonde ne peuvent dire POURQUOI une offre a été écartée, et on
-            # se retrouve à deviner si le filtre a vu « for South Africans » (une nationalité)
-            # ou « in South Africa » (un lieu, qui n'exclut personne). Posé le 20/12/2026 après
-            # avoir perdu du temps sur exactement cette question.
-            return f"{quoi} · sur « {m.group(0).strip()} »"
-    # La FAMILLE (23/12/2026) : « for Pakistani Students », « Ugandan citizens »… Les motifs
-    # ci-dessus ne nommaient que cinq nationalités ; le registre en connaît soixante.
-    nommes, vu = so.pays_reserves(hay)
-    if nommes and iso not in nommes:
-        return f"{so.nom_pays(sorted(nommes)[0])} · sur « {vu} »"
-    return ""
+    url, extrait = str(src.get("url") or ""), str(src.get("content") or src.get("resume") or "")
+    titre = _sans_nom_du_site(str(src.get("title") or src.get("titre") or ""), url)
+    hay = so.plie(f"{titre} | {url} | {extrait[:200]}")
+    # Les restrictions d'abord : elles sont rares, et la règle 1 n'a rien à dire sans elles. Dans
+    # l'autre ordre, trier six mille annonces coûtait deux fois plus cher.
+    ferme = ""
+    if _UNE_RESTRICTION.search(hay):
+        for motif, admis in _RESTRICTIONS_NATIONALITE:
+            if iso not in admis and (m := re.search(motif, hay)) and not so.RE_PAS_UNE_CONDITION.search(
+                    hay[max(0, m.start() - 70):m.end() + 60]):
+                ferme = _dit_ferme(admis, m.group(0))
+                break
+    if not ferme:
+        nommes, vu = so.pays_reserves(hay)
+        if not nommes and len(extrait) > 200:
+            hay = so.plie(extrait)      # la condition est souvent écrite plus bas
+            nommes, vu = so.pays_exiges(hay, corps=True)
+        if nommes and iso not in nommes:
+            ferme = _dit_ferme(nommes, vu)
+    return "" if ferme and re.search(_INCLUSION_LARGE, hay) else ferme      # règle 1
+
+
+def _dit_ferme(isos, vu: str) -> str:
+    # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de production ni la
+    # sonde ne peuvent dire POURQUOI une offre a été écartée, et on se retrouve à deviner si le
+    # filtre a vu « for South Africans » (une nationalité) ou « in South Africa » (un lieu, qui
+    # n'exclut personne). Posé le 20/12/2026 après avoir perdu du temps sur exactement cette question.
+    quoi = so.nom_pays(next(iter(isos))) if len(isos) == 1 else "un autre groupe de pays"
+    return f"{quoi} · sur « {vu.strip()} »"
+
+
+def _ouvertes_a(resultats: list, iso: str) -> list:
+    """Retire ce que la nationalité ferme. Une seule règle pour toutes les listes.
+
+    Elle ne vivait que dans la recherche d'offres : `/formations` et les conseils sur les écoles
+    servaient encore des programmes réservés à d'autres (24/12/2026). Si TOUT est fermé, on montre
+    quand même, en le disant : la personne peut vérifier, une liste vide clôt la conversation."""
+    nation = so.nom_pays(iso)
+    juges = [(r, _restriction_de_nationalite(r, nation)) for r in resultats or []]
+    gardes = [r for r, motif in juges if not motif]
+    if not gardes:
+        return [{**r, "_a_verifier": "Réservé à d'autres nationalités, d'après l'annonce : vérifie avant de postuler."}
+                for r, _ in juges]
+    for r, motif in [j for j in juges if j[1]][:5]:
+        logger.info(f"[eligibilite] écartée ({motif} ≠ {nation}) : {str(r.get('title') or r.get('titre') or '')[:70]}")
+    return gardes
+
 
 async def tavily_search(query: str, max_results: int = 7) -> list:
     if not TAVILY_API_KEY:
@@ -13999,19 +14025,22 @@ def _etat_de_lannonce(titre: str, extrait: str, page: dict, jour: date) -> str:
     return ""
 
 
-async def _sans_les_clos(resultats: list) -> list:
+async def _sans_les_clos(resultats: list, iso: str = "") -> list:
     """Retire les annonces closes et pose `_a_verifier` sur celles qu'on ne peut pas trancher.
+
+    `iso` : nationalité de la personne. Si la page pose une condition qui en vise d'autres, on
+    prévient sans retirer : une page parle parfois de plusieurs programmes.
 
     Ne lit que les pages trouvées sur le web : celles du pool ont déjà leur échéance. Les pages sont
     lues ensemble ; celle qui n'a pas répondu à temps compte comme non ouverte."""
     jour = datetime.now(timezone.utc).date()
 
-    async def _etat(r: dict) -> str:
+    async def _etat(r: dict) -> dict:
         url = str(r.get("url") or "")
         titre = str(r.get("title") or r.get("titre") or "")
         if r.get("_feed") or not url.startswith("http") or _est_page_de_liste(titre, url):
-            return ""
-        cle = "etat:" + hashlib.sha1(f"{jour}|{titre}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+            return {}
+        cle = "etat2:" + hashlib.sha1(f"{jour}|{titre}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         if (connu := cache.get(cle)) is not None:
             return connu
         page = {}
@@ -14020,17 +14049,24 @@ async def _sans_les_clos(resultats: list) -> list:
                 page = await asyncio.wait_for(fetch_url_text(url), _DELAI_LECTURE_PAGE)
             except asyncio.TimeoutError:
                 logger.info(f"[clos] trop lent : {_domain(url)}")
-        etat = _etat_de_lannonce(titre, str(r.get("content") or ""), page, jour)
+        etat = {"dit": _etat_de_lannonce(titre, str(r.get("content") or ""), page, jour),
+                "exige": sorted(so.pays_exiges(page.get("corps") or "", corps=True)[0])}
         if page.get("ok"):                     # un échec passager ne doit pas rester six heures
             cache.set(cle, etat, 21600)
         return etat
     etats = await asyncio.gather(*[_etat(r) for r in resultats])
     gardes = []
     for r, etat in zip(resultats, etats, strict=True):
-        if etat == "clos":
+        if etat.get("dit") == "clos":
             logger.info(f"[clos] écarté : {_domain(r.get('url'))}")
             continue
-        gardes.append({**r, "_a_verifier": etat} if etat else r)
+        exige = etat.get("exige") or []
+        avis = etat.get("dit") or ""
+        if iso and exige and iso not in exige:
+            noms = ", ".join(so.nom_pays(i) for i in exige[:3]) + ("…" if len(exige) > 3 else "")
+            avis = f"La page pose une condition de nationalité ({noms}) : vérifie que tu y as droit."
+        avis = r.get("_a_verifier") or avis         # déjà dit fermé : une date manquante n'y change rien
+        gardes.append({**r, "_a_verifier": avis} if avis else r)
     return gardes
 
 
@@ -15614,11 +15650,13 @@ async def fetch_rss(url: str) -> list:
                 pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
                     offre = {"titre": titre, "url": link, "resume": desc, "date": pub}
-                    if not _echeance_de_loffre(titre, desc):
-                        corps = next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), "")
-                        fin = _echeance_du_corps(titre, _texte_de_flux(corps)[:20000])
-                        if fin:
-                            offre["deadline_iso"] = fin
+                    # L'article entier est souvent dans le flux : ni la date ni la nationalité
+                    # exigée ne coûtent une requête de plus.
+                    corps = _texte_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000]
+                    if not _echeance_de_loffre(titre, desc) and (fin := _echeance_du_corps(titre, corps)):
+                        offre["deadline_iso"] = fin
+                    if exiges := so.pays_exiges(corps, corps=True)[0]:
+                        offre["eligibles"] = ",".join(sorted(exiges))
                     items.append(offre)
                     if len(items) >= 30:       # au-delà, la coupe finale jetait le travail
                         break
@@ -17390,16 +17428,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # il s'abstient dès qu'il ne peut pas conclure, et on ne vide jamais le pool.
     # La NATIONALITÉ décide, pas l'adresse : un Togolais de Paris n'a pas droit aux aides réservées
     # aux Français. On jugeait ici sur le pays de résidence jusqu'à la v4.65.
-    _nation = so.nom_pays(candidat["iso"])
-    if grounded and _nation:
-        _ecartes = [(s, _restriction_de_nationalite(s, _nation)) for s in grounded]
-        _kept = [s for s, r in _ecartes if not r]
-        _motifs = [(s, r) for s, r in _ecartes if r]
-        if _kept and _motifs:
-            for _s, _r in _motifs[:5]:
-                logger.info(f"[eligibilite] écartée ({_r} ≠ {_nation}) : "
-                            f"{str(_s.get('title') or _s.get('titre') or '')[:70]}")
-            grounded = _kept
+    grounded = _ouvertes_a(grounded, candidat["iso"])
 
     if grounded:
         # Tri sémantique : les sources dont le SENS est le plus proche du profil passent en tête
@@ -17483,6 +17512,8 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 o["url"] = src.get("url", "")
                 o["organisation"] = src.get("organisme") or _domain(src.get("url", ""))
                 o["_sim"] = src.get("_sim")
+                if src.get("_a_verifier"):
+                    o["_a_verifier"] = src["_a_verifier"]
                 # Ce que la source affirme prime sur ce que le modèle a lu dans un extrait.
                 o["_officiel"] = bool(src.get("officiel")) or so.est_officiel(src.get("url", ""))
                 if src.get("officiel") and src.get("type") in ("emploi", "stage", "bourse"):
@@ -17564,7 +17595,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         return not _deadline_is_past(blob, _today_d)
     opps = [o for o in opps if _open(o)]
     if grounded:
-        opps = await _sans_les_clos(opps)
+        opps = await _sans_les_clos(opps, candidat["iso"])
     # RECOUPEMENT : la même opportunité vue sur plusieurs sources devient UNE ligne, et
     # gagne « vu sur N sources ». Placé ICI, avant la relecture par le modèle : il relit
     # moins d'offres, et aucune en double. Voir le bloc mesuré en tête de fichier.
