@@ -2,6 +2,42 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.68 — Deux messages rapprochés ne s'écrasent plus
+
+**Le défaut.** Le verrou par personne était un `asyncio.Lock`, donc propre à un processus, et
+uvicorn en lance deux. Deux messages rapprochés pouvaient être traités en même temps. La session
+s'écrit en un seul bloc : la seconde écriture effaçait l'étape, le compteur ou le crédit de la
+première. Mesuré avec deux processus sur le vrai `route_incoming` : 10 écritures gardées
+sur 20 avant, 20 sur 20 après. Jamais constaté chez un utilisateur, seulement reproduit.
+
+**Le correctif** reprend la PR #215 du 11 décembre, restée ouverte. Le verrou est dans SQLite,
+partagé. Il expire en 45 secondes et son porteur le prolonge tant qu'il travaille : un worker tué
+par un redéploiement ne bloque personne longtemps. Si le verrou ne vient pas en trois minutes, on
+traite quand même, parce que ne pas répondre coûte plus cher qu'un compteur perdu.
+
+**Ce que la PR #215 laissait passer** :
+- un admin qui valide sa propre offre se serait attendu lui-même, sans fin ;
+- deux personnes qui se récompensent l'une l'autre aussi ;
+- `/api/chat-cv` n'avait pas de verrou ;
+- un message livré deux fois pouvait être traité deux fois : la déduplication lisait puis écrivait.
+  Elle réserve maintenant en une instruction (`Cache.prendre`, v4.67).
+
+**Les tâches de fond** (relances, rappels aux testeurs, relance des recruteurs, récompense de
+parrainage, débit d'un recruteur) réécrivaient une session lue bien plus tôt. Elles passent par
+`_maj_session`, qui relit sous verrou.
+
+**Coût** : 2,3 ms par message, mesuré sur la machine de développement.
+
+**Les sources, mesurées le 24 décembre depuis la machine de développement** : 178 sondées trois
+fois, 176 ou 177 servent des éléments selon le passage, aucune en erreur, aucune gelée. Vides :
+`novojob.com/benin` à chaque fois, `arabjobs.com` par moments. La sonde n'en lit plus que 12 à la
+fois et se lance dans le conteneur : pas de fausses pannes dues à un petit serveur saturé.
+
+**Tests** : `tests/test_verrou_partage.py`. Suite complète : 1799 passed, 1 skipped.
+
+**Non mesuré** : les sources depuis le serveur de production. Un message encore en traitement au
+moment d'un redéploiement reste perdu, comme avant.
+
 ## v4.67 — Un seul message pour deux workers, et l'affiche 12 à jour
 
 **La capture du Propriétaire, le 23 décembre** : « NexMove en ligne » reçu deux fois à la même
