@@ -2,6 +2,94 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.72 — Un accueil différent pour chacun
+
+**La demande** du Propriétaire, le 24 décembre : « Je veux aussi que l'onboarding soit différent pour
+chacun, les nouveaux, et tout adaptatif. »
+
+**Avant**, tout le monde recevait le même message, puis « envoie ton CV », puis les mêmes trois
+questions. **Maintenant**, le bot lit la première phrase et choisit la suite :
+
+| La personne écrit | Le bot répond |
+|---|---|
+| « je suis en terminale D » | l'oriente ; ni CV, ni offres, ni alertes |
+| « je suis étudiante en licence de droit » | un stage, une bourse pour continuer, ou y voir clair ? |
+| « je suis couturière à Parakou » | un emploi, une formation, ou un financement ? |
+| « j'ai 10 ans d'expérience en logistique » | un meilleur poste, changer de métier, ou un autre pays ? |
+| « je veux partir au Canada » | pour étudier ou pour travailler ? |
+| « c'est pour ma sœur » | des questions sur elle, rien dans le profil de celui qui écrit |
+
+- Trois questions au plus, une à la fois, jamais une chose déjà dite. Puis il cherche.
+- Le premier message change selon le bouton cliqué sur le site et l'indicatif WhatsApp.
+- « Je t'écris quand une nouvelle offre correspond ? » vient après un premier résultat. « Oui » suffit,
+  sans CV. « Non » est respecté.
+- Un CV envoyé plus tard ne remplace pas ce que la personne a dit.
+- Les questions du CV guidé parlent d'atelier à un artisan, d'école à un élève.
+- La fin d'inscription propose trois gestes choisis pour la personne, plus la même liste pour tous.
+
+**Défauts anciens trouvés en rejouant onze arrivées** :
+
+| Défaut | Correction |
+|---|---|
+| « j'ai » était lu « AI » : une phrase à la première personne ramenait des offres d'intelligence artificielle | l'apostrophe est prise en compte |
+| `/parcoursup`, `/compresserimage`, `/contacts_log`, `/candidatures` et `/candidature entretien …` ne répondaient jamais : une commande plus courte les interceptait | corrigés, et un test compare désormais toutes les commandes entre elles |
+| « j'aime la biologie » recevait « merci, ça fait plaisir » | un compliment doit viser le bot |
+| « des bourses au Canada » ouvrait la fiche immigration | c'est une recherche de bourses |
+| neuf messages renvoyaient un nouveau vers `/start`, qui efface tout ce qu'il vient de dire | ils demandent la chose qui manque |
+| `/procedure`, `/monmaster` et les autres procédures réclamaient un CV | elles répondent sans |
+| « troisième année de médecine » était lu comme la classe de troisième | c'est un étudiant |
+| « mon bac c'est quoi la suite » était lu comme un bac C | l'apostrophe est prise en compte |
+| « assistant* social* » était cherché avec son étoile : ces métiers ne ressortaient jamais | l'étoile est comprise partout |
+
+**Confidentialité** : la page dit maintenant que la situation est retenue dès l'accueil. Le nom du
+compte n'est pas utilisé dans l'accueil, il partirait au modèle avec l'historique.
+
+**Mesuré** sur des phrases écrites comme au téléphone, jamais vues par le code :
+
+| | Faits lus |
+|---|---|
+| première écriture de la v4.72 (40 phrases) | 37 sur 57 |
+| après correction, sur 30 autres phrases | 38 sur 43 |
+
+La première mesure a montré « mon mari est maçon » rangé dans le profil de celle qui écrivait. Le bot
+lit maintenant le langage SMS, les proches, et les métiers absents de son lexique. Les phrases sont dans
+`tests/jeu_accueil.jsonl` ; elles ont servi à corriger, elles ne mesurent donc plus rien.
+
+**Limite** : la lecture se fait par règles, sans IA, donc environ une information sur dix peut lui
+échapper. Il la redemande, ou répond « C'est noté : … » avec ce qu'il a compris, pour qu'une erreur se
+voie. Ces phrases sont écrites par nous : la vraie mesure viendra des vraies personnes.
+
+**Tests** : `tests/test_accueil_adaptatif.py`. Suite complète : 2101 passed, 1 skipped.
+
+## v4.71 — Un appel clos n'est plus proposé
+
+**Le défaut**, vu sur une capture du Propriétaire le 24 décembre : `/formations cybersécurité` a
+proposé trois formations, dont deux appels d'avril 2025. Le bot écrivait même « appel ouvert ». La
+recherche web ne rend qu'un extrait, souvent sans date, et rien n'ouvrait la page.
+
+**Le correctif** : chaque page trouvée sur le web est ouverte avant d'être proposée, toutes à la fois,
+six secondes au plus. Vaut pour `/formations` et pour la recherche d'opportunités.
+
+| Ce qu'on lit | Ce qu'on fait |
+|---|---|
+| date limite passée, ou appel à candidatures vieux de plus de six mois | retiré |
+| page de plus de six mois qui n'est pas un appel (une école) | gardée, avec la date de la page |
+| appel dont la page refuse la lecture ou n'a pas de date | gardé, en dernier, avec un avertissement |
+
+**Deux défauts de lecture des dates, corrigés pour toutes les sources** : « jusqu’au » écrit avec une
+apostrophe courbe n'était pas reconnu ; et « jusqu'au 30 avril », écrit en 2025 et lu en décembre
+2026, devenait avril 2027.
+
+**Aussi** : les titres ne sont plus coupés au milieu d'un mot, et le bot dit quand une formation est
+réservée (femmes, pays, âge).
+
+**Mesuré** sur sept vraies pages : 1,3 s, les deux appels de 2025 lisibles retirés, la page de l'ONU
+qui refuse la lecture signalée.
+
+**Limite** : une page sans aucune date et qui ne se présente pas comme un appel passe sans remarque.
+
+**Tests** : `tests/test_appels_clos.py`. Suite complète : 1833 passed, 1 skipped.
+
 ## v4.70 — `/formations` répond vite, avec des cours ouverts et des liens qui marchent
 
 **Le défaut cherché.** `/formations` relisait en direct les 21 sources de formation, l'une après

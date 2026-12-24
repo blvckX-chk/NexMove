@@ -148,22 +148,29 @@ def test_les_sites_morts_du_filtre_sont_ceux_refuses_au_catalogue():
 
 
 # ── 5. L'accueil ────────────────────────────────────────────────────────────────────────
+def _accueils():
+    """Tous les premiers messages possibles, tels qu'ils partent. Le test lisait 1 200 caractères
+    de main.py : depuis la v4.72 l'accueil varie selon la personne, on lit donc chaque variante."""
+    import accueil
+    return [accueil.bienvenue(source, pays, parraine)
+            for source in ("", "src_dec_fb_0312", *(f"src_tous_{lieu}" for lieu in accueil._VENU_POUR))
+            for pays in ("", "Bénin", "Togo") for parraine in (False, True)]
+
+
 def test_laccueil_ne_met_plus_campus_france_en_vitrine():
     """Le Propriétaire : « Pourquoi Campus France en gras et mis en avant ? On avait dit que
     c'était un type de procédure ! » — c'en est une parmi d'autres (Canada, visa, concours
     locaux). La mettre en vitrine oriente avant d'avoir écouté."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    debut = src.index('msg = ("👋 *Bienvenue sur NexMove.*')
-    accueil = src[debut:debut + 1200]
-    assert "Campus France" not in accueil, accueil[:400]
+    textes = _accueils()
+    assert len(textes) >= 30
+    for texte in textes:
+        assert "Campus France" not in texte, texte
 
 
 def test_laccueil_nexige_pas_le_cv_pour_demarrer():
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    debut = src.index('msg = ("👋 *Bienvenue sur NexMove.*')
-    accueil = src[debut:debut + 1200]
-    assert "Pour commencer, envoie ton CV" not in accueil
-    assert "rien à m'envoyer pour commencer" in accueil
+    for texte in _accueils():
+        assert "Pour commencer, envoie ton CV" not in texte, texte
+    assert "rien à m'envoyer pour commencer" in _accueils()[0]
 
 
 def test_pas_de_relance_cv_apres_une_question_sur_un_programme():

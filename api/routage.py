@@ -471,7 +471,10 @@ _BIEN = (
     r"c'?est\s+(super|g[ée]nial|top|parfait|excellent|rapide|fluide|clair|utile|pratique|"
     r"bien\s+fait|impressionnant|propre|tr[èe]s\s+\w+)|"
     r"(tr[èe]s|vraiment|franchement|hyper)\s+(bien|utile|pratique|int[ée]ressant|rapide|clair)|"
-    r"j'?(adore|aime)\b|bravo|f[ée]licitations?|chapeau|"
+    # « j'aime la biologie » parle de soi, « j'aime bien ce bot » parle du produit. En pleine
+    # orientation, dire ce qu'on aime recevait « merci, ça fait plaisir » (24/12/2026).
+    r"j'?(adore|aime)(\s+(bien|beaucoup|trop|vraiment))?(\s+([cç]a|ce|cette|ton|ta|tes|votre|vos|l'?(id[ée]e|appli\w*)|"
+    r"le\s+(bot|principe|concept|service)|nexmove|la\s+fa[çc]on|comment\s+tu)\b|\s*[^\w\s]*\s*$)|bravo|f[ée]licitations?|chapeau|"
     r"m'?a\s+(beaucoup\s+)?(aid[ée]|servi|sauv[ée])|"
     r"[cç]a\s+(facilite|aide|sert|change)\s+(vraiment\s+)?(tout|beaucoup|la\s+vie|[ée]norm[ée]ment)|"
     r"content\s+(de|du)|satisfait|exactement\s+ce\s+qu\S*\s+(il\s+)?me\s+(fallait|faut)|"

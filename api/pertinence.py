@@ -38,7 +38,7 @@ nutrition*;dietetic*|sante;health;food security;securite alimentaire
 sante;sante publique;public health;health|medical;hiv;epidemi*;immuniz*
 psycholog*;mhpss;sante mentale;mental health|social;protection;counsel*
 travailleur social;travailleuse sociale;assistant* social*;social worker*;action sociale|social;protection;community
-comptab*;accounts;account assistant*;accountant*;accounting|finance*;audit*;tresor*;fiscal*;budget*
+comptab*;compta;accounts;account assistant*;accountant*;accounting|finance*;audit*;tresor*;fiscal*;budget*
 finance*;financier*;financial;tresor*;treasury|comptab*;accounting;accountant*;budget*;bank*;investment*
 audit*;controle interne;internal control|finance*;comptab*;accounting;compliance
 banque*;bancaire*;banking;microfinance|finance*;credit*
@@ -78,7 +78,7 @@ journalis*;redacteu*;redaction;reporter*;editor*|communication*;media*
 graphis*;graphic design*;designer*;infographi*;design|communication*;multimedia;art*
 photograph*;video*;audiovisuel*|communication*;media*
 cuisin*;cook;cooking;kitchen;chef de cuisine;restauration;catering;patissi*;boulang*|hotel*;food;tourisme
-hotel*;tourism*;reception*;hospitality|restauration;catering;travel
+hotel*;tourism*;guide* touristique*;tour guide*;reception*;hospitality|restauration;catering;travel
 menage;agent d'entretien;cleaner*;cleaning;nettoyage;femme de menage|facility;facilities;service*
 securite;agent de securite;gardien*;security guard*;security officer*;security associate*;security assistant*|surveillance;safety
 hse;qhse;hygiene;environmental health and safety|securite;safety;qualite
@@ -113,7 +113,9 @@ recherche;chercheu*;researcher*;research|science*;scientifi*;universit*
 
 def _regex_terme(t: str) -> str:
     """Un terme en motif, bornes de mot comprises. Court = exact ; long = accord toléré."""
-    corps = r"[\s-]+".join(re.escape(m) for m in t.rstrip("*").split())
+    # L'étoile peut aussi être AU MILIEU (« assistant* de direction ») : échappée telle quelle, elle
+    # cherchait un astérisque, et ces métiers ne ressortaient jamais (24/12/2026).
+    corps = r"[\s-]+".join(re.escape(m.rstrip("*")) + ("[a-z]*" if m.endswith("*") else "") for m in t.rstrip("*").split())
     if t.endswith("*"):
         fin = r"[a-z]*"
     else:
@@ -125,7 +127,9 @@ def _motif(noms) -> re.Pattern:
     """Plusieurs termes en un motif. La borne de gauche est factorisée : essayée une fois par
     lettre et non une fois par terme, elle divise le temps de recherche par trois."""
     # Tout début de terme est une lettre ou un chiffre : le dire d'abord évite d'essayer le reste.
-    return re.compile(r"(?<![a-z0-9])(?=[a-z0-9])(?:" + "|".join(map(_regex_terme, noms)) + ")")
+    # « j'ai » n'est pas un intérêt pour l'intelligence artificielle (AI) : relevé le 24/12/2026,
+    # toute phrase à la première personne ramenait des offres d'IA.
+    return re.compile(r"(?<![a-z0-9])(?<!\bj')(?=[a-z0-9])(?:" + "|".join(map(_regex_terme, noms)) + ")")
 
 
 _GROUPES = []
@@ -198,6 +202,26 @@ def termes(mots) -> list:
         vus.add(p)
         out.append(Terme(m))
     return out[:8]
+
+
+# Reconnus comme métiers dans un titre d'annonce, ces mots sont trop courants dans une phrase :
+# « j'ai un projet », « mes données », « quel genre de travail », « financer mes études ».
+_PAS_UN_SUJET = frozenset(("projet projets genre genres urgence urgences femme femmes donnees financer "
+                           "finances financement financements economies achat achats climat qualite eau "
+                           "froid art recherche recherches ai").split())
+
+
+def sujet(texte: str) -> str:
+    """Le métier ou le domaine nommé dans une phrase, avec les mots de la personne. "" sinon."""
+    p = plie(texte)
+    trouves = [m for r in _RECO for m in r.finditer(p)
+               if m.group(0) not in _PAS_UN_SUJET and m.group(0) not in _GENERIQUES]
+    if not trouves:
+        return ""
+    # Le plus précis (« agent de sécurité » plutôt que « sécurité »), et à égalité le premier dit.
+    m = max(trouves, key=lambda x: (len(x.group(0).split()), -x.start()))
+    brut = re.sub(r"\s+", " ", str(texte)).strip()
+    return (brut[m.start():m.end()] if len(brut) == len(p) else m.group(0)).lower()
 
 
 # ── Langue d'une annonce, lue sur son titre ─────────────────────────────────────────────────

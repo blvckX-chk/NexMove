@@ -1,0 +1,163 @@
+{"t": "slt je cherche du boulot", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "bjr jveux un stage en compta", "lu": {"objectif": "stage", "domaine": "compta"}, "source": "ecrite"}
+{"t": "g mon bac c koi apres", "lu": {"situation": "bachelier"}, "source": "ecrite"}
+{"t": "jai la licence en geographie et je trouve pas de travail", "lu": {"objectif": "emploi", "domaine": "geographie"}, "source": "ecrite"}
+{"t": "je sui en 3eme année de medecine", "lu": {"situation": "etudiant", "domaine": "medecine"}, "source": "ecrite"}
+{"t": "besoin d'une bourse pour un master en france", "lu": {"objectif": "bourse", "pays": ["fr"]}, "source": "ecrite"}
+{"t": "je voudrais continuer mes études en Allemagne", "lu": {"objectif": "étudier", "pays": ["de"]}, "source": "ecrite"}
+{"t": "je suis mécanicien auto", "lu": {"domaine": "mécanicien"}, "source": "ecrite"}
+{"t": "je conduis un zem et je veux changer", "lu": {"situation": "reconversion"}, "source": "ecrite"}
+{"t": "mon fils a eu son bac cette année", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "mon mari est maçon il cherche du travail", "lu": {"tiers": true, "domaine": "maçon", "objectif": "emploi"}, "source": "ecrite"}
+{"t": "je suis enseignante au primaire", "lu": {"domaine": "enseignante"}, "source": "ecrite"}
+{"t": "je veux apprendre la couture", "lu": {"objectif": "formation", "domaine": "couture"}, "source": "ecrite"}
+{"t": "je cherche une formation en informatique gratuite", "lu": {"objectif": "formation", "domaine": "informatique"}, "source": "ecrite"}
+{"t": "comment avoir de l'argent pour mon commerce", "lu": {"objectif": "financement"}, "source": "ecrite"}
+{"t": "je suis développeur web freelance", "lu": {"domaine": "développeur web"}, "source": "ecrite"}
+{"t": "je viens de perdre mon emploi", "lu": {"situation": "sans_emploi"}, "source": "ecrite"}
+{"t": "je suis sans emploi depuis 2 ans", "lu": {"situation": "sans_emploi"}, "source": "ecrite"}
+{"t": "jsuis en première A2", "lu": {"situation": "lycee"}, "source": "ecrite"}
+{"t": "je veux travailler dans une ONG", "lu": {"objectif": "emploi", "domaine": "ong"}, "source": "ecrite"}
+{"t": "poste de caissière à cotonou", "lu": {"objectif": "emploi", "domaine": "caissière"}, "source": "ecrite"}
+{"t": "je suis à la recherche d'une opportunité professionnelle", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "recherche emploi assistante de direction abidjan", "lu": {"objectif": "emploi", "domaine": "assistante de direction"}, "source": "ecrite"}
+{"t": "je suis ingénieur génie civil avec 5 ans d'expérience", "lu": {"domaine": "génie civil"}, "source": "ecrite"}
+{"t": "je veux m'inscrire à l'université", "lu": {"objectif": "étudier"}, "source": "ecrite"}
+{"t": "je suis congolais je vis à Dakar", "lu": {"vit": "sn"}, "source": "ecrite"}
+{"t": "je cherche un job étudiant", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "je souhaite faire un doctorat en agronomie", "lu": {"objectif": "étudier", "domaine": "agronomie"}, "source": "ecrite"}
+{"t": "aidez moi a trouver un travail en ligne", "lu": {"objectif": "emploi", "distance": true}, "source": "ecrite"}
+{"t": "je suis agent de sécurité", "lu": {"domaine": "agent de sécurité"}, "source": "ecrite"}
+{"t": "jai un bts en banque finance", "lu": {"domaine": "banque finance"}, "source": "ecrite"}
+{"t": "je veux aller au canada pour travailler comme infirmier", "lu": {"pays": ["ca"], "objectif": "emploi", "domaine": "infirmier"}, "source": "ecrite"}
+{"t": "tu peux m'aider à quitter le pays ?", "lu": {"partir": true}, "source": "ecrite"}
+{"t": "je fais de la coiffure à domicile", "lu": {"domaine": "coiffure"}, "source": "ecrite"}
+{"t": "je suis juriste d'entreprise au Cameroun", "lu": {"vit": "cm", "domaine": "juriste"}, "source": "ecrite"}
+{"t": "on m'a dit que vous aidez pour les bourses", "lu": {"objectif": "bourse"}, "source": "ecrite"}
+{"t": "i am looking for a job in accounting", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "j'ai fini l'apprentissage en soudure", "lu": {"domaine": "soudure"}, "source": "ecrite"}
+{"t": "stage academique genie electrique", "lu": {"objectif": "stage", "domaine": "genie electrique"}, "source": "ecrite"}
+{"t": "cc jcherche un taf à calavi", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "jai fini le bts en genie civil je fais koi maintenant", "lu": {"situation": "diplome", "domaine": "genie civil"}, "source": "ecrite"}
+{"t": "je suis en deuxième année de sociologie à l'uac", "lu": {"situation": "etudiant", "domaine": "sociologie"}, "source": "ecrite"}
+{"t": "ma fille veut étudier la pharmacie", "lu": {"tiers": true, "objectif": "étudier", "domaine": "pharmacie"}, "source": "ecrite"}
+{"t": "mon petit frère a arrêté l'école", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "stage en ressources humaines lomé", "lu": {"objectif": "stage", "domaine": "ressources humaines"}, "source": "ecrite"}
+{"t": "je voudrais une bourse de master en économie", "lu": {"objectif": "bourse", "domaine": "économie"}, "source": "ecrite"}
+{"t": "je suis serveuse dans un restaurant", "lu": {"domaine": "serveuse"}, "source": "ecrite"}
+{"t": "comment postuler pour un travail au qatar", "lu": {"objectif": "emploi", "pays": ["qa"]}, "source": "ecrite"}
+{"t": "j'ai été licencié le mois passé", "lu": {"situation": "sans_emploi"}, "source": "ecrite"}
+{"t": "je veux devenir pilote", "lu": {"domaine": "pilote"}, "source": "ecrite"}
+{"t": "je veux ouvrir un salon de coiffure", "lu": {"domaine": "coiffure"}, "source": "ecrite"}
+{"t": "je cherche de l'argent pour lancer mon élevage de poulets", "lu": {"objectif": "financement"}, "source": "ecrite"}
+{"t": "je suis en seconde C", "lu": {"situation": "lycee", "serie": "C"}, "source": "ecrite"}
+{"t": "j'ai le bac depuis 2024 et je suis à la maison", "lu": {"situation": "bachelier"}, "source": "ecrite"}
+{"t": "je suis traductrice anglais français", "lu": {"domaine": "traductrice"}, "source": "ecrite"}
+{"t": "formation en montage vidéo", "lu": {"domaine": "montage vidéo"}, "source": "ecrite"}
+{"t": "un ami m'a parlé de toi, je cherche un stage en droit", "lu": {"tiers": null, "objectif": "stage", "domaine": "droit"}, "source": "ecrite"}
+{"t": "je cherche emploi de gardien de nuit", "lu": {"objectif": "emploi", "domaine": "gardien"}, "source": "ecrite"}
+{"t": "je travaille dans une banque mais je veux évoluer", "lu": {"situation": "en_poste", "domaine": "banque"}, "source": "ecrite"}
+{"t": "je veux faire médecine après le bac", "lu": {"situation": "bachelier", "domaine": "médecine"}, "source": "ecrite"}
+{"t": "est-ce que je peux avoir un visa pour la belgique", "lu": {"pays": ["be"]}, "source": "ecrite"}
+{"t": "i want a scholarship for a phd in canada", "lu": {"objectif": "bourse", "pays": ["ca"]}, "source": "ecrite"}
+{"t": "je suis femme au foyer et je veux travailler", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "emploi chauffeur poids lourd cotonou", "lu": {"objectif": "emploi", "domaine": "chauffeur"}, "source": "ecrite"}
+{"t": "j'ai une licence en anglais", "lu": {"situation": "diplome", "domaine": "anglais"}, "source": "ecrite"}
+{"t": "je suis à parakou je cherche un emploi stable", "lu": {"objectif": "emploi", "domaine": null, "vit": "bj"}, "source": "ecrite"}
+{"t": "je suis statisticien et je cherche à l'international", "lu": {"domaine": "statisticien"}, "source": "ecrite"}
+{"t": "mon mari et moi voulons partir au canada", "lu": {"pays": ["ca"]}, "source": "ecrite"}
+{"t": "je veux apprendre à coder", "lu": {"objectif": "formation"}, "source": "ecrite"}
+{"t": "jsuis au chomage depuis janvier", "lu": {"situation": "sans_emploi", "objectif": "emploi"}, "source": "ecrite"}
+{"t": "je suis fatigué je sais plus quoi faire", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je termine mon master en logistique en juin", "lu": {"situation": "etudiant", "domaine": "logistique"}, "source": "ecrite"}
+{"t": "je suis maman de deux enfants je veux un travail à la maison", "lu": {"objectif": "emploi", "domaine": null}, "source": "ecrite"}
+{"t": "quelles sont les bourses pour la turquie", "lu": {"objectif": "bourse", "pays": ["tr"]}, "source": "ecrite"}
+{"t": "je suis topographe je cherche un cdi", "lu": {"objectif": "emploi", "domaine": "topographe"}, "source": "ecrite"}
+{"t": "je suis passionnée de mode et j'aimerais en vivre", "lu": {"domaine": "mode"}, "source": "ecrite"}
+{"t": "bonsoir svp aidez moi je cherche stage en réseau informatique", "lu": {"objectif": "stage", "domaine": "réseau"}, "source": "ecrite"}
+{"t": "salut moi je suis en terminale A1 je veux faire journalisme", "lu": {"domaine": "journalisme", "serie": "A1"}, "source": "ecrite"}
+{"t": "jveu une formation en marketing digital", "lu": {"objectif": "formation", "domaine": "marketing digital"}, "source": "ecrite"}
+{"t": "j'ai mon bac d'abord et ensuite on verra", "lu": {}, "source": "ecrite"}
+{"t": "je suis plombier à porto-novo je veux gagner plus", "lu": {"domaine": "plombier", "vit": "bj"}, "source": "ecrite"}
+{"t": "ma cousine cherche un stage en pharmacie", "lu": {"tiers": true, "objectif": "stage", "domaine": "pharmacie"}, "source": "ecrite"}
+{"t": "je cherche une bourse pour la chine", "lu": {"objectif": "bourse", "pays": ["cn"]}, "source": "ecrite"}
+{"t": "je veux un travail bien rémunéré", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "quelqu'un peut m'aider ?", "lu": {}, "source": "ecrite"}
+{"t": "je suis assistante sociale au niger", "lu": {"domaine": "assistante sociale", "vit": "ne"}, "source": "ecrite"}
+{"t": "j'aimerais travailler dans l'aviation", "lu": {"objectif": "emploi", "domaine": "aviation"}, "source": "ecrite"}
+{"t": "je suis en licence 3 de géologie", "lu": {"domaine": "géologie"}, "source": "ecrite"}
+{"t": "je veux quitter mon travail et faire autre chose", "lu": {}, "source": "ecrite"}
+{"t": "offre d'emploi secrétaire dakar", "lu": {"objectif": "emploi", "domaine": "secrétaire", "pays": ["sn"]}, "source": "ecrite"}
+{"t": "je veux étudier au maroc", "lu": {"objectif": "étudier", "pays": ["ma"]}, "source": "ecrite"}
+{"t": "mon fils est en terminale C il veut faire informatique", "lu": {"tiers": true, "domaine": "informatique", "serie": "C"}, "source": "ecrite"}
+{"t": "je fais du commerce en ligne", "lu": {"domaine": "commerce", "distance": true}, "source": "ecrite"}
+{"t": "je viens d'arriver au canada je cherche un emploi", "lu": {"objectif": "emploi", "pays": ["ca"]}, "source": "ecrite"}
+{"t": "je suis enceinte et sans travail", "lu": {"objectif": "emploi"}, "source": "ecrite"}
+{"t": "quels sont tes tarifs", "lu": {}, "source": "ecrite"}
+{"t": "j'ai un cap en électricité", "lu": {"domaine": "électricité"}, "source": "ecrite"}
+{"t": "je suis réceptionniste d'hôtel avec 3 ans d'expérience", "lu": {"domaine": "réceptionniste"}, "source": "ecrite"}
+{"t": "je cherche un financement pour ma thèse", "lu": {"objectif": "financement"}, "source": "ecrite"}
+{"t": "concours de la fonction publique", "lu": {}, "source": "ecrite"}
+{"t": "je suis un ancien militaire", "lu": {"domaine": "militaire"}, "source": "ecrite"}
+{"t": "envie de me reconvertir dans le digital", "lu": {"domaine": "digital"}, "source": "ecrite"}
+{"t": "je veux faire un master en droit des affaires à paris", "lu": {"objectif": "étudier", "domaine": "droit des affaires", "pays": ["fr"]}, "source": "ecrite"}
+{"t": "c'est quoi nexmove", "lu": {}, "source": "ecrite"}
+{"t": "je suis guide touristique", "lu": {"domaine": "guide touristique"}, "source": "ecrite"}
+{"t": "besoin de conseils pour mon avenir", "lu": {"objectif": "orientation"}, "source": "ecrite"}
+{"t": "je suis géomètre et je voudrais un poste au gabon", "lu": {"objectif": "emploi", "domaine": "géomètre", "pays": ["ga"]}, "source": "ecrite"}
+{"t": "je cherche un travail qui paie bien", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux un emploi de temps partiel", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis à la recherche d'un emploi", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis intéressé par vos services", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis nouveau ici", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis béninois", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis une jeune fille de 22 ans", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je cherche un emploi dans mon domaine", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je cherche du travail en france", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "j'ai besoin d'un travail de toute urgence", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis disponible immédiatement", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "comment fonctionne la formation ?", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux faire un stage de fin d'études", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis en première année", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux apprendre un métier", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux devenir riche", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis le premier de ma famille à étudier", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je cherche un poste de responsabilité", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux étudier dans une bonne école", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "une bourse d'excellence", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux travailler dans une grande entreprise", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis très sérieux", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je fais comment pour m'inscrire", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je fais des recherches", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "un emploi de bureau", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "j'ai un diplôme de fin d'études", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je cherche un emploi en ligne", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "un travail de nuit", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux travailler comme tout le monde", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "j'ai une formation de base", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux une bourse de la banque mondiale", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "stage rémunéré", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "emploi urgent svp", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je cherche une bourse complète", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "bourse 2027", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "emploi cotonou", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "stage à lomé", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je cherche un emploi étudiant", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je cherche un job d'été", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je veux partir en france faire mes études", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis supérieur hiérarchique", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "je suis au courant", "lu": {"domaine": null}, "source": "ecrite"}
+{"t": "ma soeur m'a parlé de toi, je cherche un stage", "lu": {"tiers": null}, "source": "ecrite"}
+{"t": "je vis avec mon mari et je cherche un emploi", "lu": {"tiers": null}, "source": "ecrite"}
+{"t": "mon père est décédé, je dois travailler", "lu": {"tiers": null}, "source": "ecrite"}
+{"t": "je cherche un emploi pour mon mari", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "ma femme est couturière", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "mes parents veulent que je fasse médecine", "lu": {"tiers": null}, "source": "ecrite"}
+{"t": "mon oncle me finance mes études", "lu": {"tiers": null}, "source": "ecrite"}
+{"t": "ma mère veut ouvrir une boutique", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "mon ami cherche un stage", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "je suis avec mon frère, il veut un emploi", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "mon patron ne me paie pas", "lu": {"tiers": null}, "source": "ecrite"}
+{"t": "mes enfants vont à l'école, je veux reprendre un travail", "lu": {"tiers": null}, "source": "ecrite"}
+{"t": "comment inscrire mon fils à l'université", "lu": {"tiers": true}, "source": "ecrite"}
+{"t": "mon mari et moi voulons partir", "lu": {"tiers": null}, "source": "ecrite"}

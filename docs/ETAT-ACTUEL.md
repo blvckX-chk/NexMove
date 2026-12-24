@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.70** · 24 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.72** · 24 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,16 +39,16 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 10 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises) |
-| Taille | ~23 750 lignes au total, dont **~18 100 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 11 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil) |
+| Taille | ~24 700 lignes au total, dont **~18 450 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
-| Fournisseurs IA | Cerebras → Groq → Gemini → OpenRouter → Tchavi, **en cascade** : si l'un tombe, le suivant prend le relais |
+| Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. L'ordre dépend de la tâche. CV, lettres, projets : **Tchavi d'abord**, puis OpenRouter, puis les gratuits. Images : Tchavi, puis Gemini. Conseil et conversation : Gemini d'abord (`SMART_LEAD_PROVIDER`), puis Cerebras → Groq → OpenRouter → Tchavi. Petites tâches : Cerebras → Groq → Gemini → OpenRouter → Tchavi. Un compte gratuit n'utilise ni Tchavi ni OpenRouter ; un testeur, si |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **1822**, exécutés en ~75 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 63, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **2102**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 64, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -427,6 +427,25 @@ dit ce qui a été cherché, y compris quand rien n'est trouvé.
 automatique si le visiteur a demandé moins de mouvement, rotation non annoncée aux lecteurs
 d'écran sauf quand la personne demande la suite. Le texte de l'API entre par `textContent`.
 
+## L'accueil s'adapte à la personne (v4.72)
+Il n'y a plus de parcours d'inscription unique. `api/accueil.py` (module pur, sans IA ni réseau)
+lit ce que la personne dit et choisit la suite :
+
+| Ce qu'on sait | Ce qui change |
+|---|---|
+| Le bouton cliqué sur le site (recruteur, testeur, retour, orientation) | le premier message |
+| L'indicatif WhatsApp | on commence par ce pays, et on le dit ; Telegram ne suppose rien |
+| La situation (élève, étudiant, diplômé, sans emploi, artisan, cadre, projet) | la première question ; l'élève part en orientation, sans CV ni alertes |
+| Le but, le domaine, le pays | jamais redemandés ; ce qui manque est demandé, une chose à la fois |
+| « c'est pour ma sœur » | questions à la troisième personne, rien n'entre dans le profil de celui qui écrit |
+
+**Trois questions au plus**, puis on cherche avec ce qu'on a. « Peu importe » est une réponse.
+Les alertes se proposent **après** un premier résultat, une seule fois, et s'acceptent sans CV.
+Ce que la personne a dit l'emporte ensuite sur ce que l'analyse du CV en déduit.
+
+Le nom du compte n'entre pas dans l'accueil : il partirait au modèle avec l'historique, ce que
+la page de confidentialité exclut. Tests : `tests/test_accueil_adaptatif.py`.
+
 ## Garde-fous déterministes (jamais confiés au modèle)
 Trois situations où une réponse improvisée coûterait trop cher. Toutes détectées par
 expression régulière dans `api/orientation.py`, testées, et placées **avant** tous les flux
@@ -549,7 +568,7 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~17 700 lignes : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~18 450 lignes : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne
