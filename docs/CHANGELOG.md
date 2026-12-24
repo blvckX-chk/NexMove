@@ -2,6 +2,35 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.71 — Un appel clos n'est plus proposé
+
+**Le défaut**, vu sur une capture du Propriétaire le 24 décembre : `/formations cybersécurité` a
+proposé trois formations, dont deux appels d'avril 2025. Le bot écrivait même « appel ouvert ». La
+recherche web ne rend qu'un extrait, souvent sans date, et rien n'ouvrait la page.
+
+**Le correctif** : chaque page trouvée sur le web est ouverte avant d'être proposée, toutes à la fois,
+six secondes au plus. Vaut pour `/formations` et pour la recherche d'opportunités.
+
+| Ce qu'on lit | Ce qu'on fait |
+|---|---|
+| date limite passée, ou appel à candidatures vieux de plus de six mois | retiré |
+| page de plus de six mois qui n'est pas un appel (une école) | gardée, avec la date de la page |
+| appel dont la page refuse la lecture ou n'a pas de date | gardé, en dernier, avec un avertissement |
+
+**Deux défauts de lecture des dates, corrigés pour toutes les sources** : « jusqu’au » écrit avec une
+apostrophe courbe n'était pas reconnu ; et « jusqu'au 30 avril », écrit en 2025 et lu en décembre
+2026, devenait avril 2027.
+
+**Aussi** : les titres ne sont plus coupés au milieu d'un mot, et le bot dit quand une formation est
+réservée (femmes, pays, âge).
+
+**Mesuré** sur sept vraies pages : 1,3 s, les deux appels de 2025 lisibles retirés, la page de l'ONU
+qui refuse la lecture signalée.
+
+**Limite** : une page sans aucune date et qui ne se présente pas comme un appel passe sans remarque.
+
+**Tests** : `tests/test_appels_clos.py`. Suite complète : 1833 passed, 1 skipped.
+
 ## v4.70 — `/formations` répond vite, avec des cours ouverts et des liens qui marchent
 
 **Le défaut cherché.** `/formations` relisait en direct les 21 sources de formation, l'une après

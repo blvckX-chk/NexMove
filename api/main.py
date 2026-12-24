@@ -102,7 +102,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.70"
+VERSION         = "4.71"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -4149,7 +4149,7 @@ def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
 # « publié le 3 novembre 2026 » deviendrait une date limite, et on ferait disparaître une
 # offre parfaitement ouverte. C'est l'erreur chère — celle que personne ne voit.
 _MOTS_ECHEANCE = re.compile(
-    r"(date\s+limite|dernier\s+d[ée]lai|cl[ôo]ture|expire|avant\s+le|jusqu'au|au\s+plus\s+tard"
+    r"(date\s+limite|dernier\s+d[ée]lai|cl[ôo]ture|expire|avant\s+le|jusqu['’]au|au\s+plus\s+tard"
     r"|deadline|closing\s+date|closes?\s+on|apply\s+(?:before|by)|application\s+deadline"
     r"|last\s+date|due\s+(?:by|date))", re.I)
 _FENETRE_ECHEANCE = 120      # caractères lus APRÈS le mot d'échéance
@@ -4165,13 +4165,16 @@ def _echeance_de_loffre(titre: str, resume: str = "") -> str:
     return max(trouvees).isoformat() if trouvees else ""
 
 
-def _dates_annoncees(txt: str) -> list:
-    """Toutes les dates qui suivent un mot d'échéance."""
+def _dates_annoncees(txt: str, ecrit_le: date | None = None) -> list:
+    """Toutes les dates qui suivent un mot d'échéance.
+
+    `ecrit_le` : jour de publication. « jusqu'au 30 avril », écrit en avril 2025, parle d'avril
+    2025 ; lu en décembre 2026 sans ce repère, il devenait avril 2027."""
     trouvees = []
     for m in _MOTS_ECHEANCE.finditer(txt or ""):
         fenetre = txt[m.end():m.end() + _FENETRE_ECHEANCE]
         # `sans_annee` est sûr ICI, et seulement ici : la fenêtre suit déjà un mot d'échéance.
-        trouvees += _lit_dates_limite(fenetre, sans_annee=True)
+        trouvees += _lit_dates_limite(fenetre, sans_annee=True, aujourdhui=ecrit_le)
     return trouvees
 
 
@@ -4180,7 +4183,7 @@ _ECHEANCES_MULTIPLES = re.compile(r"propre (?:date|échéance)|dates? varie|dead
                                   r"different deadlines|échelonne|s['’]étale|depends? on the", re.I)
 
 
-def _echeance_du_corps(titre: str, corps: str) -> str:
+def _echeance_du_corps(titre: str, corps: str, ecrit_le: date | None = None) -> str:
     """Clôture lue dans l'ARTICLE ENTIER, "" au moindre doute.
 
     POURQUOI (23/12/2026). On ne gardait que 300 caractères de résumé, or la date est presque
@@ -4191,7 +4194,7 @@ def _echeance_du_corps(titre: str, corps: str) -> str:
     """
     if not corps or re.match(r"\s*(?:top\s+)?\d+\+?\s", titre or "", re.I) or _ECHEANCES_MULTIPLES.search(corps):
         return ""
-    dates = set(_dates_annoncees(corps))
+    dates = set(_dates_annoncees(corps, ecrit_le))
     return dates.pop().isoformat() if len(dates) == 1 else ""
 
 
@@ -7586,12 +7589,12 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
         # libre laisse la question ouverte ; le bot sait chercher sans profil (voir
         # _PREONB_DIRECT), donc rien n'est bloqué derrière le CV.
         msg = ("👋 *Bienvenue sur NexMove.*\n\n"
-               "Je suis ton conseiller : emploi, études, bourses, CV — ici ou ailleurs.\n\n"
+               "Je suis ton conseiller : emploi, études, bourses, CV, ici ou ailleurs.\n\n"
                "*Dis-moi simplement où tu en es*, ou pose-moi ta question.\n"
                "Tu n'as rien à m'envoyer pour commencer : je peux chercher, vérifier et "
                "t'expliquer tout de suite. C'est toi qui décides ce que tu partages, et quand.\n\n"
-               "_Si tu préfères que je parte de ton CV, envoie-le quand tu veux — PDF, Word "
-               "ou photo. Pas de CV ? Tape /creercv, je t'en fais un._")
+               "_Si tu préfères que je parte de ton CV, envoie-le quand tu veux : PDF, Word "
+               "ou photo. Pas de CV\u00a0? Tape /creercv, je t'en fais un._")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
 
@@ -9014,7 +9017,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             # Les formations du catalogue viennent du POOL, triées pour ce métier. On relisait ici
             # les 21 sources en direct, l'une après l'autre (13 s le 24/12/2026), pour n'en garder
             # que la première : la coupe à 14 jetait toutes les autres.
-            grounded = (grounded or [])[:6] + await asyncio.to_thread(
+            grounded = await _sans_les_clos((grounded or [])[:6]) + await asyncio.to_thread(
                 _feed_candidates, _sujets_formation(domaine), "formation", None, limit=8,
                 candidat=_candidat(profil, session.get("user_id") or "", session.get("channel") or ""),
                 langues=_langues_du_profil(profil))
@@ -9037,7 +9040,9 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                       "Base-toi sur les sources web, garde les URL exactes. "
                       # Le « conseil » final partait en « vous » alors que tout le reste du bot tutoie.
                       "TUTOIE toujours dans le champ \"conseil\" : « tu », « ton », jamais « vous » ni « votre ». "
-                      "Si la demande précise GRATUIT, ne propose que du gratuit. JSON uniquement.")
+                      "Si la demande précise GRATUIT, ne propose que du gratuit. "
+                      "N'écris jamais qu'un appel ou une inscription est « ouvert » : tu n'en sais rien. "
+                      "Si une formation est réservée (femmes, pays, âge), dis-le dans \"raison\". JSON uniquement.")
             prompt = f"""DOMAINE: {domaine}
 PROFIL: compétences={(profil.get('competences', {}).get('techniques', []))[:8]}
 SOURCES WEB:
@@ -9055,7 +9060,11 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             forms = [f for f in forms if _formation_ancree(f, _src_txt, _src_urls)]
             if _avant and not forms:
                 logger.info(f"[formations] {_avant} proposition(s) non ancrée(s) dans les sources, écartées")
-            forms = sorted(forms, key=lambda f: 0 if "gratuit" in str(f.get("cout", "")).lower() else 1)
+            _avis = {str(x.get("url") or "").strip(): x["_a_verifier"] for x in grounded if x.get("_a_verifier")}
+            for f in forms:
+                f["_avis"] = _avis.get(str(f.get("url") or "").strip(), "")
+            # Ce qu'on a pu vérifier d'abord, puis le gratuit.
+            forms = sorted(forms, key=lambda f: (bool(f["_avis"]), "gratuit" not in str(f.get("cout", "")).lower()))
             # Si la personne a demandé du GRATUIT, on ne lui propose pas du payant.
             # Retour terrain : « une formation gratuite en hacking » renvoyait une certification Cisco payante.
             if re.search(r"\bgratuit\w*\b|\bsans\s+payer\b|\bfree\b|\bpas\s+(cher|payant)\b", domaine.lower()):
@@ -9071,7 +9080,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             }
             msg = f"🎓 *Formations pour te distinguer · {_md_clean(domaine)[:40]}*\n━━━━━━━━━━━━━━━━━━\n\n"
             for i, f in enumerate(forms[:5], 1):
-                titre = _md_clean(f.get("titre", ""))[:60]
+                titre = _md_clean(_coupe_lisible(str(f.get("titre") or "").strip(" -–—|"), 90))
                 org = _md_clean(f.get("organisme", ""))
                 url = _lien_verifie(str(f.get("url", "")).replace("*", "").replace("`", ""), grounded)
                 cout = _md_clean(f.get("cout", ""))
@@ -9085,7 +9094,10 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                 _lk = _offer_link(url, session.get("channel", "telegram"))
                 if _lk:
                     msg += f"   {_lk}\n"
-                if f.get("raison"):
+                if f["_avis"]:
+                    msg += f"   ⚠️ {f['_avis']}\n"
+                # On ne laisse pas « appel ouvert » à côté de « vérifie que c'est ouvert ».
+                if f.get("raison") and not (f["_avis"] and re.search(r"\bouvert", str(f["raison"]), re.I)):
                     msg += f"   💬 {_md_clean(f.get('raison', ''))}\n"
                 msg += "\n"
             if r.get("conseil"):
@@ -13332,11 +13344,94 @@ async def fetch_url_text(url: str) -> dict:
         try:
             html = body.decode("utf-8", "replace")
             p = _HTMLText(); p.feed(html)
-            return {"ok": True, "url": final_url, "title": " ".join(p.title.split())[:200], "text": p.text()[:6000]}
+            texte = p.text()
+            return {"ok": True, "url": final_url, "title": " ".join(p.title.split())[:200],
+                    "text": texte[:6000], "corps": texte[:20000], "date": _date_de_la_page(html)}
         except Exception as e:
             logger.warning(f"[lien] parse {cur}: {e}")
             return {"ok": False, "reason": "illisible"}
     return {"ok": False, "reason": "trop de redirections"}
+
+_DATE_DE_PAGE = re.compile(
+    r"""(?:article:(?:published|modified)_time["']\s+content=|"date(?:Published|Modified)"\s*:)\s*["'](20\d\d-\d\d-\d\d)""")
+
+
+def _date_de_la_page(html: str) -> str:
+    """Dernière date que la page déclare pour elle-même (publication ou mise à jour), "" sinon."""
+    return max(_DATE_DE_PAGE.findall(html or ""), default="")
+
+
+# ══ UN APPEL CLOS N'EST PAS UNE OPPORTUNITÉ (v4.71) ═════════════════════════════════════════
+# Le 24/12/2026, `/formations cybersécurité` a proposé deux appels d'avril 2025, dont un présenté
+# comme « ouvert ». La recherche web ne donne qu'un extrait, sans date : il faut ouvrir la page.
+_APPEL = re.compile(
+    r"appels?\s+(?:à|a|aux?)\s+(?:candidature|projet|participa)|candidatures?\b|recrut(?:e|ement)\b|"
+    r"call\s+for\s+(?:applic|partic|propos)|\bapply\b|\bappli?cations?\s+open|inscriptions?\s+ouvertes?", re.I)
+_PAGE_ANCIENNE = 180          # jours : au-delà, un appel est clos et le reste demande vérification
+_DELAI_LECTURE_PAGE = 6.0     # secondes, pour toutes les pages à la fois : la personne attend
+
+
+def _etat_de_lannonce(titre: str, extrait: str, page: dict, jour: date) -> str:
+    """"clos", "" (rien à signaler), ou la phrase à montrer quand on ne peut pas trancher.
+
+    « Clos » demande une preuve : une date limite passée, ou un appel à candidatures vieux de six
+    mois. Une école garde la même page pendant des années : son âge seul n'efface rien.
+    """
+    appel = bool(_APPEL.search(titre or ""))
+    try:
+        ecrit_le = date.fromisoformat(page.get("date") or "")
+    except ValueError:
+        ecrit_le = None
+    lu = f"{extrait or ''}\n{page.get('corps') or ''}"
+    fin = _echeance_du_corps(titre, lu, ecrit_le)
+    if (fin and fin < jour.isoformat()) or (appel and _deadline_is_past(titre, jour)):
+        return "clos"
+    if fin:
+        return ""
+    if ecrit_le and (jour - ecrit_le).days > _PAGE_ANCIENNE:
+        return "clos" if appel else (
+            f"Page datée du {_date_fr_courte(ecrit_le.isoformat())} : vérifie que c'est encore ouvert.")
+    if appel and not page.get("ok"):
+        return "Je n'ai pas pu ouvrir la page : vérifie que l'appel est encore ouvert."
+    if appel and not ecrit_le:
+        return "Date limite non trouvée : vérifie que l'appel est encore ouvert."
+    return ""
+
+
+async def _sans_les_clos(resultats: list) -> list:
+    """Retire les annonces closes et pose `_a_verifier` sur celles qu'on ne peut pas trancher.
+
+    Ne lit que les pages trouvées sur le web : celles du pool ont déjà leur échéance. Les pages sont
+    lues ensemble ; celle qui n'a pas répondu à temps compte comme non ouverte."""
+    jour = datetime.now(timezone.utc).date()
+
+    async def _etat(r: dict) -> str:
+        url = str(r.get("url") or "")
+        titre = str(r.get("title") or r.get("titre") or "")
+        if r.get("_feed") or not url.startswith("http") or _est_page_de_liste(titre, url):
+            return ""
+        cle = "etat:" + hashlib.sha1(f"{jour}|{titre}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+        if (connu := cache.get(cle)) is not None:
+            return connu
+        page = {}
+        if not emp.est_linkedin(url):          # LinkedIn interdit la lecture automatique
+            try:
+                page = await asyncio.wait_for(fetch_url_text(url), _DELAI_LECTURE_PAGE)
+            except asyncio.TimeoutError:
+                logger.info(f"[clos] trop lent : {_domain(url)}")
+        etat = _etat_de_lannonce(titre, str(r.get("content") or ""), page, jour)
+        if page.get("ok"):                     # un échec passager ne doit pas rester six heures
+            cache.set(cle, etat, 21600)
+        return etat
+    etats = await asyncio.gather(*[_etat(r) for r in resultats])
+    gardes = []
+    for r, etat in zip(resultats, etats, strict=True):
+        if etat == "clos":
+            logger.info(f"[clos] écarté : {_domain(r.get('url'))}")
+            continue
+        gardes.append({**r, "_a_verifier": etat} if etat else r)
+    return gardes
+
 
 _OPP_CUES = ("offre", "poste", "recrut", "candidat", "candidature", "bourse", "scholarship", "stage",
              "cdi", "cdd", "alternance", "deadline", "date limite", "postuler", "profil recherché",
@@ -16756,6 +16851,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 idx = -1
             if 0 <= idx < len(grounded):
                 src = grounded[idx]
+                o["_feed"], o["content"] = src.get("_feed"), src.get("content", "")
                 o["titre"] = src.get("title", "")
                 o["url"] = src.get("url", "")
                 o["organisation"] = src.get("organisme") or _domain(src.get("url", ""))
@@ -16840,6 +16936,8 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         blob = f"{o.get('deadline','')} {o.get('titre','')}"
         return not _deadline_is_past(blob, _today_d)
     opps = [o for o in opps if _open(o)]
+    if grounded:
+        opps = await _sans_les_clos(opps)
     # RECOUPEMENT : la même opportunité vue sur plusieurs sources devient UNE ligne, et
     # gagne « vu sur N sources ». Placé ICI, avant la relecture par le modèle : il relit
     # moins d'offres, et aucune en double. Voir le bloc mesuré en tête de fichier.
@@ -16905,7 +17003,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
     for i, opp in enumerate(opps[:4], 1):
         score = opp.get("score_composite", 0)
         conf = conf_emoji.get(str(opp.get("confiance", "")).lower(), "")
-        titre = _md_clean(_sanitize_doc_text(opp.get("titre", "")))[:70]
+        titre = _md_clean(_coupe_lisible(_sanitize_doc_text(opp.get("titre", "")), 90))
         raw = str(opp.get("url", "") or opp.get("portail_officiel", "")).replace("*", "").replace("`", "").strip()
         # 1 SEUL lien propre par offre : court maison pour les offres web, URL officielle directe pour les portails.
         lien = (_short(raw) if grounded else raw) if raw else ""
@@ -16949,6 +17047,8 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         if _sig:
             meta += " · ⚠️ à vérifier"
         msg += f"{i}. {emoji} *{titre}*\n{meta}\n"
+        if opp.get("_a_verifier"):
+            msg += f"   ⚠️ {opp['_a_verifier']}\n"
         if raison:
             msg += f"   {raison}\n"
         if lien:

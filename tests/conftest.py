@@ -8,5 +8,16 @@ chemin à l'import), vers un fichier temporaire propre."""
 import os
 import tempfile
 
+import pytest
+
 _tmp = tempfile.mkdtemp(prefix="nexmove-tests-")
 os.environ["NEXMOVE_DB_PATH"] = os.path.join(_tmp, "test_sessions.db")
+
+
+@pytest.fixture(autouse=True)
+def _pages_du_web_muettes(monkeypatch):
+    """Aucun test n'attend une vraie page : `_sans_les_clos` ouvre celles que la recherche rend, et
+    six secondes par test finissent par faire sauter les tests. Qui veut une page la simule."""
+    import sys
+    if "main" in sys.modules:
+        monkeypatch.setattr(sys.modules["main"], "_DELAI_LECTURE_PAGE", 0.05, raising=False)
