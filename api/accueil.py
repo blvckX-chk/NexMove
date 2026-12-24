@@ -24,61 +24,152 @@ import sources_officielles as so
 
 plie = so.plie
 
+# On écrit au téléphone comme on parle. Sans cette remise à plat, « jveux un stage » et « g mon
+# bac » ne disaient rien (mesuré le 24/12/2026 : 37 faits lus sur 57).
+_ORAL = [(re.compile(m, re.I), r) for m, r in (
+    (r"\b(?:chui|chuis|jsui|jsuis|je\s+sui)\b", "je suis"),
+    (r"\bj(?=(?:veu[xt]?|cherche?|fai[st]|voudrais?|habite|vis|travaille|aimerai\w*)\b)", "je "),
+    (r"\bje\s+(?:veu|vx)\b", "je veux"), (r"\bje\s+cherch\b", "je cherche"),
+    (r"\bjai\b", "j'ai"), (r"\bg(?=\s+(?:mon|un|une|le|la|pas|fini|eu|besoin|fait|perdu|deja|déjà)\b)", "j'ai"),
+    (r"\bc\s+(?=(?:quoi|koi|pour|pr|ma|mon)\b)", "c'est "), (r"\bkoi\b", "quoi"), (r"\bpr\b", "pour"), (r"\bds\b", "dans"),
+    (r"\btrava(?:ille?|il)\b(?=\s*$)", "travail"), (r"\btaf\b", "travail"))]
+
+
+def au_propre(texte: str) -> str:
+    """« jveux un taf » → « je veux un travail ». Le sens seul : les mots du métier restent."""
+    t = re.sub(r"\s+", " ", str(texte or "").replace("’", "'")).strip()
+    for motif, r in _ORAL:
+        t = motif.sub(r, t)
+    return t
+
 QUESTIONS_MAX = 3
 
 # ── 1. Lire ─────────────────────────────────────────────────────────────────────────────────
 # Une négation retire ce qu'elle nie (« je ne veux pas étudier » n'est pas un projet d'études).
 _NIE = re.compile(r"\b(?:je\s+)?(?:ne\s+|n')?(?:veux|cherche|souhaite|compte|voudrais)\s+(?:plus|pas)\b[^.,;!?]*")
 
-_VEUT = (r"(?:cherche\w*|recherche|veux|voudrais|veut|souhait\w*|aimerai\w*|besoin|trouver|postuler|vise|"
+_VEUT = (r"(?:cherche\w*|recherche|veux|voudrais|veut|souhait\w*|aimerai\w*|besoin|trouver?|need|want|looking\s+for|postuler|vise|"
          r"envie|espere|interesse\w*)")
 _MOTS_OBJECTIF = (
     ("bourse", r"bourses?|scholarships?|fellowships?"),
-    ("stage", r"stages?|stagiaire|alternance|apprentissage"),
+    ("stage", r"stages?|stagiaire|internships?|alternance|apprentissage"),
     ("financement", r"(?:financement|financer|subvention|investisseur|pret)s?"),
     ("formation", r"formations?|former|apprendre|cours|certifications?|mooc"),
     ("étudier", r"etudes|etudier|universite|inscription|master|licence|doctorat|bts|ecole"),
-    ("emploi", r"emplois?|travail|travailler|boulot|jobs?|taff?|postes?|embauche|cdi|cdd|bosser"),
+    ("emploi", r"emplois?|travail|travailler|boulot|jobs?|taff?|postes?|embauche|cdi|cdd|bosser|"
+               r"opportunites?\s+(?:professionnelles?|d'emplois?|de\s+travail)"),
 )
 # Dits sans verbe, ces mots suffisent : personne ne les emploie pour parler d'autre chose.
-_SEUL = {"emploi": r"chomage|chomeu\w+|sans emploi|du travail|un emploi|offres? d'emploi|un boulot|un job|taff?",
+_SEUL = {"emploi": r"chomage|chomeu\w+|sans emploi|du travail|un emploi|offres? d'emploi|un boulot|un job|taff?|"
+                  r"postes? d(?:e\b|')",
          "stage": r"un stage|des stages|une alternance", "bourse": r"bourses?|fellowships?",
-         "formation": r"une formation|me former"}
+         "formation": r"une formation|me former",
+         "financement": r"(?:argent|fonds|capital|credit)\s+pour\s+(?:lancer|ouvrir|demarrer|creer|agrandir|monter|"
+                        r"(?:mon|ma|notre|un|une)\s+(?:commerce|projet|entreprise|business|boutique|atelier|activite))"}
 _RE_OBJECTIF = [(cle, re.compile(rf"\b{_VEUT}\b[^.?!]{{0,45}}\b(?:{mots})\b"), re.compile(rf"\b(?:{mots})\b"),
                  re.compile(rf"\b(?:{_SEUL[cle]})\b") if cle in _SEUL else None)
                 for cle, mots in _MOTS_OBJECTIF]
 # « j'ai fait un stage en banque » raconte, « je cherche un stage » demande.
 _RECIT = re.compile(r"\bj'?ai\s+(?:deja\s+)?(?:fait|eu|effectue\w*|termine\w*|fini|quitte\w*|perdu)\b")
+# « Stage génie électrique » : une demande tapée comme dans un moteur de recherche.
+_EN_TETE = re.compile(r"^(?:offres?\s+d[e']\s*)?(stage|emploi|job|poste|bourse|alternance)s?\b(?!\s+(?:du|a)\b)")
+# « J'ai un poste de caissière » dit ce qu'on a, pas ce qu'on cherche.
+_A_DEJA = re.compile(r"\bj'?ai\s+(?:deja\s+)?(?:un|mon)\s+(?:poste|emploi|travail|boulot|job)\b")
 _PARTIR = re.compile(r"\b(?:partir|quitter\s+(?:le\s+pays|ici)|voyager|immigrer|m'?expatrier|"
                      r"(?:a|vers)\s+l'?etranger|autre\s+pays|ailleurs)\b")
 _DISTANCE = re.compile(r"\b(?:teletravail|a\s+distance|en\s+ligne|remote|freelance)\b")
 
 _SITUATIONS = (   # la première qui répond l'emporte : du plus précis au plus général
-    ("reconversion", re.compile(r"\breconver\w+|\bchanger\s+de\s+(?:metier|domaine|voie|carriere|boulot|travail)|"
+    ("reconversion", re.compile(r"\breconver\w+|\bchanger\s+de\s+(?:metier|domaine|voie|carriere|boulot|travail)|\b(?:veux|voudrais|aimerais)\s+(?:tout\s+)?changer\b|"
                                 r"\bme\s+reorient\w+")),
     ("projet", re.compile(r"\b(?:mon|un|notre|ma|une)\s+(?:(?:petite?|propre|micro)\s+)?(?:entreprise|business|startup|boutique|commerce|"
                           r"atelier|cooperative)\b|\b(?:mon|un|notre)\s+projet\b|\bentrepren(?:dre|eur|euse)\b|"
                           r"\bme\s+(?:lancer\s+dans|(?:lancer|mettre)\s+a\s+mon\s+compte)\b")),
     ("sans_emploi", re.compile(r"\bchomage\b|\bchomeu\w+|\bsans\s+(?:emploi|travail|boulot)\b|"
-                               r"\bperdu\s+mon\s+(?:travail|emploi|poste|boulot)\b")),
+                               r"\bperd(?:u|re)\s+mon\s+(?:travail|emploi|poste|boulot|job)\b|\bete\s+(?:licenciee?|viree?)\b|"
+                               r"\btrouve\s+pas\s+d(?:e\s+|')(?:travail|emploi|boulot|job)\b")),
+    # Sans accents, « terminé » et « termine » s'écrivent pareil : le verbe au présent passe avant.
+    ("etudiant", re.compile(r"\bje\s+(?:termine|finis|prepare)\s+(?:mes|mon|ma|la|le|un|une)\s+(?:etudes|master|licence|bts|dut|these|doctorat)\b")),
     ("diplome", re.compile(r"\b(?:fini|termine|acheve)\s+(?:mes|mon|ma|la|le|les)\s+(?:etudes|master|licence|bts|"
                            r"formation|cursus|soutenance)\b|\bjeune\s+diplome\w*|\bfraichement\s+diplome\w*|"
                            r"\bje\s+suis\s+(?:diplome\w*|titulaire)\b|"
-                           r"\bj'?ai\s+(?:eu\s+|obtenu\s+)?(?:un|une|mon|ma)\s+(?:licence|master|bts|dut|doctorat|diplome)\b")),
+                           r"\bj'?ai\s+(?:eu\s+|obtenu\s+|fait\s+)?(?:un|une|mon|ma|la|le)\s+(?:licence|master|bts|dut|doctorat|diplome)\b")),
     ("bachelier", re.compile(r"\b(?:j'?ai|je\s+viens\s+d'?avoir)\s+(?:eu\s+|obtenu\s+)?(?:mon|le)\s+bac\b|"
                              r"\bj'?ai\s+un\s+bac\b|\b(?:a\s+eu|a\s+obtenu|vient\s+d'?avoir)\s+(?:son|le)\s+bac\b|"
                              r"\bapres\s+(?:le|mon)\s+bac\b|\bbacheli\w+")),
     ("etudiant", re.compile(r"\betudiante?\b|\b(?:en|je\s+fais\s+(?:un|une)?)\s*(?:l[123]|m[12]|licence|master|bts|dut|doctorat|these)\b|"
                             r"^(?:l[123]|m[12]|(?:licence|master|bts)\s*[123])\b|\ba\s+(?:la\s+fac|l'uac|l'universite)\b")),
-    ("en_poste", re.compile(r"\bje\s+(?:travaille|bosse|suis\s+(?:employe\w*|salarie\w*|fonctionnaire|en\s+poste))\b|"
+    ("arret", re.compile(r"\b(?:arrete|abandonne|quitte)\s+(?:l'ecole|les\s+etudes|les\s+cours|la\s+fac|le\s+lycee|le\s+college)\b")),
+    ("en_poste", re.compile(r"\bj'?ai\s+(?:deja\s+)?(?:un|mon)\s+(?:poste|emploi|travail|boulot|job)\b|\bje\s+(?:travaille|bosse|suis\s+(?:employe\w*|salarie\w*|fonctionnaire|en\s+poste))\b|"
                             r"\bans\s+d'?experience\b|\bmon\s+(?:poste|employeur|patron)\b")),
 )
 # Métiers appris en atelier ou sur le terrain : on ne leur demande ni diplôme ni CV d'abord.
 _ATELIER = re.compile(r"\b(?:macon|soudeu|menuisi|mecanicien|electricien|plombi|frigoriste|coutur|coiff|estheti|"
                       r"agricult|eleveu|maraich|pecheu|chauffeur|conducteur|cuisin|patissi|boulang|artisan|"
-                      r"carrel|ferraill|peintre|vulcanis|tapissi|tisserand|bijouti|photograph|menag|gardien)\w*")
+                      r"carrel|ferraill|peintre|vulcanis|tapissi|tisserand|bijouti|photograph|menag|gardien|zem|taxi|tresse|maquill)\w*")
 
-_JE_SUIS_A = re.compile(r"\bje\s+(?:suis|vis|habite|reside|travaille|bosse|etudie)\b[^.?!]*\b(?:a|au|aux|en)\s+\S+")
+# Un métier que le lexique ne connaît pas se reconnaît à sa place dans la phrase : « stage en X »,
+# « poste de X », « troisième année de X ». Le lexique seul ratait la géographie et la caisse.
+_MOT = r"[a-z][a-z'-]*[a-z]"
+_SUITE_DE = re.compile(
+    r"\b(?:stages?|emplois?|postes?|jobs?|boulots?|travail|travailler|travaille|formations?|former|reconvertir|reorienter|licence|master|bts|dut|"
+    r"doctorat|these|diplome|etudes?|etudier|annee|cours|bac\s+pro|cap|specialite)\s+"
+    r"(?:(?:academique|professionnel|pratique|gratuit|remunere)\w*\s+)?(?:en|de|d'|dans|comme|du|in)\s*"
+    r"(?:(?:la|le|les|une?|domaine|secteur|metiers?|du|de|des)\s+|l'|d')*"
+    rf"({_MOT}(?:\s+{_MOT}){{0,5}})")
+_APPRENDRE = re.compile(rf"\b(?:(?:apprendre|devenir)\s+|bourses?\s+en\s+|je\s+fais\s+(?=de\s+la|du|de\s+l'))"
+                        rf"(?:(?:la|le|les|une?|du|de)\s+|l')*({_MOT}(?:\s+{_MOT}){{0,4}})")
+_JE_SUIS = re.compile(rf"\bje\s+suis\s+(?:une?\s+)?((?:{_MOT}\s+)?\w+(?:eur|euse|rice|ier|iere|iste|logue|cien|cienne)(?:\s+{_MOT}){{0,4}})")
+_EN_TETE_SUJET = re.compile(rf"^(?:je\s+)?(?:re)?(?:cherche\s+)?(?:un\s+|une\s+)?(?:stage|emploi|job|poste|bourse)s?\s+"
+                            rf"(?:(?:academique|professionnel)\w*\s+)?({_MOT}(?:\s+{_MOT}){{0,4}})")
+_COUPE = re.compile(r"\s*\b(?:a|au|aux|en|pour|avec|depuis|qui|que|mais|ou|dans|car|svp|stp|si|sans|sur|par|je|j'\w*|il|elle|on|"
+                    r"gratuit\w*|urgent|ici|freelance|merci|afin|comme|cette|ce|chez|parce|puis|est|c'est|for|at|"
+                    r"et\s+(?:je|j'\w*|il|elle|on|c'est)|and\s+i)\b.*$")
+_PAS_UN_METIER = frozenset("""stable temps nuit jour ligne qualite bien mieux bon bonne etudiant etudiante vie reve choix paye
+remunere salaire cote tout tous toute quoi quelque chose mon ma mes ton ta autre autres nouveau nouvelle decent direct rapide
+fin debut ans mois petit petite petits petites grand grande grands grandes gros grosse vrai vraie meilleur meilleure premier premiere dernier derniere seul seule serieux plus moins etre avoir faire
+superieur superieure superieures scolaire universitaire professionnel master licence doctorat bts dut cap bac cours
+comment recherches riche celebre heureux utile independant autonome responsabilite responsabilites excellence bureau base
+complete complet completes ete metier metiers vacances fonction confiance reference terrain urgence maison domicile place
+pays etranger ville village gens monde personnes travailler aider gagner vivre savoir pouvoir parler aller partir
+classe ecole college lycee fac inscription particulier regulier mineur majeur entier long longue haut haute langue
+quelqu'un equipe groupe suite preference general generale entreprise societe boite structure""".split())
+
+
+def _sujet_libre(p: str) -> str:
+    """Le métier dit hors lexique, dans la forme sans accents. "" au moindre doute."""
+    for motif in (_SUITE_DE, _APPRENDRE, _JE_SUIS, _EN_TETE_SUJET):
+        for m in motif.finditer(p):
+            dit = re.sub(r"^(?:[dl]')+", "", _COUPE.sub("", m.group(1))).strip(" '-")
+            mots = dit.split()
+            while mots and (so.pays_dans(mots[-1], phrase=False) or mots[-1] in ("de", "d", "du", "des", "la", "le", "et", "les")):
+                mots.pop()
+            utiles = [w for w in mots if w not in pertinence._VIDES]
+            if not utiles or len(" ".join(mots)) < 3 or utiles[0] in _PAS_UN_METIER or utiles[0] in pertinence._GENERIQUES \
+                    or so.pays_dans(" ".join(mots), phrase=False):
+                continue
+            return " ".join(mots[:5])
+    return ""
+
+
+def _domaine(texte: str, p: str) -> str:
+    """Le lexique d'abord ; la phrase le complète (« banque finance ») ou le remplace."""
+    if "banque mondiale" in p:               # l'institution, pas le métier
+        return ""
+    connu, libre = pertinence.sujet(texte), _sujet_libre(p)
+    connu = re.sub(r"\s+et$", "", connu)      # « mode et » est un terme du lexique, pas une réponse
+    if connu and plie(connu) not in libre:
+        return connu
+    if not libre:
+        return connu
+    # Rendre ses accents à la personne : même longueur, même position.
+    brut = re.sub(r"\s+", " ", texte).strip()
+    i = p.find(libre)
+    return (brut[i:i + len(libre)] if len(brut) == len(p) and i >= 0 else libre).lower()
+
+
+_JE_SUIS_A = re.compile(r"\bje\s+(?:suis|vis|habite|reside|travaille|bosse|etudie)\b")
+_LIEU = re.compile(r"\b(?:a|au|aux|en)\s+([\w'-]+(?:\s+[\w'-]+)?)")
 _MOUVEMENT = re.compile(r"\b(?:partir|aller|veux|voudrais|cherche|etudier|travailler|rejoindre|visa|vers|"
                         r"immigrer|aimerais|postuler|bourse)\b")
 # Réponses courtes à « qu'est-ce qui t'aiderait ? », avec les mots que nos questions proposent.
@@ -112,11 +203,13 @@ def est_un_salut(texte: str) -> bool:
 
 
 def _objectif(p: str, reponse: bool) -> str:
-    p = _NIE.sub(" ", p)
+    if (m := _EN_TETE.match(p)) and not reponse:
+        return {"job": "emploi", "poste": "emploi", "alternance": "stage"}.get(m.group(1), m.group(1))
+    p = _A_DEJA.sub(" ", _NIE.sub(" ", p))
     for cle, voulu, nu, seul in _RE_OBJECTIF:
         if voulu.search(p) or (seul and seul.search(p) and not _RECIT.search(p)) or (reponse and nu.search(p)):
             return cle
-    if ori.is_orientation_query(p):
+    if ori.is_orientation_query(p) or re.search(r"\bconseils?\s+(?:pour|sur)\s+(?:mon\s+avenir|ma\s+carriere|mes\s+etudes)\b", p):
         return "orientation"
     if reponse:
         return next((cle for cle, r in _REPONSE_OBJECTIF if r.search(p)), "")
@@ -130,6 +223,7 @@ def lire(texte: str, attend: str = "", lexique=frozenset()) -> dict:
     « comptabilité » ou « un emploi » n'ayant de verbe pour personne.
     `lexique` : métiers et domaines d'un seul mot connus de main.py, en repli.
     """
+    texte = au_propre(texte)
     p = plie(texte)
     out: dict = {}
     if not p or p.startswith("/"):
@@ -142,7 +236,7 @@ def lire(texte: str, attend: str = "", lexique=frozenset()) -> dict:
         out["serie"] = s["serie"]
     niveau = s.get("niveau") or ""
     situation = {"collège / BEPC": "college", "lycée": "lycee", "bachelier": "bachelier",
-                 "études interrompues": "bachelier"}.get(niveau, "")
+                 "études interrompues": "arret"}.get(niveau, "")
     if situation == "college" and not re.search(r"\b(?:en|suis|classe)\b", p):
         situation = ""                       # « brevet », « 3e » isolés ne disent pas où l'on en est
     if not situation:
@@ -152,7 +246,7 @@ def lire(texte: str, attend: str = "", lexique=frozenset()) -> dict:
     if niveau and situation in ("college", "lycee", "bachelier", "etudiant"):
         out["niveau"] = niveau
 
-    domaine = pertinence.sujet(texte)
+    domaine = _domaine(texte, p)
     if not domaine:
         domaine = next((m for m in re.findall(r"[\w-]{4,}", str(texte).lower())
                         if plie(m) in lexique and not any(nu.search(plie(m)) for _, _, nu, _ in _RE_OBJECTIF)), "")
@@ -167,8 +261,13 @@ def lire(texte: str, attend: str = "", lexique=frozenset()) -> dict:
 
     vises, nommes = so.destinations(texte), so.pays_dans(texte) or so.pays_dans(texte, phrase=False)
     vit = [x for x in nommes if x not in vises]
-    if vises and _JE_SUIS_A.search(p) and not _MOUVEMENT.search(p):
-        vit, vises = vises, []               # « infirmière à Parakou » dit où l'on est, pas où l'on va
+    if vises and (ou := _JE_SUIS_A.search(p)):
+        # « Infirmière à Parakou » dit où l'on est, pas où l'on va. On ne lit que les mots placés
+        # AVANT le lieu : « plombier à Porto-Novo, je veux gagner plus » ne veut partir nulle part.
+        for m in _LIEU.finditer(p, ou.end()):
+            la = [x for x in so.pays_dans(m.group(1), phrase=False) if x in vises]
+            if la and not _MOUVEMENT.search(p[ou.end():m.start()]):
+                vit, vises = vit + la, [x for x in vises if x not in la]
     if vit:
         out["vit"] = vit[0]
     if vises:
@@ -228,6 +327,7 @@ _Q_OU = "Tu as un pays en tête, ou je regarde large\u00a0?"
 _Q_OBJECTIF = {
     "etudiant": "Qu'est-ce qui t'aiderait le plus maintenant\u00a0: un stage, une bourse pour continuer, ou y voir clair sur la suite\u00a0?",
     "bachelier": "Tu veux continuer au pays, partir étudier ailleurs, ou apprendre un métier plus vite\u00a0?",
+    "arret": "Tu aimerais reprendre l'école, apprendre un métier, ou travailler tout de suite\u00a0?",
     "diplome": "Tu cherches un premier emploi, un stage, ou tu penses à continuer tes études\u00a0?",
     "metier": "Qu'est-ce qui te ferait avancer\u00a0: un emploi, une formation pour monter en niveau, ou un financement\u00a0?",
     "pro": "Tu cherches un poste en ce moment, tu veux te former, ou tu regardes vers un autre pays\u00a0?",
@@ -253,7 +353,7 @@ _Q_PAYS = {
 # La même question, posée au sujet de quelqu'un d'autre.
 _Q_TIERS_SUITE = {"objectif": "Qu'est-ce que cette personne cherche d'abord\u00a0: un emploi, un stage, une bourse, une formation\u00a0?",
                   "domaine": "Dans quel domaine, et avec quel diplôme ou quelle expérience\u00a0?",
-                  "pays": "Elle est dans quel pays, et cherche-t-elle là ou ailleurs\u00a0?"}
+                  "pays": "Dans quel pays est cette personne, et cherche-t-elle là ou ailleurs\u00a0?"}
 
 
 def prochaine_question(faits: dict, poses=(), pays_connu: bool = False) -> tuple:
@@ -350,7 +450,7 @@ def en_bref(faits: dict, ici: str = "") -> str:
     return " · ".join(b for b in bouts if b)
 
 
-_SITUATION_DITE = {"college": "au collège", "lycee": "au lycée", "bachelier": "bac en poche", "etudiant": "en études",
+_SITUATION_DITE = {"college": "au collège", "lycee": "au lycée", "bachelier": "bac en poche", "arret": "a arrêté l'école", "etudiant": "en études",
                    "diplome": "diplômé(e), cherche la suite", "sans_emploi": "sans emploi", "metier": "métier manuel ou de terrain",
                    "pro": "a un métier", "en_poste": "en poste", "reconversion": "veut changer de métier",
                    "projet": "porte un projet"}

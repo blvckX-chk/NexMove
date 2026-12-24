@@ -40,14 +40,14 @@ API      api-nexmove.blvckunlimited.space
 | | |
 |---|---|
 | Modules Python | 11 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil) |
-| Taille | ~24 600 lignes au total, dont **~18 450 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Taille | ~24 700 lignes au total, dont **~18 450 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
-| Fournisseurs IA | Cerebras → Groq → Gemini → OpenRouter → Tchavi, **en cascade** : si l'un tombe, le suivant prend le relais |
+| Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. L'ordre dépend de la tâche. CV, lettres, projets : **Tchavi d'abord**, puis OpenRouter, puis les gratuits. Images : Tchavi, puis Gemini. Conseil et conversation : Gemini d'abord (`SMART_LEAD_PROVIDER`), puis Cerebras → Groq → OpenRouter → Tchavi. Petites tâches : Cerebras → Groq → Gemini → OpenRouter → Tchavi. Un compte gratuit n'utilise ni Tchavi ni OpenRouter ; un testeur, si |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **1937**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Tests | **2102**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 64, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |

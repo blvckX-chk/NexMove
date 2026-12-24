@@ -110,17 +110,20 @@ def detect_situation(text: str) -> dict:
     Ne renvoie que ce qui est dit explicitement (jamais de déduction hasardeuse)."""
     low = _fold(text)
     out: dict = {}
-    m = (re.search(r"\bbac(?:calaureat)?\s*(?:serie\s*)?([a-g]\d?|s|l|es)\b", low)
-         or re.search(r"\b(?:terminale|tle|premiere|1ere)\s+(?:serie\s+)?([a-g]\d?)\b", low))
+    m = (re.search(r"\bbac(?:calaureat)?\s*(?:serie\s*)?([a-g]\d?|s|l|es)\b(?!')", low)       # « mon bac c'est quoi la suite » n'est pas une série C
+         or re.search(r"\b(?:terminale|tle|premiere|1ere|seconde|2nde)\s+(?:serie\s+)?([a-g]\d?)\b(?!')", low))
     if m and m.group(1) in _SERIES_BJ:
         out["serie"] = m.group(1).upper()
-    if re.search(r"\b(en\s+)?(3e|3eme|troisieme)\b|\bbepc\b|\bbrevet\b|\bcollege\b|\bcollegien\w*", low):
+    # « troisième année de médecine » n'est pas la classe de troisième, ni « première année » la
+    # classe de première : un étudiant était pris pour un collégien (24/12/2026).
+    if re.search(r"\b(en\s+)?(3e|3eme|troisieme)\b(?!\s+annee)|\bbepc\b|\bbrevet\b|\bcollege\b|\bcollegien\w*", low):
         out["niveau"] = "collège / BEPC"
-    if re.search(r"\b(en\s+)?(seconde|2nde|premiere|1ere|terminale|tle)\b|\blyce\w+", low):
+    if re.search(r"\b(en\s+)?(seconde|2nde|premiere|1ere|terminale|tle)\b(?!\s+annee)|\blyce\w+", low):
         out["niveau"] = "lycée"
     if re.search(r"\bj'?ai\s+(eu|obtenu|decroche|valide)\s+(mon|le)\s+bac\b|\bnouveau\s+bachelier|\bnouvelle\s+bacheliere|\bbachelier\w*", low):
         out["niveau"] = "bachelier"
     m = re.search(r"\b(en|je\s+suis\s+en)\s+(l[123]|m[12]|licence\s*[123]?|master\s*[12]?|bts\s*[12]?|dut|doctorat|1ere\s+annee|2e\s+annee|3e\s+annee)\b", low)
+    m = m or re.search(r"\b()((?:\d\s*(?:re|ere|e|eme|nde)|premiere|deuxieme|troisieme|quatrieme|cinquieme|derniere)\s+annee)\b", low)
     if m or re.search(r"\b(etudiant|etudiante)\b", low):
         out["niveau"] = "étudiant" + (f" ({m.group(2).strip().upper()})" if m else "")
     if re.search(r"\bj'?ai\s+(abandonne|arrete|quitte)\s+(en\s+\w+|l'?ecole|les\s+etudes|la\s+fac|l'?universite)", low):

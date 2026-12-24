@@ -204,7 +204,7 @@ def test_ce_quon_dit_dun_proche_ne_va_pas_dans_mon_profil():
     assert s["accueil"]["dits"]["domaine"] == "comptable"
     assert not (s.get("profil") or {}).get("preferences")
     assert not any("🔔" in r for r in reps), "on n'inscrit pas quelqu'un à la place d'un autre"
-    assert "Elle est dans quel pays" in reps[2], "mon indicatif ne dit pas où vit ma sœur"
+    assert "Dans quel pays est cette personne" in reps[2], "mon indicatif ne dit pas où vit ma sœur"
 
 
 # ── 5. Le CV arrive après : ce qui a été dit compte encore ───────────────────────────────────
@@ -337,6 +337,40 @@ def test_lire(phrase, attendu):
 ])
 def test_une_reponse_courte_se_lit_selon_la_question(rep, attend, cle, valeur):
     assert accueil.lire(rep, attend)[cle] == valeur
+
+
+def _jeu():
+    import json
+    chemin = Path(__file__).with_name("jeu_accueil.jsonl")
+    return [json.loads(x) for x in chemin.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+@pytest.mark.parametrize("ligne", _jeu(), ids=lambda x: x["t"][:50])
+def test_jeu_de_phrases(ligne):
+    """Phrases écrites comme on écrit au téléphone. `null` : rien ne doit être lu, car un métier
+    inventé fausse la recherche plus sûrement qu'un métier manqué, que le bot redemande.
+
+    Ces phrases ont servi à corriger : elles empêchent de reculer, elles ne mesurent plus rien.
+    Seules des lignes `"source": "terrain"` mesureront. Sans donnée personnelle, dépôt public."""
+    lu = accueil.lire(ligne["t"])
+    if main._pour_un_tiers(ligne["t"]):
+        lu["tiers"] = True
+    for cle, attendu in ligne["lu"].items():
+        if cle == "domaine" and attendu:
+            assert accueil.plie(attendu) in accueil.plie(lu.get("domaine", "")), lu
+        else:
+            assert (lu.get(cle) or None) == attendu, (cle, lu)
+
+
+def test_le_metier_du_mari_ne_va_pas_dans_mon_profil():
+    reps, s = _parle(_neuf("22997000000", "whatsapp"), "bonjour", "mon mari est maçon il cherche du travail")
+    assert s["accueil"]["dits"]["tiers"] and not (s.get("profil") or {}).get("preferences")
+    assert "Dans quel pays est cette personne" in reps[1], "« elle » ne convient pas à un mari"
+
+
+def test_letoile_au_milieu_dun_metier_est_comprise():
+    assert pertinence.sujet("je suis assistante sociale") == "assistante sociale"
+    assert pertinence.Terme("secrétaire").voisin.search("assistante de direction")
 
 
 def test_salut_et_merci():

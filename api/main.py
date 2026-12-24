@@ -1931,7 +1931,22 @@ _DOC_TIERS_RE = re.compile(
     r"j'?ai\s+(quelqu'?un|un\s+ami|une\s+amie|un\s+gars|un\s+jeune|un\s+pote|un\s+cousin)|"
     r"quelqu'?un\s+(qui|que|dont)|une\s+personne\s+qui|un\s+jeune\s+qui|"
     r"mon\s+(neveu|voisin|coll[èe]gue|stagiaire)|ma\s+(ni[èe]ce|voisine|coll[èe]gue)|"
-    r"d'une\s+(candidate|[ée]tudiante|amie))\b", re.I)
+    r"d'une\s+(candidate|[ée]tudiante|amie)|"
+    # 24/12/2026 : « mon mari est maçon, il cherche du travail » était lu comme le profil de celle
+    # qui écrit. La liste s'arrêtait à la fratrie et aux enfants.
+    r"mon\s+(mari|[ée]poux|conjoint|copain|p[èe]re|papa|oncle|cousin|ami|enfant|[ée]l[èe]ve|petit[- ]fr[èe]re|grand[- ]fr[èe]re)|"
+    r"ma\s+(femme|conjointe|copine|m[èe]re|maman|tante|cousine|petite[- ]s(œ|oe)ur|grande[- ]s(œ|oe)ur)|mon\s+[ée]pouse|mon\s+amie|"
+    r"mes\s+(enfants?|fr[èe]res?|s(œ|oe)urs?|fils|filles?|[ée]l[èe]ves?|parents|amis?))\b", re.I)
+
+# Un proche CITÉ n'est pas un proche pour qui l'on demande : « ma sœur m'a parlé de toi, je
+# cherche un stage », « je vis avec mon mari ».
+_PROCHE_CITE_RE = re.compile(
+    r"\b(?:mon|ma|mes|un|une)\s+(?:petite?\s+|grande?\s+)?\w+\s+(?:m'|me\s|nous\s|est\s+(?:mort|decede)|sont\s+(?:morts|decedes))|"
+    r"\b(?:avec|chez|grace\s+a|comme)\s+(?:mon|ma|mes)\s+\w+")
+# « Mes enfants vont à l'école, je veux reprendre un travail » : c'est elle qui cherche.
+_SOI_RE = re.compile(r"\bje\s+(?:veux|voudrais|cherche|recherche|dois|souhaite|fasse|suis)\b|\bj'aimerais\b|\bet\s+moi\b")
+_POUR_LUI_RE = re.compile(r"\b(?:il|elle|ils|elles|lui|leur|quelqu'un|candidate?s?|cliente?s?|conseill\w*|qui)\b|\bl'aider\b|"
+                          r"\b(?:pour|aider|orienter|inscrire|que|de|a)\s+(?:mon|ma|mes|une?)\b|\bd'une?\b")
 
 
 def _pour_un_tiers(texte: str) -> bool:
@@ -1945,7 +1960,10 @@ def _pour_un_tiers(texte: str) -> bool:
     Deux conséquences, pas une : on ne dit plus « ton CV », ET on cesse de noter les offres
     contre le profil du DEMANDEUR, qui n'est pas celui du candidat.
     """
-    return bool(_DOC_TIERS_RE.search(str(texte or "")))
+    if not _DOC_TIERS_RE.search(str(texte or "")):
+        return False
+    p = so.plie(texte)
+    return bool(_POUR_LUI_RE.search(p) or not (_PROCHE_CITE_RE.search(p) or _SOI_RE.search(p)))
 
 def _doc_owner(caption: str) -> str:
     """'tiers' si la personne aide quelqu'un d'autre (conseiller, proche), sinon 'self'."""

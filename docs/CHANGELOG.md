@@ -37,15 +37,29 @@ questions. **Maintenant**, le bot lit la première phrase et choisit la suite :
 | « des bourses au Canada » ouvrait la fiche immigration | c'est une recherche de bourses |
 | neuf messages renvoyaient un nouveau vers `/start`, qui efface tout ce qu'il vient de dire | ils demandent la chose qui manque |
 | `/procedure`, `/monmaster` et les autres procédures réclamaient un CV | elles répondent sans |
+| « troisième année de médecine » était lu comme la classe de troisième | c'est un étudiant |
+| « mon bac c'est quoi la suite » était lu comme un bac C | l'apostrophe est prise en compte |
+| « assistant* social* » était cherché avec son étoile : ces métiers ne ressortaient jamais | l'étoile est comprise partout |
 
 **Confidentialité** : la page dit maintenant que la situation est retenue dès l'accueil. Le nom du
 compte n'est pas utilisé dans l'accueil, il partirait au modèle avec l'historique.
 
-**Limite** : la lecture se fait par règles, sans IA, donc une tournure inattendue peut passer à côté. Le
-bot répond alors « C'est noté : … » avec ce qu'il a compris, pour qu'une erreur se voie. Mesuré sur des
-arrivées simulées, pas encore sur de vraies personnes.
+**Mesuré** sur des phrases écrites comme au téléphone, jamais vues par le code :
 
-**Tests** : `tests/test_accueil_adaptatif.py`. Suite complète : 1936 passed, 1 skipped.
+| | Faits lus |
+|---|---|
+| première écriture de la v4.72 (40 phrases) | 37 sur 57 |
+| après correction, sur 30 autres phrases | 38 sur 43 |
+
+La première mesure a montré « mon mari est maçon » rangé dans le profil de celle qui écrivait. Le bot
+lit maintenant le langage SMS, les proches, et les métiers absents de son lexique. Les phrases sont dans
+`tests/jeu_accueil.jsonl` ; elles ont servi à corriger, elles ne mesurent donc plus rien.
+
+**Limite** : la lecture se fait par règles, sans IA, donc environ une information sur dix peut lui
+échapper. Il la redemande, ou répond « C'est noté : … » avec ce qu'il a compris, pour qu'une erreur se
+voie. Ces phrases sont écrites par nous : la vraie mesure viendra des vraies personnes.
+
+**Tests** : `tests/test_accueil_adaptatif.py`. Suite complète : 2101 passed, 1 skipped.
 
 ## v4.71 — Un appel clos n'est plus proposé
 
