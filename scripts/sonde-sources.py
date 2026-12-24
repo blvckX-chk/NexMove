@@ -73,12 +73,16 @@ async def _sonde(source: dict) -> dict:
             # un 404 comme un flux vide et rendent [] dans les deux cas. Sans cette seconde
             # requête, un flux dont le chemin a disparu se lit « rien de neuf aujourd'hui »
             # — ce qui est faux, et le reste pendant des mois. On redemande donc le statut.
-            etat, detail = "vide", "répond 200, rien à offrir aujourd'hui"
+            etat, detail = "vide", "répond 200, rien à offrir aujourd'hui (deux lectures)"
             try:
                 r = await main.http().get(url, headers={"User-Agent": main._BROWSER_UA},
                                           timeout=20.0, follow_redirects=True)
                 if r.status_code != 200:
                     etat, detail = "erreur", f"HTTP {r.status_code} — le flux ne répond plus"
+                elif n := len(await main.lire_source(source)):
+                    # arabjobs.com sert sa liste une fois sur deux, novojob.com dépasse parfois le
+                    # délai : une seule lecture les disait vides.
+                    etat, detail = "ok", "(au second essai)"
             except Exception as e:
                 etat, detail = "erreur", f"{type(e).__name__}: {e}"[:110]
     except Exception as e:                     # une source qui tombe ne doit pas tout arrêter

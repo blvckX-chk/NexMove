@@ -102,7 +102,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.68"
+VERSION         = "4.69"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -365,7 +365,7 @@ async def _rate_limit_mw(request: Request, call_next):
 # Client HTTP unique et partagé (pool de connexions keep-alive) : évite un handshake TCP/TLS
 # à chaque appel sortant (LLM, Tavily, Telegram, WhatsApp, Messenger). Le timeout est passé par requête.
 # ── Client HTTP partagé extrait dans http_client.py (PR-B) ──
-import httpx  # noqa: F401 — façade : des tests remplacent main.httpx
+import httpx   # façade aussi : des tests remplacent main.httpx
 from http_client import http, shutdown_http
 
 @app.on_event("shutdown")
@@ -9012,8 +9012,8 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                 + ("en ligne certification" if re.search(r"\ben\s+ligne\b|\bmooc\b|\bdistance\b", domaine.lower())
                    else "centre école certificat Bénin Afrique de l'Ouest francophone"), 6)
             # Depuis le 13/12/2026, la recherche web n'est plus la SEULE source. Le catalogue
-            # déclare trois sources de formation mesurées (ReliefWeb formations, Educarriere
-            # Côte d'Ivoire, FUN-MOOC). Les ignorer revenait à les déclarer pour rien.
+            # déclare ses propres sources de formation (Educarriere Côte d'Ivoire,
+            # FUN-MOOC…). Les ignorer revenait à les déclarer pour rien.
             _cat = []
             try:
                 for _src in SOURCE_CATALOG:
@@ -13877,11 +13877,9 @@ SOURCE_CATALOG = [
     # Mesurées le 13/12/2026, même méthode que pour les offres : robots lu, agent déclaré,
     # délai entre requêtes, et on ne déclare que ce dont on a VU les fiches.
     #
-    # ReliefWeb · formations : le même site que le flux d'emplois déjà déclaré, mais sa
-    # section formation. 20 entrées au relevé, secteur humanitaire et développement —
-    # WASH, action humanitaire, adaptation climatique. Très présent en Afrique de l'Ouest,
-    # souvent gratuit ou financé. Vrai flux RSS, aucun code nouveau.
-    {"url": "https://reliefweb.int/training/rss.xml",         "type": "formation", "scope": "both"},
+    # ReliefWeb · formations : lues par `fetch_reliefweb_formations()`, sur leur API. Leur flux
+    # RSS refuse le serveur de production (HTTP 202, page de contrôle, le 24/12/2026).
+    #
     # Educarriere · Côte d'Ivoire : 12 fiches au relevé, et c'est le REGISTRE qui compte —
     # « Devenir technicien de sécurité incendie », « Assistant comptable et gestion »,
     # « Transport logistique et supply chain », « Gestion de la paie ». Du professionnel
@@ -14038,16 +14036,11 @@ SOURCE_CATALOG = [
     # que les récapitulatifs de dates limites sont précisément ce qui manque ailleurs.
     {"url": "https://www.profellow.com/feed/",                  "type": "fellowship", "scope": "intl"},
     # ── 7) ONG & financements ─────────────────────────────────────────────────────────────
-    # fundsforngos a DEUX adresses, et elles ne servent pas la même chose : le domaine
-    # principal publie du contenu de démarchage (« A Sample Grant Proposal on… »), www2
-    # publie les appels réels (« Applications Open for COLOURS Cultural Heritage… »). Seul
-    # www2 est déclaré. Mesuré, pas supposé — et c'est le genre d'écart qu'un compte
-    # d'éléments ne montre jamais.
-    # TYPES SÉPARÉS le 19/12/2026, sur décision du Propriétaire et mesure des titres : « ong »
-    # recouvrait trois choses qui ne s'adressent pas aux mêmes personnes. Voir le bloc
-    # « CE QUE « ONG » VOULAIT DIRE » plus bas.
-    {"url": "https://www2.fundsforngos.org/feed/",              "type": "financement", "scope": "both"},
-    {"url": "https://fundsforcompanies.fundsforngos.org/feed/", "type": "financement", "scope": "both"},
+    # Terra Viva Grants : remplace les deux flux de fundsforngos, qui refusent le serveur de
+    # production (HTTP 403, le 24/12/2026). Un annuaire d'appels à projets pour les pays en
+    # développement : agriculture, énergie, environnement, climat. Réserve écrite : trois des dix
+    # entrées au relevé sont des fellowships ; l'annuaire ne les sépare pas dans son flux.
+    {"url": "https://www.terravivagrants.org/feed/", "type": "financement", "scope": "both"},
     # ngojobsinafrica RESTE « ong », avec une réserve écrite : sur dix titres mesurés le 19/12,
     # la moitié sont de vrais postes (« Nurse Manager – Niger ») et l'autre des programmes et
     # des bourses (PTDF Master's Scholarship, Airtel Fellowship). Son nom annonce de l'emploi et
@@ -14491,8 +14484,8 @@ SOURCE_CATALOG = [
 #     Les cinq autres sites de la même famille « jobweb » sont sains et déclarés.
 #   · youthvillage.co.za — actualité people (« Kwaito Star Msawawa Passes Away »).
 #   · fundsforngos.org (domaine principal) — contenu de démarchage (« A Sample Grant
-#     Proposal on… »), pas des appels. Son www2 publie les vrais appels : c'est lui qu'on a
-#     déclaré.
+#     Proposal on… »), pas des appels. Son www2 et fundsforcompanies publient les vrais, mais
+#     refusent le serveur de production (403, le 24/12/2026) : retirés, un refus est un refus.
 #   · euremotejobs.com, atingi.org, studyabroadnations.com, profellow.com — des ARTICLES de
 #     blog, pas des annonces. ProFellow est quand même gardé, pour ses récapitulatifs de
 #     dates limites ; les trois autres non.
@@ -14559,8 +14552,7 @@ SOURCE_CATALOG = [
 #                       « M&E Officer at DRDI-DAG »…), reliefweb.int/jobs.
 #   · « financement »  — une SUBVENTION pour un projet, une organisation, une startup. On n'y
 #                       postule pas avec un CV mais avec un projet et un budget.
-#                       fundsforngos (« COLOURS Cultural Heritage Pilot Projects »),
-#                       fundsforcompanies (« ELEVATE UNNATI Startup Grant »),
+#                       terravivagrants.org (« Africa AiPreneur Prize 2027 »),
 #                       opportunitydesk/grants (« ETH4D Grant », « GSMA Innovation Fund »).
 #   · « benevolat »   — un ENGAGEMENT non rémunéré : ambassadeur, mentor, conseil de jeunes.
 #                       Les deux rubriques « volunteering » (« Parliament Youth Ambassador »,
@@ -14888,9 +14880,24 @@ def _xml_sur(contenu: bytes, url: str):
         logger.warning("[flux] %s : XML illisible (%s)", url, e)
         return None
 
+async def _page(url: str, delai: float) -> httpx.Response:
+    """Lit une page, avec UN second essai si la connexion n'aboutit pas.
+
+    Novojob met parfois plus de 15 s à répondre, puis moins d'une seconde l'instant d'après
+    (serveur de production, 24/12/2026) : ses offres ivoiriennes sautaient un cycle. Un refus
+    (403, 429) est une réponse, pas une coupure : on n'insiste pas.
+    """
+    async def _essai() -> httpx.Response:
+        return await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=delai, follow_redirects=True)
+    try:
+        return await _essai()
+    except httpx.TransportError:
+        return await _essai()
+
+
 async def fetch_rss(url: str) -> list:
     try:
-        r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=15.0, follow_redirects=True)
+        r = await _page(url, 15.0)
         if r.status_code != 200:
             return []
         items = []
@@ -14933,7 +14940,7 @@ async def fetch_rss(url: str) -> list:
             items = _rss_regex(r.text)
         return items[:30]
     except Exception as e:
-        logger.warning(f"RSS {url}: {e}")
+        logger.warning(f"RSS {url}: {type(e).__name__} {e}")   # un délai dépassé n'a pas de texte
         return []
 
 async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_requete: bool = False,
@@ -14952,7 +14959,7 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
     son texte colle l'intitulé, l'employeur et le début de l'annonce : l'adresse, elle, est nette.
     """
     try:
-        r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
+        r = await _page(url, 20.0)
         if r.status_code != 200:
             return []
         vus, out = set(), []
@@ -15315,6 +15322,54 @@ async def fetch_themuse(pages: int = 1) -> list:
         logger.error(f"themuse: {e}")
         return out
 
+async def _reliefweb(ressource: str, corps: dict) -> list:
+    """Interroge l'API ReliefWeb. Sans appname approuvé, aucun appel n'est émis."""
+    # Le .strip() est refait ici : la garde ne doit pas dépendre d'un nettoyage fait ailleurs.
+    # Un appname réduit à des espaces est un appname absent, pas une raison d'appeler à blanc.
+    appname = (RELIEFWEB_APPNAME or "").strip()
+    if not appname:
+        return []
+    r = await http().post(f"https://api.reliefweb.int/v2/{ressource}", params={"appname": appname}, json=corps,
+                          headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
+    if r.status_code != 200:
+        logger.warning(f"reliefweb {ressource}: HTTP {r.status_code}")
+        return []
+    return [d.get("fields") or {} for d in (r.json().get("data") or [])]
+
+
+async def fetch_reliefweb_formations() -> list:
+    """Les formations de ReliefWeb : humanitaire, eau, santé, climat. https://api.reliefweb.int/v2/training
+
+    Un même cours proposé à six dates revient six fois avec six adresses : on garde la première.
+    """
+    try:
+        vus, out = set(), []
+        for f in await _reliefweb("training", {
+                "fields": {"include": ["title", "url_alias", "date.created", "date.registration",
+                                       "source.name", "country.name", "format.name", "cost"]},
+                "sort": ["date.created:desc"], "limit": 200}):
+            titre, url = (f.get("title") or "").strip(), (f.get("url_alias") or "").strip()
+            if not (titre and url) or rt._plie(titre) in vus:
+                continue
+            vus.add(rt._plie(titre))
+
+            def _noms(champ, n, _f=f):
+                return ", ".join(x.get("name", "") for x in (_f.get(champ) or [])[:n])
+            dates = f.get("date") or {}
+            cloture = (dates.get("registration") or "")[:10]
+            cout = {"free": "gratuite", "fee-based": "payante"}.get(str(f.get("cost") or "").lower(), "")
+            organisme = _noms("source", 1)
+            bouts = [cout, _noms("format", 2), _noms("country", 2), cloture and f"inscription jusqu'au {cloture}"]
+            out.append({"titre": f"{titre} · {organisme}" if organisme else titre, "url": url,
+                        "resume": " · ".join(b for b in bouts if b)[:300], "type": "formation", "scope": "both",
+                        "date": (dates.get("created") or "")[:10], "deadline_iso": cloture,
+                        "organisme": organisme})
+        return out
+    except Exception as e:
+        logger.error(f"reliefweb formations: {type(e).__name__} {e}")
+        return []
+
+
 async def fetch_reliefweb() -> list:
     """ReliefWeb API v2 · emplois ONG / humanitaire, filtrés PAR PAYS. https://api.reliefweb.int/v2/jobs
 
@@ -15328,17 +15383,12 @@ async def fetch_reliefweb() -> list:
     d'offres (« Tender/RFPs/EOIs ») dans le même endpoint, et un appel d'offres n'est pas une offre
     d'emploi. Sans appname configuré, aucun appel n'est émis.
     """
-    # Le .strip() est refait ici : la garde ne doit pas dépendre d'un nettoyage fait ailleurs.
-    # Un appname réduit à des espaces est un appname absent, pas une raison d'appeler à blanc.
-    appname = (RELIEFWEB_APPNAME or "").strip()
     pays = [p for p in (p.strip() for p in RELIEFWEB_PAYS or []) if p]
-    if not appname or not pays:
+    if not pays:
         return []
     try:
-        r = await http().post(
-            "https://api.reliefweb.int/v2/jobs",
-            params={"appname": appname},
-            json={
+        out = []
+        for f in await _reliefweb("jobs", {
                 "filter": {"operator": "AND", "conditions": [
                     *([] if "*" in pays else [{"field": "country", "value": pays, "operator": "OR"}]),
                     {"field": "type.name", "value": "Job"},
@@ -15350,14 +15400,7 @@ async def fetch_reliefweb() -> list:
                 # atteint, ce sont les plus vieilles offres, donc les plus proches de leur clôture,
                 # qui tombent.
                 "sort": ["date.created:desc"], "limit": 1000,
-            },
-            headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
-        if r.status_code != 200:
-            logger.warning(f"reliefweb: HTTP {r.status_code}")
-            return []
-        out = []
-        for j in (r.json().get("data") or []):
-            f = j.get("fields") or {}
+        }):
             titre = (f.get("title") or "").strip()
             url = (f.get("url_alias") or "").strip()
             if not (titre and url):
@@ -15590,7 +15633,7 @@ async def ingest_structured() -> int:
     + ReliefWeb si l'appname est configuré + employeurs + Adzuna si configuré + EURAXESS) dans le pool."""
     total = 0
     for fetch in (fetch_arbeitnow, fetch_remoteok, fetch_remotive, fetch_jobicy, fetch_himalayas,
-                  fetch_themuse, fetch_reliefweb, fetch_employeurs):
+                  fetch_themuse, fetch_reliefweb, fetch_reliefweb_formations, fetch_employeurs):
         try:
             total += await _range_au_pool(await fetch())
         except Exception as e:

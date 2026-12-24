@@ -2,6 +2,38 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.69 — Les sources, mesurées depuis le serveur de production
+
+**La première mesure depuis le serveur**, lancée par le Propriétaire le 24 décembre : 172 sources
+sur 178 servent des éléments récents, aucune n'est gelée. Les six autres, une par une :
+
+| Source | Cause | Décision |
+|---|---|---|
+| fundsforngos (2 flux) | refuse le serveur, HTTP 403 | retirée |
+| ReliefWeb, formations | page de contrôle, HTTP 202 | lue par leur API, avec l'appname déjà approuvé |
+| Novojob Côte d'Ivoire | délai de 15 s dépassé, puis réponse en moins de 2 s | second essai |
+| Novojob Bénin | délai dépassé ; vide quand il répond | gardée |
+| arabjobs.com | sert sa liste une fois sur deux | gardée |
+
+Les trois retirées répondaient depuis la machine de développement (fundsforcompanies et ReliefWeb
+au moins) : seule la mesure depuis le serveur pouvait le dire.
+
+**Ajoutée** : `terravivagrants.org`, des appels à projets pour les pays en développement
+(agriculture, énergie, climat). Le catalogue passe à 185 sources, dont 176 actives.
+
+**Un second essai** quand une connexion n'aboutit pas, pour les flux et les pages de liste. Un seul,
+et jamais après un refus. Le journal nomme maintenant l'erreur : un délai dépassé s'écrivait vide.
+
+**Écarté** : la rubrique « grants » d'Opportunities for Youth, bonne mais septième requête par cycle
+sur ce site. Il a répondu 403 à la machine de développement après des lectures répétées : le plafond
+de six par site sert à éviter ça.
+
+**Tests** : `tests/test_reliefweb.py`, `tests/test_sources_locales.py`. Suite complète : 1808
+passed, 1 skipped.
+
+**Non vérifié** : `terravivagrants.org` et l'API des formations ReliefWeb depuis le serveur.
+L'appname n'existe que là-bas ; le lecteur suit leur documentation, testé sur des réponses simulées.
+
 ## v4.68 — Deux messages rapprochés ne s'écrasent plus
 
 **Le défaut.** Le verrou par personne était un `asyncio.Lock`, donc propre à un processus, et
