@@ -2,6 +2,187 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.77 — Une commande, une fonction
+
+`process_text_message` faisait 3 022 lignes : 95 blocs « si le message commence par … » à la suite.
+Elle en fait 82. Chaque commande a sa fonction (`_cmd_<nom>`), et `api/commandes.py` dit quel mot
+appelle laquelle.
+
+**Pourquoi c'était un vrai problème.** Le premier bloc qui reconnaissait le début gagnait. Une commande
+courte avalait les plus longues, et chaque cas demandait une exception écrite à la main : cinq
+corrigées en v4.72, une sixième trouvée aujourd'hui. Maintenant, le mot le plus long gagne.
+
+| on écrit | avant | maintenant |
+|---|---|---|
+| `/parcours-sup` | le suivi Campus France | Parcoursup |
+| `/école droit` | « cette commande n'existe pas » | les écoles |
+| `/cvcondens` | « cette commande n'existe pas » | le CV sur une page |
+
+**Rien d'autre ne change, et c'est vérifié** :
+
+- les blocs ont été déplacés par un outil, pas recopiés à la main, puis comparés un à un à l'original :
+  90 corps, 0 différent (neuf ont une ligne ajoutée en tête, pour lire ce que la grande fonction leur
+  préparait) ;
+- 23 266 façons d'écrire une commande, avec et sans droits d'administration : seuls les trois mots du
+  tableau changent. Ce contrôle a rattrapé « /orientepro », perdu en écrivant la table ;
+- 2 556 commandes et 44 conversations rejouées sur l'ancien et le nouveau code, réponses et mémoire
+  comparées : 24 différences, toutes sur `/parcours-sup` et `/cvcondens`.
+
+**Nouveau garde-fou** : un test lit tous les textes du bot et refuse une commande proposée qui
+n'existe pas. Aujourd'hui, elles existent toutes.
+
+**Limite.** Les fonctions restent dans `main.py`, qui ne maigrit pas : elles s'appuient sur des
+centaines de noms de ce fichier. Les plus longues sont maintenant `run_osint` et `process_cv`.
+
+**Tests** : `tests/test_commandes.py`, `tests/jeu_commandes.json`. Suite complète : 2380 passed, 1 skipped.
+
+## v4.76 — Bibliothèques à jour, et deux CV photographiés à la fois
+
+**Le défaut trouvé en vérifiant.** Deux CV photographiés envoyés en même temps se bloquaient l'un
+l'autre : encore bloqués après trois minutes, un cœur occupé pour rien, et personne n'avait de réponse.
+Tesseract ouvre un fil de calcul par cœur, et deux lectures simultanées se gênent. Rien ne limitait
+leur durée. Mesuré sur une page de CV, machine à quatre cœurs :
+
+| | avant | après |
+|---|---|---|
+| un CV seul | 0,5 s | 0,5 s |
+| deux CV ensemble | bloqués, arrêtés à la main après 3 min | 0,5 s pour les deux |
+
+Une lecture qui dépasse 25 s par page est arrêtée. Ce défaut est en production depuis que le bot lit
+les photos ; on ne sait pas combien de personnes l'ont rencontré.
+
+**Les mises à jour.** Les sept proposées par dependabot (PR #242) : fastapi 0.168.3, uvicorn 0.58.0, httpx 0.29.0,
+pydantic 2.14.4, python-multipart 0.0.36, PyMuPDF 2.3, reportlab 5.1.3.
+
+**Vérifié avant de les prendre**, dans deux environnements Python 3.11 (celui de la production), l'un
+avec les anciennes versions et l'autre avec les nouvelles :
+
+- la suite complète passe dans les deux ;
+- 14 pages de CV, de lettres et de PDF fusionnés, découpés ou compressés : identiques au pixel près ;
+- un CV photographié : le même texte lu, à la lettre près ;
+- le serveur démarre avec ses deux workers, répond, et s'arrête proprement ;
+- aucune faille connue de plus. Celle de Pillow (CVE-2026-137940) n'a toujours pas de correctif publié,
+  et NexMove n'appelle pas la fonction touchée.
+
+**Ce que la PR #242 ne faisait pas** : notre code appelait trois fonctions que ces bibliothèques
+annoncent comme bientôt supprimées (`fitz`, `@validator`, `@app.on_event`). Une mise à jour de routine
+aurait un jour empêché le serveur de démarrer. Elles sont remplacées, et un test signale les prochaines.
+
+**Limite.** Le blocage est mesuré sur la machine de développement, pas sur le serveur.
+
+**Tests** : `tests/test_dependances.py`, `tests/test_ocr.py`. Suite complète : 2342 passed, 1 skipped.
+
+## v4.75 — Une formation réservée à d'autres ne sort plus
+
+**Le défaut.** Le filtre de nationalité ne servait que dans la recherche d'offres : `/formations` et
+les conseils sur les écoles ne l'appelaient pas. En le branchant, on a trouvé plus grave : il ne lisait
+que l'anglais. Sur seize annonces réservées, écrites en majorité en français (« réservée aux jeunes
+Ivoiriens », « être de nationalité camerounaise »), treize passaient.
+
+**Ce qui change :**
+
+- La règle lit le français et l'anglais, à partir du registre des 198 pays. Elle comprend aussi les
+  groupes (UEMOA, CEDEAO, CEMAC, Union européenne, ASEAN) et les deux Congo.
+- Elle s'applique partout : offres, bourses, formations, conseils sur les écoles et le logement.
+- La collecte lit la condition dans l'article entier, déjà livré avec le flux : aucune requête de plus.
+- Pour un résultat du web, si seule la page pose la condition, le bot le dit : « La page pose une
+  condition de nationalité (Côte d'Ivoire) : vérifie que tu y as droit. »
+- Si tout ce qu'on trouve est réservé à d'autres, le bot le montre en le disant. Avant, il le montrait
+  sans rien dire.
+
+**Mesuré le 24/12/2026 :**
+
+| | avant | après |
+|---|---|---|
+| 19 phrases qui réservent à d'autres | 3 repérées | 19 |
+| 29 phrases ouvertes à un Béninois | 28 gardées | 29 |
+| 317 annonces de bourses et formations, lues en direct | l'article n'était pas lu | 14 fermées d'après lui, vérifiées une à une |
+| trier 6 147 annonces | 0,81 s | 0,77 s |
+
+**Limites.** Une condition de résidence (« habiter en Île-de-France ») n'est pas lue. Une condition
+écrite seulement sur une page que nous n'ouvrons pas passe encore. Les phrases de mesure sont de nous.
+
+**Tests** : `tests/test_nationalite_partout.py`. Onze défauts réintroduits un par un, onze attrapés. Suite complète : 2337 passed, 1 skipped.
+
+## v4.74 — Des conversations entières, du premier message au résultat
+
+**La méthode.** 44 personnes inventées (un maçon, une sage-femme, un père qui écrit pour son fils, un
+recruteur, quelqu'un qui écrit en anglais) ont parlé au bot, jusqu'à neuf messages chacune. Les
+erreurs ont été corrigées par famille, puis les 44 conversations rejouées.
+
+**Deux défauts graves, déjà en production :**
+
+| Défaut | Effet | Correction |
+|---|---|---|
+| `/canada` suivi d'un texte échouait à chaque fois | « études au Canada » finissait en erreur | corrigé ; un test cherche ce même défaut dans tout le code |
+| sur Messenger, l'identifiant Facebook était lu comme un numéro de téléphone | « Ton numéro indique : Inde », et des bourses triées pour ce pays | seul WhatsApp donne un numéro |
+
+**Ce que les gens écrivent, avant et après :**
+
+| La personne écrit | Avant | Maintenant |
+|---|---|---|
+| « arrête » | « merci de me le dire, qu'est-ce que tu attendais ? », et les rappels continuaient | les rappels s'arrêtent |
+| « j'ai arrêté l'école » | pris pour une panne du bot | l'oriente |
+| « c'est combien », après une question sur un centre de couture | « tout est gratuit », en parlant de NexMove | le conseiller répond sur le centre |
+| « ok montre », « la 2e m'intéresse », « préviens-moi » | réponse à côté, ou « dis-moi ton métier », déjà dit | la liste, l'offre choisie, l'alerte |
+| « je suis infirmier », puis « au Gabon » | « dis-moi ce que tu veux qu'on regarde » | les offres d'infirmier au Gabon |
+| « n'importe quoi » (cherche un travail vite) | des postes de développeur | demande ce qu'elle a déjà fait, puis cherche des métiers sans diplôme |
+| « je suis banquier, je veux passer à la data » | des offres de banquier | la data |
+| « je ne veux pas être médecin » | des offres de médecin | ce métier est écarté |
+| « titulaire d'un master, je cherche une bourse de doctorat » | des bourses de master | des bourses de doctorat |
+| « et le visa ? » | la fiche de la France pour tout le monde | demande le pays, une fois |
+| « nous recherchons un comptable pour notre ONG » | traité comme un candidat | le questionnaire du recruteur |
+| « pas de réponse des entreprises » | pris pour une panne du bot | le conseiller répond |
+
+- Dans les questionnaires (CV, offre à publier), une question posée au milieu reçoit une vraie réponse,
+  puis la question en cours est reposée. « 60000 par mois » ne devient plus le nom de l'entreprise.
+- Un questionnaire abandonné ne bloque plus la suite.
+- Une précision envoyée trop vite attend quelques secondes au lieu d'être refusée.
+- La même recherche n'est plus relancée quand rien n'a changé : elle consommait le quota du jour.
+- Retiré : les notes « Visa X : 50/100, ~60 jours ». Elles ne venaient d'aucune source.
+- Un portail officiel n'affiche plus « 0/100 ».
+
+**Limites.** Ces conversations tournent sans les modèles d'IA : elles vérifient l'aiguillage, les
+questions et ce qui est cherché, pas la qualité des textes rédigés ni le tri final des offres. Une
+précision (« plutôt à Lomé ») compte encore comme une des trois recherches gratuites du jour.
+
+**Tests** : `tests/test_conversations.py`. Dix défauts réintroduits un par un, dix attrapés. Suite complète : 2287 passed, 1 skipped.
+
+## v4.73 — Un message reçu a toujours une réponse
+
+**Le défaut.** Le bot répond « bien reçu » à Telegram et à Meta, puis traite le message. S'il
+redémarre entre les deux, le message disparaît : personne ne le renvoie, rien ne le signale. Or
+chaque déploiement est un redémarrage. La v4.68 le notait comme une limite.
+
+**Mesuré** avec deux vrais workers et vingt messages en cours de traitement :
+
+| | avant | après |
+|---|---|---|
+| le serveur redémarre (déploiement) | 0 sur 20 traités | 20 sur 20 |
+| les deux workers sont tués net (plantage) | 0 sur 20 | 20 sur 20 |
+| traités en double, ou dans le désordre | sans objet | aucun |
+
+**Le correctif** : le message est écrit dans la base avant le « bien reçu », et vidé une fois traité.
+Après un déploiement, la reprise est immédiate ; après un plantage, elle prend jusqu'à une minute et
+demie. Un message qui échoue deux fois n'est plus rejoué, il a peut-être fait tomber le serveur : la
+personne est invitée à le renvoyer et l'administrateur est prévenu.
+
+**De la même famille : les silences.**
+
+| Défaut | Correction |
+|---|---|
+| une coupure d'une seconde vers Telegram, WhatsApp ou Messenger perdait la réponse | deux nouveaux essais, sauf si le message est peut-être déjà arrivé |
+| ReliefWeb a refusé l'accès du 20 au 24 décembre sans que rien ne le dise | une alerte Telegram à la panne, une au retour ; vaut aussi pour Tavily, Adzuna et les jetons WhatsApp et Messenger |
+| la sonde des sources ne couvrait pas ReliefWeb ni Adzuna | elle les teste quand leur clé est présente |
+| sur WhatsApp, une diffusion refusée était comptée comme envoyée | le résultat réel est compté |
+| 43 erreurs avalées sans trace, dont un abonnement payant à la date illisible, traité en gratuit | reprises une par une ; la règle `S110` de ruff interdit maintenant d'en ajouter |
+
+**Confidentialité** : la page dit que le message est mis de côté le temps d'y répondre.
+
+**Limite** : si la base elle-même est indisponible, le message est traité sans cette protection.
+
+**Tests** : `tests/test_boite_reception.py`. Onze défauts réintroduits un par un, onze attrapés. Suite complète : 2132 passed, 1 skipped.
+
 ## v4.72 — Un accueil différent pour chacun
 
 **La demande** du Propriétaire, le 24 décembre : « Je veux aussi que l'onboarding soit différent pour

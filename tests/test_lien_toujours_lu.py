@@ -74,11 +74,21 @@ def test_le_lien_est_toujours_lu(etat):
     assert msg.startswith("AUDIT "), f"état {list(etat) or 'aucun'} : {msg[:80]}"
 
 
-@pytest.mark.parametrize("etat", [{"cvbuild_step": 1}, {"sim_mode": True}, {"recruit_step": 1}])
+@pytest.mark.parametrize("etat", [
+    {"etape": "CVBUILD", "cvbuild_step": 0}, {"etape": "CVBUILD", "cvbuild_step": 1}, {"sim_mode": True},
+    {"etape": "RECRUIT", "recruit_step": 0}, {"etape": "RECRUIT", "recruit_step": 1}])
 def test_trois_flux_gardent_la_main(etat):
     """Création de CV, simulation d'entretien, dépôt d'offre : on y attend autre chose."""
     msg, _ = _run(main.process_text_message(_sess(**etat), LIEN))
     assert not msg.startswith("AUDIT ")
+
+
+@pytest.mark.parametrize("reste", [{"cvbuild_step": 3}, {"recruit_step": 2}])
+def test_un_questionnaire_abandonne_ne_bloque_plus_rien(reste):
+    """Le numéro de question survit à l'abandon. Il suffisait à faire croire le questionnaire
+    ouvert : plus aucun lien n'était lu, et plus aucune suite comprise (v4.74)."""
+    msg, _ = _run(main.process_text_message(_sess(etape="ACTIF", **reste), LIEN))
+    assert msg.startswith("AUDIT ")
 
 
 def test_le_lien_est_memorise_pour_les_questions_de_suite():

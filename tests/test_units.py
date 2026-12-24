@@ -131,8 +131,8 @@ def test_rss_regex_page_html_renvoie_vide():
 
 # ------------------ PDF : merge / split / images->PDF / compress ------------------
 def _mkpdf(text: str, pages: int) -> bytes:
-    import fitz
-    d = fitz.open()
+    import pymupdf
+    d = pymupdf.open()
     for _ in range(pages):
         p = d.new_page()
         p.insert_text((72, 72), text)
@@ -144,8 +144,8 @@ def test_merge_pdfs(tmp_path):
     a = tmp_path / "a.pdf"; a.write_bytes(_mkpdf("A", 2))
     b = tmp_path / "b.pdf"; b.write_bytes(_mkpdf("B", 3))
     out = main.merge_pdfs([str(a), str(b)])
-    import fitz
-    doc = fitz.open("pdf", out)
+    import pymupdf
+    doc = pymupdf.open("pdf", out)
     try:
         assert doc.page_count == 5
     finally:
@@ -154,8 +154,8 @@ def test_merge_pdfs(tmp_path):
 def test_split_pdf_ranges():
     src = _mkpdf("C", 6)
     out = main.split_pdf(src, "1-2,5")
-    import fitz
-    doc = fitz.open("pdf", out)
+    import pymupdf
+    doc = pymupdf.open("pdf", out)
     try:
         assert doc.page_count == 3
     finally:
@@ -1124,7 +1124,12 @@ def test_upsell_vip_pas_de_sollicitation():
     s = {"user_id": "v", "chat_id": "1", "premium_tier": "vip", "premium_until": futur}
     assert main._upsell_line(s, "tool") == ""
 
-def test_quota_exceeded_msg_contient_offre():
+def test_quota_exceeded_msg_contient_offre(monkeypatch):
+    # Pendant le lancement, la sortie est gratuite : vendre ici contredirait la vitrine.
+    monkeypatch.setattr(main, "_lancement_actif", lambda: True)
+    m = main._quota_exceeded_msg("les simulations")
+    assert "/testeur" in m and "Premium" not in m and "%" not in m
+    monkeypatch.setattr(main, "_lancement_actif", lambda: False)
     m = main._quota_exceeded_msg("les simulations")
     assert "Premium" in m and "/offres" in m
 
@@ -1144,7 +1149,7 @@ def test_compress_image_reduit():
     assert isinstance(data, (bytes, bytearray)) and len(data) <= len(raw) and isinstance(kb, int)
 
 def test_pdf_to_images_zip():
-    import fitz as _f
+    import pymupdf as _f
     d = _f.open(); d.new_page(); d.new_page(); raw = d.tobytes(); d.close()
     z = main.pdf_to_images_zip(raw)
     assert z[:2] == b"PK" and len(z) > 50
@@ -1464,7 +1469,7 @@ def test_audit_link_meme_sans_cv(monkeypatch):
     assert called["n"] == 1
     # pendant la création de CV guidée, on ne détourne pas vers l'audit
     called["n"] = 0
-    s2 = {"user_id": "ob2", "chat_id": "1", "historique": [], "etape": "ATTENTE_CV",
+    s2 = {"user_id": "ob2", "chat_id": "1", "historique": [], "etape": "CVBUILD",
           "cvbuild_step": 1, "profil": {}}
     _msg, s2 = _run(main.process_text_message(s2, "https://x.co/truc"))
     assert called["n"] == 0
@@ -3341,22 +3346,22 @@ def test_recruit_flow_depot(monkeypatch):
 
 # ------------------ Filigrane ATS non polluant + crédits diffusion (v2.95) ------------------
 def test_filigrane_ats_ne_pollue_pas_extraction():
-    import fitz
+    import pymupdf
     p = {"identite": {"nom": "Ornella Dakia", "email": "o@x.com"},
          "formation": [{"diplome": "Licence", "etablissement": "UAC"}],
          "experience": [], "competences": {"techniques": ["Python"]}}
     b = main.build_cv_pdf(p, "CV", "resume", ["Python"], style="ats", watermark=True).getvalue()
-    txt = fitz.open(stream=b, filetype="pdf")[0].get_text()
+    txt = pymupdf.open(stream=b, filetype="pdf")[0].get_text()
     # 1 seule mention (le pied de page), pas la grille diagonale de 15 occurrences.
     assert txt.count("NexMove") == 1
     assert "Ornella Dakia" in txt and "Python" in txt
 
 def test_filigrane_graphique_garde_la_grille():
-    import fitz
+    import pymupdf
     p = {"identite": {"nom": "Ornella", "email": "o@x.com"}, "formation": [], "experience": [],
          "competences": {"techniques": ["Python"]}}
     b = main.build_cv_pdf(p, "CV", "r", ["Python"], style="graphic", watermark=True).getvalue()
-    txt = fitz.open(stream=b, filetype="pdf")[0].get_text()
+    txt = pymupdf.open(stream=b, filetype="pdf")[0].get_text()
     assert txt.count("NexMove") > 5   # grille diagonale présente pour l'œil humain
 
 def test_diffusion_cost_bareme():
@@ -4461,11 +4466,22 @@ def test_admin_refuse_sur_meta_sans_secret_v389(monkeypatch):
     monkeypatch.setattr(main, "META_APP_SECRET", "")
     assert main._is_admin(tg) is True                 # Telegram non concerné
 
-def test_dedup_evenements_v389():
-    k = "wa:wamid.TEST-" + str(id(object()))
-    assert main._already_seen(k) is False
-    assert main._already_seen(k) is True               # relivraison ignorée
-    assert main._already_seen("wa:None") is False      # pas d'id -> jamais bloqué
+def test_dedup_evenements_v389(monkeypatch):
+    traites = []
+
+    async def _traite(*a):
+        traites.append(a)
+    monkeypatch.setattr(main, "route_incoming", _traite)
+    ident = "wamid.TEST-" + str(id(object()))
+
+    async def _recoit(*idents):
+        for i in idents:
+            await main._recevoir("whatsapp", i, "u-dedup", "u-dedup", "x", {})
+        await main.fond.terminer(5)
+    _asyncio.run(_recoit(ident, ident))
+    assert len(traites) == 1                           # relivraison ignorée
+    _asyncio.run(_recoit(None, None))
+    assert len(traites) == 3                           # pas d'id -> jamais bloqué
 
 def test_incompris_persistants_v389():
     main._log_miss({"user_id": "u-persist", "channel": "telegram", "etape": "X"}, "texte persistant", "nlu_fallback")

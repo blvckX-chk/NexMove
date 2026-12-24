@@ -40,7 +40,7 @@ def bloc_jsonld(src: str):
     for m in re.finditer(r'<script type="application/ld\+json">(.*?)</script>', src, re.S):
         try:
             d = json.loads(m.group(1))
-        except Exception:
+        except ValueError:
             continue
         if isinstance(d, dict) and d.get("@type") == "FAQPage":
             return m.start(1), m.end(1), d

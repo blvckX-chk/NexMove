@@ -111,6 +111,33 @@ async def _sonde(source: dict) -> dict:
             "secondes": round(time.time() - debut, 1), "detail": detail}
 
 
+async def _sonde_cles() -> list:
+    """Les sources à clé, absentes du catalogue des flux : une clé refusée rend une liste vide.
+
+    Ajouté le 24/12/2026 : ReliefWeb était fermé depuis quatre jours et cette sonde n'en disait rien.
+    Le suivi des pannes est remplacé ici : il écrit dans la base, et le bot croirait l'alerte déjà
+    donnée."""
+    codes: dict = {}
+    main.pannes.noter = lambda service, code, consequence="": codes.__setitem__(service, code)
+
+    async def _reliefweb():
+        return await main.fetch_reliefweb() + await main.fetch_reliefweb_formations()
+    a_cle = [("ReliefWeb", main.RELIEFWEB_APPNAME, _reliefweb),
+             ("Adzuna", main.ADZUNA_APP_ID and main.ADZUNA_APP_KEY, lambda: main.fetch_adzuna("comptable"))]
+    lignes = []
+    for nom, cle, lire in a_cle:
+        if not cle:
+            continue
+        debut = time.time()
+        n = len(await lire())
+        code = codes.get(nom)
+        etat = "ok" if n else "vide" if code == 200 else "erreur"
+        detail = "" if code == 200 else f"HTTP {code} · {main.pannes.REFUS.get(code, 'pas de réponse valable')}"
+        lignes.append({"url": f"{nom} (clé)", "type": "emploi", "scope": "both", "lecteur": "api",
+                       "etat": etat, "elements": n, "secondes": round(time.time() - debut, 1), "detail": detail})
+    return lignes
+
+
 # Toutes les sources d'un coup, sur le petit serveur de production, fausserait la mesure : des
 # délais dépassés par notre faute se liraient « source en panne », et le bot ralentirait.
 PARALLELES = 12
@@ -124,7 +151,7 @@ async def _tout(inclure_inactives: bool) -> list:
     async def _a_son_tour(source: dict) -> dict:
         async with places:
             return await _sonde(source)
-    return list(await asyncio.gather(*[_a_son_tour(s) for s in sources]))
+    return list(await asyncio.gather(*[_a_son_tour(s) for s in sources])) + await _sonde_cles()
 
 
 def main_cli() -> int:

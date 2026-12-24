@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
+import fond
 from http_client import http
 from db import cache
 
@@ -144,7 +145,7 @@ def _signaler(nom: str, code: int, detail: str) -> None:
         return
     if _ALERTE_CB:
         try:
-            asyncio.get_running_loop().create_task(_ALERTE_CB(nom, code, motif, detail[:200]))
+            fond.lancer(_ALERTE_CB(nom, code, motif, detail[:200]), "alerte-ia")
         except RuntimeError:
             logger.error(f"[llm] {nom} bloqué ({motif}) — pas de boucle pour alerter")
 
@@ -155,7 +156,7 @@ def _debloquer(nom: str) -> None:
     ancien = _FOURNISSEURS_BLOQUES.pop(nom, None)
     if ancien and _ALERTE_CB:
         try:
-            asyncio.get_running_loop().create_task(_ALERTE_CB(nom, 0, "retabli", ""))
+            fond.lancer(_ALERTE_CB(nom, 0, "retabli", ""), "alerte-ia")
         except RuntimeError:
             pass
 

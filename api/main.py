@@ -11,6 +11,7 @@ Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autre
 import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re, shutil, unicodedata
 import calendar
 import colorsys
+import functools
 import html as _htmlmod
 import email.utils as _eut
 from html.parser import HTMLParser
@@ -22,7 +23,7 @@ from typing import Optional
 from collections import deque
 from contextlib import asynccontextmanager
 
-import fitz
+import pymupdf
 try:
     from PIL import Image as _PILImg, ImageDraw as _PILDraw, ImageFont as _PILFont
     _PIL_OK = True
@@ -31,7 +32,7 @@ except Exception:
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Security, Depends, Request, Response, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security.api_key import APIKeyHeader
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
@@ -81,6 +82,11 @@ TRAD_MAX_CARACTERES = 3000   # au-delà, la coupe est ANNONCÉE (voir /traduire)
 OCR_LANG        = os.getenv("OCR_LANG", "fra+eng")   # packs tesseract requis: tesseract-ocr-fra tesseract-ocr-eng
 OCR_MAX_PAGES   = int(os.getenv("OCR_MAX_PAGES", "8"))
 OCR_ZOOM        = float(os.getenv("OCR_ZOOM", "2.5")) # facteur de rendu (≈216 dpi) pour une meilleure reconnaissance
+OCR_DELAI_S     = float(os.getenv("OCR_DELAI_S", "25"))
+# Tesseract ouvre un fil par cœur, et deux lectures simultanées se bloquent l'une l'autre. Mesuré le
+# 24/12/2026 : deux CV photographiés envoyés ensemble, encore bloqués après trois minutes. À un fil
+# chacun, une demi-seconde pour les deux, et une page seule n'est pas plus lente.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 def _ocr_available() -> bool:
     """Vrai si pytesseract est importé ET le binaire tesseract est présent."""
@@ -102,7 +108,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.72"
+VERSION         = "4.77"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -322,7 +328,17 @@ def _env_bool(name: str, default: bool = False) -> bool:
 # Sécurité : la doc interactive (/docs, /redoc, /openapi.json) expose toute la surface d'API.
 # On la DÉSACTIVE par défaut ; mets EXPOSE_DOCS=1 en dev pour la réactiver.
 _EXPOSE_DOCS = _env_bool("EXPOSE_DOCS", False)
-app = FastAPI(title="NexMove API", version=VERSION,
+@asynccontextmanager
+async def _vie_du_worker(_app):
+    """Ce que chaque worker fait en s'ouvrant, puis en se fermant."""
+    await _startup_alert()
+    try:
+        yield
+    finally:
+        await _arret_propre()
+
+
+app = FastAPI(title="NexMove API", version=VERSION, lifespan=_vie_du_worker,
               docs_url="/docs" if _EXPOSE_DOCS else None,
               redoc_url="/redoc" if _EXPOSE_DOCS else None,
               openapi_url="/openapi.json" if _EXPOSE_DOCS else None)
@@ -368,8 +384,17 @@ async def _rate_limit_mw(request: Request, call_next):
 import httpx   # façade aussi : des tests remplacent main.httpx
 from http_client import http, shutdown_http
 
-@app.on_event("shutdown")
-async def _shutdown_http():
+# Docker coupe tout 10 s après avoir demandé l'arrêt. On garde de quoi rendre les messages en cours.
+_ARRET_ATTENTE_S = 6.0
+
+
+async def _arret_propre():
+    """Finit ce qui peut l'être ; le reste retourne dans la boîte, le serveur suivant le reprend."""
+    await fond.terminer(_ARRET_ATTENTE_S)
+    try:
+        boite.relacher(_PORTEUR)
+    except Exception as e:
+        logger.warning(f"[boite] messages non relâchés, repris à l'expiration du bail : {e}")
     await shutdown_http()
 
 class ChatRequest(BaseModel):
@@ -383,7 +408,8 @@ class ChatRequest(BaseModel):
     callback_id: str = Field(default="", max_length=100)
     message_id: str = Field(default="", max_length=40)
 
-    @validator('user_id', 'chat_id')
+    @field_validator("user_id", "chat_id")
+    @classmethod
     def sanitize_ids(cls, v):
         return str(v).strip()[:50]
 
@@ -430,14 +456,17 @@ from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_mess
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
 import accueil                # accueil adaptatif : lire, demander, agir (module pur)
+import commandes
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
 import employeurs as emp       # offres prises chez l'employeur, annonces transmises (module pur)
 import pertinence             # classement du pool pour une personne (module pur)
+import fond                   # tâches de fond gardées et attendues à l'arrêt
+import pannes                 # un service extérieur refuse l'accès : prévenir
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
-                link_store, recruiter_offer_store, verrous)
+                link_store, recruiter_offer_store, verrous, boite)
 from fastapi.responses import RedirectResponse, PlainTextResponse
 
 
@@ -457,9 +486,10 @@ REPONSES_POSITIVES = {"oui", "yes", "ok", "correct", "exacte", "c'est bon", "par
 def detecter_reponse_positive(text: str) -> bool:
     return any(r in text.lower().strip() for r in REPONSES_POSITIVES)
 
-_NEG_CUES = ("non", "nan", "recommenc", "refai", "refaire", "reprend", "pas bon", "pas correct",
-             "pas juste", "incorrect", "c'est faux", "cest faux", "annule", "tout refaire", "mauvais",
-             "ce n'est pas", "cest pas", "c'est pas ça", "pas ça")
+# Mots entiers (24/12/2026) : « non » cherché n'importe où voyait un refus dans « un financement »
+# et dans « une annonce ». À l'étape de confirmation, ce faux refus effaçait le profil.
+_NEG_RE = re.compile(r"\b(?:non|nan|recommenc\w*|refai\w*|reprend\w*|pas\s+(?:bon|correct|juste|ça|ca)|incorrect\w*|"
+                     r"c'?est\s+(?:faux|pas)|annule\w*|mauvais\w*|ce\s+n'?est\s+pas)\b")
 
 def _is_explicit_negative(text: str) -> bool:
     """Refus EXPLICITE (à CONFIRMATION) : seul un vrai « non » doit réinitialiser le profil —
@@ -467,7 +497,12 @@ def _is_explicit_negative(text: str) -> bool:
     low = (text or "").lower().strip()
     if low in ("non", "nan", "no"):
         return True
-    return any(c in low for c in _NEG_CUES)
+    return bool(_NEG_RE.search(low.replace("’", "'")))
+
+def _refus_net(text: str) -> bool:
+    """« Non merci », et rien d'autre. « master, non licence » précise, « non, une bourse » demande."""
+    return bool(re.match(r"\W*(?:non|nan|no|nope|pas\s+(?:besoin|la\s+peine|maintenant|interesse\w*|pour\s+l'instant))\b", so.plie(text))
+                and not accueil.lire(text) and len(text) <= 40)
 
 _AFFIRM_START = re.compile(r"^(oui|ouais|ok|okay|yes|yep|parfait|c'est bon|cest bon|c bon|valide[rz]?|"
                            r"go|d'accord|daccord|d'acc|exact|nickel|impeccable|top|ça marche|ca marche|"
@@ -1124,8 +1159,8 @@ def _user_tier(session: dict) -> str:
                 if tier == _TIER_TESTEUR:
                     return _TIER_TESTEUR
                 return tier if tier in _PREMIUM_TIERS else "premium"
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[premium] échéance illisible, compte traité en gratuit : {e}")
     return "free"
 
 
@@ -1182,7 +1217,7 @@ def _rejoindre_testeur(session: dict) -> tuple[bool, str]:
         try:
             if datetime.fromisoformat(exp).date() > date.fromisoformat(LANCEMENT_FIN):
                 return False, "deja_mieux"
-        except Exception:
+        except (TypeError, ValueError):
             pass
     if session.get("premium_tier") == _TIER_TESTEUR:
         return False, "deja_testeur"
@@ -1281,7 +1316,7 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
             try:
                 if not da or (now - datetime.fromisoformat(da)).days >= actif_jours:
                     continue
-            except Exception:
+            except (TypeError, ValueError):
                 continue
         key = (canal, str(chat_id))
         if key in seen:
@@ -1310,7 +1345,7 @@ def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
             try:
                 if not da or (now - datetime.fromisoformat(da)).days >= actif_jours:
                     continue
-            except Exception:
+            except (TypeError, ValueError):
                 continue
         key = (canal, str(chat_id))
         if key in seen:
@@ -1443,14 +1478,11 @@ def _log_miss(session: dict, text: str, kind: str) -> None:
         # qui est dans un dépôt public.
         "text": rt.masque((text or "").strip())[:200],
     }
-    try:
-        _ROUTE_MISSES.append(row)
-    except Exception:
-        pass
+    _ROUTE_MISSES.append(row)
     try:
         opp_store.add_miss(row)   # persistant : /retours ne repart plus à zéro à chaque redéploiement
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[incompris] non enregistré : {e}")
 
 def _etape_lisible(etape) -> str:
     """« inscrit » ou « sans profil » : le même message ne veut pas dire la même chose avant
@@ -1478,8 +1510,8 @@ def _misses_recent(n: int = 20) -> list:
         rows = opp_store.list_misses(n)
         if rows:
             return rows
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[incompris] journal illisible, on lit la mémoire : {e}")
     return list(_ROUTE_MISSES)[-n:][::-1]
 
 def _retours_report(limit: int = 60) -> str:
@@ -1548,8 +1580,8 @@ def _record_pack_stat(provider: str, relance: bool, filet_dur: bool) -> None:
     try:
         _PACK_STATS.append({"ts": datetime.now(timezone.utc).isoformat(),
                             "provider": provider or "?", "relance": bool(relance), "filet_dur": bool(filet_dur)})
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[pack] statistique non notée : {e}")
 
 def _qualite_report() -> str:
     """Résumé lisible : nb de livrables, taux de relance QC, taux de filet dur anti-cliché,
@@ -1601,7 +1633,7 @@ def _admin_stats() -> dict:
             try:
                 if (now - datetime.fromisoformat(da)).days < 7:
                     active_7d += 1
-            except Exception:
+            except (TypeError, ValueError):
                 pass
         ch = s.get("channel") or "?"
         by_channel[ch] = by_channel.get(ch, 0) + 1
@@ -1662,8 +1694,8 @@ def _apply_premium(session: dict, tier: str, days: int) -> str:
             cur = datetime.fromisoformat(exp)
             if cur > now:
                 base = cur          # prolongation
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[premium] échéance illisible, durée comptée depuis aujourd'hui : {e}")
     new_exp = (base + timedelta(days=int(days))).isoformat()
     session["premium_tier"] = tier
     session["premium_until"] = new_exp
@@ -1687,6 +1719,15 @@ _ASK_DOMAIN_MSG = ("🔎 Pour te trouver les *bonnes* offres (pas du générique
                    "*compétences*.\n_ex : rédaction, saisie de données, graphisme, développement web, "
                    "community management, traduction…_\n\nTu peux aussi m'envoyer ton *CV* : je personnalise tout.")
 
+async def _laisse_souffler(session: dict) -> None:
+    """« Cotonou », tapé trois secondes après une liste, recevait « patiente quelques secondes »
+    et la précision n'était jamais cherchée. On attend le temps qu'il faut, puis on cherche : le
+    rythme reste borné pareil, puisque les messages d'une personne passent un par un."""
+    reste = VEILLE_COOLDOWN_SEC - (time.time() - (session.get("_veille_at", 0) or 0))
+    if 0 < reste <= VEILLE_COOLDOWN_SEC:
+        await _send_typing(session)
+        await asyncio.sleep(reste)
+
 def _veille_gate(session: dict) -> tuple[bool, str]:
     """Garde-fou coût/abus sur /veille et /mobilite (multi-requêtes Tavily + LLM) :
     cooldown anti-rafale + quota journalier gratuit (illimité pour premium/admin)."""
@@ -1700,6 +1741,13 @@ def _veille_gate(session: dict) -> tuple[bool, str]:
     return True, ""
 
 def _quota_exceeded_msg(feature_label: str) -> str:
+    if _lancement_actif():
+        # On vendait le Premium à -40 % à des gens à qui l'on dit partout que tout est gratuit
+        # jusqu'au 1er mars : la porte ouverte s'appelle /testeur (24/12/2026).
+        return (f"🚦 Tu as atteint la *limite du jour* pour {feature_label}.\n\n"
+                f"👉 Tape */testeur* : tu passes *sans limite et gratuitement* jusqu'au {_lancement_fin_fr()}. "
+                "En échange, tu me dis quand quelque chose ne va pas.\n"
+                "_Ou reviens demain : la limite se recharge chaque jour._")
     return (f"🚦 Tu as atteint ta *limite gratuite du jour* pour {feature_label}.\n\n"
             "💎 *Passe en Premium* pour un accès *illimité* tout de suite · tape /offres.\n"
             "🎁 _Tarif de lancement : -40% (durée limitée)._\n"
@@ -1890,6 +1938,15 @@ def _extract_name_correction(t: str) -> str:
         return " ".join(w if w.isupper() else w.capitalize() for w in mots)
     return ""
 
+def _sauver_profil(session: dict) -> None:
+    """Met à jour la copie récupérable par /moi. La session, elle, est enregistrée à part : un échec
+    ici ne perd rien tout de suite, mais la personne récupérerait un jour un profil périmé."""
+    try:
+        profile_store.save(session.get("user_id"), session)
+    except Exception as e:
+        logger.warning(f"[profil] copie récupérable non mise à jour : {e}")
+
+
 def _apply_name_correction(session: dict, t: str) -> str:
     """Applique une correction de nom en langage libre au profil. Retourne le nom appliqué ou ""."""
     n = _extract_name_correction(t)
@@ -1897,10 +1954,7 @@ def _apply_name_correction(session: dict, t: str) -> str:
         return ""
     profil = session.setdefault("profil", {})
     profil.setdefault("identite", {})["nom"] = n
-    try:
-        profile_store.save(session.get("user_id"), session)
-    except Exception:
-        pass
+    _sauver_profil(session)
     return n
 
 _CREATE_CV_RE = re.compile(r"\b(cr[ée]{1,2}r|cr[ée]e|refaire|r[ée]diger|g[ée]n[ée]rer)\b", re.I)
@@ -2282,6 +2336,27 @@ def _refers_to_prior_list(low: str, session: dict) -> bool:
         return True
     return _suite_implicite(low, low, session)
 
+# Un prix qui n'est pas le nôtre : « le compte bloqué, c'est combien » recevait nos tarifs.
+_AUTRE_PRIX_RE = re.compile(
+    r"\b(?:compte\s+bloqu|visa|billet|passeport|loyer|logement|chambre|scolarit|tcf|delf|ielts|toefl|salaire|concours|"
+    r"inscription|universit|[ée]cole|master|licence|bourse|formation|certificat|caution|assurance|dossier|campus|"
+    r"proc[ée]dure|traducti|l[ée]galisa|contrat|poste)")
+# Ce dont on demande le prix juste après en avoir parlé. « Bourse », « master » ou « poste » n'y sont
+# pas : ils sont dans presque toutes les conversations et ne se paient pas à la demande.
+_CHOSE_PAYANTE_RE = re.compile(
+    r"\b(?:compte\s+bloqu|visa|billet|passeport|loyer|logement|chambre|scolarit|tcf|delf|ielts|toefl|concours|inscription|"
+    r"universit|[ée]cole|formation|caution|assurance|proc[ée]dure|traducti|l[ée]galisa|centre|atelier|cours\b|appren|certif|mooc)")
+_NOTRE_PRIX_RE = re.compile(r"\b(?:vous|tu|vos|ton|votre|nexmove|abonnement|premium|service|bot|appli\w*|cv|lettre)\b")
+
+
+def _prix_du_sujet_en_cours(session: dict, low: str) -> bool:
+    """« c'est combien ? », juste après une question sur un centre de couture, demande le prix du
+    centre. On répondait « tout est gratuit » : la personne pouvait croire la formation gratuite."""
+    if _NOTRE_PRIX_RE.search(low):
+        return False
+    avant = [str(h.get("content", "")).lower() for h in (session.get("historique") or []) if h.get("role") == "user"]
+    return any(_CHOSE_PAYANTE_RE.search(x) for x in [x for x in avant if x.strip() != low.strip()][-3:])
+
 # ─────────────────────────────────────────────────────────────────────────────
 # TABLE D'INTENTIONS (source de vérité unique) — routage NL DÉTERMINISTE des commandes
 # critiques, pour ne plus dépendre du LLM (passage systématique v3.65). Chaque entrée :
@@ -2383,7 +2458,7 @@ _NL_INTENTS = [
     ("offres",
      re.compile(r"\b(tarifs?|les\s+prix|combien\s+[çc]a\s+co[ûu]te|c['’]est\s+combien|abonnements?|les\s+formules?|"
                 r"premium\s+combien|passer\s+(en\s+|au\s+)?premium|je\s+veux\s+payer|souscrire|m['’]abonner)\b", re.I),
-     "/offres", False, None, None),
+     "/offres", False, None, _AUTRE_PRIX_RE),
     # Postuler (générer CV + lettre pour une cible) — LARGE, donc EN DERNIER.
     # Exclu : « comment postuler » (déjà géré) et les recherches (« cherche/trouve des offres »).
     ("postuler",
@@ -2798,7 +2873,7 @@ def _free_text_to_command(low: str, t: str) -> str:
     # un titre portant cette URL — des formations qui ne sont PAS sur cette page. Inventer un
     # contenu et l'attribuer à une source est la faute la plus grave que puisse commettre l'outil.
     # Un lien part à l'analyse de lien, qui lit vraiment la page.
-    if _URL_RE.search(t or ""):
+    if _URL_RE.search(t or "") or re.fullmatch(r"\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+\s*", t or ""):
         return ""
     # Une question qui met en cause une LIMITE n'est pas un ordre. Constat du 07/12/2026 sur
     # WhatsApp : « tu ne peux pas chercher sans CV ? » contient « sans cv », partait donc en
@@ -2837,8 +2912,8 @@ def _free_text_to_command(low: str, t: str) -> str:
     # Pas de routage direct si la phrase ENCHAÎNE deux intentions (« mon statut PUIS crée un cv ») :
     # on laisse l'orchestrateur LLM gérer la séquence.
     _sequence = bool(re.search(r"\b(puis|ensuite|apr[èe]s|d'abord|aussi)\b", low))
-    if not _sequence and (re.search(r"\b(cr[ée]er?|cr[ée]e|faire|r[ée]dige\w*|monte\w*|g[ée]n[èe]re\w*|refaire|refais|"
-                 r"refai\w*)\b[^.?!]{0,25}\b(cv|curriculum)\b", low)
+    if not _sequence and (re.search(r"\b(cr[ée]er?|cr[ée]e|faire|fais|faites|write|make|create|r[ée]dige\w*|monte\w*|g[ée]n[èe]re\w*|refaire|refais|"
+                 r"refai\w*)\b[^.?!]{0,25}\b(cv|curriculum|resume)\b", low)
             or _nolow in ("creercv", "creationcv", "nouveaucv", "creemoncv", "creeruncv", "fairemoncv")
             # « je n'ai pas de CV » : toujours le même besoin, quel que soit le contexte.
             or re.search(r"\b(j'?ai\s+pas|je\s+n'?ai\s+pas|pas\s+encore|j'?en\s+ai\s+pas)\b[^.?!]{0,20}\bde\s+cv\b"
@@ -2871,18 +2946,26 @@ def _free_text_to_command(low: str, t: str) -> str:
                          r"[a-zà-ÿ]{3,}", low) \
             or re.search(r"\bcours\s+(?:de|d'|en)\s+[a-zà-ÿ]{3,}", low):
         return "/formations " + t
-    if any(k in low for k in ("logement", "loger", "appartement", "crous", "résidence", "residence")) \
+    if (any(k in low for k in ("logement", "loger", "appartement", "crous", "résidence", "residence"))
+            # Une résidence d'artiste est un programme, pas une chambre.
+            and not re.search(r"\br[ée]sidences?\b[^.?!]{0,25}\b(?:artist|cr[ée]ation|[ée]criture|musi|financement|programme)", low)) \
             or re.search(r"\b(chambre|studio|colocation|coloc|se\s+loger|où\s+(dormir|habiter)|ou\s+(dormir|habiter))\b", low):
         return "/logement " + t
     if "budget" in low or "coût de la vie" in low or "cout de la vie" in low \
             or re.search(r"\bcombien\b[^.?!]{0,30}\b(pour\s+vivre|par\s+mois|faut\s+il\s+pour|il\s+faut\s+pour|"
                          r"co[uû]te\s+la\s+vie|pr[ée]voir)\b", low):
         return "/budget " + t
-    if any(k in low for k in ("école", "ecole", "universit", "quelle formation", "quel master", "programme d'étude")):
+    # « elle peut continuer l'école en même temps ? » pose une question, elle ne veut pas une liste.
+    if any(k in low for k in ("école", "ecole", "universit", "quelle formation", "quel master", "programme d'étude")) \
+            and not re.search(r"\b(?:continu|reprend|repris|quitt|arr[eê]t|abandonn|retourn|fini|pendant|apr[èe]s)\w*\b"
+                              r"[^.?!]{0,20}\b[ée]cole\b", low):
         return "/ecoles " + t
     if "parcoursup" in low or "parcours-sup" in low or "parcours sup" in low:
         return "/parcoursup"
-    if "monmaster" in low or "mon master" in low or "mon-master" in low:
+    # « j'ai fini mon master » parle d'un diplôme ; la plateforme s'écrit pareil.
+    if "monmaster" in low or "mon-master" in low or re.search(
+            r"(?<!fini )(?<!eu )(?<!de )(?<!pour )(?<!avec )(?<!dans )(?<!fait )(?<!valider )(?<!finir )\bmon master\b", low) \
+            and not re.search(r"\b(?:termin|obten|valid|apr[èe]s|soutenu|pendant|financer|continuer|j'?ai)\w*\s+(?:\w+\s+)?mon\s+master\b", low):
         return "/monmaster"
     if "ecandidat" in low or "e-candidat" in low or "candidature directe universit" in low:
         return "/ecandidat"
@@ -2897,7 +2980,8 @@ def _free_text_to_command(low: str, t: str) -> str:
                  r"|\brefus\w*\b[^.?!]{0,25}\b(visa|admission|demande|dossier|inscription)\b|\b(on\s+m'?a|j'?ai\s+(été|ete))\s+refus\w*", low):
         return "/recours"
     if re.search(r"\b(visas?|capago|vfs|consulat|consulaire)\b", low):
-        return "/visa"
+        _ou = next(iter(so.destinations(t)), "")          # « le visa pour l'Allemagne » : le pays était jeté
+        return "/visa " + so.nom_pays(_ou) if _ou and _ou != "fr" else "/visa"
     if low in ("version", "quelle version", "c'est quelle version", "numero de version") or "version du bot" in low:
         return "/version"
     # BOÎTE À OUTILS : les gens décrivent le PROBLÈME, pas l'outil (« mon pdf est trop lourd »,
@@ -2912,10 +2996,12 @@ def _free_text_to_command(low: str, t: str) -> str:
             or ("joindre" in low and not re.search(r"\b(pdf|fichier|document|page|image|photo)s?\b", low)):
         return "/contact" + ((" " + t) if len(t) > 15 else "")
     # PRIX : question très fréquente, aucune route. Avant /offres, qui captait « combien ça coûte ».
-    if re.search(r"\b(combien\s+(ça|ca|cela)\s+(coute|coûte|fait)|c'?est\s+(gratuit|payant|combien)|"
+    # « le compte bloqué, c'est combien » et « le visa est payant » parlent d'un autre prix que le nôtre.
+    if not _AUTRE_PRIX_RE.search(low) and re.search(r"\b(combien\s+(ça|ca|cela)\s+(coute|coûte|fait)|c(?:'?est)?\s+(gratuit|payant|combien)|"
                  r"quel\s+est\s+le\s+(prix|tarif)|vos\s+(prix|tarifs)|[çc]a\s+co[uû]te\s+combien|"
                  r"je\s+dois\s+payer|faut\s+payer|y\s+a\s+t[- ]il\s+un\s+abonnement|"
-                 r"(vous|tu)\s+(prene?z|prends)\s+combien|combien\s+(vous|tu)\s+(prene?z|prends))\b", low):
+                 r"(vous|tu)\s+(prene?z|prends)\s+combien|combien\s+(vous|tu)\s+(prene?z|prends)|"
+                 r"how\s+much\s+(?:is\s+it|does\s+(?:it|this)\s+cost)|is\s+it\s+(?:free|paid))\b", low):
         return "/offres"
     # Accepter d'être testeur du programme de lancement.
     #
@@ -2966,7 +3052,7 @@ def _free_text_to_command(low: str, t: str) -> str:
         return "/campusfrance"
     # Même garde que la France : « des bourses au Canada » cherche des bourses, pas la procédure
     # d'immigration (24/12/2026).
-    if ("canada" in low or "québec" in low or "quebec" in low) and not re.search(
+    if ("canada" in low or "québec" in low or "quebec" in low) and "ca" not in so.ecartes(t) and not re.search(
             r"\bbourses?\b|\boffres?\b|\bstages?\b", low):
         return "/canada"
     # Recherche d'opportunités — vocabulaire LARGE (familier/local Afrique de l'Ouest) MAIS contextuel :
@@ -3172,9 +3258,70 @@ def _flow_input_kind(t: str) -> str:
     if len(tl) <= 60:
         if any(c in tl for c in _SWITCH_CUES):
             return "switch"
-        if _is_meta_question(tl):
-            return "question"
+        suite = rt.suite_recherche(t)        # « ok montre les offres » devenait un diplôme
+        if suite and (suite[0] in ("zero", "alertes") or (suite[0] == "voir" and re.search(r"offre|annonce|poste", tl))):
+            return "switch"
+    if len(tl) <= 120 and (_is_meta_question(tl) or _QUESTION_RE.match(so.plie(tl))):
+        return "question"
     return "answer"
+
+# Une question tapée sans « ? », comme presque toutes sur un téléphone.
+_QUESTION_RE = re.compile(r"(?:et |mais |ok |dis |stp )*(?:c'?\s?(?:est )?combien|combien|comment|pourquoi|est[ -]ce qu|c'?\s?(?:est )?quoi|"
+                          r"quel(?:le)?s? (?:est|sont)|qui (?:va|peut|voit)|(?:il )?(?:faut|dois)[ -](?:je|il|on)?\s?payer|"
+                          r"c'?\s?(?:est )?(?:gratuit|payant)|on peut|je peux|how|why|what)\b")
+
+async def _reponse_en_cours(session: dict, t: str, low: str, now: str, question: str, faq: str = "") -> tuple[str, dict]:
+    """Une question posée au milieu d'un questionnaire : on y répond, PUIS on repose la nôtre.
+    « On y revient juste après » n'y revenait jamais."""
+    _push(session, "user", t)
+    if not (rep := faq):
+        cmd = _free_text_to_command(low, t)
+        if cmd in ("/offres", "/version"):
+            rep, session = await process_text_message(session, cmd)
+            session.pop("_kb_options", None)
+        else:
+            rep = await _preonboarding_reply(session, t)
+    msg = f"{rep}\n\n👇 On reprend\u00a0: {question}\n_(ou */annuler* pour sortir)_"
+    _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+_ARGENT_RE = re.compile(r"\d[\d\s.]*\s*(?:k\b|f\b|fcfa|cfa|xof|xaf|€|euros?|\$|/\s*mois)|\d[\d\s.]{3,}\s*(?:par|le)\s+mois", re.I)
+_CONTRAT_RE = re.compile(r"\b(?:cdi|cdd|stage|freelance|alternance|apprentissage|interim|int[ée]rim|temps\s+(?:plein|partiel)|prestation|"
+                         r"journalier|saisonnier|contrat|consultant\w*|b[ée]n[ée]volat|mission)\b", re.I)
+
+_RECRUIT_CASES = {"remuneration": "la rémunération", "contrat": "le contrat", "lieu": "le lieu"}
+
+def _recruit_faq(t: str) -> str:
+    """Les questions qu'un recruteur pose en remplissant. Des faits du produit : jamais au modèle."""
+    p = so.plie(t)
+    if re.search(r"\b(?:combien|prix|tarif\w*|payer|payant|gratuit|cout\w*|credits?)\b", p):
+        return _recruit_price_line()
+    if re.search(r"\b(?:contact\w*|joindre|joignent|postul\w*|candidats?)\b", p):
+        return ("Les candidats te contactent *directement*, par le moyen que tu indiqueras à la question "
+                "« Comment postuler »\u00a0: numéro, e-mail ou lien. Ce contact sera visible dans l'annonce.")
+    if re.search(r"\b(?:quand|delai|temps|publi\w*|diffus\w*|valid\w*)\b", p):
+        return "Ton offre est relue avant diffusion, puis envoyée aux personnes dont le profil correspond."
+    return ""
+
+def _recruit_ranger(data: dict, field: str, val: str) -> str:
+    """Case où va VRAIMENT la réponse. « 60000 par mois » devenait le nom de l'entreprise."""
+    if field in ("titre", "entreprise", "lieu", "contrat") and _ARGENT_RE.search(val) and not data.get("remuneration"):
+        return "remuneration"
+    if field == "entreprise" and so.pays_dans(" ".join(val.split()[:1]), phrase=False) and not data.get("lieu"):
+        return "lieu"                        # « Cotonou Cadjehoun » n'est pas le nom de la boutique
+    if field in ("entreprise", "lieu") and _CONTRAT_RE.fullmatch(val.strip(" .")) and not data.get("contrat"):
+        return "contrat"
+    return field
+
+def _recruit_poste(t: str) -> str:
+    """« je recrute 2 vendeuses pour ma boutique » → « 2 vendeuses »."""
+    m = re.search(r"\b(?:recrut\w*|embauch\w*|recherch\w*|cherch\w*|besoin\s+d(?:e\s|'|’))\s*((?:\d+|une?|des|deux|trois|quatre|cinq|plusieurs)\s+)?"
+                  r"([^,.;!?\n]{3,60}?)(?=\s+(?:pour|à|a|au|aux|dans|sur|avec|qui|chez|en|de\s+toute\s+urgence|urgent\w*)\b|[,.;!?\n]|$)", t, re.I)
+    if not m or not pertinence.sujet(m.group(2)):
+        return ""                            # rien de sûr : la question se pose
+    nombre = (m.group(1) or "").strip().lower()
+    poste = m.group(2).strip()
+    return poste[:1].upper() + poste[1:] if nombre in ("", "un", "une", "des") else f"{nombre} {poste}"
 
 # Carrefour 3 : coller un lien = analyser une OPPORTUNITÉ. Mais certains liens ne sont pas
 # des opportunités (vidéo, réseau social, messagerie, notre propre site) -> ne pas « auditer ».
@@ -3197,11 +3344,55 @@ _RECRUIT_INTENT_RE = re.compile(
     r"|j['e]\s*ai\s+(?:une\s+)?(?:offre|poste|annonce)\s+[àa]\s+(?:publier|diffuser|proposer|pourvoir))\b",
     re.IGNORECASE)
 
+# « Nous recherchons un comptable pour notre ONG » : personne ne dit « je recrute ». Un métier
+# cherché par un « nous », ou POUR une structure, est un poste à pourvoir.
+_CHERCHE_QUELQUN_RE = re.compile(
+    r"\b(je|nous|on)\s+(?:re)?cherch(?:e|ons)\s+(?:actuellement\s+|urgemment\s+)?(?:un|une|des|deux|trois|quatre|\d+)\s+"
+    r"([^.,;!?]{3,60})", re.I)
+_STRUCTURE = (r"(?:entreprise|ong|soci[ée]t[ée]|association|structure|cabinet|"
+              r"[ée]cole|clinique|h[ôo]tel|restaurant|maquis|boutique|magasin|agence|[ée]quipe|atelier|chantier|bureau|projet|garage|salon|"
+              r"ferme|pharmacie|start-?up|maison|cr[èe]che|coop[ée]rative|laboratoire|imprimerie|boulangerie|[ée]glise|centre|usine|h[ôo]pital)")
+_MA_STRUCTURE_RE = re.compile(r"\b(?:pour|dans|chez)\s+(?:notre|nos|mon|ma|mes|nous)\b(?:\s+(?:\w+\s+)?" + _STRUCTURE + r"\b)?", re.I)
+# « Notre école cherche un professeur d'anglais » : c'est la structure qui cherche.
+_STRUCTURE_CHERCHE_RE = re.compile(r"\b(?:notre|mon|ma)\s+(?:\w+\s+)?" + _STRUCTURE + r"\s+(?:re)?cherche\s+(?:un|une|des|deux|trois|\d+)\s+(.+)", re.I)
+_PAS_UN_POSTE_RE = re.compile(
+    r"^(?:\w+\s+)?(?:emplois?|travail|boulot|jobs?|postes?|stages?|bourses?|formations?|logements?|financements?|[ée]coles?|"
+    r"universit[ée]s?|cours|opportunit[ée]s?|offres?|aide|partenaires?|visa|contrats?|alternances?|concours)\b", re.I)
+
+
+# On consulte un médecin ou un avocat, on ne les recrute que pour une structure. Et « pour ma mère »
+# demande un service, pas un salarié.
+_UN_SERVICE_RE = re.compile(
+    r"^(?:bons?\s+|bonnes?\s+)?(?:m[ée]decin|avocat|notaire|dentiste|tuteur|encadreur|directeur\s+de|r[ée]p[ée]titeur|traducteur|p[èe]diatre|psycholog)|"
+    r"\bpour\s+(?:ma|mon|mes|notre|nos)\s+(?:m[èe]re|p[èe]re|fils|filles?|enfants?|fr[èe]res?|s(?:œ|oe)urs?|famille|mari|femme|parents?|b[ée]b[ée])\b", re.I)
+
+
+def _cherche_quelquun(tl: str) -> bool:
+    if re.search(r"\bcherch(?:e|ons)\s+quelqu'?un\s+pour\b", tl) and re.search(r"\b(?:ma|mon|notre)\s+" + _STRUCTURE + r"\b", tl):
+        return True                          # « quelqu'un pour garder ma boutique »
+    if (m := _STRUCTURE_CHERCHE_RE.search(tl)) and not _PAS_UN_POSTE_RE.match(m.group(1)):
+        return True
+    m = _CHERCHE_QUELQUN_RE.search(tl)
+    if not m or _PAS_UN_POSTE_RE.match(m.group(2)):
+        return False
+    structure = _MA_STRUCTURE_RE.search(tl)
+    # « un appartement pour notre famille » : sans une entreprise, une ONG ou une boutique, rien à pourvoir.
+    if structure and structure.group(0).split()[-1].lower() in ("notre", "nos", "mon", "ma", "mes", "nous"):
+        structure = None
+    if m.group(1).lower() == "je":
+        return bool(structure)
+    if not structure and _UN_SERVICE_RE.search(m.group(2)):
+        return False
+    return bool(structure or pertinence.sujet(m.group(2)) or re.match(r"(?:stagiaires?|agents?|employ[ée]e?s?|vendeu)", m.group(2)))
+
+
 def _is_recruiter_intent(t: str) -> bool:
     """Détecte qu'un RECRUTEUR veut déposer une offre (≠ candidat qui cherche un emploi)."""
     tl = (t or "").strip().lower()
     if not tl or len(tl) > 160:
         return False
+    if _cherche_quelquun(tl):
+        return True
     # On exclut clairement la posture candidat.
     if any(k in tl for k in ("je cherche", "je recherche", "je veux un emploi", "trouver un emploi",
                              "je postule", "chercher du travail")):
@@ -4446,10 +4637,7 @@ def _try_profil_edit(session: dict, t: str):
         ident[key] = val
         profil["identite"] = ident
     session["profil"] = profil
-    try:
-        profile_store.save(session.get("user_id"), session)
-    except Exception:
-        pass
+    _sauver_profil(session)
     return f"✅ Mis à jour : *{champ}* → {_md_clean(val)}.\n_Tape /profil pour voir ton récap complet._"
 
 async def _nl_profile_edit(session: dict, t: str):
@@ -4497,10 +4685,7 @@ async def _nl_profile_edit(session: dict, t: str):
         return None
     profil["preferences"] = prefs
     session["profil"] = profil
-    try:
-        profile_store.save(session.get("user_id"), session)
-    except Exception:
-        pass
+    _sauver_profil(session)
     return "✅ C'est noté : " + " · ".join(changed) + "."
 
 # ── Accueil moins rigide : répondre AVANT de réclamer le CV ──
@@ -4895,16 +5080,24 @@ def _recruit_price_line() -> str:
     return ("💼 La diffusion d'une offre est *payante* : elle consomme des *crédits de diffusion*.\n"
             + _recruit_buy_line())
 
-async def _recruit_start(session: dict) -> tuple[str, dict]:
+def _recruit_suivante(data: dict, step: int) -> int:
+    """La prochaine question dont on n'a pas déjà la réponse."""
+    while step < len(RECRUIT_STEPS) and data.get(RECRUIT_STEPS[step][0]):
+        step += 1
+    return step
+
+async def _recruit_start(session: dict, dit: str = "") -> tuple[str, dict]:
     session["etape"] = "RECRUIT"
-    session["recruit_step"] = 0
-    session["recruit_data"] = {}
+    poste = _recruit_poste(dit)
+    session["recruit_data"] = {"titre": poste} if poste else {}
+    session["recruit_step"] = _recruit_suivante(session["recruit_data"], 0)
     session["tool_mode"] = None; session["guide_mode"] = False; session["sim_mode"] = False
     msg = ("📢 *Publier une offre de recrutement*\n"
            + _recruit_price_line() + "\n\n"
            "Je te pose quelques questions, puis l'offre part en *validation* avant diffusion "
            "aux profils correspondants (ou à tous).\n"
-           "_Tape /annuler pour arrêter._\n\n" + RECRUIT_STEPS[0][1])
+           "_Tape /annuler pour arrêter._\n\n"
+           + (f"✅ Poste\u00a0: *{_md_clean(poste)}*\n\n" if poste else "") + RECRUIT_STEPS[session["recruit_step"]][1])
     _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
     return msg, session
 
@@ -5388,8 +5581,8 @@ def _conversation_context(session: dict) -> str:
         cands = (opp_store.list_candidatures(session.get("user_id")) or [])[:3]
         if cands:
             lignes.append("- Candidatures suivies : " + ", ".join(f"{c[0]} ({c[2]})" for c in cands))
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[contexte] candidatures illisibles : {e}")
     miss = []
     if not prefs.get("objectif"):
         miss.append("objectif")
@@ -6042,8 +6235,8 @@ async def _ai_arnaque(session: dict, t: str, low: str, now: str, valeur):
     msg = ori.MESSAGE_ARNAQUE
     try:
         opp_store.bump_counter("alerte_arnaque")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[compteur] alerte_arnaque : {e}")
     _push(session, "user", t); _push(session, "assistant", msg)
     session["derniere_activite"] = now
     return msg, session
@@ -6053,8 +6246,8 @@ async def _ai_offre_collee(session: dict, t: str, low: str, now: str, valeur):
     msg = ori.message_offre(_constats)
     try:
         opp_store.bump_counter("alerte_offre")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[compteur] alerte_offre : {e}")
     _push(session, "user", t); _push(session, "assistant", msg)
     session["derniere_activite"] = now
     return msg, session
@@ -6298,7 +6491,7 @@ async def _ai_recruteur(session: dict, t: str, low: str, now: str, valeur):
     if not await _wants_to_post_offer(session, t):   # valeur == "llm" : seul cas où le modèle est appelé
         return None
     _push(session, "user", t)
-    return await _recruit_start(session)
+    return await _recruit_start(session, t)
 
 async def _ai_suite_lien(session: dict, t: str, low: str, now: str, valeur):
     return await process_text_message(session, "/" + valeur + " " + session.get("last_link_cible"))
@@ -6353,7 +6546,9 @@ def _sonde_routage(session: dict, t: str, low: str):
         "arnaque": lambda: ori.detecte_arnaque(t),
         "offre": _offre,
         "lien": _lien,
-        "retour_spontane": lambda: rt.retour_dit(t),
+        # « n'importe quoi », en réponse à « dans quel métier ? », n'est pas une plainte.
+        "retour_spontane": lambda: ("" if (_att := (session.get("accueil") or {}).get("attend"))
+                                    and accueil.lire(t, _att).get("sans_avis") else rt.retour_dit(t)),
         "admin_codes_suivi": lambda: _codes_followup(low),
         "admin_commande": lambda: _admin_nl_route(low, t),
         "version": lambda: _is_version_query(low),
@@ -6420,11 +6615,7 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
             if kind in ("command", "switch") or _REPAIR_RE.match(low):
                 return await _flow_interrupt(session, t, low, kind if kind != "answer" else "switch", now)
             if kind == "question":
-                _push(session, "user", t)
-                q = ("🙂 Bonne question — on y revient juste après. D'abord, réponds à ça (ou */annuler* pour sortir) 👇\n\n"
-                     + _cvbuild_question(session, step))
-                _push(session, "assistant", q); session["derniere_activite"] = now
-                return q, session
+                return await _reponse_en_cours(session, t, low, now, _cvbuild_question(session, step))
             if kind == "empty" or len(val) < 2:
                 _push(session, "user", t)
                 q = "🤔 Donne un peu plus de détail 🙂\n\n" + _cvbuild_question(session, step)
@@ -6474,20 +6665,22 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
             if kind in ("command", "switch") or _REPAIR_RE.match(low):
                 return await _flow_interrupt(session, t, low, kind if kind != "answer" else "switch", now)
             if kind == "question":
-                _push(session, "user", t)
-                q = ("🙂 Bonne question — on y revient juste après. D'abord, réponds à ça (ou */annuler* pour sortir) 👇\n\n"
-                     + RECRUIT_STEPS[step][1])
-                _push(session, "assistant", q); session["derniere_activite"] = now
-                return q, session
+                return await _reponse_en_cours(session, t, low, now, RECRUIT_STEPS[step][1], _recruit_faq(t))
             if kind == "empty" or len(val) < 2:
                 _push(session, "user", t)
                 q = "🤔 Donne un peu plus de détail 🙂\n\n" + RECRUIT_STEPS[step][1]
                 _push(session, "assistant", q); session["derniere_activite"] = now
                 return q, session
-            data[field] = val
+            case = _recruit_ranger(data, field, val)
+            data[case] = val
             session["recruit_data"] = data
+            if case != field:                # bonne information, posée une question trop tôt
+                _push(session, "user", t)
+                q = f"✅ Noté pour {_RECRUIT_CASES[case]}.\n\n" + RECRUIT_STEPS[step][1]
+                _push(session, "assistant", q); session["derniere_activite"] = now
+                return q, session
         _push(session, "user", t)
-        step += 1; session["recruit_step"] = step
+        step = _recruit_suivante(data, step + 1); session["recruit_step"] = step
         if step < len(RECRUIT_STEPS):
             q = RECRUIT_STEPS[step][1]
             _push(session, "assistant", q); session["derniere_activite"] = now
@@ -6797,6 +6990,11 @@ def _accueil(session: dict) -> dict:
         a = session["accueil"] = {"dits": {}, "poses": [], "attend": ""}
     return a
 
+def _parcours_connu(profil: dict) -> bool:
+    """De quoi écrire un CV. La ville seule n'en est pas : depuis la v4.72 l'accueil la note dans
+    l'identité, et /postuler rendait alors un CV et une lettre sans nom à qui n'avait rien envoyé."""
+    return bool((profil.get("identite") or {}).get("nom") or profil.get("experience") or profil.get("formation"))
+
 def _profil_requis(session: dict, pour: str) -> str:
     """Il manque quelque chose : on dit pourquoi, et on demande la chose utile à CETTE personne.
     Ces messages renvoyaient à /start, qui efface tout ce que la personne vient de dire."""
@@ -6816,7 +7014,7 @@ def _accueil_prefs(faits: dict) -> dict:
     out = {"objectif": {"emploi": "travailler", "stage": "stage", "bourse": "bourse",
                         "étudier": "étudier"}.get(f.get("objectif"), ""),
            "mots_cles": f.get("domaine", ""),
-           "pays_cibles": ", ".join(so.nom_pays(i) for i in f.get("pays", [])),
+           "pays_cibles": ", ".join(so.nom_pays(i) for i in f.get("pays", [])) or f.get("zone", ""),
            "type_emploi": "télétravail" if f.get("distance") else "",
            "niveau": "étudiant" if f.get("situation") == "etudiant" else ""}
     return {k: v for k, v in out.items() if v}
@@ -6841,6 +7039,11 @@ def _accueil_retenir(session: dict, t: str) -> dict:
     dits = _accueil_prefs(neuf)
     if dits:
         profil["preferences"] = {**(profil.get("preferences") or {}), **dits}
+    if neuf.get("sans_pays") or neuf.get("sans_avis") == "pays":
+        prefs = {**(profil.get("preferences") or {}), "pays_cibles": _accueil_prefs(a["dits"]).get("pays_cibles", "")}
+        if neuf.get("sans_pays"):
+            prefs["pays_exclus"] = sorted({*(prefs.get("pays_exclus") or []), *(so.plie(so.nom_pays(i)) for i in neuf["sans_pays"])})
+        profil["preferences"] = prefs
     if neuf.get("vit"):
         ident = profil.setdefault("identite", {})
         ident["localisation"] = ident.get("localisation") or so.nom_pays(neuf["vit"])
@@ -6854,6 +7057,15 @@ def _accueil_bref(session: dict) -> str:
 
 def _accueil_commande(session: dict) -> str:
     return accueil.commande(_accueil(session)["dits"], _accueil_pays_connu(session))
+
+def _accueil_par_defaut(session: dict) -> str:
+    """Un métier dit, un but jamais dit : des offres de ce métier. C'est ce que veut quelqu'un qui
+    écrit « magasinier ou gardien », et il recevait « dis-moi ce que tu veux qu'on regarde »."""
+    dits = _accueil(session)["dits"]
+    if not dits.get("domaine") or dits.get("objectif") or dits.get("tiers") \
+            or dits.get("situation") in ("college", "lycee", "bachelier", "etudiant", "projet"):
+        return ""
+    return accueil.commande({**dits, "objectif": "emploi"}, _accueil_pays_connu(session))
 
 def _accueil_question(session: dict) -> str:
     """La question suivante pour CETTE personne, notée comme posée. "" s'il n'y en a plus."""
@@ -6905,8 +7117,35 @@ def _accueil_queue(session: dict, base: str) -> str:
         return "\n\n📄 _Pour des offres notées sur ton parcours, envoie ton CV (PDF, Word ou photo), ou tape /creercv._"
     return ""
 
-async def _accueil_agir(session: dict, cmd: str, now: str) -> tuple:
+def _accueil_sans_repeter(session: dict, cmd: str) -> str:
+    """Une fiche déjà lue ne se relit pas. « droit des affaires », dit après la fiche Campus France,
+    renvoyait la même fiche mot pour mot. On passe aux écoles, puis au conseiller ("")."""
+    base = cmd.split()[0].lstrip("/")
+    if base not in ("campusfrance", "canada", "procedure"):
+        return cmd
+    a = _accueil(session)
+    vues, cle = a.setdefault("fiches", []), cmd if base == "procedure" else base
+    if cle not in vues:
+        a["fiches"] = [*vues, cle][-8:]
+        return cmd
+    f = a["dits"]
+    ecoles = "/ecoles " + " ".join(x for x in (f.get("vise"), f.get("domaine"), accueil._noms(f.get("pays"))) if x)
+    if f.get("domaine") and f.get("objectif") == "étudier" and ecoles not in vues:
+        a["fiches"] = [*a["fiches"], ecoles][-8:]
+        return ecoles
+    return ""
+
+# Buts servis par une recherche : « à Lomé », dit après une liste de stages, la précise. Une
+# conversation d'orientation encore ouverte ne doit pas s'en saisir.
+_EN_RECHERCHE = ("emploi", "stage", "bourse", "formation", "financement")
+
+async def _accueil_agir(session: dict, cmd: str, now: str, t: str = "") -> tuple:
     """Lance la commande choisie pour la personne, puis ajoute la suite qui lui va."""
+    if not (cmd := _accueil_sans_repeter(session, cmd)):
+        msg = await _preonboarding_reply(session, t)
+        _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    _accueil(session)["derniere"] = cmd
     msg, session = await process_text_message(session, cmd)
     msg += _accueil_queue(session, cmd.split()[0].lstrip("/"))
     session["derniere_activite"] = now
@@ -6971,6 +7210,79 @@ async def _accueil_garder(session: dict, now: str) -> tuple:
     _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
+_RIEN_A_MONTRER = ("Pour te montrer des offres, dis-moi deux choses\u00a0: le *métier ou le domaine*, et le *pays* "
+                   "si tu en vises un.\n_ex\u00a0: comptable à Lomé, ou bourse en agronomie._")
+
+async def _ap_suite_recherche(session: dict, t: str, low: str, now: str, valeur):
+    """« montre », « la 2e m'intéresse », « préviens-moi » : la suite de ce qu'on vient de faire."""
+    genre, rang = valeur
+    inscrit, a, offres = bool(session.get("onboarding_complete")), _accueil(session), session.get("last_offers") or []
+
+    def repond(msg):
+        a.pop("en_attente", None)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+
+    if genre == "voir":
+        if inscrit:
+            return await process_text_message(session, "/veille")
+        cmd = _accueil_commande(session) or _accueil_par_defaut(session)
+        if cmd:
+            a.pop("en_attente", None)
+            return await _accueil_agir(session, cmd, now, t)
+        return repond(_accueil_question(session) or _RIEN_A_MONTRER)
+    if genre in ("choix", "piece"):
+        choisie = session.get("offre_choisie") or {}
+        if rang:
+            if not offres or rang > len(offres):
+                return None                  # aucune liste sous les yeux : « la 2e » parle d'autre chose
+            choisie = offres[rang - 1 if rang > 0 else -1]
+        elif not choisie and offres:
+            return repond(f"Pour laquelle\u00a0? Donne-moi son numéro, de 1 à {len(offres)}.")
+        if not choisie.get("nom"):
+            return None
+        session["offre_choisie"] = choisie
+        session["offer_ctx"] = {"titre": choisie["nom"], "organisation": choisie.get("org", "")}
+        pret = _parcours_connu(session.get("profil") or {})
+        if genre == "piece" and pret:
+            return await process_text_message(session, "/postuler " + choisie["nom"])
+        lien = _offer_link(_short(choisie["url"]) if choisie.get("url") else "", session.get("channel", "telegram"))
+        msg = f"👌 *{_md_clean(choisie['nom'])}*" + (f"\n{lien}" if lien else "")
+        msg += "\n\nOuvre la page et vérifie deux choses\u00a0: la *date limite* et les *conditions*."
+        msg += ("\n\nEnsuite, tape */postuler* et je prépare ton CV et ta lettre pour cette offre." if pret else
+                "\n\nPour préparer ta candidature, il me faut ton parcours\u00a0: envoie ton CV (PDF, Word ou photo), "
+                "ou tape /creercv, cinq questions suffisent. Puis tape */postuler*.")
+        return repond(msg)
+    if genre == "alertes":
+        if inscrit:
+            return await process_text_message(session, "/rappels on")
+        if not a["dits"].get("objectif") and _accueil_par_defaut(session):
+            a["dits"]["objectif"] = "emploi"     # « préviens-moi des offres », dit par un infirmier : des emplois
+            prefs = (session.setdefault("profil", {})).setdefault("preferences", {})
+            prefs.update(_accueil_prefs(a["dits"]))
+        if accueil.a_retenir(a["dits"]):
+            a.pop("en_attente", None); a["propose"] = True
+            _push(session, "user", t)
+            return await _accueil_garder(session, now)
+        q = _accueil_question(session)
+        return repond("D'accord, je peux te prévenir. " + (q or _RIEN_A_MONTRER))
+    if genre == "stop":
+        return await process_text_message(session, "/stop")
+    if genre == "reprends":
+        if not session.get("relances_off") and _get_notif(session)["enabled"]:
+            return None                      # rien n'est arrêté : « continue » s'adresse au conseiller
+        return await process_text_message(session, "/rappels on")
+    if genre == "zero" and not inscrit:
+        session["accueil"] = {"dits": {}, "poses": [], "attend": "", "presente": a.get("presente", False)}
+        prefs = (session.get("profil") or {}).get("preferences") or {}
+        for k in ("objectif", "mots_cles", "pays_cibles", "type_emploi", "niveau", "pays_exclus"):
+            prefs.pop(k, None)
+        for k in ("last_offers", "offre_choisie", "last_liste"):
+            session.pop(k, None)
+        return repond("D'accord, on repart de zéro. " + _accueil_question(session)
+                      + "\n\n_Pour effacer tout ce que je sais de toi, c'est /supprimer._")
+    return None
+
 async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     """Avant l'inscription. L'ordre compte : la réponse à ce qu'on vient de proposer, la demande
     claire, la réponse à notre question, puis la vraie question posée au conseiller."""
@@ -6981,7 +7293,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
         if _is_clear_affirmation(t):
             _push(session, "user", t)
             return await _accueil_garder(session, now)
-        if _is_explicit_negative(t) and len(low) <= 25 and not a.get("attend"):
+        if _refus_net(t) and not a.get("attend"):
             a["refus"] = True
             msg = ("D'accord, je ne t'écrirai pas de moi-même. Tu peux continuer à me demander ce que tu veux, "
                    "et /supprimer efface tout ce que tu m'as dit.")
@@ -7004,6 +7316,8 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     # 2) « Bonjour » tout court : l'accueil, ou la question suivante si on s'est déjà présentés.
     if accueil.est_un_salut(t):
         premier = not any(m.get("role") == "assistant" for m in (session.get("historique") or []))
+        if a.get("attend") in a["poses"]:    # elle salue, elle n'a pas répondu : la question tient toujours
+            a["poses"] = [x for x in a["poses"] if x != a["attend"]]
         msg = (_accueil_bienvenue(session, session.get("source", "")) if premier
                else "Bonjour 👋 " + (_accueil_question(session) or "Je t'écoute."))
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -7013,6 +7327,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
     attendait = a.get("attend", "")
+    premier = not any(m.get("role") == "assistant" for m in (session.get("historique") or []))
     neuf = _accueil_retenir(session, t)
     a["attend"] = ""
     faits = a["dits"]
@@ -7022,7 +7337,44 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     repond = bool(attendait and neuf and len(t.split()) <= 6 and "?" not in t)
     # 3) Intention CLAIRE : on la traite DIRECTEMENT, même sans CV.
     intent_cmd = "" if repond else _free_text_to_command(low, t)
+    if intent_cmd == "/offres" and _prix_du_sujet_en_cours(session, low):
+        intent_cmd = ""
     base = intent_cmd.split()[0].lstrip("/") if intent_cmd else ""
+    # Un tout premier message sans rien de lisible (« j'ai besoin d'aide », « ??? ») : on se
+    # présente. Il partait au conseiller, qui répondait sans que la personne sache à qui elle parle.
+    if premier and not neuf and not intent_cmd and len(t.split()) <= 5 and "?" not in t.strip("? "):
+        msg = _accueil_bienvenue(session, session.get("source", ""))
+        _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    if base == "formations" and not neuf.get("domaine"):
+        # « il y a un certificat à la fin ? » questionne la liste d'avant, « y a des formations ? »
+        # en demande une dans SON domaine : ni l'une ni l'autre ne relance la phrase telle quelle.
+        if "?" in t and session.get("last_liste") and not re.search(r"\b(?:formations?|cours|mooc)\b", low):
+            intent_cmd = base = ""
+        elif faits.get("domaine"):
+            intent_cmd = "/formations " + faits["domaine"]
+        elif "?" not in t and (q := _accueil_question(session)):
+            # « je veux apprendre quelque chose » cherchait des cours de « quelque chose ».
+            msg = "\n\n".join(x for x in (_accueil_presente(session), q) if x)
+            _push(session, "assistant", msg); session["derniere_activite"] = now
+            return msg, session
+    # « Belgique ou Canada », dit par quelqu'un qui cherche une bourse, donne deux pays à fouiller.
+    if base == "canada" and "?" not in t and (len(neuf.get("pays") or []) > 1 or faits.get("objectif") in ("bourse", "stage")):
+        intent_cmd = base = ""
+    if base == "canada" and faits.get("domaine"):
+        intent_cmd = "/canada " + (t if neuf.get("domaine") else accueil.en_bref(faits))
+    # Le visa dépend du pays : sans lui, on donnait la fiche de la France à tout le monde.
+    veut_visa = a.pop("visa", False)
+    if intent_cmd == "/visa" and veut_visa and not neuf.get("pays"):
+        intent_cmd = base = ""               # « rendez-vous complet » : on a déjà demandé le pays, le conseiller répond
+    if intent_cmd == "/visa" and not faits.get("pays") and "france" not in low:
+        a["visa"], a["attend"] = True, "pays"
+        msg = ("🛂 Un visa pour *quel pays*, et pour quoi\u00a0: étudier, travailler, ou une visite\u00a0?\n"
+               "_Ce ne sont ni les mêmes papiers, ni les mêmes délais._")
+        _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    if veut_visa and neuf.get("pays") and not intent_cmd:
+        return await _accueil_agir(session, "/visa", now, t)
     # « je cherche du travail », sans métier ni pays : chercher tout de suite rendrait des offres
     # au hasard. On demande d'abord dans quoi, une fois ; ensuite on cherche avec ce qu'on a.
     if base == "mobilite" and not (faits.get("domaine") or faits.get("pays") or faits.get("vise")
@@ -7041,7 +7393,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
         # « je cherche un stage », dit après « je suis en licence de droit » : le droit compte.
         if base == "mobilite" and faits.get("domaine") and not neuf.get("domaine") and not faits.get("tiers"):
             intent_cmd = _accueil_commande(session) or intent_cmd
-        return await _accueil_agir(session, intent_cmd, now)
+        return await _accueil_agir(session, intent_cmd, now, t)
     if intent_cmd and len(t) > 3:
         session["pending_intent"] = intent_cmd   # intention nécessitant le profil : relancée après l'onboarding
     # 4) Un élève ou un nouveau bachelier qui dit où il en est : le conseiller d'orientation, pas
@@ -7049,7 +7401,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     if not intent_cmd and (
             (neuf and faits.get("situation") in ("college", "lycee", "bachelier") and not faits.get("objectif"))
             or neuf.get("objectif") == "orientation" or (attendait == "gouts" and "?" not in t)) or (
-            not repond and _orient_followup(session, low, t)):
+            not repond and not (neuf and faits.get("objectif") in _EN_RECHERCHE) and _orient_followup(session, low, t)):
         session["historique"] = (session.get("historique") or [])[:-1]   # le handler re-pousse le message
         return await process_text_message(session, "/orientation " + t)
     # 5) La personne parle d'elle, ou répond à notre question : on avance, sans appel au modèle.
@@ -7057,12 +7409,21 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     if not intent_cmd and (parle_delle or repond):
         q = _accueil_question(session)
         if not q:
-            cmd = _accueil_commande(session)
+            cmd = _accueil_commande(session) or _accueil_par_defaut(session)
+            # « j'ai arrêté en 3e », dit après une liste, ne change pas ce qu'on cherche : relancer la
+            # même recherche brûlait une des trois du jour. Le conseiller répond, avec ce fait en main.
+            if cmd and cmd == a.get("derniere"):
+                msg = await _preonboarding_reply(session, t)
+                _push(session, "assistant", msg); session["derniere_activite"] = now
+                return msg, session
             if cmd:
                 session["historique"] = (session.get("historique") or [])[:-1]
-                return await _accueil_agir(session, cmd, now)
+                return await _accueil_agir(session, cmd, now, t)
+        if not q:
+            a["attend"] = "objectif"         # la phrase ci-dessous EST une question : « travailler » y répond
         msg = "\n\n".join(x for x in (accueil.accuse({k: _md_clean(v) if isinstance(v, str) else v for k, v in neuf.items()}), _accueil_presente(session),
-                                      q or "Dis-moi ce que tu veux qu'on regarde en premier.") if x)
+                                      q or ("Et c'est plutôt pour *étudier* ou pour *travailler*\u00a0?" if (faits.get("partir") or faits.get("pays"))
+                                            and not faits.get("objectif") else "Dis-moi ce que tu veux qu'on regarde en premier.")) if x)
         _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
     # 6) Sinon, on répond VRAIMENT à sa question (RGPD, prix, « c'est quoi »…) via l'IA.
@@ -7226,7 +7587,7 @@ async def _ap_mots_cles(session: dict, t: str, low: str, now: str, valeur):
     if _refers_to_prior_list(low, session):
         return None
     cmd = _free_text_to_command(low, t)
-    if not cmd:
+    if not cmd or (cmd == "/offres" and _prix_du_sujet_en_cours(session, low)):
         return None
     return await process_text_message(session, cmd)
 
@@ -7338,6 +7699,7 @@ _APRES_COMMANDES = {
     "reparation": _ap_reparation,
     "suivi_document": _ap_suivi_document,
     "questionnaires": _ap_questionnaires,
+    "suite_recherche": _ap_suite_recherche,
     "pre_onboarding": _ap_pre_onboarding,
     "captures_profil": _ap_captures_profil,
     "edition_profil": _ap_edition_profil,
@@ -7357,6 +7719,7 @@ def _sonde_apres(session: dict, t: str, low: str):
     cache: dict = {}
     calculs = {
         "reparation": lambda: bool(_REPAIR_RE.match(low)),
+        "suite_recherche": lambda: rt.suite_recherche(t),
         "link_followup": lambda: _link_followup(low, session),
         "avis_multi": lambda: _offers_feedback_multi(t, session),
         "avis_offres": lambda: _offers_feedback_nl(low, session),
@@ -7720,935 +8083,925 @@ def _session_entamee(session: dict) -> bool:
                 or session.get("onboarding_complete"))
 
 
-async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
-    t = (text or "").strip()
-    # Arrivée par un lien de campagne WhatsApp (/wa/<code> sur la vitrine). Le message
-    # pré-rempli était « /start src_dec_wa_2212 » : une commande que la personne voit et
-    # doit envoyer elle-même, qui a l'air d'un code et la fait hésiter (relevé le 22/12/2026).
-    # C'est désormais une phrase, « Bonjour NexMove 👋 (réf. src_…) ». Laissée telle quelle,
-    # elle vaut /start <code> ; si la personne a ajouté sa question, on garde la source et on
-    # répond à la question.
-    _ref = _REF_CAMPAGNE.search(t)
-    if _ref:
-        _reste = (t[:_ref.start()] + t[_ref.end():]).strip()
-        # Un résultat de test a son propre accueil, qui reprend le résultat : la phrase
-        # qui l'accompagne (« j'ai fait le test… ») n'a pas besoin d'autre réponse.
-        if _SALUT_SEUL.fullmatch(_reste) or _ref.group(1).lower().startswith("ori_"):
-            t = f"/start {_ref.group(1)}"
-        else:
-            _noter_source(session, _ref.group(1))
-            t = _reste
-    low = t.lower()
-    now = datetime.now(timezone.utc).isoformat()
-    # Compteur de routage : on compte à l'ENTRÉE, pas en fin de chaîne — sinon tous les
-    # messages attrapés par un handler précoce manquent à l'appel et le taux est faux.
-    # Les appels internes passent une commande « /… » : ils ne sont donc jamais recomptés.
-    if not low.startswith("/"):
-        _note_routage("acquit" if _est_politesse(t) else "vu")
-    profil = session.get("profil", {}) or {}   # disponible pour TOUS les handlers (évite UnboundLocalError)
-    # Gating modèles par TIER : premium (Tchavi) pour admin/payant, modèles gratuits pour les gratuits.
-    set_allow_premium(_user_tier(session) != "free")
-
-    # Bug en attente de capture : un message TEXTE qui n'est pas un /bug annule l'attente
-    # (évite qu'un CV envoyé ensuite parte par erreur comme capture de bug).
-    if session.get("bug_mode") and not low.startswith(("/bug", "/probleme", "/problème", "/signaler")):
-        session["bug_mode"] = False; session.pop("bug_text", None)
-    # Une commande fait sortir du test d'orientation (sauf la sienne).
-    if session.get("orient_test") and low.startswith("/") and not low.startswith("/testorientation"):
-        session.pop("orient_test", None)
-    # Garde-fou anti-flag coincé : si l'utilisateur lance une COMMANDE au lieu de répondre à une
-    # question en attente (confirmation de suppression, reconversion, clarification, domaine), il a
-    # changé d'avis -> on annule proprement l'attente (sauf la poursuite directe /supprimer confirmer).
-    if low.startswith("/") and not low.startswith("/supprimer confirmer"):
-        for _flag in ("awaiting_delete_confirm", "reconv_pending", "clarify_pending", "objectif_clarify_pending", "awaiting_domain", "doc_correct_pending"):
-            if session.get(_flag):
-                session[_flag] = False
-
-    # Aiguillage du texte libre : l'ORDRE est dans api/routage.py, qui dit pourquoi chaque étape
-    # est à sa place. Ici on exécute. Un gestionnaire qui rend None décline : on reprend à
-    # l'étape suivante, avec l'état relu (le gestionnaire a pu le changer).
-    _sonde = _sonde_routage(session, t, low)
-    _ai = rt.aiguiller(rt.Etat.depuis_session(session, t, _is_admin(session)), _sonde)
-    while _ai:
-        _r = await _AIGUILLAGES[_ai.nom](session, t, low, now, _ai.valeur)
-        if _r is not None:
-            return _r
-        _ai = rt.aiguiller(rt.Etat.depuis_session(session, t, _is_admin(session)), _sonde,
-                           depuis=_ai.index + 1)
-
-    if low.startswith("/start"):
-        # /start <code> : résultat du test web (ori_...), source de campagne (src_...) ou parrainage (Pxxxxx).
-        parts = t.split(maxsplit=1)
-        arg = (parts[1].strip() if len(parts) > 1 else "")
-        # Un lien de campagne ou de test ne remet personne à zéro. /start vide le profil et
-        # l'historique, et chaque post en porte un : un testeur qui recliquait un lien perdait
-        # sa conversation (relevé le 22/12/2026). Seul /start tapé seul repart de zéro.
-        _revient = arg.lower().startswith(("src_", "ori_")) and _session_entamee(session)
-        if not _revient:
-            session["etape"] = "ATTENTE_CV"; session["profil"] = {}; session["historique"] = []
-            session["cv_parsed"] = False; session["cv_file_id"] = None
-            session["onboarding_complete"] = False; session["pref_current"] = None
-            session.pop("accueil", None)
-        if arg.lower().startswith("ori_"):
-            # Lien venu de la page /orientation.html : la personne a déjà fait le test, on ne le refait pas.
-            code = _orient_code_depuis_lien(arg[4:])
-            if code:
-                memo = _orient_memo(session)
-                memo["riasec"] = code
-                memo["riasec_source"] = "web"     # pas de réponses détaillées : on ne peut pas « prolonger »
-                _orient_touch(session)
-                session["source"] = session.get("source") or "web_test_orientation"
-                msg = (("👋 *Content de te revoir.* J'ajoute ton résultat à ton profil, sans rien "
-                        "effacer.\n\n") if _revient else
-                       ("👋 *Bienvenue sur NexMove !*\n"
-                        "Tu arrives du test d'orientation. J'ai ton résultat, on ne recommence pas.\n\n"))
-                msg += (ori.format_result(code) + "\n\n"
-                       "👉 *Dis-moi maintenant où tu en es* : ta classe et ta série, ton diplôme, "
-                       "ou ton métier actuel. Et ce qui compte pour toi : le budget, la ville, "
-                       "le nombre d'années d'études que tu peux tenir.")
-                if len(code) < 3:
-                    msg += ("\n\n_Ce résultat vient de 6 questions. Tape */testorientation long* pour la "
-                            "version en 12 questions : tu gagnes une *troisième* dominante, souvent "
-                            "celle qui départage deux métiers proches._")
-                _push(session, "user", t); _push(session, "assistant", msg)
-                session["derniere_activite"] = now
-                return msg, session
-            arg = ""   # code illisible : on continue sur l'accueil normal, sans rien inventer
-        if arg.lower().startswith("src_"):
-            _noter_source(session, arg)
-            if _revient:
-                # On rappelle ce qu'on avait compris : c'est plus utile qu'une liste de commandes,
-                # et la personne voit tout de suite si c'est encore vrai.
-                _inscrit = bool(session.get("onboarding_complete"))
-                _su = accueil.en_bref(_faits_du_profil(session)) if _inscrit else _accueil_bref(session)
-                _accueil(session)["reprise"] = bool(_su and not _inscrit)
-                msg = ("👋 *Content de te revoir.*\n\n"
-                       + (f"La dernière fois, on en était à\u00a0: _{_md_clean(_su)[:120]}_. "
-                          + ("Tape /veille pour les nouvelles offres. Si ça a changé, dis-le-moi." if _inscrit else
-                             "C'est toujours ça que tu cherches\u00a0? Si ça a changé, dis-le-moi.") if _su else
-                          "Ton profil et notre échange sont toujours là. Reprends où tu veux, "
-                          "ou tape /aide pour voir ce que je sais faire."))
-                _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-                return msg, session
-        parraine = False
-        if arg and not arg.lower().startswith("src_"):
-            arg = arg.replace("ref_", "").replace("ref-", "")
-            try:
-                ref = referral_store.user_by_code(arg)
-                if ref:
-                    parraine = True
-                    referral_store.attribute(str(session.get("user_id")), str(ref))
-            except Exception as e:
-                logger.warning(f"referral attribute: {e}")
-        # L'accueil dépend de ce qu'on sait déjà sans rien demander. Texte et raisons (ni catalogue,
-        # ni CV exigé, ni boutons : choix du Propriétaire) : accueil.bienvenue.
-        msg = _accueil_bienvenue(session, arg if arg.lower().startswith("src_") else "", parraine)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/aide") or low.startswith("/help") or low.startswith("/menu"):
-        _push(session, "user", t); _push(session, "assistant", AIDE_TXT); session["derniere_activite"] = now
-        session["_show_menu"] = True
-        return AIDE_TXT, session
-
-    if low.startswith("/tuto"):
-        _push(session, "user", t); _push(session, "assistant", TUTO_TXT); session["derniere_activite"] = now
-        return TUTO_TXT, session
-
-    if low.startswith("/outils") or low.startswith("/boiteaoutils") or low.startswith("/tools"):
-        msg = ("🧰 *Ta boîte à outils NexMove* · pour des dossiers nickel, sans quitter la messagerie :\n\n"
-               "📄 */postuler* <cible> · CV + lettre + projet adaptés (PDF & Word)\n"
-               "🔗 *Colle un lien* d'offre/bourse/programme · j'analyse admissibilité + comment postuler\n"
-               "🧭 */commentpostuler* <cible> · *comment candidater* (e-mail/formulaire prêt à copier)\n"
-               "🗂️ */dossier* <cible> · ton dossier de candidature complet\n"
-               "🔎 */extraire* · récupérer le *texte* d'un PDF/scan/photo (OCR)\n"
-               "🗜️ */compresser* <Ko> · alléger un *PDF* trop lourd\n"
-               "🖼️🗜️ */compresserimage* <Ko> · alléger une *photo/image*\n"
-               "🔗 */fusionner* · regrouper plusieurs PDF en un seul\n"
-               "🖼️ */enpdf* · images/photos → PDF · 📄➡️🖼️ */enimages* · PDF → images PNG\n"
-               "✂️ */decouper* <pages> · extraire des pages (ex : /decouper 1-3)\n"
-               "🌍 */traduire* <texte> · traduire un texte (FR/EN)\n"
-               "📝 */creercv* · créer un CV · 📄🎨 */cv* · ton CV en *ATS* ou *graphique* (ou les deux)\n"
-               "🗓️ */timeline* · ta feuille de route en image\n"
-               "💎 *Premium* : 📄 */cv1page* (CV synthétique) · 🕶️ */anonymiser* (CV à l'aveugle)\n\n"
-               "_Astuce : la plupart des portails limitent la taille des fichiers → /compresser & /compresserimage sont tes amis._")
-        up = _upsell_line(session, "tool")
-        if up:
-            msg += "\n\n" + up
-        session["_kb_options"] = [("📄 Postuler", "act:postuler_help"), ("🗜️ Compresser", "act:compresser"),
-                                  ("🔗 Fusionner", "act:fusionner"), ("🖼️ Images→PDF", "act:enpdf")]
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/guide"):
-        # Mode guidage par capture d'écran (vision) : l'utilisateur envoie des captures, on l'oriente.
-        session["guide_mode"] = True
-        session["tool_mode"] = None
-        # Contexte optionnel : /guide campus france -> aide ciblée
-        parts = t.split(maxsplit=1)
-        session["guide_context"] = parts[1].strip() if len(parts) > 1 else ""
-        msg = ("🧭 *Mode guidage activé.*\n\n"
-               "Envoie-moi une *capture d'écran* de là où tu es bloqué·e (Campus France / Études en France, "
-               "Parcoursup, Mon Master, eCandidat, un formulaire, un e-mail d'admission…) et je te dis "
-               "*quoi faire à cette étape précise*.\n\n"
-               "_Tape /annuler pour quitter le mode guidage._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/creercv") or low.startswith("/creer-cv") or low.startswith("/sanscv") or low.startswith("/nouveaucv"):
-        _push(session, "user", t)
-        return await _cvbuild_start(session)
-
-    if (low.startswith("/publier") or low.startswith("/recruter") or low.startswith("/recruteur")
-            or low.startswith("/posteroffre") or low.startswith("/diffuseroffre")):
-        _push(session, "user", t)
-        return await _recruit_start(session)
-
-    if low.startswith("/simulation") or low.startswith("/simuler") or low.startswith("/entrainement"):
-        if not session.get("onboarding_complete"):
-            msg = _profil_requis(session, "préparer un entretien à ta mesure")
+async def _cmd_start(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # /start <code> : résultat du test web (ori_...), source de campagne (src_...) ou parrainage (Pxxxxx).
+    parts = t.split(maxsplit=1)
+    arg = (parts[1].strip() if len(parts) > 1 else "")
+    # Un lien de campagne ou de test ne remet personne à zéro. /start vide le profil et
+    # l'historique, et chaque post en porte un : un testeur qui recliquait un lien perdait
+    # sa conversation (relevé le 22/12/2026). Seul /start tapé seul repart de zéro.
+    _revient = arg.lower().startswith(("src_", "ori_")) and _session_entamee(session)
+    if not _revient:
+        session["etape"] = "ATTENTE_CV"; session["profil"] = {}; session["historique"] = []
+        session["cv_parsed"] = False; session["cv_file_id"] = None
+        session["onboarding_complete"] = False; session["pref_current"] = None
+        session.pop("accueil", None)
+    if arg.lower().startswith("ori_"):
+        # Lien venu de la page /orientation.html : la personne a déjà fait le test, on ne le refait pas.
+        code = _orient_code_depuis_lien(arg[4:])
+        if code:
+            memo = _orient_memo(session)
+            memo["riasec"] = code
+            memo["riasec_source"] = "web"     # pas de réponses détaillées : on ne peut pas « prolonger »
+            _orient_touch(session)
+            session["source"] = session.get("source") or "web_test_orientation"
+            msg = (("👋 *Content de te revoir.* J'ajoute ton résultat à ton profil, sans rien "
+                    "effacer.\n\n") if _revient else
+                   ("👋 *Bienvenue sur NexMove !*\n"
+                    "Tu arrives du test d'orientation. J'ai ton résultat, on ne recommence pas.\n\n"))
+            msg += (ori.format_result(code) + "\n\n"
+                   "👉 *Dis-moi maintenant où tu en es* : ta classe et ta série, ton diplôme, "
+                   "ou ton métier actuel. Et ce qui compte pour toi : le budget, la ville, "
+                   "le nombre d'années d'études que tu peux tenir.")
+            if len(code) < 3:
+                msg += ("\n\n_Ce résultat vient de 6 questions. Tape */testorientation long* pour la "
+                        "version en 12 questions : tu gagnes une *troisième* dominante, souvent "
+                        "celle qui départage deux métiers proches._")
+            _push(session, "user", t); _push(session, "assistant", msg)
+            session["derniere_activite"] = now
+            return msg, session
+        arg = ""   # code illisible : on continue sur l'accueil normal, sans rien inventer
+    if arg.lower().startswith("src_"):
+        _noter_source(session, arg)
+        if _revient:
+            # On rappelle ce qu'on avait compris : c'est plus utile qu'une liste de commandes,
+            # et la personne voit tout de suite si c'est encore vrai.
+            _inscrit = bool(session.get("onboarding_complete"))
+            _su = accueil.en_bref(_faits_du_profil(session)) if _inscrit else _accueil_bref(session)
+            _accueil(session)["reprise"] = bool(_su and not _inscrit)
+            msg = ("👋 *Content de te revoir.*\n\n"
+                   + (f"La dernière fois, on en était à\u00a0: _{_md_clean(_su)[:120]}_. "
+                      + ("Tape /veille pour les nouvelles offres. Si ça a changé, dis-le-moi." if _inscrit else
+                         "C'est toujours ça que tu cherches\u00a0? Si ça a changé, dis-le-moi.") if _su else
+                      "Ton profil et notre échange sont toujours là. Reprends où tu veux, "
+                      "ou tape /aide pour voir ce que je sais faire."))
             _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
             return msg, session
-        ok, used_credit, _ = _quota_or_credit(session, "sim", FREE_SIM_DAILY)
-        if not ok:
-            msg = (_quota_exceeded_msg("les simulations d'entretien")
-                   + "\n🎟️ Ou utilise des *crédits* : /credits.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        _quota_bump(session, "sim")
-        parts = t.split(maxsplit=1)
-        arg = parts[1].strip() if len(parts) > 1 else ""
-        _push(session, "user", t)
-        msg, session = await _simulation_start(session, arg)
-        _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/campusfrance") or low.startswith("/campus"):
+    parraine = False
+    if arg and not arg.lower().startswith("src_"):
+        arg = arg.replace("ref_", "").replace("ref-", "")
         try:
-            grounded = await tavily_search(
-                f"Campus France Études en France procédure calendrier {_annee_scolaire()} bourse Eiffel dossier étudiant international", 6)
-            profil = session.get("profil", {}) or {}
-            comp = (profil.get("competences", {}).get("techniques", []))[:4]
-            sources = "\n".join(
-                f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:200]}"
-                for s in grounded[:6]) if grounded else "(pas de résultat web · n'invente aucune date ni URL précise ; reste sur les grandes étapes et renvoie vers campusfrance.org)"
-            system = ("Tu es conseiller Campus France. Explique clairement la procédure 'Études en France' pour un "
-                      "étudiant africain francophone. Base les dates/étapes sur les résultats web fournis. "
-                      "N'INVENTE jamais une date, un montant ou une URL : en cas de doute, dis de vérifier sur campusfrance.org. JSON uniquement.")
-            prompt = f"""RÉSULTATS WEB:
+            ref = referral_store.user_by_code(arg)
+            if ref:
+                parraine = True
+                referral_store.attribute(str(session.get("user_id")), str(ref))
+        except Exception as e:
+            logger.warning(f"referral attribute: {e}")
+    # L'accueil dépend de ce qu'on sait déjà sans rien demander. Texte et raisons (ni catalogue,
+    # ni CV exigé, ni boutons : choix du Propriétaire) : accueil.bienvenue.
+    msg = _accueil_bienvenue(session, arg if arg.lower().startswith("src_") else "", parraine)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_aide(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _push(session, "user", t); _push(session, "assistant", AIDE_TXT); session["derniere_activite"] = now
+    session["_show_menu"] = True
+    return AIDE_TXT, session
+
+
+async def _cmd_tuto(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _push(session, "user", t); _push(session, "assistant", TUTO_TXT); session["derniere_activite"] = now
+    return TUTO_TXT, session
+
+
+async def _cmd_outils(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    msg = ("🧰 *Ta boîte à outils NexMove* · pour des dossiers nickel, sans quitter la messagerie :\n\n"
+           "📄 */postuler* <cible> · CV + lettre + projet adaptés (PDF & Word)\n"
+           "🔗 *Colle un lien* d'offre/bourse/programme · j'analyse admissibilité + comment postuler\n"
+           "🧭 */commentpostuler* <cible> · *comment candidater* (e-mail/formulaire prêt à copier)\n"
+           "🗂️ */dossier* <cible> · ton dossier de candidature complet\n"
+           "🔎 */extraire* · récupérer le *texte* d'un PDF/scan/photo (OCR)\n"
+           "🗜️ */compresser* <Ko> · alléger un *PDF* trop lourd\n"
+           "🖼️🗜️ */compresserimage* <Ko> · alléger une *photo/image*\n"
+           "🔗 */fusionner* · regrouper plusieurs PDF en un seul\n"
+           "🖼️ */enpdf* · images/photos → PDF · 📄➡️🖼️ */enimages* · PDF → images PNG\n"
+           "✂️ */decouper* <pages> · extraire des pages (ex : /decouper 1-3)\n"
+           "🌍 */traduire* <texte> · traduire un texte (FR/EN)\n"
+           "📝 */creercv* · créer un CV · 📄🎨 */cv* · ton CV en *ATS* ou *graphique* (ou les deux)\n"
+           "🗓️ */timeline* · ta feuille de route en image\n"
+           "💎 *Premium* : 📄 */cv1page* (CV synthétique) · 🕶️ */anonymiser* (CV à l'aveugle)\n\n"
+           "_Astuce : la plupart des portails limitent la taille des fichiers → /compresser & /compresserimage sont tes amis._")
+    up = _upsell_line(session, "tool")
+    if up:
+        msg += "\n\n" + up
+    session["_kb_options"] = [("📄 Postuler", "act:postuler_help"), ("🗜️ Compresser", "act:compresser"),
+                              ("🔗 Fusionner", "act:fusionner"), ("🖼️ Images→PDF", "act:enpdf")]
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_guide(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Mode guidage par capture d'écran (vision) : l'utilisateur envoie des captures, on l'oriente.
+    session["guide_mode"] = True
+    session["tool_mode"] = None
+    # Contexte optionnel : /guide campus france -> aide ciblée
+    parts = t.split(maxsplit=1)
+    session["guide_context"] = parts[1].strip() if len(parts) > 1 else ""
+    msg = ("🧭 *Mode guidage activé.*\n\n"
+           "Envoie-moi une *capture d'écran* de là où tu es bloqué·e (Campus France / Études en France, "
+           "Parcoursup, Mon Master, eCandidat, un formulaire, un e-mail d'admission…) et je te dis "
+           "*quoi faire à cette étape précise*.\n\n"
+           "_Tape /annuler pour quitter le mode guidage._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_creer_cv(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _push(session, "user", t)
+    return await _cvbuild_start(session)
+
+
+async def _cmd_publier(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _push(session, "user", t)
+    return await _recruit_start(session)
+
+
+async def _cmd_simulation(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not session.get("onboarding_complete"):
+        msg = _profil_requis(session, "préparer un entretien à ta mesure")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    ok, used_credit, _ = _quota_or_credit(session, "sim", FREE_SIM_DAILY)
+    if not ok:
+        msg = (_quota_exceeded_msg("les simulations d'entretien")
+               + "\n🎟️ Ou utilise des *crédits* : /credits.")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    _quota_bump(session, "sim")
+    parts = t.split(maxsplit=1)
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    _push(session, "user", t)
+    msg, session = await _simulation_start(session, arg)
+    _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_campus_france(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    try:
+        grounded = await tavily_search(
+            f"Campus France Études en France procédure calendrier {_annee_scolaire()} bourse Eiffel dossier étudiant international", 6)
+        profil = session.get("profil", {}) or {}
+        comp = (profil.get("competences", {}).get("techniques", []))[:4]
+        sources = "\n".join(
+            f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:200]}"
+            for s in grounded[:6]) if grounded else "(pas de résultat web · n'invente aucune date ni URL précise ; reste sur les grandes étapes et renvoie vers campusfrance.org)"
+        system = ("Tu es conseiller Campus France. Explique clairement la procédure 'Études en France' pour un "
+                  "étudiant africain francophone. Base les dates/étapes sur les résultats web fournis. "
+                  "N'INVENTE jamais une date, un montant ou une URL : en cas de doute, dis de vérifier sur campusfrance.org. JSON uniquement.")
+        prompt = f"""RÉSULTATS WEB:
 {sources}
 PROFIL: compétences={comp}
 DATE DU JOUR: {datetime.now(timezone.utc).date().isoformat()}. Donne le calendrier de la campagne EN COURS ou À VENIR (jamais une échéance déjà passée).
 Explique la procédure Études en France (inscription, étapes, bourses, documents, calendrier).
 JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadline":"","conseil":""}}"""
-            r = await call_groq(system, prompt, temperature=0.1, max_tokens=1300)
-            etapes, bourses, docs = r.get("etapes", []), r.get("bourses", []), r.get("documents", [])
-            msg = "🇫🇷 *Campus France · Études en France*\n━━━━━━━━━━━━━━━━━━\n\n"
-            if r.get("deadline"):
-                msg += f"📅 *Calendrier :* {_md_clean(r['deadline'])}\n\n"
-            if etapes:
-                msg += "*Étapes :*\n" + "\n".join(f"{i}. {_md_clean(e)}" for i, e in enumerate(etapes[:6], 1)) + "\n\n"
-            if bourses:
-                msg += "🎓 *Bourses :*\n" + "\n".join(f"• {_md_clean(b)}" for b in bourses[:5]) + "\n\n"
-            if docs:
-                msg += "📎 *Documents à préparer :*\n" + "\n".join(f"• {_md_clean(d)}" for d in docs[:8]) + "\n\n"
-            if r.get("conseil"):
-                msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n\n"
-            msg += "🌐 _Vérifie toujours les dates sur campusfrance.org._\n\n"
-            msg += ("✍️ *Je t'accompagne pas à pas :*\n"
-                    "• /ecoles <domaine> · trouver les bonnes écoles\n"
-                    "• /parcours · suivre tes étapes jusqu'au départ ✈️\n"
-                    "• /entretien · préparer l'entretien Campus France / visa\n"
-                    "• /logement <ville> · te loger sans arnaque\n"
-                    "• /dossier <programme> · monter le dossier (CV + projet)")
-        except Exception as e:
-            logger.error(f"campusfrance: {e}")
-            msg = _err("récupérer les infos Campus France", e, ["En attendant, /parcours te montre où tu en es dans les étapes."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+        r = await call_groq(system, prompt, temperature=0.1, max_tokens=1300)
+        etapes, bourses, docs = r.get("etapes", []), r.get("bourses", []), r.get("documents", [])
+        msg = "🇫🇷 *Campus France · Études en France*\n━━━━━━━━━━━━━━━━━━\n\n"
+        if r.get("deadline"):
+            msg += f"📅 *Calendrier :* {_md_clean(r['deadline'])}\n\n"
+        if etapes:
+            msg += "*Étapes :*\n" + "\n".join(f"{i}. {_md_clean(e)}" for i, e in enumerate(etapes[:6], 1)) + "\n\n"
+        if bourses:
+            msg += "🎓 *Bourses :*\n" + "\n".join(f"• {_md_clean(b)}" for b in bourses[:5]) + "\n\n"
+        if docs:
+            msg += "📎 *Documents à préparer :*\n" + "\n".join(f"• {_md_clean(d)}" for d in docs[:8]) + "\n\n"
+        if r.get("conseil"):
+            msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n\n"
+        msg += "🌐 _Vérifie toujours les dates sur campusfrance.org._\n\n"
+        msg += ("✍️ *Je t'accompagne pas à pas :*\n"
+                "• /ecoles <domaine> · trouver les bonnes écoles\n"
+                "• /parcours · suivre tes étapes jusqu'au départ ✈️\n"
+                "• /entretien · préparer l'entretien Campus France / visa\n"
+                "• /logement <ville> · te loger sans arnaque\n"
+                "• /dossier <programme> · monter le dossier (CV + projet)")
+    except Exception as e:
+        logger.error(f"campusfrance: {e}")
+        msg = _err("récupérer les infos Campus France", e, ["En attendant, /parcours te montre où tu en es dans les étapes."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith(("/testorientation", "/test-orientation", "/quiz")):
-        # « /testorientation long » : 12 questions d'emblée, pour qui veut la version complète.
-        _long = bool(re.search(r"\b(long|complet|approfondi|12)\b", low))
-        msg = _orient_test_start(session)
-        if _long:
-            session["orient_test"]["complet"] = True
-            _txt, _kb = ori.format_question(0, len(ori.TEST_COMPLET))
-            session["_kb_options"] = _kb
-            msg = ("🧭 *Test d'orientation approfondi · 12 questions*\n"
-                   "Il n'y a ni bonne ni mauvaise réponse : choisis ce qui te ressemble *vraiment*.\n\n" + _txt)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith(("/orientation", "/orienter", "/orientepro")):
-        q = t.split(maxsplit=1)[1].strip() if len(t.split(maxsplit=1)) > 1 else ""
-        memo = _orient_memo(session)
-        if not q and not (memo.get("niveau") or memo.get("riasec") or memo.get("interets") or session.get("cv_parsed")):
-            msg = ("🧭 *On va trouver ta voie ensemble.*\n\n"
-                   "Dis-moi en une phrase où tu en es et ce qui t'attire, même vaguement. Par exemple :\n"
-                   "• « j'ai mon bac D et j'aime la santé, mais pas 7 ans d'études »\n"
-                   "• « je suis comptable depuis 8 ans, je veux changer »\n"
-                   "• « j'hésite entre droit et économie »\n\n"
-                   "Pas d'idée du tout ? Le /testorientation (6 questions, 2 min · « long » pour 12) donne des premières pistes.")
-            session["_kb_options"] = [("🧭 Faire le test", "act:ori_test")]
-            _orient_touch(session)
+async def _cmd_test_orientation(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # « /testorientation long » : 12 questions d'emblée, pour qui veut la version complète.
+    _long = bool(re.search(r"\b(long|complet|approfondi|12)\b", low))
+    msg = _orient_test_start(session)
+    if _long:
+        session["orient_test"]["complet"] = True
+        _txt, _kb = ori.format_question(0, len(ori.TEST_COMPLET))
+        session["_kb_options"] = _kb
+        msg = ("🧭 *Test d'orientation approfondi · 12 questions*\n"
+               "Il n'y a ni bonne ni mauvaise réponse : choisis ce qui te ressemble *vraiment*.\n\n" + _txt)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_orientation(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    q = t.split(maxsplit=1)[1].strip() if len(t.split(maxsplit=1)) > 1 else ""
+    memo = _orient_memo(session)
+    if not q and not (memo.get("niveau") or memo.get("riasec") or memo.get("interets") or session.get("cv_parsed")):
+        msg = ("🧭 *On va trouver ta voie ensemble.*\n\n"
+               "Dis-moi en une phrase où tu en es et ce qui t'attire, même vaguement. Par exemple :\n"
+               "• « j'ai mon bac D et j'aime la santé, mais pas 7 ans d'études »\n"
+               "• « je suis comptable depuis 8 ans, je veux changer »\n"
+               "• « j'hésite entre droit et économie »\n\n"
+               "Pas d'idée du tout ? Le /testorientation (6 questions, 2 min · « long » pour 12) donne des premières pistes.")
+        session["_kb_options"] = [("🧭 Faire le test", "act:ori_test")]
+        _orient_touch(session)
+    else:
+        msg = await _orientation_reply(session, q or "Fais-moi un point d'orientation à partir de ce que tu sais de moi.")
+        if not memo.get("riasec"):
+            session["_kb_options"] = [("🧭 Test (2 min)", "act:ori_test")]
+        _boutons_avis(session, "orientation")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_ia(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        return None
+    st = _llm.llm_stats()
+    if not st["fournisseurs"]:
+        msg = "🧠 *Cascade IA* — aucun appel depuis le démarrage."
+    else:
+        lignes = [f"🧠 *Cascade IA* · {st['total_ok']}/{st['total_appels']} appels réussis",
+                  f"_Dernier utilisé : {st['dernier_utilise']}_", ""]
+        for f in st["fournisseurs"][:6]:
+            lignes.append(f"*{f['fournisseur']}* — {f['taux_ok']}% · {f['latence_moy_ms']} ms "
+                          f"(max {f['latence_max_ms']})")
+            détails = []
+            if f["bascules"]:
+                détails.append(f"{f['bascules']} bascule(s)")
+            if f["erreurs"]:
+                détails.append(f"{f['erreurs']} erreur(s)")
+            if f["json_invalide"]:
+                détails.append(f"{f['json_invalide']} JSON illisible(s)")
+            if détails:
+                lignes.append("  ⚠️ " + " · ".join(détails))
+            if f["dernier_echec"]:
+                lignes.append(f"  _{_md_clean(f['dernier_echec'])[:70]}_")
+        lignes.append("\n_Compteurs remis à zéro à chaque redémarrage._")
+        msg = "\n".join(lignes)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_parcours(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    stage = int(session.get("cf_stage", 0) or 0)
+    lines = []
+    for i, st in enumerate(CF_STAGES):
+        if i < stage:
+            lines.append(f"✅ {st}")
+        elif i == stage:
+            lines.append(f"▶️ *{st}*")
         else:
-            msg = await _orientation_reply(session, q or "Fais-moi un point d'orientation à partir de ce que tu sais de moi.")
-            if not memo.get("riasec"):
-                session["_kb_options"] = [("🧭 Test (2 min)", "act:ori_test")]
-            _boutons_avis(session, "orientation")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            lines.append(f"⬜ {st}")
+    pos = min(stage + 1, len(CF_STAGES))
+    hint = CF_STAGE_HELP[stage] if stage < len(CF_STAGE_HELP) else ""
+    msg = ("🇫🇷 *Ton parcours Campus France*\n━━━━━━━━━━━━━━━━━━\n\n" + "\n".join(lines) +
+           f"\n\nÉtape {pos}/{len(CF_STAGES)}")
+    if hint:
+        msg += f"\n👉 *Maintenant :* {hint}"
+    msg += "\n\nTape /etape quand tu as terminé l'étape en cours."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith(("/ia", "/llm")) and _is_admin(session):
-        st = _llm.llm_stats()
-        if not st["fournisseurs"]:
-            msg = "🧠 *Cascade IA* — aucun appel depuis le démarrage."
+
+async def _cmd_etape(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    stage = int(session.get("cf_stage", 0) or 0)
+    if stage < len(CF_STAGES):
+        done = CF_STAGES[stage]
+        stage += 1
+        session["cf_stage"] = stage
+        if stage >= len(CF_STAGES):
+            msg = f"🎉 Étape validée : {done}\n\nTon parcours Campus France est *complet* ! Bon départ ✈️"
         else:
-            lignes = [f"🧠 *Cascade IA* · {st['total_ok']}/{st['total_appels']} appels réussis",
-                      f"_Dernier utilisé : {st['dernier_utilise']}_", ""]
-            for f in st["fournisseurs"][:6]:
-                lignes.append(f"*{f['fournisseur']}* — {f['taux_ok']}% · {f['latence_moy_ms']} ms "
-                              f"(max {f['latence_max_ms']})")
-                détails = []
-                if f["bascules"]:
-                    détails.append(f"{f['bascules']} bascule(s)")
-                if f["erreurs"]:
-                    détails.append(f"{f['erreurs']} erreur(s)")
-                if f["json_invalide"]:
-                    détails.append(f"{f['json_invalide']} JSON illisible(s)")
-                if détails:
-                    lignes.append("  ⚠️ " + " · ".join(détails))
-                if f["dernier_echec"]:
-                    lignes.append(f"  _{_md_clean(f['dernier_echec'])[:70]}_")
-            lignes.append("\n_Compteurs remis à zéro à chaque redémarrage._")
-            msg = "\n".join(lignes)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            msg = (f"✅ Étape validée : {done}\n\n▶️ Prochaine étape : *{CF_STAGES[stage]}*\n\n"
+                   "/parcours pour voir l'ensemble.")
+    else:
+        msg = "Ton parcours est déjà complet 🎉. /parcours pour revoir."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/parcours") and not low.startswith("/parcoursup"):
-        stage = int(session.get("cf_stage", 0) or 0)
-        lines = []
-        for i, st in enumerate(CF_STAGES):
-            if i < stage:
-                lines.append(f"✅ {st}")
-            elif i == stage:
-                lines.append(f"▶️ *{st}*")
-            else:
-                lines.append(f"⬜ {st}")
-        pos = min(stage + 1, len(CF_STAGES))
-        hint = CF_STAGE_HELP[stage] if stage < len(CF_STAGE_HELP) else ""
-        msg = ("🇫🇷 *Ton parcours Campus France*\n━━━━━━━━━━━━━━━━━━\n\n" + "\n".join(lines) +
-               f"\n\nÉtape {pos}/{len(CF_STAGES)}")
-        if hint:
-            msg += f"\n👉 *Maintenant :* {hint}"
-        msg += "\n\nTape /etape quand tu as terminé l'étape en cours."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/etape"):
-        stage = int(session.get("cf_stage", 0) or 0)
-        if stage < len(CF_STAGES):
-            done = CF_STAGES[stage]
-            stage += 1
-            session["cf_stage"] = stage
-            if stage >= len(CF_STAGES):
-                msg = f"🎉 Étape validée : {done}\n\nTon parcours Campus France est *complet* ! Bon départ ✈️"
-            else:
-                msg = (f"✅ Étape validée : {done}\n\n▶️ Prochaine étape : *{CF_STAGES[stage]}*\n\n"
-                       "/parcours pour voir l'ensemble.")
-        else:
-            msg = "Ton parcours est déjà complet 🎉. /parcours pour revoir."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/ecoles") or low.startswith("/écoles") or low.startswith("/ecole"):
-        profil = session.get("profil", {}) or {}
-        prefs = profil.get("preferences", {}) or {}
-        parts = t.split(maxsplit=1)
-        domaine = parts[1].strip() if len(parts) > 1 else (prefs.get("mots_cles") or (profil.get("formation") or [{}])[0].get("domaine", "") or "ton domaine")
-        pays = prefs.get("pays_cibles") or "France"
-        # Avant le 12/12/2026, cette commande refusait de répondre sans CV, alors qu'elle est
-        # déclarée dans _PREONB_DIRECT comme utilisable sans profil, et que l'accueil promet
-        # « tu n'as rien à m'envoyer pour commencer ». Quelqu'un qui demande « je cherche une
-        # école de coiffure » reçoit maintenant sa réponse ; le CV n'affine que le ciblage.
-        if not profil.get("identite") and not domaine.strip():
-            msg = ("🎓 *Quelles écoles ?*\n\nDis-moi le domaine : `/ecoles coiffure`, "
-                   "`/ecoles comptabilité`, `/ecoles mécanique`.\n"
-                   "_Avec ton CV je cible en plus selon ton niveau, mais ce n'est pas obligatoire._")
-        else:
-            try:
-                msg = await conseil_grounded(profil,
-                    f"🏫 *Écoles & programmes · {_md_clean(domaine)}*",
-                    f"meilleures écoles universités programmes {domaine} {pays} admission candidature {_annee_scolaire()} étudiant international",
-                    "Recommande 4 à 6 écoles/programmes RÉELS et ADAPTÉS au profil (niveau, domaine, budget/bourse), du plus accessible au plus sélectif, avec pour chacun comment et quand postuler.",
-                    cta="Ensuite : /dossier <programme> (préparer le dossier) · /logement <ville> · /entretien.")
-            except Exception as e:
-                logger.error(f"ecoles: {e}"); msg = _err("chercher des écoles pour toi", e, ["Précise ton domaine et le pays : `/ecoles informatique Canada`."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/logement"):
-        profil = session.get("profil", {}) or {}
-        parts = t.split(maxsplit=1)
-        _c = _cadre_destination(profil, parts[1].strip() if len(parts) > 1 else "")
-        ville = _c["ou"]
-        # CROUS, résidence universitaire et garant Visale sont des dispositifs FRANÇAIS
-        # réservés aux ÉTUDIANTS. On ne les nomme que lorsque les deux conditions tiennent.
-        _fr_etudiant = _c["etudiant"] and "france" in rt._plie(_c["ville"])
+async def _cmd_ecoles(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    prefs = profil.get("preferences", {}) or {}
+    parts = t.split(maxsplit=1)
+    domaine = parts[1].strip() if len(parts) > 1 else (prefs.get("mots_cles") or (profil.get("formation") or [{}])[0].get("domaine", "") or "ton domaine")
+    pays = prefs.get("pays_cibles") or "France"
+    # Avant le 12/12/2026, cette commande refusait de répondre sans CV, alors qu'elle est
+    # déclarée dans _PREONB_DIRECT comme utilisable sans profil, et que l'accueil promet
+    # « tu n'as rien à m'envoyer pour commencer ». Quelqu'un qui demande « je cherche une
+    # école de coiffure » reçoit maintenant sa réponse ; le CV n'affine que le ciblage.
+    if not _parcours_connu(profil) and not domaine.strip():
+        msg = ("🎓 *Quelles écoles ?*\n\nDis-moi le domaine : `/ecoles coiffure`, "
+               "`/ecoles comptabilité`, `/ecoles mécanique`.\n"
+               "_Avec ton CV je cible en plus selon ton niveau, mais ce n'est pas obligatoire._")
+    else:
         try:
             msg = await conseil_grounded(profil,
-                f"🏠 *Se loger · {_md_clean(ville)}*",
-                (f"logement {ville} "
-                 + ("étudiant CROUS résidence universitaire garant Visale " if _fr_etudiant
-                    else "location chambre studio caution garant quartier ")
-                 + f"plateforme fiable budget arnaque {_annee_courante()}"),
-                ("Explique concrètement comment se loger sans se faire arnaquer : où chercher, "
-                 "ce qu'on demande à la signature, le budget réaliste, les délais. "
-                 + ("Mentionne le CROUS, les résidences universitaires et le garant Visale."
-                    if _fr_etudiant else
-                    "Ne cite AUCUN dispositif qui n'existe pas à cet endroit : pas de CROUS ni "
-                    "de Visale hors de France, pas de logement étudiant si la personne ne "
-                    "l'est pas. Parle de ce qui se pratique VRAIMENT sur place.")),
-                cta="🔎 Commence tôt, les logements partent vite. /entretien pour la suite.")
+                f"🏫 *Écoles & programmes · {_md_clean(domaine)}*",
+                f"meilleures écoles universités programmes {domaine} {pays} admission candidature {_annee_scolaire()} étudiant international",
+                "Recommande 4 à 6 écoles/programmes RÉELS et ADAPTÉS au profil (niveau, domaine, budget/bourse), du plus accessible au plus sélectif, avec pour chacun comment et quand postuler.",
+                cta="Ensuite : /dossier <programme> (préparer le dossier) · /logement <ville> · /entretien.")
         except Exception as e:
-            logger.error(f"logement: {e}"); msg = _err("préparer des conseils logement", e, ["Donne-moi la ville : `/logement Lyon`."])
+            logger.error(f"ecoles: {e}"); msg = _err("chercher des écoles pour toi", e, ["Précise ton domaine et le pays : `/ecoles informatique Canada`."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_logement(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    parts = t.split(maxsplit=1)
+    _c = _cadre_destination(profil, parts[1].strip() if len(parts) > 1 else "")
+    ville = _c["ou"]
+    # CROUS, résidence universitaire et garant Visale sont des dispositifs FRANÇAIS
+    # réservés aux ÉTUDIANTS. On ne les nomme que lorsque les deux conditions tiennent.
+    _fr_etudiant = _c["etudiant"] and "france" in rt._plie(_c["ville"])
+    try:
+        msg = await conseil_grounded(profil,
+            f"🏠 *Se loger · {_md_clean(ville)}*",
+            (f"logement {ville} "
+             + ("étudiant CROUS résidence universitaire garant Visale " if _fr_etudiant
+                else "location chambre studio caution garant quartier ")
+             + f"plateforme fiable budget arnaque {_annee_courante()}"),
+            ("Explique concrètement comment se loger sans se faire arnaquer : où chercher, "
+             "ce qu'on demande à la signature, le budget réaliste, les délais. "
+             + ("Mentionne le CROUS, les résidences universitaires et le garant Visale."
+                if _fr_etudiant else
+                "Ne cite AUCUN dispositif qui n'existe pas à cet endroit : pas de CROUS ni "
+                "de Visale hors de France, pas de logement étudiant si la personne ne "
+                "l'est pas. Parle de ce qui se pratique VRAIMENT sur place.")),
+            cta="🔎 Commence tôt, les logements partent vite. /entretien pour la suite.")
+    except Exception as e:
+        logger.error(f"logement: {e}"); msg = _err("préparer des conseils logement", e, ["Donne-moi la ville : `/logement Lyon`."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_entretien(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    parts = t.split(maxsplit=1)
+    sujet = parts[1].strip() if len(parts) > 1 else "Campus France et visa"
+    try:
+        msg = await conseil_grounded(profil,
+            f"🎤 *Préparation entretien · {_md_clean(sujet)}*",
+            f"questions entretien {sujet} Campus France Institut Français entretien visa étudiant conseils réponses {_annee_courante()}",
+            "Prépare l'utilisateur à l'entretien (Campus France/Institut Français et/ou entretien visa type Capago/VFS). Donne 5 à 7 QUESTIONS TYPES avec, pour chacune, une PISTE de réponse ADAPTÉE à son profil, plus les erreurs à éviter et la posture attendue (projet cohérent, financement, retour au pays).",
+            cta="Cible si besoin : /entretien visa Capago · /entretien Campus France.")
+    except Exception as e:
+        logger.error(f"entretien: {e}"); msg = _err("préparer l'entretien", e, ["Tu peux aussi t'entraîner en direct : /simulation."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_compatibilite(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    if not session.get("onboarding_complete"):
+        msg = _profil_requis(session, "évaluer ta compatibilité avec un poste")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if low.startswith("/entretien"):
+    parts = t.split(maxsplit=1)
+    cible = parts[1].strip() if len(parts) > 1 else ""
+    if not cible:
+        msg = ("🧩 *Compatibilité poste* · je note ta correspondance *compétence par compétence*.\n"
+               "Ex : `/compatibilite Développeur Python junior` · `/match Data analyst Cotonou`.")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    ok, used_credit, reste = _quota_or_credit(session, "score", FREE_SCORE_DAILY)
+    if not ok:
+        msg = _quota_exceeded_msg("les analyses de compatibilité") + "\n🎟️ Ou utilise des *crédits* : /credits."
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    try:
         profil = session.get("profil", {}) or {}
-        parts = t.split(maxsplit=1)
-        sujet = parts[1].strip() if len(parts) > 1 else "Campus France et visa"
+        comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", [])
+                 + profil.get("competences", {}).get("outils", []))[:20]
+        exp = "; ".join(f"{e.get('poste','')} @ {e.get('organisation','')}" for e in (profil.get("experience") or [])[:4])
+        system = ("Tu évalues la COMPATIBILITÉ entre un candidat et un POSTE. Décompose PAR COMPÉTENCE clé du "
+                  "poste : nom + pourcentage 0-100 de correspondance avec le profil. Donne un score global 0-100, "
+                  "les compétences MANQUANTES à acquérir, et un verdict honnête. Réponds en JSON.")
+        prompt = (f"COMPÉTENCES DU CANDIDAT: {', '.join(comps) or '—'}\nEXPÉRIENCES: {exp or '—'}\n"
+                  f"RÉSUMÉ: {profil.get('resume_profil','')[:200]}\nPOSTE VISÉ: {cible}\n"
+                  'JSON: {"global":0,"competences":[{"nom":"","pct":0}],"manquantes":[""],"verdict":"","conseil":""}')
+        r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
+        _quota_bump(session, "score")
+        g = int(r.get("global", 0) or 0)
+        lab = "Excellent" if g >= 80 else ("Bon" if g >= 60 else ("Moyen" if g >= 40 else "Faible"))
+        msg = f"🧩 *Compatibilité :* {_md_clean(cible)[:55]}\n🎯 *{g}/100* · _{lab}_\n"
+        for c in (r.get("competences") or [])[:8]:
+            nom = _md_clean(str(c.get("nom", "")))[:26]; pct = int(c.get("pct", 0) or 0)
+            if nom:
+                msg += f"• {nom:<26} {pct:3d}%  {'▓' * round(pct/10)}{'░' * (10 - round(pct/10))}\n"
+        if r.get("manquantes"):
+            msg += "\n➕ *À acquérir :* " + _md_clean(", ".join(str(x) for x in r["manquantes"][:5])) + "\n"
+        if r.get("verdict"):
+            msg += f"\n{_md_clean(r['verdict'])}\n"
+        if r.get("conseil"):
+            msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n"
+        msg += "\n▶️ /postuler <cible> (CV + lettre adaptés) · /formations <domaine> (combler les manques)."
+        if used_credit:
+            msg += _credit_note(session, True)
+        elif not _is_premium(session):
+            msg += f"\n_(Gratuit : {max(reste-1,0)} analyse·s restante·s aujourd'hui · illimité en Premium : /offres.)_"
+    except Exception as e:
+        logger.error(f"compatibilite: {e}"); msg = _err("analyser ça", e, ["Tu peux aussi me coller le *texte* de l'annonce, je l'analyse directement."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_chances(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    if not session.get("onboarding_complete"):
+        msg = _profil_requis(session, "estimer tes chances")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    parts = t.split(maxsplit=1)
+    cible = parts[1].strip() if len(parts) > 1 else ""
+    if not cible:
+        msg = ("🎯 *Score d'admissibilité* · j'estime tes chances pour une cible précise.\n"
+               "Ex : `/chances master informatique en France` · `/chances visa étudiant Canada` · "
+               "`/chances bourse Eiffel` · `/chances emploi data analyst Cotonou`.")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    ok, used_credit, reste = _quota_or_credit(session, "score", FREE_SCORE_DAILY)
+    if not ok:
+        msg = (_quota_exceeded_msg("le score d'admissibilité")
+               + "\n🎟️ Ou utilise des *crédits* : /credits.")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    try:
+        profil = session.get("profil", {}) or {}
+        system = ("Tu es évaluateur d'admissibilité HONNÊTE (études/visa/bourse/emploi) pour un candidat "
+                  "d'Afrique de l'Ouest. À partir de son PROFIL et de la CIBLE, estime ses chances de façon "
+                  "réaliste (ni faussement rassurant, ni décourageant). Donne un score sur 100, un verdict "
+                  "court, 3 forces, 3 manques/risques, et 3 ACTIONS concrètes pour AUGMENTER ses chances. "
+                  "PLAN B : si les chances sont FAIBLES (score < 45), propose une alternative RÉALISTE et plus "
+                  "ACCESSIBLE qui augmente nettement les chances (autre pays plus ouvert, financement par bourse "
+                  "plutôt qu'auto-financement, poste junior/alternance plutôt que senior, programme-passerelle), "
+                  "avec une phrase de justification. Sinon laisse plan_b vide."
+                  + _CONFIANCE_DIRECTIVE + " Réponds en JSON.")
+        prompt = (f"PROFIL: {_profil_txt_court(profil)}\nCIBLE: {cible}\n"
+                  'JSON: {"score":0,"fourchette":"X-Y","confiance":"haute|moyenne|faible","verdict":"",'
+                  '"forces":["",""],"manques":["",""],"actions":["",""],"plan_b":{"cible":"","pourquoi":""},"conseil":""}')
+        r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
+        _quota_bump(session, "score")
+        _focus_touch(session, cible, "chances")
+        _mem_add_event(session, "chances", cible[:40])
+        sc = int(r.get("score", 0) or 0)
+        emoji = "🟢" if sc >= 66 else ("🟡" if sc >= 40 else "🔴")
+        barre = "▓" * round(sc / 10) + "░" * (10 - round(sc / 10))
+        fourchette = _fourchette_clean(r.get("fourchette"), sc)
+        score_txt = f"*{sc}/100*" + (f" _(fourchette {fourchette})_" if fourchette else "")
+        msg = f"🎯 *Chances pour :* {_md_clean(cible)[:60]}\n{emoji} {score_txt}  {barre}\n"
+        cl = _confiance_line(r.get("confiance"))
+        if cl:
+            msg += cl + "\n"
+        if r.get("verdict"):
+            msg += f"\n{_md_clean(r['verdict'])}\n"
+        if r.get("forces"):
+            msg += "\n💪 *Tes atouts :*\n" + "\n".join(f"• {_md_clean(x)}" for x in r["forces"][:3]) + "\n"
+        if r.get("manques"):
+            msg += "\n⚠️ *À combler :*\n" + "\n".join(f"• {_md_clean(x)}" for x in r["manques"][:3]) + "\n"
+        if r.get("actions"):
+            msg += "\n🚀 *Pour augmenter tes chances :*\n" + "\n".join(f"{i}. {_md_clean(x)}" for i, x in enumerate(r["actions"][:3], 1)) + "\n"
+        # Plan B : quand les chances sont faibles, un conseiller propose une voie plus accessible.
+        pb = r.get("plan_b") or {}
+        pb_cible = _md_clean(str(pb.get("cible", "") or "")).strip() if isinstance(pb, dict) else ""
+        if sc < 45 and pb_cible:
+            pb_pourquoi = _md_clean(str(pb.get("pourquoi", "") or "")).strip()
+            msg += f"\n🅱️ *Plan B plus accessible :* {pb_cible}\n"
+            if pb_pourquoi:
+                msg += f"   {pb_pourquoi[:160]}\n"
+            msg += f"   _Évalue-le : /chances {pb_cible[:34]}_\n"
+        if r.get("conseil"):
+            msg += f"\n💡 {_md_clean(r['conseil'])}\n"
+        msg += "\n" + _HEDGE_SCORE + "\n"
+        msg += "\n▶️ Prépare : /dossier <cible> · /postuler <cible> · /formations <domaine>."
+        if used_credit:
+            msg += _credit_note(session, True)
+        elif not _is_premium(session):
+            msg += f"\n_(Score gratuit : {max(reste-1,0)} restant·s aujourd'hui · illimité en Premium : /offres.)_"
+    except Exception as e:
+        logger.error(f"chances: {e}"); msg = _err("faire cette estimation", e, None)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_canada(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    # `prefs` n'était défini nulle part sur ce chemin : la page répondait « je n'ai pas réussi »
+    # à tout le monde, à chaque fois. tests/test_conversations.py cherche ce défaut partout.
+    prefs = profil.get("preferences") or {}
+    # Même correction que /ecoles : la commande est déclarée utilisable sans profil et le
+    # refusait. On répond sur la procédure, qui ne dépend d'aucune donnée personnelle ;
+    # le CV ne sert qu'à départager les volets d'immigration.
+    if not _parcours_connu(profil) and not (t.split(maxsplit=1)[1:] or [""])[0].strip():
+        msg = ("🇨🇦 *Immigration au Canada*\n\nDis-moi ta situation en une ligne — métier, "
+               "diplôme, expérience — ou tape `/canada <ton métier>`.\n"
+               "_Les voies ne sont pas les mêmes selon le profil : je ne veux pas t'envoyer "
+               "sur la mauvaise. Ton CV rend la réponse plus précise, mais il n'est pas obligatoire._")
+    else:
         try:
+            rounds = await fetch_ircc_rounds(6)      # rondes réelles (open data IRCC, cache 6 h)
+            rounds_txt = _format_ircc_rounds(rounds)
+            consigne = ("Détermine la ou les VOIES canadiennes les plus adaptées à CE profil et explique-les par étapes : "
+                 "permis d'études (attestation provinciale/PAL, preuve de fonds à jour) si étudiant ; PGWP puis Entrée "
+                 "express / RP si diplômé/travailleur ; PEQ/Arrima Québec si visé Québec (avantage francophone). "
+                 "IMPORTANT · Entrée express : mentionne les *rondes fondées sur les catégories* d'IRCC (invitations "
+                 "à CRS plus BAS pour ces catégories prioritaires) et dis si le profil est éligible : francophones "
+                 "hors Québec (NCLC 7+ en français), santé, métiers spécialisés, STIM, transports, éducation, "
+                 "agriculture. Sois HONNÊTE sur les conditions (fonds, langue, points CRS, expérience canadienne).")
+            _dit = (t.split(maxsplit=1)[1:] or [""])[0].strip()[:160]
+            if _dit:                                  # il ne servait qu'à passer la garde ci-dessus
+                consigne += f" La personne précise : « {_dit} ». Réponds sur CETTE voie d'abord."
+            if rounds_txt:
+                consigne += ("\n\nDONNÉES RÉELLES à jour (dernières rondes Entrée express IRCC · cite-les et "
+                             f"appuie-toi dessus pour dire quelles catégories tirent en ce moment) :\n{rounds_txt}")
             msg = await conseil_grounded(profil,
-                f"🎤 *Préparation entretien · {_md_clean(sujet)}*",
-                f"questions entretien {sujet} Campus France Institut Français entretien visa étudiant conseils réponses {_annee_courante()}",
-                "Prépare l'utilisateur à l'entretien (Campus France/Institut Français et/ou entretien visa type Capago/VFS). Donne 5 à 7 QUESTIONS TYPES avec, pour chacune, une PISTE de réponse ADAPTÉE à son profil, plus les erreurs à éviter et la posture attendue (projet cohérent, financement, retour au pays).",
-                cta="Cible si besoin : /entretien visa Capago · /entretien Campus France.")
+                "🇨🇦 *Immigration Canada · voies adaptées à ton profil*",
+                f"immigration Canada IRCC permis d'études PGWP Entrée express catégories prioritaires rondes fondées catégories francophones santé métiers spécialisés STIM transports éducation agriculture PEQ Arrima Québec {prefs.get('objectif','')} {prefs.get('niveau','')} {_annee_courante()} conditions",
+                consigne,
+                cta="Ensuite : /dossier <programme canadien> · /entretien visa · /logement <ville>.")
+            if rounds_txt:
+                msg += f"\n\n📅 *Dernières rondes Entrée express (IRCC, temps réel) :*\n{rounds_txt}"
         except Exception as e:
-            logger.error(f"entretien: {e}"); msg = _err("préparer l'entretien", e, ["Tu peux aussi t'entraîner en direct : /simulation."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            logger.error(f"canada: {e}"); msg = _err("réunir les infos sur le Canada", e, ["En attendant : /procedure Canada, ou /visa pour les démarches."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/compatibilite") or low.startswith("/compatibilité") or low.startswith("/match"):
-        if not session.get("onboarding_complete"):
-            msg = _profil_requis(session, "évaluer ta compatibilité avec un poste")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split(maxsplit=1)
-        cible = parts[1].strip() if len(parts) > 1 else ""
-        if not cible:
-            msg = ("🧩 *Compatibilité poste* · je note ta correspondance *compétence par compétence*.\n"
-                   "Ex : `/compatibilite Développeur Python junior` · `/match Data analyst Cotonou`.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        ok, used_credit, reste = _quota_or_credit(session, "score", FREE_SCORE_DAILY)
-        if not ok:
-            msg = _quota_exceeded_msg("les analyses de compatibilité") + "\n🎟️ Ou utilise des *crédits* : /credits."
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        try:
-            profil = session.get("profil", {}) or {}
-            comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", [])
-                     + profil.get("competences", {}).get("outils", []))[:20]
-            exp = "; ".join(f"{e.get('poste','')} @ {e.get('organisation','')}" for e in (profil.get("experience") or [])[:4])
-            system = ("Tu évalues la COMPATIBILITÉ entre un candidat et un POSTE. Décompose PAR COMPÉTENCE clé du "
-                      "poste : nom + pourcentage 0-100 de correspondance avec le profil. Donne un score global 0-100, "
-                      "les compétences MANQUANTES à acquérir, et un verdict honnête. Réponds en JSON.")
-            prompt = (f"COMPÉTENCES DU CANDIDAT: {', '.join(comps) or '—'}\nEXPÉRIENCES: {exp or '—'}\n"
-                      f"RÉSUMÉ: {profil.get('resume_profil','')[:200]}\nPOSTE VISÉ: {cible}\n"
-                      'JSON: {"global":0,"competences":[{"nom":"","pct":0}],"manquantes":[""],"verdict":"","conseil":""}')
-            r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
-            _quota_bump(session, "score")
-            g = int(r.get("global", 0) or 0)
-            lab = "Excellent" if g >= 80 else ("Bon" if g >= 60 else ("Moyen" if g >= 40 else "Faible"))
-            msg = f"🧩 *Compatibilité :* {_md_clean(cible)[:55]}\n🎯 *{g}/100* · _{lab}_\n"
-            for c in (r.get("competences") or [])[:8]:
-                nom = _md_clean(str(c.get("nom", "")))[:26]; pct = int(c.get("pct", 0) or 0)
-                if nom:
-                    msg += f"• {nom:<26} {pct:3d}%  {'▓' * round(pct/10)}{'░' * (10 - round(pct/10))}\n"
-            if r.get("manquantes"):
-                msg += "\n➕ *À acquérir :* " + _md_clean(", ".join(str(x) for x in r["manquantes"][:5])) + "\n"
-            if r.get("verdict"):
-                msg += f"\n{_md_clean(r['verdict'])}\n"
-            if r.get("conseil"):
-                msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n"
-            msg += "\n▶️ /postuler <cible> (CV + lettre adaptés) · /formations <domaine> (combler les manques)."
-            if used_credit:
-                msg += _credit_note(session, True)
-            elif not _is_premium(session):
-                msg += f"\n_(Gratuit : {max(reste-1,0)} analyse·s restante·s aujourd'hui · illimité en Premium : /offres.)_"
-        except Exception as e:
-            logger.error(f"compatibilite: {e}"); msg = _err("analyser ça", e, ["Tu peux aussi me coller le *texte* de l'annonce, je l'analyse directement."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/chances") or low.startswith("/monscore"):
-        if not session.get("onboarding_complete"):
-            msg = _profil_requis(session, "estimer tes chances")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split(maxsplit=1)
-        cible = parts[1].strip() if len(parts) > 1 else ""
-        if not cible:
-            msg = ("🎯 *Score d'admissibilité* · j'estime tes chances pour une cible précise.\n"
-                   "Ex : `/chances master informatique en France` · `/chances visa étudiant Canada` · "
-                   "`/chances bourse Eiffel` · `/chances emploi data analyst Cotonou`.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        ok, used_credit, reste = _quota_or_credit(session, "score", FREE_SCORE_DAILY)
-        if not ok:
-            msg = (_quota_exceeded_msg("le score d'admissibilité")
-                   + "\n🎟️ Ou utilise des *crédits* : /credits.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        try:
-            profil = session.get("profil", {}) or {}
-            system = ("Tu es évaluateur d'admissibilité HONNÊTE (études/visa/bourse/emploi) pour un candidat "
-                      "d'Afrique de l'Ouest. À partir de son PROFIL et de la CIBLE, estime ses chances de façon "
-                      "réaliste (ni faussement rassurant, ni décourageant). Donne un score sur 100, un verdict "
-                      "court, 3 forces, 3 manques/risques, et 3 ACTIONS concrètes pour AUGMENTER ses chances. "
-                      "PLAN B : si les chances sont FAIBLES (score < 45), propose une alternative RÉALISTE et plus "
-                      "ACCESSIBLE qui augmente nettement les chances (autre pays plus ouvert, financement par bourse "
-                      "plutôt qu'auto-financement, poste junior/alternance plutôt que senior, programme-passerelle), "
-                      "avec une phrase de justification. Sinon laisse plan_b vide."
-                      + _CONFIANCE_DIRECTIVE + " Réponds en JSON.")
-            prompt = (f"PROFIL: {_profil_txt_court(profil)}\nCIBLE: {cible}\n"
-                      'JSON: {"score":0,"fourchette":"X-Y","confiance":"haute|moyenne|faible","verdict":"",'
-                      '"forces":["",""],"manques":["",""],"actions":["",""],"plan_b":{"cible":"","pourquoi":""},"conseil":""}')
-            r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
-            _quota_bump(session, "score")
-            _focus_touch(session, cible, "chances")
-            _mem_add_event(session, "chances", cible[:40])
-            sc = int(r.get("score", 0) or 0)
-            emoji = "🟢" if sc >= 66 else ("🟡" if sc >= 40 else "🔴")
-            barre = "▓" * round(sc / 10) + "░" * (10 - round(sc / 10))
-            fourchette = _fourchette_clean(r.get("fourchette"), sc)
-            score_txt = f"*{sc}/100*" + (f" _(fourchette {fourchette})_" if fourchette else "")
-            msg = f"🎯 *Chances pour :* {_md_clean(cible)[:60]}\n{emoji} {score_txt}  {barre}\n"
-            cl = _confiance_line(r.get("confiance"))
-            if cl:
-                msg += cl + "\n"
-            if r.get("verdict"):
-                msg += f"\n{_md_clean(r['verdict'])}\n"
-            if r.get("forces"):
-                msg += "\n💪 *Tes atouts :*\n" + "\n".join(f"• {_md_clean(x)}" for x in r["forces"][:3]) + "\n"
-            if r.get("manques"):
-                msg += "\n⚠️ *À combler :*\n" + "\n".join(f"• {_md_clean(x)}" for x in r["manques"][:3]) + "\n"
-            if r.get("actions"):
-                msg += "\n🚀 *Pour augmenter tes chances :*\n" + "\n".join(f"{i}. {_md_clean(x)}" for i, x in enumerate(r["actions"][:3], 1)) + "\n"
-            # Plan B : quand les chances sont faibles, un conseiller propose une voie plus accessible.
-            pb = r.get("plan_b") or {}
-            pb_cible = _md_clean(str(pb.get("cible", "") or "")).strip() if isinstance(pb, dict) else ""
-            if sc < 45 and pb_cible:
-                pb_pourquoi = _md_clean(str(pb.get("pourquoi", "") or "")).strip()
-                msg += f"\n🅱️ *Plan B plus accessible :* {pb_cible}\n"
-                if pb_pourquoi:
-                    msg += f"   {pb_pourquoi[:160]}\n"
-                msg += f"   _Évalue-le : /chances {pb_cible[:34]}_\n"
-            if r.get("conseil"):
-                msg += f"\n💡 {_md_clean(r['conseil'])}\n"
-            msg += "\n" + _HEDGE_SCORE + "\n"
-            msg += "\n▶️ Prépare : /dossier <cible> · /postuler <cible> · /formations <domaine>."
-            if used_credit:
-                msg += _credit_note(session, True)
-            elif not _is_premium(session):
-                msg += f"\n_(Score gratuit : {max(reste-1,0)} restant·s aujourd'hui · illimité en Premium : /offres.)_"
-        except Exception as e:
-            logger.error(f"chances: {e}"); msg = _err("faire cette estimation", e, None)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+async def _cmd_compresser(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    target = 2000  # Ko par défaut (~2 Mo)
+    for p in t.split()[1:]:
+        d = re.sub(r"[^0-9]", "", p)
+        if d:
+            target = int(d)
+            if target < 50:      # l'utilisateur a probablement donné des Mo
+                target *= 1024
+            target = max(100, min(20000, target))
+    session["compress_target"] = target
+    msg = (f"🗜️ *Compression PDF* · cible ≈ {target} Ko.\n\n"
+           "Envoie-moi maintenant le *PDF* à alléger (CV, relevé, passeport scanné…). "
+           "Je te renvoie une version plus légère pour tes soumissions en ligne.\n"
+           "_Astuce : /compresser 500 pour viser 500 Ko._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/canada"):
-        # Même correction que /ecoles : la commande est déclarée utilisable sans profil et le
-        # refusait. On répond sur la procédure, qui ne dépend d'aucune donnée personnelle ;
-        # le CV ne sert qu'à départager les volets d'immigration.
-        if not profil.get("identite") and not (t.split(maxsplit=1)[1:] or [""])[0].strip():
-            msg = ("🇨🇦 *Immigration au Canada*\n\nDis-moi ta situation en une ligne — métier, "
-                   "diplôme, expérience — ou tape `/canada <ton métier>`.\n"
-                   "_Les voies ne sont pas les mêmes selon le profil : je ne veux pas t'envoyer "
-                   "sur la mauvaise. Ton CV rend la réponse plus précise, mais il n'est pas obligatoire._")
-        else:
-            try:
-                rounds = await fetch_ircc_rounds(6)      # rondes réelles (open data IRCC, cache 6 h)
-                rounds_txt = _format_ircc_rounds(rounds)
-                consigne = ("Détermine la ou les VOIES canadiennes les plus adaptées à CE profil et explique-les par étapes : "
-                     "permis d'études (attestation provinciale/PAL, preuve de fonds à jour) si étudiant ; PGWP puis Entrée "
-                     "express / RP si diplômé/travailleur ; PEQ/Arrima Québec si visé Québec (avantage francophone). "
-                     "IMPORTANT · Entrée express : mentionne les *rondes fondées sur les catégories* d'IRCC (invitations "
-                     "à CRS plus BAS pour ces catégories prioritaires) et dis si le profil est éligible : francophones "
-                     "hors Québec (NCLC 7+ en français), santé, métiers spécialisés, STIM, transports, éducation, "
-                     "agriculture. Sois HONNÊTE sur les conditions (fonds, langue, points CRS, expérience canadienne).")
-                _dit = (t.split(maxsplit=1)[1:] or [""])[0].strip()[:160]
-                if _dit:                                  # il ne servait qu'à passer la garde ci-dessus
-                    consigne += f" La personne précise : « {_dit} ». Réponds sur CETTE voie d'abord."
-                if rounds_txt:
-                    consigne += ("\n\nDONNÉES RÉELLES à jour (dernières rondes Entrée express IRCC · cite-les et "
-                                 f"appuie-toi dessus pour dire quelles catégories tirent en ce moment) :\n{rounds_txt}")
-                msg = await conseil_grounded(profil,
-                    "🇨🇦 *Immigration Canada · voies adaptées à ton profil*",
-                    f"immigration Canada IRCC permis d'études PGWP Entrée express catégories prioritaires rondes fondées catégories francophones santé métiers spécialisés STIM transports éducation agriculture PEQ Arrima Québec {prefs.get('objectif','')} {prefs.get('niveau','')} {_annee_courante()} conditions",
-                    consigne,
-                    cta="Ensuite : /dossier <programme canadien> · /entretien visa · /logement <ville>.")
-                if rounds_txt:
-                    msg += f"\n\n📅 *Dernières rondes Entrée express (IRCC, temps réel) :*\n{rounds_txt}"
-            except Exception as e:
-                logger.error(f"canada: {e}"); msg = _err("réunir les infos sur le Canada", e, ["En attendant : /procedure Canada, ou /visa pour les démarches."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if (low.startswith("/compresser") or low.startswith("/compress") or low.startswith("/alleger")) \
-            and not low.startswith(("/compresserimage", "/compressimage", "/allegerimage")):
-        target = 2000  # Ko par défaut (~2 Mo)
-        for p in t.split()[1:]:
-            d = re.sub(r"[^0-9]", "", p)
-            if d:
-                target = int(d)
-                if target < 50:      # l'utilisateur a probablement donné des Mo
-                    target *= 1024
-                target = max(100, min(20000, target))
-        session["compress_target"] = target
-        msg = (f"🗜️ *Compression PDF* · cible ≈ {target} Ko.\n\n"
-               "Envoie-moi maintenant le *PDF* à alléger (CV, relevé, passeport scanné…). "
-               "Je te renvoie une version plus légère pour tes soumissions en ligne.\n"
-               "_Astuce : /compresser 500 pour viser 500 Ko._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+async def _cmd_fusionner(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _tool_clear(session.get("user_id")); session["tool_mode"] = "merge"
+    msg = ("📎 *Fusion de PDF.*\nEnvoie les PDF à assembler un par un (dans l'ordre voulu), "
+           "puis tape */terminer*.\n_/annuler pour arrêter._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/fusionner") or low.startswith("/fusion"):
-        _tool_clear(session.get("user_id")); session["tool_mode"] = "merge"
-        msg = ("📎 *Fusion de PDF.*\nEnvoie les PDF à assembler un par un (dans l'ordre voulu), "
-               "puis tape */terminer*.\n_/annuler pour arrêter._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/enpdf") or low.startswith("/img2pdf") or low.startswith("/imagepdf"):
-        _tool_clear(session.get("user_id")); session["tool_mode"] = "img2pdf"
-        msg = ("🖼️➡️📄 *Images en PDF.*\nEnvoie tes images *en fichier* (📎 Fichier, pas Photo), une par une, "
-               "puis */terminer*.\n_/annuler pour arrêter._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+async def _cmd_en_pdf(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _tool_clear(session.get("user_id")); session["tool_mode"] = "img2pdf"
+    msg = ("🖼️➡️📄 *Images en PDF.*\nEnvoie tes images *en fichier* (📎 Fichier, pas Photo), une par une, "
+           "puis */terminer*.\n_/annuler pour arrêter._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/decouper") or low.startswith("/découper") or low.startswith("/split"):
-        parts = t.split(maxsplit=1)
-        spec = parts[1].strip() if len(parts) > 1 else ""
-        if not spec:
-            msg = "✂️ Indique les pages à garder : */decouper 1-3,5*\nPuis envoie le PDF."
-        else:
-            _tool_clear(session.get("user_id")); session["tool_mode"] = "split"; session["split_spec"] = spec
-            msg = f"✂️ *Découpe.* Envoie maintenant le *PDF* · je garde les pages *{spec}*."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/extraire") or low.startswith("/ocr") or low.startswith("/extraire-texte"):
-        _tool_clear(session.get("user_id")); session["tool_mode"] = "extract"
-        msg = ("🔎 *Extraire le texte.*\nEnvoie un *PDF* ou une *image/photo* (même scannée) · "
-               "je t'en ressors le *texte copiable*.\n_/annuler pour arrêter._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+async def _cmd_decouper(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    spec = parts[1].strip() if len(parts) > 1 else ""
+    if not spec:
+        msg = "✂️ Indique les pages à garder : */decouper 1-3,5*\nPuis envoie le PDF."
+    else:
+        _tool_clear(session.get("user_id")); session["tool_mode"] = "split"; session["split_spec"] = spec
+        msg = f"✂️ *Découpe.* Envoie maintenant le *PDF* · je garde les pages *{spec}*."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/compresserimage") or low.startswith("/compressimage") or low.startswith("/allegerimage"):
-        target = 0
-        for p in t.split()[1:]:
-            d = re.sub(r"[^0-9]", "", p)
-            if d:
-                target = max(30, min(5000, int(d)))
-        session["imgcompress_target"] = target or 300
-        _tool_clear(session.get("user_id")); session["tool_mode"] = "imgcompress"
-        msg = (f"🖼️🗜️ *Alléger une image* · cible ≈ {session['imgcompress_target']} Ko.\n\n"
-               "Envoie la *photo/image* (photo d'identité, justificatif scanné…) · je te la renvoie plus légère.\n"
-               "_Astuce : /compresserimage 200 pour viser 200 Ko._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/enimages") or low.startswith("/pdfimages") or low.startswith("/pdf2img"):
-        _tool_clear(session.get("user_id")); session["tool_mode"] = "pdf2img"
-        msg = ("📄➡️🖼️ *PDF en images.*\nEnvoie le *PDF* · je te renvoie chaque page en *PNG* (dans un .zip).\n"
-               "_/annuler pour arrêter._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+async def _cmd_extraire(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _tool_clear(session.get("user_id")); session["tool_mode"] = "extract"
+    msg = ("🔎 *Extraire le texte.*\nEnvoie un *PDF* ou une *image/photo* (même scannée) · "
+           "je t'en ressors le *texte copiable*.\n_/annuler pour arrêter._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/cv1page") or low.startswith("/cvcondense") or low.startswith("/cvcondensé"):
-        if not _is_premium(session):
-            msg = "💎 *CV sur 1 page* est un outil *Premium*.\n" + _upsell_line(session, "tool")
-        else:
-            profil = session.get("profil") or {}
-            if not profil.get("identite"):
-                msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
-            else:
-                try:
-                    cp = _condense_profil(profil)
-                    comps = (cp.get("competences", {}).get("techniques", []) + cp.get("competences", {}).get("outils", []))[:8]
-                    buf = await asyncio.to_thread(build_cv_pdf, cp, "CV", cp.get("resume_profil", ""), comps, watermark=not _is_premium(session))
-                    nom = (profil.get("identite") or {}).get("nom") or "Candidat"
-                    await deliver_file(session, f"CV_1page_{_slug(nom)}.pdf", buf.getvalue(), "📄 Ton CV condensé (1 page)")
-                    msg = "✅ Voici ton *CV condensé* · parfait quand un recruteur veut du synthétique."
-                except Exception as e:
-                    msg = _err("produire ton CV en une page", e, ["Si ton CV est très long, retire une expérience ancienne puis réessaie."], "cv1page")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/anonymiser") or low.startswith("/cvanonyme") or low.startswith("/anonyme"):
-        if not _is_premium(session):
-            msg = "💎 *CV anonymisé* est un outil *Premium*.\n" + _upsell_line(session, "tool")
-        else:
-            profil = session.get("profil") or {}
-            if not profil.get("identite"):
-                msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
-            else:
-                try:
-                    ap = _anonymize_profil(profil)
-                    comps = (ap.get("competences", {}).get("techniques", []) + ap.get("competences", {}).get("outils", []))[:14]
-                    buf = await asyncio.to_thread(build_cv_pdf, ap, "CV (anonyme)", ap.get("resume_profil", ""), comps, watermark=not _is_premium(session))
-                    await deliver_file(session, "CV_anonyme.pdf", buf.getvalue(), "🕶️ Ton CV anonymisé")
-                    msg = "✅ *CV anonymisé* (nom et coordonnées masqués) · idéal pour une candidature à l'aveugle ou une CVthèque."
-                except Exception as e:
-                    msg = _err("anonymiser ton CV", e, ["Renvoie-le en PDF si tu l'as envoyé en image."], "anonymiser")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+async def _cmd_compresser_image(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    target = 0
+    for p in t.split()[1:]:
+        d = re.sub(r"[^0-9]", "", p)
+        if d:
+            target = max(30, min(5000, int(d)))
+    session["imgcompress_target"] = target or 300
+    _tool_clear(session.get("user_id")); session["tool_mode"] = "imgcompress"
+    msg = (f"🖼️🗜️ *Alléger une image* · cible ≈ {session['imgcompress_target']} Ko.\n\n"
+           "Envoie la *photo/image* (photo d'identité, justificatif scanné…) · je te la renvoie plus légère.\n"
+           "_Astuce : /compresserimage 200 pour viser 200 Ko._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    # /cv : télécharger son CV en format ATS (robots de tri) ou graphique (envoi direct) · ou les deux.
-    if (low.startswith("/cv") and not low.startswith("/cv1page") and not low.startswith("/cvcondens")
-            and not low.startswith("/cvanonyme")):
+
+async def _cmd_en_images(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _tool_clear(session.get("user_id")); session["tool_mode"] = "pdf2img"
+    msg = ("📄➡️🖼️ *PDF en images.*\nEnvoie le *PDF* · je te renvoie chaque page en *PNG* (dans un .zip).\n"
+           "_/annuler pour arrêter._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_cv_une_page(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    if not _is_premium(session):
+        msg = "💎 *CV sur 1 page* est un outil *Premium*.\n" + _upsell_line(session, "tool")
+    else:
         profil = session.get("profil") or {}
-        arg = low.split(maxsplit=1)[1].strip() if len(low.split(maxsplit=1)) > 1 else ""
-        if not profil.get("identite"):
+        if not _parcours_connu(profil):
             msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
-        elif arg in ("ats", "sobre", "robot", "texte"):
-            ok = await _deliver_cv(session, "ats")
-            msg = "✅ *CV ATS* envoyé · sobre, une colonne, lisible par les logiciels de tri des recruteurs." if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
-        elif arg in ("modeles", "modèles", "templates", "modele", "modèle", "gabarits"):
-            # 61 modèles ne se listent pas : une liste qu'on ne peut pas lire ne sert à rien,
-            # et on ne choisit pas une couleur sans savoir la FORME qu'elle habille. On donne
-            # donc la forme d'abord, la couleur ensuite — deux listes courtes au lieu d'une
-            # illisible. Le bot accepte aussi un nom partiel : « prune » suffit.
-            _formes = "\n".join(
-                f"• *{lab}* — `/cv {lay}-marine`" for lay, (lab, _f, _p) in _CV_LAYOUTS.items())
-            _couleurs = " · ".join(lab for _h, lab in _CV_ACCENTS.values())
-            msg = (f"🎨 *{len(_CV_TEMPLATES)} modèles de CV graphiques.*\n\n"
-                   f"*1. La forme* (tape l'une d'elles) :\n{_formes}\n\n"
-                   f"*2. La couleur* — remplace la fin : `/cv bandeau-prune`\n_{_couleurs}_\n\n"
-                   "Un seul mot suffit aussi : `/cv prune`, `/cv colonne`.\n\n"
-                   "*3. Ou décris-le* — `/cv un CV sobre en bleu marine avec une colonne à "
-                   "gauche`. Je fabrique la couleur même si elle n'est pas dans la liste, et "
-                   "je te dis si j'ai dû la corriger pour qu'elle reste lisible à l'impression.\n\n"
-                   "_Rappel : pour *postuler en ligne*, garde le CV *ATS*. Le graphique est pour "
-                   "un envoi direct ou LinkedIn._")
-            session["_kb_options"] = [(lab, f"act:tpl_{lay}-marine")
-                                      for lay, (lab, _f, _p) in _CV_LAYOUTS.items()]
-        elif arg.replace(" ", "-") in _CV_TEMPLATES:
-            tk = arg.replace(" ", "-")
-            ok = await _deliver_cv(session, "graphic", template=tk)
-            msg = (f"✅ *CV graphique · modèle {_CV_TEMPLATES[tk]['label']}* envoyé.\n"
-                   "_Envie d'un autre style ? `/cv modeles`._") if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
-        elif arg in ("graphique", "graphic", "design", "designe", "designé", "joli"):
-            ok = await _deliver_cv(session, "graphic")
-            msg = ("✅ *CV graphique* envoyé (modèle par défaut).\n"
-                   f"🎨 *{len(_CV_TEMPLATES)} modèles au choix* : tape `/cv modeles`.") if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
-        elif arg in ("deux", "les deux", "2", "tous", "both"):
-            ok = await _deliver_cv(session, "deux")
-            msg = "✅ Tes *deux CV* sont envoyés : **ATS** (robots de tri) + **graphique** (envoi direct)." if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
-        elif len(arg) >= 4 and (_tpl_demande := _cv_depuis_description(arg))[0]:
-            # LA DESCRIPTION, pas le nom du modèle. « un CV sobre en bleu marine avec une
-            # colonne à gauche » n'est dans aucune liste — et personne ne devrait avoir à
-            # apprendre nos noms de modèles pour obtenir ce qu'il décrit.
-            _tpl, _notes, _inconnus = _tpl_demande
-            ok = await _deliver_cv(session, "graphic", template=_tpl)
-            if ok:
-                msg = f"✅ *CV graphique · {_tpl['label']}* envoyé."
-                for _n in _notes:
-                    msg += f"\n\n⚠️ {_n}."
-                if _inconnus:
-                    # Ce qu'on n'a pas compris se dit. Laisser croire qu'on a tout pris en
-                    # compte, c'est laisser quelqu'un penser qu'il a choisi.
-                    msg += ("\n\n_Je n'ai pas su quoi faire de : "
-                            + ", ".join(f"« {x} »" for x in _inconnus[:4])
-                            + ". Dis-moi une forme (colonne, bannière, bandeau, minimal, centré) "
-                              "et une couleur, et je refais._")
-                msg += "\n\n_Autre essai ? Décris-le simplement, ou tape `/cv modeles`._"
-            else:
-                msg = _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
-        else:
-            msg = ("📄 *Quel format de CV veux-tu ?*\n\n"
-                   + _ATS_INFO + "\n\n"
-                   "• *ATS* → pour *postuler en ligne* (passe les filtres des recruteurs)\n"
-                   "• *Graphique* → pour un *envoi direct* / LinkedIn (plus joli)\n"
-                   "• *Les deux* → tu as les deux versions\n\n"
-                   "_Conseil : si tu hésites, prends l'ATS — c'est lui qui te fait passer les filtres._\n"
-                   "Choisis ci-dessous, ou tape `/cv ats`, `/cv graphique` ou `/cv deux`.")
-            session["_kb_options"] = [("📄 CV ATS (recommandé)", "act:cv_ats"), ("🎨 CV graphique", "act:cv_graphique"),
-                                      ("📄🎨 Les deux", "act:cv_deux")]
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/terminer") or low.startswith("/fini") or low.startswith("/generer") or low.startswith("/générer"):
-        if session.get("sim_mode"):
-            _push(session, "user", t)
-            debrief = await _sim_debrief(session)
-            score = _sim_global_score(session)
-            session["sim_mode"] = False
-            note_globale = f"🏆 *Score global : {score}/10*\n\n" if score else ""
-            msg = (f"🎬 *Simulation terminée · bilan :*\n\n{note_globale}{debrief}\n\n"
-                   "🔁 Refaire : /simulation · 📄 /dossier <cible> · 🎯 /entretien.")
-            _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        mode = session.get("tool_mode")
-        files = _tool_files(session.get("user_id"))
-        if mode not in ("merge", "img2pdf"):
-            msg = "Rien à générer. Lance /fusionner (PDF) ou /enpdf (images) d'abord."
-        elif not files:
-            msg = "📎 Aucun fichier reçu. Envoie au moins un fichier avant /terminer."
         else:
             try:
-                if mode == "merge":
-                    data = await asyncio.to_thread(merge_pdfs, files); cap = "📎 PDF fusionné"
-                else:
-                    data = await asyncio.to_thread(images_to_pdf, files); cap = "📄 PDF créé depuis tes images"
-                await deliver_file(session, "NexMove_document.pdf", data, f"{cap} ({len(files)} fichier·s)")
-                msg = "✅ C'est prêt ! Trop lourd pour une soumission ? Tape /compresser."
-                up = _upsell_line(session, "tool")
-                if up:
-                    msg += "\n\n" + up
+                cp = _condense_profil(profil)
+                comps = (cp.get("competences", {}).get("techniques", []) + cp.get("competences", {}).get("outils", []))[:8]
+                buf = await asyncio.to_thread(build_cv_pdf, cp, "CV", cp.get("resume_profil", ""), comps, watermark=not _is_premium(session))
+                nom = (profil.get("identite") or {}).get("nom") or "Candidat"
+                await deliver_file(session, f"CV_1page_{_slug(nom)}.pdf", buf.getvalue(), "📄 Ton CV condensé (1 page)")
+                msg = "✅ Voici ton *CV condensé* · parfait quand un recruteur veut du synthétique."
             except Exception as e:
-                msg = _err("traiter ce fichier", e, ["Vérifie qu'il s'ouvre bien chez toi, puis renvoie-le."], f"tool {mode}")
-            _tool_clear(session.get("user_id")); session["tool_mode"] = None
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+                msg = _err("produire ton CV en une page", e, ["Si ton CV est très long, retire une expérience ancienne puis réessaie."], "cv1page")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/annuler") or low.startswith("/cancel"):
-        _tool_clear(session.get("user_id"))
-        session["tool_mode"] = None; session.pop("split_spec", None); session.pop("compress_target", None)
-        session["guide_mode"] = False; session.pop("guide_context", None)
+
+async def _cmd_anonymiser(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    if not _is_premium(session):
+        msg = "💎 *CV anonymisé* est un outil *Premium*.\n" + _upsell_line(session, "tool")
+    else:
+        profil = session.get("profil") or {}
+        if not _parcours_connu(profil):
+            msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
+        else:
+            try:
+                ap = _anonymize_profil(profil)
+                comps = (ap.get("competences", {}).get("techniques", []) + ap.get("competences", {}).get("outils", []))[:14]
+                buf = await asyncio.to_thread(build_cv_pdf, ap, "CV (anonyme)", ap.get("resume_profil", ""), comps, watermark=not _is_premium(session))
+                await deliver_file(session, "CV_anonyme.pdf", buf.getvalue(), "🕶️ Ton CV anonymisé")
+                msg = "✅ *CV anonymisé* (nom et coordonnées masqués) · idéal pour une candidature à l'aveugle ou une CVthèque."
+            except Exception as e:
+                msg = _err("anonymiser ton CV", e, ["Renvoie-le en PDF si tu l'as envoyé en image."], "anonymiser")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+# /cv : télécharger son CV en format ATS (robots de tri) ou graphique (envoi direct) · ou les deux.
+async def _cmd_cv(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil") or {}
+    arg = low.split(maxsplit=1)[1].strip() if len(low.split(maxsplit=1)) > 1 else ""
+    if not _parcours_connu(profil):
+        msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
+    elif arg in ("ats", "sobre", "robot", "texte"):
+        ok = await _deliver_cv(session, "ats")
+        msg = "✅ *CV ATS* envoyé · sobre, une colonne, lisible par les logiciels de tri des recruteurs." if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
+    elif arg in ("modeles", "modèles", "templates", "modele", "modèle", "gabarits"):
+        # 61 modèles ne se listent pas : une liste qu'on ne peut pas lire ne sert à rien,
+        # et on ne choisit pas une couleur sans savoir la FORME qu'elle habille. On donne
+        # donc la forme d'abord, la couleur ensuite — deux listes courtes au lieu d'une
+        # illisible. Le bot accepte aussi un nom partiel : « prune » suffit.
+        _formes = "\n".join(
+            f"• *{lab}* — `/cv {lay}-marine`" for lay, (lab, _f, _p) in _CV_LAYOUTS.items())
+        _couleurs = " · ".join(lab for _h, lab in _CV_ACCENTS.values())
+        msg = (f"🎨 *{len(_CV_TEMPLATES)} modèles de CV graphiques.*\n\n"
+               f"*1. La forme* (tape l'une d'elles) :\n{_formes}\n\n"
+               f"*2. La couleur* — remplace la fin : `/cv bandeau-prune`\n_{_couleurs}_\n\n"
+               "Un seul mot suffit aussi : `/cv prune`, `/cv colonne`.\n\n"
+               "*3. Ou décris-le* — `/cv un CV sobre en bleu marine avec une colonne à "
+               "gauche`. Je fabrique la couleur même si elle n'est pas dans la liste, et "
+               "je te dis si j'ai dû la corriger pour qu'elle reste lisible à l'impression.\n\n"
+               "_Rappel : pour *postuler en ligne*, garde le CV *ATS*. Le graphique est pour "
+               "un envoi direct ou LinkedIn._")
+        session["_kb_options"] = [(lab, f"act:tpl_{lay}-marine")
+                                  for lay, (lab, _f, _p) in _CV_LAYOUTS.items()]
+    elif arg.replace(" ", "-") in _CV_TEMPLATES:
+        tk = arg.replace(" ", "-")
+        ok = await _deliver_cv(session, "graphic", template=tk)
+        msg = (f"✅ *CV graphique · modèle {_CV_TEMPLATES[tk]['label']}* envoyé.\n"
+               "_Envie d'un autre style ? `/cv modeles`._") if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
+    elif arg in ("graphique", "graphic", "design", "designe", "designé", "joli"):
+        ok = await _deliver_cv(session, "graphic")
+        msg = ("✅ *CV graphique* envoyé (modèle par défaut).\n"
+               f"🎨 *{len(_CV_TEMPLATES)} modèles au choix* : tape `/cv modeles`.") if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
+    elif arg in ("deux", "les deux", "2", "tous", "both"):
+        ok = await _deliver_cv(session, "deux")
+        msg = "✅ Tes *deux CV* sont envoyés : **ATS** (robots de tri) + **graphique** (envoi direct)." if ok else _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
+    elif len(arg) >= 4 and (_tpl_demande := _cv_depuis_description(arg))[0]:
+        # LA DESCRIPTION, pas le nom du modèle. « un CV sobre en bleu marine avec une
+        # colonne à gauche » n'est dans aucune liste — et personne ne devrait avoir à
+        # apprendre nos noms de modèles pour obtenir ce qu'il décrit.
+        _tpl, _notes, _inconnus = _tpl_demande
+        ok = await _deliver_cv(session, "graphic", template=_tpl)
+        if ok:
+            msg = f"✅ *CV graphique · {_tpl['label']}* envoyé."
+            for _n in _notes:
+                msg += f"\n\n⚠️ {_n}."
+            if _inconnus:
+                # Ce qu'on n'a pas compris se dit. Laisser croire qu'on a tout pris en
+                # compte, c'est laisser quelqu'un penser qu'il a choisi.
+                msg += ("\n\n_Je n'ai pas su quoi faire de : "
+                        + ", ".join(f"« {x} »" for x in _inconnus[:4])
+                        + ". Dis-moi une forme (colonne, bannière, bandeau, minimal, centré) "
+                          "et une couleur, et je refais._")
+            msg += "\n\n_Autre essai ? Décris-le simplement, ou tape `/cv modeles`._"
+        else:
+            msg = _err("fabriquer ton CV", None, ["Envoie ton CV (PDF, Word ou photo), ou tape /creercv pour le construire avec moi."])
+    else:
+        msg = ("📄 *Quel format de CV veux-tu ?*\n\n"
+               + _ATS_INFO + "\n\n"
+               "• *ATS* → pour *postuler en ligne* (passe les filtres des recruteurs)\n"
+               "• *Graphique* → pour un *envoi direct* / LinkedIn (plus joli)\n"
+               "• *Les deux* → tu as les deux versions\n\n"
+               "_Conseil : si tu hésites, prends l'ATS — c'est lui qui te fait passer les filtres._\n"
+               "Choisis ci-dessous, ou tape `/cv ats`, `/cv graphique` ou `/cv deux`.")
+        session["_kb_options"] = [("📄 CV ATS (recommandé)", "act:cv_ats"), ("🎨 CV graphique", "act:cv_graphique"),
+                                  ("📄🎨 Les deux", "act:cv_deux")]
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_terminer(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if session.get("sim_mode"):
+        _push(session, "user", t)
+        debrief = await _sim_debrief(session)
+        score = _sim_global_score(session)
         session["sim_mode"] = False
-        session.pop("orient_test", None); session.pop("orient_until", None)
-        if session.get("etape") in ("CVBUILD", "RECRUIT"):
-            session["etape"] = "ATTENTE_CV" if session.get("etape") == "CVBUILD" else "ACTIF"
-        session["recruit_step"] = None
-        msg = "🚫 Opération annulée."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        note_globale = f"🏆 *Score global : {score}/10*\n\n" if score else ""
+        msg = (f"🎬 *Simulation terminée · bilan :*\n\n{note_globale}{debrief}\n\n"
+               "🔁 Refaire : /simulation · 📄 /dossier <cible> · 🎯 /entretien.")
+        _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
+    mode = session.get("tool_mode")
+    files = _tool_files(session.get("user_id"))
+    if mode not in ("merge", "img2pdf"):
+        msg = "Rien à générer. Lance /fusionner (PDF) ou /enpdf (images) d'abord."
+    elif not files:
+        msg = "📎 Aucun fichier reçu. Envoie au moins un fichier avant /terminer."
+    else:
+        try:
+            if mode == "merge":
+                data = await asyncio.to_thread(merge_pdfs, files); cap = "📎 PDF fusionné"
+            else:
+                data = await asyncio.to_thread(images_to_pdf, files); cap = "📄 PDF créé depuis tes images"
+            await deliver_file(session, "NexMove_document.pdf", data, f"{cap} ({len(files)} fichier·s)")
+            msg = "✅ C'est prêt ! Trop lourd pour une soumission ? Tape /compresser."
+            up = _upsell_line(session, "tool")
+            if up:
+                msg += "\n\n" + up
+        except Exception as e:
+            msg = _err("traiter ce fichier", e, ["Vérifie qu'il s'ouvre bien chez toi, puis renvoie-le."], f"tool {mode}")
+        _tool_clear(session.get("user_id")); session["tool_mode"] = None
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/budget") or low.startswith("/cout") or low.startswith("/coût"):
-        profil = session.get("profil", {}) or {}
-        parts = t.split(maxsplit=1)
-        _c = _cadre_destination(profil, parts[1].strip() if len(parts) > 1 else "")
-        ville = _c["ou"]
+
+async def _cmd_annuler(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _tool_clear(session.get("user_id"))
+    session["tool_mode"] = None; session.pop("split_spec", None); session.pop("compress_target", None)
+    session["guide_mode"] = False; session.pop("guide_context", None)
+    session["sim_mode"] = False
+    session.pop("orient_test", None); session.pop("orient_until", None)
+    if session.get("etape") in ("CVBUILD", "RECRUIT"):
+        session["etape"] = "ATTENTE_CV" if session.get("etape") == "CVBUILD" else "ACTIF"
+    session["recruit_step"] = None
+    msg = "🚫 Opération annulée."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_budget(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    parts = t.split(maxsplit=1)
+    _c = _cadre_destination(profil, parts[1].strip() if len(parts) > 1 else "")
+    ville = _c["ou"]
+    try:
+        msg = await conseil_grounded(profil,
+            f"💶 *Budget & coût de la vie · {_md_clean(ville)}*",
+            (f"coût de la vie {ville} loyer transport nourriture budget mensuel "
+             + ("preuve de ressources visa étudiant " if _c["etudiant"] else "")
+             + str(_annee_courante())),
+            (f"Donne un budget mensuel réaliste (loyer, nourriture, transport, santé, divers) "
+             f"en {_c['monnaie']}. "
+             + ("Puis rappelle le montant de RESSOURCES à justifier pour le visa, si connu "
+                "pour cette destination." if _c["etudiant"] else
+                "Ne parle NI de visa étudiant NI de preuve de ressources : cette personne "
+                "cherche du travail, pas une inscription.")),
+            cta="Ensuite : /eligibilite <programme> · /compresser (justificatifs).")
+    except Exception as e:
+        logger.error(f"budget: {e}"); msg = _err("estimer le budget", e, ["Indique la ville : `/budget Montréal`."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_eligibilite(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    parts = t.split(maxsplit=1)
+    cible = parts[1].strip() if len(parts) > 1 else ""
+    if not _parcours_connu(profil):
+        msg = "📄 Pour comparer ton profil aux exigences, j'ai besoin de ton CV. Envoie-le en PDF, Word ou photo, ou tape /creercv."
+    elif not cible:
+        msg = "🎯 Précise la cible : */eligibilite <programme ou bourse>*\nEx : /eligibilite Bourse Eiffel master."
+    else:
         try:
             msg = await conseil_grounded(profil,
-                f"💶 *Budget & coût de la vie · {_md_clean(ville)}*",
-                (f"coût de la vie {ville} loyer transport nourriture budget mensuel "
-                 + ("preuve de ressources visa étudiant " if _c["etudiant"] else "")
-                 + str(_annee_courante())),
-                (f"Donne un budget mensuel réaliste (loyer, nourriture, transport, santé, divers) "
-                 f"en {_c['monnaie']}. "
-                 + ("Puis rappelle le montant de RESSOURCES à justifier pour le visa, si connu "
-                    "pour cette destination." if _c["etudiant"] else
-                    "Ne parle NI de visa étudiant NI de preuve de ressources : cette personne "
-                    "cherche du travail, pas une inscription.")),
-                cta="Ensuite : /eligibilite <programme> · /compresser (justificatifs).")
+                f"🎯 *Éligibilité · {_md_clean(cible)}*",
+                f"{cible} conditions éligibilité critères admission prérequis dossier requis {_annee_scolaire()}",
+                "Compare HONNÊTEMENT le profil aux exigences réelles : dis s'il est éligible / limite / non éligible, liste précisément ce qui MANQUE et comment le combler. Pas de faux espoirs.",
+                cta="Prêt ? /dossier <cible> pour monter le dossier.")
         except Exception as e:
-            logger.error(f"budget: {e}"); msg = _err("estimer le budget", e, ["Indique la ville : `/budget Montréal`."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            logger.error(f"eligibilite: {e}"); msg = _err("faire cette vérification", e, None)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/eligibilite") or low.startswith("/éligibilité") or low.startswith("/eligible"):
-        profil = session.get("profil", {}) or {}
-        parts = t.split(maxsplit=1)
-        cible = parts[1].strip() if len(parts) > 1 else ""
-        if not profil.get("identite"):
-            msg = "📄 Pour comparer ton profil aux exigences, j'ai besoin de ton CV. Envoie-le en PDF, Word ou photo, ou tape /creercv."
-        elif not cible:
-            msg = "🎯 Précise la cible : */eligibilite <programme ou bourse>*\nEx : /eligibilite Bourse Eiffel master."
+
+async def _cmd_traduire(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    argument = parts[1].strip() if len(parts) > 1 else ""
+    texte, cible, designe = _lecture_demande_traduction(argument)
+    rappelle = ""
+    if not texte and designe == "conversation":
+        # « mets ça en anglais » : « ça » est le message d'avant. On le prend, ET on dit
+        # lequel — si on s'est trompé de « ça », la personne doit pouvoir le voir.
+        texte = _dernier_a_traduire(session)
+        if texte:
+            rappelle = _coupe_lisible(texte, 90)
+    if not texte:
+        vers = f" en {cible}" if cible else ""
+        if designe == "piece":
+            # On ne traduit pas le mot « diplôme », et on ne traduit pas le message
+            # d'avant à sa place : on demande la pièce.
+            msg = (f"🌐 *Traduction{vers}.* Je ne vois pas encore le texte.\n\n"
+                   "Colle-le ici, ou envoie la photo / le PDF du document : j'en sors le texte "
+                   "(*/extraire*) et je le traduis.\n\n"
+                   "⚠️ Pour un DOSSIER officiel (diplômes, actes de naissance…), les institutions exigent "
+                   "une *traduction assermentée* (traducteur agréé). La mienne sert à COMPRENDRE, pas à soumettre.")
         else:
-            try:
-                msg = await conseil_grounded(profil,
-                    f"🎯 *Éligibilité · {_md_clean(cible)}*",
-                    f"{cible} conditions éligibilité critères admission prérequis dossier requis {_annee_scolaire()}",
-                    "Compare HONNÊTEMENT le profil aux exigences réelles : dis s'il est éligible / limite / non éligible, liste précisément ce qui MANQUE et comment le combler. Pas de faux espoirs.",
-                    cta="Prêt ? /dossier <cible> pour monter le dossier.")
-            except Exception as e:
-                logger.error(f"eligibilite: {e}"); msg = _err("faire cette vérification", e, None)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            msg = ("🌐 *Traduction (informative).*\nColle le texte à traduire : */traduire <texte>*\n\n"
+                   "Tu peux préciser la langue : « traduis en espagnol : … ». Sans précision, je passe du "
+                   "français à l'anglais et de l'anglais au français.\n\n"
+                   "⚠️ Pour un DOSSIER officiel (diplômes, actes de naissance…), les institutions exigent une "
+                   "*traduction assermentée* (traducteur agréé). Ma traduction sert à COMPRENDRE, pas à soumettre.")
+    else:
+        # Coupe annoncée, jamais muette : traduire les 3 000 premiers caractères et
+        # présenter ça comme « la traduction » fait soumettre un dossier amputé.
+        reste = max(0, len(texte) - TRAD_MAX_CARACTERES)
+        envoi = _coupe_lisible(texte, TRAD_MAX_CARACTERES)
+        try:
+            consigne = (f"Traduis en {cible}." if cible else
+                        "Si le texte est en anglais traduis en français, sinon en anglais.")
+            r = await call_groq(
+                f"Tu es traducteur professionnel. Traduis fidèlement. {consigne} Conserve le sens exact. JSON uniquement.",
+                f'Texte: """{envoi}"""\nJSON: {{"traduction":"","langue_source":"","langue_cible":""}}',
+                temperature=0.1, max_tokens=1300)
+            trad = _md_clean(r.get("traduction", ""))
+            src = _md_clean(r.get("langue_source", "")) or "?"
+            dst = cible or _md_clean(r.get("langue_cible", "")) or "?"
+            msg = f"🌐 *Traduction* ({src} → {dst})\n\n"
+            if rappelle:
+                msg += f"_Texte traduit : « {rappelle} »_\n\n"
+            msg += trad
+            if reste:
+                msg += (f"\n\n✂️ *Je n'ai traduit que le début* — il reste {reste} caractères. "
+                        "Renvoie la suite dans un second message pour l'avoir en entier.")
+            msg += "\n\n⚠️ _Informatif. Un dossier officiel exige un traducteur assermenté._"
+        except Exception as e:
+            logger.error(f"traduire: {e}"); msg = _err("traduire ce texte", e, ["Si le texte est long, coupe-le en deux morceaux et renvoie-les."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/traduire") or low.startswith("/translate") or low.startswith("/traduction"):
-        parts = t.split(maxsplit=1)
-        argument = parts[1].strip() if len(parts) > 1 else ""
-        texte, cible, designe = _lecture_demande_traduction(argument)
-        rappelle = ""
-        if not texte and designe == "conversation":
-            # « mets ça en anglais » : « ça » est le message d'avant. On le prend, ET on dit
-            # lequel — si on s'est trompé de « ça », la personne doit pouvoir le voir.
-            texte = _dernier_a_traduire(session)
-            if texte:
-                rappelle = _coupe_lisible(texte, 90)
-        if not texte:
-            vers = f" en {cible}" if cible else ""
-            if designe == "piece":
-                # On ne traduit pas le mot « diplôme », et on ne traduit pas le message
-                # d'avant à sa place : on demande la pièce.
-                msg = (f"🌐 *Traduction{vers}.* Je ne vois pas encore le texte.\n\n"
-                       "Colle-le ici, ou envoie la photo / le PDF du document : j'en sors le texte "
-                       "(*/extraire*) et je le traduis.\n\n"
-                       "⚠️ Pour un DOSSIER officiel (diplômes, actes de naissance…), les institutions exigent "
-                       "une *traduction assermentée* (traducteur agréé). La mienne sert à COMPRENDRE, pas à soumettre.")
-            else:
-                msg = ("🌐 *Traduction (informative).*\nColle le texte à traduire : */traduire <texte>*\n\n"
-                       "Tu peux préciser la langue : « traduis en espagnol : … ». Sans précision, je passe du "
-                       "français à l'anglais et de l'anglais au français.\n\n"
-                       "⚠️ Pour un DOSSIER officiel (diplômes, actes de naissance…), les institutions exigent une "
-                       "*traduction assermentée* (traducteur agréé). Ma traduction sert à COMPRENDRE, pas à soumettre.")
-        else:
-            # Coupe annoncée, jamais muette : traduire les 3 000 premiers caractères et
-            # présenter ça comme « la traduction » fait soumettre un dossier amputé.
-            reste = max(0, len(texte) - TRAD_MAX_CARACTERES)
-            envoi = _coupe_lisible(texte, TRAD_MAX_CARACTERES)
-            try:
-                consigne = (f"Traduis en {cible}." if cible else
-                            "Si le texte est en anglais traduis en français, sinon en anglais.")
-                r = await call_groq(
-                    f"Tu es traducteur professionnel. Traduis fidèlement. {consigne} Conserve le sens exact. JSON uniquement.",
-                    f'Texte: """{envoi}"""\nJSON: {{"traduction":"","langue_source":"","langue_cible":""}}',
-                    temperature=0.1, max_tokens=1300)
-                trad = _md_clean(r.get("traduction", ""))
-                src = _md_clean(r.get("langue_source", "")) or "?"
-                dst = cible or _md_clean(r.get("langue_cible", "")) or "?"
-                msg = f"🌐 *Traduction* ({src} → {dst})\n\n"
-                if rappelle:
-                    msg += f"_Texte traduit : « {rappelle} »_\n\n"
-                msg += trad
-                if reste:
-                    msg += (f"\n\n✂️ *Je n'ai traduit que le début* — il reste {reste} caractères. "
-                            "Renvoie la suite dans un second message pour l'avoir en entier.")
-                msg += "\n\n⚠️ _Informatif. Un dossier officiel exige un traducteur assermenté._"
-            except Exception as e:
-                logger.error(f"traduire: {e}"); msg = _err("traduire ce texte", e, ["Si le texte est long, coupe-le en deux morceaux et renvoie-les."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/procedure") or low.startswith("/procédure") or low.startswith("/pays"):
-        profil = session.get("profil", {}) or {}
-        parts = t.split(maxsplit=1)
-        pays = parts[1].strip() if len(parts) > 1 else ""
-        if not pays:
-            msg = ("🌍 *Procédures par pays.*\nÉcris : */procedure <pays>*\n"
-                   "Ex : /procedure Belgique · /procedure Allemagne · /procedure Suisse · /procedure Luxembourg · /procedure Pays-Bas.\n\n"
-                   "🇫🇷 France : /campusfrance  ·  🇨🇦 Canada : /canada")
-        else:
-            try:
-                msg = await conseil_grounded(profil,
-                    f"🌍 *{_md_clean(pays)} · études & immigration (selon ton profil)*",
-                    f"{pays} étudier travailler immigration étudiant permis visa bourse programme officiel procédure {(profil.get('preferences', {}) or {}).get('objectif','')} {_annee_courante()}",
-                    f"Explique la ou les VOIES OFFICIELLES adaptées à CE profil pour {pays} (études : université + permis étudiant + preuve de fonds ; travail : permis/visa et programmes officiels). Étapes concrètes, conditions honnêtes, organismes RÉELS.",
-                    cta="Ensuite : /ecoles · /budget <ville> · /dossier <programme> · /entretien.")
-            except Exception as e:
-                logger.error(f"procedure: {e}"); msg = _err("réunir les infos sur ce pays", e, ["Vérifie l'orthographe du pays, ou essaie /procedure <pays>."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+async def _cmd_procedure(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    parts = t.split(maxsplit=1)
+    pays = parts[1].strip() if len(parts) > 1 else ""
+    if not pays:
+        msg = ("🌍 *Procédures par pays.*\nÉcris : */procedure <pays>*\n"
+               "Ex : /procedure Belgique · /procedure Allemagne · /procedure Suisse · /procedure Luxembourg · /procedure Pays-Bas.\n\n"
+               "🇫🇷 France : /campusfrance  ·  🇨🇦 Canada : /canada")
+    else:
+        try:
+            msg = await conseil_grounded(profil,
+                f"🌍 *{_md_clean(pays)} · études & immigration (selon ton profil)*",
+                f"{pays} étudier travailler immigration étudiant permis visa bourse programme officiel procédure {(profil.get('preferences', {}) or {}).get('objectif','')} {_annee_courante()}",
+                f"Explique la ou les VOIES OFFICIELLES adaptées à CE profil pour {pays} (études : université + permis étudiant + preuve de fonds ; travail : permis/visa et programmes officiels). Étapes concrètes, conditions honnêtes, organismes RÉELS.",
+                cta="Ensuite : /ecoles · /budget <ville> · /dossier <programme> · /entretien.")
+        except Exception as e:
+            logger.error(f"procedure: {e}"); msg = _err("réunir les infos sur ce pays", e, ["Vérifie l'orthographe du pays, ou essaie /procedure <pays>."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    # --- Procédures françaises PARALLÈLES à Campus France (grosse demande du terrain) ---
-    _FR_PROCS = {
+
+# --- Procédures françaises PARALLÈLES à Campus France (grosse demande du terrain) ---
+def _procedures_france() -> dict:
+    """Titre, recherche, consigne et suite de chaque procédure. Les années se lisent à l'appel."""
+    return {
         "parcoursup":   ("🎓 *Parcoursup · 1ʳᵉ année Licence/BUT/BTS/CPGE en France*",
                          f"Parcoursup {_annee_scolaire()} candidature calendrier étudiant international vœux formations sélectives non sélectives dossier",
                          "Explique CLAIREMENT Parcoursup pour un étudiant international : qui est concerné (bac étranger), calendrier de la campagne EN COURS (inscription, vœux, réponses), types de formations, dossier (bulletins, lettre de motivation par vœu, projet), lien avec Études en France quand nécessaire.",
@@ -8674,1726 +9027,1774 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                          "Explique HONNÊTEMENT les recours possibles : recours gracieux auprès de Campus France, recours contentieux, refus de visa (Commission de recours contre les décisions de refus de visa d'entrée en France), délais impératifs, pièces à joindre. Reste réaliste sur les chances.",
                          "En parallèle : /procedure Belgique · /procedure Allemagne · /canada."),
     }
-    _MATCH_PROC = [(k, k.replace("-", "")) for k in _FR_PROCS] + [
-        ("parcoursup", "parcours-sup"), ("monmaster", "mon-master"),
-    ]
-    _cmd_proc = None
-    for k, alias in _MATCH_PROC:
-        if low.startswith("/" + alias):
-            _cmd_proc = k; break
-    if _cmd_proc:
-        titre, query, consigne, cta = _FR_PROCS[_cmd_proc]
-        profil = session.get("profil", {}) or {}
-        # Déclarées utilisables sans CV (_PREONB_DIRECT), elles le réclamaient : une procédure ne
-        # dépend d'aucune donnée personnelle, le profil ne fait que l'affiner (v4.72).
-        try:
-            msg = await conseil_grounded(profil, titre, query, consigne, cta=cta)
-        except Exception as e:
-            logger.error(f"{_cmd_proc}: {e}"); msg = f"😕 Infos {_cmd_proc} indisponibles, réessaie."
+
+
+async def _cmd_procedure_france(cle: str, session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if cle == "visa":
+        # « Comment avoir le visa », dit par un chauffeur qui vise le Gabon, recevait la fiche du
+        # visa ÉTUDIANT pour la FRANCE (conversations rejouées le 24/12/2026).
+        _pv = (session.get("profil") or {}).get("preferences") or {}
+        _vise = so.destinations(t) or so.destinations(str(_pv.get("pays_cibles") or ""))
+        _but = str(_pv.get("objectif") or "")
+        _pour_travail = _is_travail(_but) or bool(re.search(r"\btravail", low))
+        if _vise and (_pour_travail or _vise[0] != "fr"):
+            return await process_text_message(session, "/procedure " + so.nom_pays(_vise[0]))
+    titre, query, consigne, cta = _procedures_france()[cle]
+    profil = session.get("profil", {}) or {}
+    # Déclarées utilisables sans CV (_PREONB_DIRECT), elles le réclamaient : une procédure ne
+    # dépend d'aucune donnée personnelle, le profil ne fait que l'affiner (v4.72).
+    try:
+        msg = await conseil_grounded(profil, titre, query, consigne, cta=cta)
+    except Exception as e:
+        logger.error(f"{cle}: {e}"); msg = f"😕 Infos {cle} indisponibles, réessaie."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_webhook(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if low.startswith("/setwebhook") or low.startswith("/webhookinfo") or low.startswith("/webhook"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        if low.startswith("/webhookinfo") or low.strip() in ("/webhook",):
-            try:
-                r = await http().get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getWebhookInfo", timeout=10.0)
-                info = r.json().get("result", {}) if r.status_code == 200 else {}
-                msg = (f"🔗 *Webhook Telegram*\nurl : `{info.get('url') or '(vide)'}`\n"
-                       f"en attente : {info.get('pending_update_count', 0)}\n"
-                       f"dernière erreur : {info.get('last_error_message') or 'aucune'}")
-            except Exception as e:
-                msg = f"😕 getWebhookInfo a échoué : {e}"
+    if low.startswith("/webhookinfo") or low.strip() in ("/webhook",):
+        try:
+            r = await http().get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getWebhookInfo", timeout=10.0)
+            info = r.json().get("result", {}) if r.status_code == 200 else {}
+            msg = (f"🔗 *Webhook Telegram*\nurl : `{info.get('url') or '(vide)'}`\n"
+                   f"en attente : {info.get('pending_update_count', 0)}\n"
+                   f"dernière erreur : {info.get('last_error_message') or 'aucune'}")
+        except Exception as e:
+            msg = f"😕 getWebhookInfo a échoué : {e}"
+    else:
+        parts = t.split(maxsplit=1)
+        url = parts[1].strip() if len(parts) > 1 else ""
+        if not url.startswith("http"):
+            msg = ("🧰 *Basculer sur le webhook natif* (sans n8n) :\n`/setwebhook https://TON-DOMAINE`\n"
+                   "→ je pointe Telegram sur `…/webhook/telegram`. Ton domaine doit servir l'API (port 8000).")
         else:
-            parts = t.split(maxsplit=1)
-            url = parts[1].strip() if len(parts) > 1 else ""
-            if not url.startswith("http"):
-                msg = ("🧰 *Basculer sur le webhook natif* (sans n8n) :\n`/setwebhook https://TON-DOMAINE`\n"
-                       "→ je pointe Telegram sur `…/webhook/telegram`. Ton domaine doit servir l'API (port 8000).")
-            else:
-                if not url.rstrip("/").endswith("/webhook/telegram"):
-                    url = url.rstrip("/") + "/webhook/telegram"
-                payload = {"url": url, "allowed_updates": ["message", "edited_message", "callback_query"],
-                           "drop_pending_updates": True}
-                if TELEGRAM_WEBHOOK_SECRET:
-                    payload["secret_token"] = TELEGRAM_WEBHOOK_SECRET
-                try:
-                    r = await http().post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/setWebhook", json=payload, timeout=15.0)
-                    ok = r.status_code == 200 and r.json().get("ok")
-                    msg = (f"✅ *Webhook mis à jour* → `{url}`\nTelegram parle maintenant DIRECTEMENT à l'API (n8n retiré). "
-                           "Teste : envoie un message, puis un CV." if ok
-                           else f"❌ Échec setWebhook : {r.text[:180]}")
-                except Exception as e:
-                    msg = f"😕 setWebhook a échoué : {e}"
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low == "/id" or low.startswith("/id ") or low.startswith("/monid") or low.startswith("/whoami"):
-        uid = session.get("user_id"); cid = session.get("chat_id"); ch = session.get("channel", "?")
-        estadmin = "✅ admin" if _is_admin(session) else "non-admin"
-        msg = (f"🪪 *Tes identifiants* (canal : {ch})\n"
-               f"• chat_id : `{cid}`\n• user_id : `{uid}`\n• Statut : {estadmin}\n\n"
-               "Pour devenir *administrateur* : ajoute ce chat_id à `ADMIN_CHAT_ID` (ou `ADMIN_IDS`) "
-               "dans le `.env`, puis relance le conteneur. Sur WhatsApp, l'identifiant est ton numéro.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/version") or low.startswith("/about"):
-        prov = ", ".join([p["name"] for p in _LLM_PROVIDERS if p["key"]]) or "aucun"
-        flags = []
-        if _ocr_available(): flags.append("OCR")
-        if _DOCX_OK: flags.append("Word")
-        if _embeddings_available(): flags.append("Sémantique")
-        if GEMINI_API_KEY: flags.append("Vision")
-        if ADZUNA_APP_ID and ADZUNA_APP_KEY: flags.append("Adzuna")
-        if TCHAVI_API_KEY: flags.append("Premium (Tchavi)")
-        flags.append("Remote (RemoteOK/Remotive/Jobicy)")
-        msg = (f"🧭 *NexMove · version {VERSION}*\n"
-               f"🤖 IA : {prov}\n"
-               f"🧩 Modules : {' · '.join(flags) or 'base'}\n"
-               f"📚 {len(SOURCE_FEEDS)} sources de veille · 6 procédures FR parallèles (Parcoursup, MonMaster, eCandidat, DAP, Visa, Recours).\n\n"
-               "Un souci ? Une idée ? → /contact")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    _is_bug = low.startswith("/bug") or low.startswith("/probleme") or low.startswith("/problème") or low.startswith("/signaler")
-    if low.startswith("/avis") or low.startswith("/temoignage") or low.startswith("/témoignage") or low.startswith("/feedback"):
-        parts = t.split(maxsplit=1)
-        avis = parts[1].strip() if len(parts) > 1 else ""
-        session["_fb_at"] = session.get("_interactions", 0)   # on considère le nudge « servi »
-        if not avis:
-            msg = ("🌟 *Ton avis compte* — en une phrase, qu'est-ce que NexMove t'apporte (ou ce qui "
-                   "pourrait être mieux) ?\nÉcris : */avis ton message*.\n"
-                   "_Avec ton accord, on pourra le partager (anonymisé si tu préfères) pour aider "
-                   "d'autres candidats à nous faire confiance._")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
-            uid = session.get("user_id"); uname = session.get("username", "utilisateur")
-            forward = (f"🌟 *Témoignage / avis NexMove*\n"
-                       f"👤 @{_md_clean(uname)} (`{uid}`) · {_md_clean(str(session.get('channel','?')))}\n"
-                       f"🕒 {datetime.now(timezone.utc).strftime('%d/%m %H:%M UTC')}\n\n"
-                       f"{_md_clean(avis)[:2000]}")
+            if not url.rstrip("/").endswith("/webhook/telegram"):
+                url = url.rstrip("/") + "/webhook/telegram"
+            payload = {"url": url, "allowed_updates": ["message", "edited_message", "callback_query"],
+                       "drop_pending_updates": True}
+            if TELEGRAM_WEBHOOK_SECRET:
+                payload["secret_token"] = TELEGRAM_WEBHOOK_SECRET
             try:
-                await send_message(ADMIN_CHAT_ID, forward)
+                r = await http().post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/setWebhook", json=payload, timeout=15.0)
+                ok = r.status_code == 200 and r.json().get("ok")
+                msg = (f"✅ *Webhook mis à jour* → `{url}`\nTelegram parle maintenant DIRECTEMENT à l'API (n8n retiré). "
+                       "Teste : envoie un message, puis un CV." if ok
+                       else f"❌ Échec setWebhook : {r.text[:180]}")
             except Exception as e:
-                logger.error(f"[avis] forward: {e}")
-        try:
-            opp_store.add_contact(session.get("user_id"), session.get("username", ""),
-                                  "[AVIS] " + avis, True)
-        except Exception:
-            pass
-        msg = ("🙏 *Merci beaucoup !* Ton retour est précieux et aide NexMove à s'améliorer.\n"
-               "_Si tu es d'accord pour qu'on le partage (témoignage), réponds « ok » — sinon il reste privé._\n\n"
-               "En attendant : /veille pour de nouvelles offres · /parrainage pour inviter un ami.")
+                msg = f"😕 setWebhook a échoué : {e}"
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_identifiant(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    uid = session.get("user_id"); cid = session.get("chat_id"); ch = session.get("channel", "?")
+    estadmin = "✅ admin" if _is_admin(session) else "non-admin"
+    msg = (f"🪪 *Tes identifiants* (canal : {ch})\n"
+           f"• chat_id : `{cid}`\n• user_id : `{uid}`\n• Statut : {estadmin}\n\n"
+           "Pour devenir *administrateur* : ajoute ce chat_id à `ADMIN_CHAT_ID` (ou `ADMIN_IDS`) "
+           "dans le `.env`, puis relance le conteneur. Sur WhatsApp, l'identifiant est ton numéro.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_version(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    prov = ", ".join([p["name"] for p in _LLM_PROVIDERS if p["key"]]) or "aucun"
+    flags = []
+    if _ocr_available(): flags.append("OCR")
+    if _DOCX_OK: flags.append("Word")
+    if _embeddings_available(): flags.append("Sémantique")
+    if GEMINI_API_KEY: flags.append("Vision")
+    if ADZUNA_APP_ID and ADZUNA_APP_KEY: flags.append("Adzuna")
+    if TCHAVI_API_KEY: flags.append("Premium (Tchavi)")
+    flags.append("Remote (RemoteOK/Remotive/Jobicy)")
+    msg = (f"🧭 *NexMove · version {VERSION}*\n"
+           f"🤖 IA : {prov}\n"
+           f"🧩 Modules : {' · '.join(flags) or 'base'}\n"
+           f"📚 {len(SOURCE_FEEDS)} sources de veille · 6 procédures FR parallèles (Parcoursup, MonMaster, eCandidat, DAP, Visa, Recours).\n\n"
+           "Un souci ? Une idée ? → /contact")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_avis(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    avis = parts[1].strip() if len(parts) > 1 else ""
+    session["_fb_at"] = session.get("_interactions", 0)   # on considère le nudge « servi »
+    if not avis:
+        msg = ("🌟 *Ton avis compte* — en une phrase, qu'est-ce que NexMove t'apporte (ou ce qui "
+               "pourrait être mieux) ?\nÉcris : */avis ton message*.\n"
+               "_Avec ton accord, on pourra le partager (anonymisé si tu préfères) pour aider "
+               "d'autres candidats à nous faire confiance._")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if ((low.startswith("/contact") and not low.startswith(("/contacts_log", "/contacts-log")))
-            or low.startswith("/support") or low.startswith("/rencontrer")
-            or low.startswith("/rdv") or _is_bug):
-        parts = t.split(maxsplit=1)
-        message_user = parts[1].strip() if len(parts) > 1 else ""
-        # Bloc "comment nous joindre" · toujours affiché
-        contacts = []
-        if CONTACT_WHATSAPP: contacts.append(f"📱 WhatsApp : {CONTACT_WHATSAPP}")
-        if CONTACT_EMAIL:    contacts.append(f"✉️ Email : {CONTACT_EMAIL}")
-        if CONTACT_CALENDAR: contacts.append(f"📅 Prendre rendez-vous : {CONTACT_CALENDAR}")
-        contact_bloc = "\n".join(contacts) if contacts else "_(canaux directs non configurés · utilise /contact <ton message>)_"
-        if not message_user:
-            if _is_bug:
-                session["bug_mode"] = True   # la prochaine capture d'écran sera transmise comme bug
-                msg = ("🐞 *Signaler un bug*\n"
-                       "📸 *Envoie-moi une capture d'écran* du souci maintenant, je la transmets à l'équipe.\n"
-                       "Tu peux aussi le décrire : */bug ce que tu faisais et ce qui s'est passé*.\n\n"
-                       "Merci, ça aide à améliorer NexMove.")
-            else:
-                msg = ("💬 *Nous contacter*\n" + contact_bloc + "\n\n"
-                       "Ou écris ici : */contact ton message* · je le transmets à l'équipe.\n"
-                       "Un bug ? */bug ta description*.\n"
-                       "Envie d'échanger avec un conseiller ? */rencontrer <disponibilités>*.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        # Forward vers l'admin Telegram si configuré
-        ok = False
-        kind = "🐞 Bug signalé" if _is_bug else "📨 Nouveau contact"
-        if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
-            uid = session.get("user_id"); uname = session.get("username", "utilisateur")
-            canal = session.get("channel", "?")
-            forward = (f"*{kind} NexMove*\n"
-                       f"👤 @{_md_clean(uname)} (`{uid}`) · {_md_clean(str(canal))}\n"
-                       f"🕒 {datetime.now(timezone.utc).strftime('%d/%m %H:%M UTC')}\n\n"
-                       f"{_md_clean(message_user)[:2000]}")
-            try:
-                ok = await send_message(ADMIN_CHAT_ID, forward)
-            except Exception as e:
-                logger.error(f"[contact] forward: {e}")
+    if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
+        uid = session.get("user_id"); uname = session.get("username", "utilisateur")
+        forward = (f"🌟 *Témoignage / avis NexMove*\n"
+                   f"👤 @{_md_clean(uname)} (`{uid}`) · {_md_clean(str(session.get('channel','?')))}\n"
+                   f"🕒 {datetime.now(timezone.utc).strftime('%d/%m %H:%M UTC')}\n\n"
+                   f"{_md_clean(avis)[:2000]}")
         try:
-            tag = ("[BUG] " + message_user) if _is_bug else message_user
-            opp_store.add_contact(session.get("user_id"), session.get("username"), tag, ok)
+            await send_message(ADMIN_CHAT_ID, forward)
         except Exception as e:
-            logger.warning(f"[contact] log: {e}")
+            logger.error(f"[avis] forward: {e}")
+    try:
+        opp_store.add_contact(session.get("user_id"), session.get("username", ""),
+                              "[AVIS] " + avis, True)
+    except Exception as e:
+        logger.warning(f"[avis] non enregistré : {e}")
+    msg = ("🙏 *Merci beaucoup !* Ton retour est précieux et aide NexMove à s'améliorer.\n"
+           "_Si tu es d'accord pour qu'on le partage (témoignage), réponds « ok » — sinon il reste privé._\n\n"
+           "En attendant : /veille pour de nouvelles offres · /parrainage pour inviter un ami.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+_MOTS_BUG = ("/bug", "/probleme", "/problème", "/signaler")
+
+
+async def _cmd_contact(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    _is_bug = low.startswith(_MOTS_BUG)
+    parts = t.split(maxsplit=1)
+    message_user = parts[1].strip() if len(parts) > 1 else ""
+    # Bloc "comment nous joindre" · toujours affiché
+    contacts = []
+    if CONTACT_WHATSAPP: contacts.append(f"📱 WhatsApp : {CONTACT_WHATSAPP}")
+    if CONTACT_EMAIL:    contacts.append(f"✉️ Email : {CONTACT_EMAIL}")
+    if CONTACT_CALENDAR: contacts.append(f"📅 Prendre rendez-vous : {CONTACT_CALENDAR}")
+    contact_bloc = "\n".join(contacts) if contacts else "_(canaux directs non configurés · utilise /contact <ton message>)_"
+    if not message_user:
         if _is_bug:
-            # On arme la capture : l'utilisateur peut maintenant envoyer un screenshot qui complétera ce bug.
-            session["bug_mode"] = True
-            session["bug_text"] = message_user
-        if ok and _is_bug:
-            msg = ("✅ Bug transmis à l'équipe technique. Merci, on regarde ça.\n"
-                   "📸 Tu peux *envoyer une capture d'écran* maintenant pour l'illustrer (facultatif).")
-        elif ok:
-            msg = f"✅ Merci, ton message a été transmis à l'équipe. Nous te recontactons vite.\n\n{contact_bloc}"
+            session["bug_mode"] = True   # la prochaine capture d'écran sera transmise comme bug
+            msg = ("🐞 *Signaler un bug*\n"
+                   "📸 *Envoie-moi une capture d'écran* du souci maintenant, je la transmets à l'équipe.\n"
+                   "Tu peux aussi le décrire : */bug ce que tu faisais et ce qui s'est passé*.\n\n"
+                   "Merci, ça aide à améliorer NexMove.")
         else:
-            msg = ("📝 Message bien noté (enregistré, l'équipe le verra). Pour être recontacté rapidement, joins-nous directement :\n\n"
-                   + contact_bloc)
+            msg = ("💬 *Nous contacter*\n" + contact_bloc + "\n\n"
+                   "Ou écris ici : */contact ton message* · je le transmets à l'équipe.\n"
+                   "Un bug ? */bug ta description*.\n"
+                   "Envie d'échanger avec un conseiller ? */rencontrer <disponibilités>*.")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if low.startswith("/retours") or low.startswith("/retour ") or low == "/retour":
-        # Panel UNIQUE des retours testeurs (bugs, avis, contacts, incompris, votes) · ADMIN.
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-        else:
-            msg = _retours_report()
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/contacts_log") or low.startswith("/contacts-log") or low.startswith("/messages_log"):
-        # Historique des /contact · RÉSERVÉ à l'admin
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-        else:
-            rows = opp_store.list_contacts(20)
-            if not rows:
-                msg = "📭 Aucun message /contact enregistré."
-            else:
-                lignes = []
-                for (cid, uid, uname, txt, fwd, dt) in rows:
-                    when = str(dt)[5:16].replace("T", " ")
-                    flag = "📨" if fwd else "📥"
-                    ex = _md_clean(str(txt))[:120]
-                    lignes.append(f"{flag} #{cid} · {when} · @{_md_clean(str(uname) or 'x')} (`{uid}`)\n   {ex}")
-                msg = "📇 *20 derniers messages /contact*\n\n" + "\n\n".join(lignes)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/repondre") or low.startswith("/répondre") or low.startswith("/reply"):
-        # Répondre directement à un utilisateur (suite à un /bug ou /contact) · RÉSERVÉ à l'admin.
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split(maxsplit=2)
-        if len(parts) < 3:
-            msg = ("↩️ *Répondre à un utilisateur*\n"
-                   "`/repondre <user_id> <message>`\n"
-                   "Le `user_id` figure dans la notification /bug ou /contact (entre `backticks`), "
-                   "et dans `/contacts_log`.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        cible_uid = parts[1].strip()
-        reponse = parts[2].strip()
-        dest = session_manager.get(cible_uid)
-        if not dest or not dest.get("chat_id"):
-            msg = f"❌ Utilisateur `{_md_clean(cible_uid)}` introuvable (ou sans canal). Vérifie l'ID dans /contacts_log."
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        envoi_ok = False
+    # Forward vers l'admin Telegram si configuré
+    ok = False
+    kind = "🐞 Bug signalé" if _is_bug else "📨 Nouveau contact"
+    if ADMIN_CHAT_ID and TELEGRAM_TOKEN:
+        uid = session.get("user_id"); uname = session.get("username", "utilisateur")
+        canal = session.get("channel", "?")
+        forward = (f"*{kind} NexMove*\n"
+                   f"👤 @{_md_clean(uname)} (`{uid}`) · {_md_clean(str(canal))}\n"
+                   f"🕒 {datetime.now(timezone.utc).strftime('%d/%m %H:%M UTC')}\n\n"
+                   f"{_md_clean(message_user)[:2000]}")
         try:
-            envoi_ok = await deliver_text(
-                {"channel": dest.get("channel", "telegram"), "chat_id": dest.get("chat_id")},
-                f"💬 *Message de l'équipe NexMove*\n\n{reponse}")
+            ok = await send_message(ADMIN_CHAT_ID, forward)
         except Exception as e:
-            logger.warning(f"[repondre] {e}")
-        msg = (f"✅ Réponse envoyée à @{_md_clean(str(dest.get('username') or 'x'))} (`{_md_clean(cible_uid)}`)."
-               if envoi_ok else
-               f"⚠️ Échec de l'envoi à `{_md_clean(cible_uid)}` (canal {dest.get('channel','?')} · "
-               "l'utilisateur a peut-être bloqué le bot, ou fenêtre WhatsApp 24 h dépassée).")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            logger.error(f"[contact] forward: {e}")
+    try:
+        tag = ("[BUG] " + message_user) if _is_bug else message_user
+        opp_store.add_contact(session.get("user_id"), session.get("username"), tag, ok)
+    except Exception as e:
+        logger.warning(f"[contact] log: {e}")
+    if _is_bug:
+        # On arme la capture : l'utilisateur peut maintenant envoyer un screenshot qui complétera ce bug.
+        session["bug_mode"] = True
+        session["bug_text"] = message_user
+    if ok and _is_bug:
+        msg = ("✅ Bug transmis à l'équipe technique. Merci, on regarde ça.\n"
+               "📸 Tu peux *envoyer une capture d'écran* maintenant pour l'illustrer (facultatif).")
+    elif ok:
+        msg = f"✅ Merci, ton message a été transmis à l'équipe. Nous te recontactons vite.\n\n{contact_bloc}"
+    else:
+        msg = ("📝 Message bien noté (enregistré, l'équipe le verra). Pour être recontacté rapidement, joins-nous directement :\n\n"
+               + contact_bloc)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/annonces") or low.startswith("/offres_recruteurs") or low.startswith("/validations"):
-        # File des offres déposées par les recruteurs · RÉSERVÉ à l'admin.
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = low.split()
-        filtre = parts[1] if len(parts) > 1 else "en_attente"
-        status = {"attente": "en_attente", "en_attente": "en_attente", "pending": "en_attente",
-                  "validees": "validee", "validee": "validee", "refusees": "refusee",
-                  "refusee": "refusee", "tout": None, "toutes": None}.get(filtre, "en_attente")
-        offres = recruiter_offer_store.list_by_status(status, limit=20)
-        st = recruiter_offer_store.stats()
-        entete = (f"📋 *Offres recruteurs* · en attente: {st.get('en_attente',0)} · "
-                  f"validées: {st.get('validee',0)} · refusées: {st.get('refusee',0)}\n"
-                  "━━━━━━━━━━━━━━━━━━")
-        if not offres:
-            msg = entete + "\n_(aucune offre pour ce filtre)_\n\n💡 `/annonces tout` · `/valider <id>` · `/refuser <id>`"
+
+async def _cmd_retours(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Panel UNIQUE des retours testeurs (bugs, avis, contacts, incompris, votes) · ADMIN.
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+    else:
+        msg = _retours_report()
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_journal_contacts(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Historique des /contact · RÉSERVÉ à l'admin
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+    else:
+        rows = opp_store.list_contacts(20)
+        if not rows:
+            msg = "📭 Aucun message /contact enregistré."
         else:
-            blocs = []
-            for o in offres:
-                tag = {"en_attente": "🕗", "validee": "✅", "refusee": "❌"}.get(o.get("status"), "•")
-                blocs.append(f"{tag} *#{o['id']}* · {_md_clean(o.get('titre',''))} · {_md_clean(o.get('entreprise',''))}\n"
-                             f"   📍 {_md_clean(o.get('lieu',''))} · 👤 {_md_clean(o.get('recruiter_name') or o.get('recruiter_id') or '?')}")
-            msg = (entete + "\n" + "\n".join(blocs)
-                   + "\n\n✅ `/valider <id>` (candidats) · `/valider <id> tous`\n❌ `/refuser <id>`\n🔎 `/annonce_voir <id>`")
+            lignes = []
+            for (cid, uid, uname, txt, fwd, dt) in rows:
+                when = str(dt)[5:16].replace("T", " ")
+                flag = "📨" if fwd else "📥"
+                ex = _md_clean(str(txt))[:120]
+                lignes.append(f"{flag} #{cid} · {when} · @{_md_clean(str(uname) or 'x')} (`{uid}`)\n   {ex}")
+            msg = "📇 *20 derniers messages /contact*\n\n" + "\n\n".join(lignes)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_repondre(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Répondre directement à un utilisateur (suite à un /bug ou /contact) · RÉSERVÉ à l'admin.
+    if not _is_admin(session):
+        msg = _refus_admin(session)
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if low.startswith("/annonce_voir") or low.startswith("/voir_annonce"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        oid = int(re.sub(r"[^0-9]", "", t) or 0)
-        o = recruiter_offer_store.get(oid) if oid else None
-        if not o:
-            msg = "❓ Offre introuvable. Vois la file avec `/annonces`."
-        else:
-            msg = (f"📄 *Offre #{oid}* · statut : {o.get('status')}\n━━━━━━━━━━━━━━━━━━\n"
-                   + _format_recruiter_offer(o, for_admin=True)
-                   + f"\n\n✅ `/valider {oid}` · `/valider {oid} tous`\n❌ `/refuser {oid}`")
+    parts = t.split(maxsplit=2)
+    if len(parts) < 3:
+        msg = ("↩️ *Répondre à un utilisateur*\n"
+               "`/repondre <user_id> <message>`\n"
+               "Le `user_id` figure dans la notification /bug ou /contact (entre `backticks`), "
+               "et dans `/contacts_log`.")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
+    cible_uid = parts[1].strip()
+    reponse = parts[2].strip()
+    dest = session_manager.get(cible_uid)
+    if not dest or not dest.get("chat_id"):
+        msg = f"❌ Utilisateur `{_md_clean(cible_uid)}` introuvable (ou sans canal). Vérifie l'ID dans /contacts_log."
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    envoi_ok = False
+    try:
+        envoi_ok = await deliver_text(
+            {"channel": dest.get("channel", "telegram"), "chat_id": dest.get("chat_id")},
+            f"💬 *Message de l'équipe NexMove*\n\n{reponse}")
+    except Exception as e:
+        logger.warning(f"[repondre] {e}")
+    msg = (f"✅ Réponse envoyée à @{_md_clean(str(dest.get('username') or 'x'))} (`{_md_clean(cible_uid)}`)."
+           if envoi_ok else
+           f"⚠️ Échec de l'envoi à `{_md_clean(cible_uid)}` (canal {dest.get('channel','?')} · "
+           "l'utilisateur a peut-être bloqué le bot, ou fenêtre WhatsApp 24 h dépassée).")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/valider"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        toks = low.split()
-        oid = int(re.sub(r"[^0-9]", "", toks[1])) if len(toks) > 1 and re.sub(r"[^0-9]", "", toks[1]) else 0
-        opts = [x for x in toks[2:]]
-        tous = any(x in ("tous", "all", "tout") for x in opts)
-        inclure_dormants = any(x in ("dormants", "inactifs") for x in opts)
-        do_send = any(x in ("envoyer", "envoi", "send", "go", "confirmer") for x in opts)
-        force = any(x in ("force", "gratuit", "offert") for x in opts)   # diffuser sans débiter de crédits
-        o = recruiter_offer_store.get(oid) if oid else None
-        if not o:
-            msg = "❓ Offre introuvable. `/annonces` pour voir la file.\nUsage : `/valider <id>` ou `/valider <id> tous`."
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        if o.get("status") == "validee":
-            msg = f"ℹ️ L'offre *#{oid}* a déjà été diffusée (statut : validée). `/annonces` pour la file."
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        targets = _recruit_targets(tous=tous, actif_jours=0 if inclure_dormants else 30)
-        cost = _diffusion_cost(len(targets), tous, offre=o)
-        _gratuit_appr = cost == 0 and _offre_apprentissage(o)
-        # Solde de crédits du RECRUTEUR (son portefeuille), chargé depuis sa session.
-        rec_sess = session_manager.get(o.get("recruiter_id")) if o.get("recruiter_id") else None
-        rec_bal = _credit_balance(rec_sess) if rec_sess else 0
-        portee = "tous" if tous else "candidats (emploi)"
-        portee += " + dormants" if inclure_dormants else ""
-        # Alerte si la deadline de l'offre est déjà passée (on prévient, on ne bloque pas).
-        exp_warn = ("\n⚠️ *Deadline semble passée* — vérifie avant de diffuser."
-                    if _deadline_is_past(f"{o.get('deadline','')} {o.get('titre','')}",
-                                         datetime.now(timezone.utc).date()) else "")
-        # ── Aperçu (pas de `envoyer`) : on compte, on chiffre le coût, on n'envoie RIEN. ──
-        if not do_send:
-            msg = (f"📣 *Aperçu diffusion · offre #{oid}*\n"
-                   f"{_md_clean(o.get('titre',''))} · {_md_clean(o.get('entreprise',''))}\n"
-                   f"Portée : {portee}\nDestinataires : *{len(targets)}*\n"
-                   + ("Coût : *gratuit* 🎓 _(apprentissage / métier manuel)_"
-                      if _gratuit_appr else
-                      f"Coût : *{cost}* crédit(s) · solde recruteur : *{rec_bal}*"
-                      + ("  ✅ suffisant" if rec_bal >= cost else "  ❌ insuffisant")) + exp_warn
-                   + f"\n\n▶️ Pour diffuser : `/valider {oid}{' tous' if tous else ''} envoyer`"
-                   + f"\n🎁 Diffuser SANS débiter (offert) : `/valider {oid}{' tous' if tous else ''} envoyer force`")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        # ── Envoi réel : vérifier/débiter les crédits (sauf `force`). ──
-        if not force and rec_bal < cost:
-            msg = (f"⛔ Diffusion bloquée · crédits insuffisants.\n"
-                   f"Coût : *{cost}* · solde recruteur : *{rec_bal}*.\n"
-                   "Le recruteur doit acheter des crédits (il reçoit un code `CRD-…` à activer via /credits).\n"
-                   f"Ou diffuse quand même en offert : `/valider {oid}{' tous' if tous else ''} envoyer force`.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        annonce = ("📢 *Nouvelle offre d'emploi*\n━━━━━━━━━━━━━━━━━━\n"
-                   + _format_recruiter_offer(o, for_admin=False)
-                   + "\n\n_Diffusé via NexMove · vérifie les détails auprès du recruteur._")
-        sent = 0; failed = 0
-        for g in targets:
-            try:
-                ok_s = await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, annonce)
-                sent += 1 if ok_s else 0
-                failed += 0 if ok_s else 1
-            except Exception as e:
-                failed += 1
-                logger.warning(f"[valider] envoi {g.get('chat_id')}: {e}")
-            await asyncio.sleep(0.05)
-        # Débit des crédits du recruteur (après diffusion, sauf offert).
-        debite = 0
-        if not force and rec_sess:
-            debite = cost
 
-            # Le solde lu avant la diffusion a pu changer pendant : on débite le solde du moment.
-            def _debiter(x, _cout=cost):
-                x["credits"] = max(0, _credit_balance(x) - _cout)
-            try:
-                await _maj_session(o.get("recruiter_id"), _debiter, courante=session)
-            except Exception as e:
-                logger.warning(f"[valider] débit crédits: {e}")
-        recruiter_offer_store.set_status(oid, "validee", by=session.get("user_id"), broadcast_count=sent)
+async def _cmd_annonces(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # File des offres déposées par les recruteurs · RÉSERVÉ à l'admin.
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    parts = low.split()
+    filtre = parts[1] if len(parts) > 1 else "en_attente"
+    status = {"attente": "en_attente", "en_attente": "en_attente", "pending": "en_attente",
+              "validees": "validee", "validee": "validee", "refusees": "refusee",
+              "refusee": "refusee", "tout": None, "toutes": None}.get(filtre, "en_attente")
+    offres = recruiter_offer_store.list_by_status(status, limit=20)
+    st = recruiter_offer_store.stats()
+    entete = (f"📋 *Offres recruteurs* · en attente: {st.get('en_attente',0)} · "
+              f"validées: {st.get('validee',0)} · refusées: {st.get('refusee',0)}\n"
+              "━━━━━━━━━━━━━━━━━━")
+    if not offres:
+        msg = entete + "\n_(aucune offre pour ce filtre)_\n\n💡 `/annonces tout` · `/valider <id>` · `/refuser <id>`"
+    else:
+        blocs = []
+        for o in offres:
+            tag = {"en_attente": "🕗", "validee": "✅", "refusee": "❌"}.get(o.get("status"), "•")
+            blocs.append(f"{tag} *#{o['id']}* · {_md_clean(o.get('titre',''))} · {_md_clean(o.get('entreprise',''))}\n"
+                         f"   📍 {_md_clean(o.get('lieu',''))} · 👤 {_md_clean(o.get('recruiter_name') or o.get('recruiter_id') or '?')}")
+        msg = (entete + "\n" + "\n".join(blocs)
+               + "\n\n✅ `/valider <id>` (candidats) · `/valider <id> tous`\n❌ `/refuser <id>`\n🔎 `/annonce_voir <id>`")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_voir_annonce(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    oid = int(re.sub(r"[^0-9]", "", t) or 0)
+    o = recruiter_offer_store.get(oid) if oid else None
+    if not o:
+        msg = "❓ Offre introuvable. Vois la file avec `/annonces`."
+    else:
+        msg = (f"📄 *Offre #{oid}* · statut : {o.get('status')}\n━━━━━━━━━━━━━━━━━━\n"
+               + _format_recruiter_offer(o, for_admin=True)
+               + f"\n\n✅ `/valider {oid}` · `/valider {oid} tous`\n❌ `/refuser {oid}`")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    toks = low.split()
+    oid = int(re.sub(r"[^0-9]", "", toks[1])) if len(toks) > 1 and re.sub(r"[^0-9]", "", toks[1]) else 0
+    opts = [x for x in toks[2:]]
+    tous = any(x in ("tous", "all", "tout") for x in opts)
+    inclure_dormants = any(x in ("dormants", "inactifs") for x in opts)
+    do_send = any(x in ("envoyer", "envoi", "send", "go", "confirmer") for x in opts)
+    force = any(x in ("force", "gratuit", "offert") for x in opts)   # diffuser sans débiter de crédits
+    o = recruiter_offer_store.get(oid) if oid else None
+    if not o:
+        msg = "❓ Offre introuvable. `/annonces` pour voir la file.\nUsage : `/valider <id>` ou `/valider <id> tous`."
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    if o.get("status") == "validee":
+        msg = f"ℹ️ L'offre *#{oid}* a déjà été diffusée (statut : validée). `/annonces` pour la file."
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    targets = _recruit_targets(tous=tous, actif_jours=0 if inclure_dormants else 30)
+    cost = _diffusion_cost(len(targets), tous, offre=o)
+    _gratuit_appr = cost == 0 and _offre_apprentissage(o)
+    # Solde de crédits du RECRUTEUR (son portefeuille), chargé depuis sa session.
+    rec_sess = session_manager.get(o.get("recruiter_id")) if o.get("recruiter_id") else None
+    rec_bal = _credit_balance(rec_sess) if rec_sess else 0
+    portee = "tous" if tous else "candidats (emploi)"
+    portee += " + dormants" if inclure_dormants else ""
+    # Alerte si la deadline de l'offre est déjà passée (on prévient, on ne bloque pas).
+    exp_warn = ("\n⚠️ *Deadline semble passée* — vérifie avant de diffuser."
+                if _deadline_is_past(f"{o.get('deadline','')} {o.get('titre','')}",
+                                     datetime.now(timezone.utc).date()) else "")
+    # ── Aperçu (pas de `envoyer`) : on compte, on chiffre le coût, on n'envoie RIEN. ──
+    if not do_send:
+        msg = (f"📣 *Aperçu diffusion · offre #{oid}*\n"
+               f"{_md_clean(o.get('titre',''))} · {_md_clean(o.get('entreprise',''))}\n"
+               f"Portée : {portee}\nDestinataires : *{len(targets)}*\n"
+               + ("Coût : *gratuit* 🎓 _(apprentissage / métier manuel)_"
+                  if _gratuit_appr else
+                  f"Coût : *{cost}* crédit(s) · solde recruteur : *{rec_bal}*"
+                  + ("  ✅ suffisant" if rec_bal >= cost else "  ❌ insuffisant")) + exp_warn
+               + f"\n\n▶️ Pour diffuser : `/valider {oid}{' tous' if tous else ''} envoyer`"
+               + f"\n🎁 Diffuser SANS débiter (offert) : `/valider {oid}{' tous' if tous else ''} envoyer force`")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    # ── Envoi réel : vérifier/débiter les crédits (sauf `force`). ──
+    if not force and rec_bal < cost:
+        msg = (f"⛔ Diffusion bloquée · crédits insuffisants.\n"
+               f"Coût : *{cost}* · solde recruteur : *{rec_bal}*.\n"
+               "Le recruteur doit acheter des crédits (il reçoit un code `CRD-…` à activer via /credits).\n"
+               f"Ou diffuse quand même en offert : `/valider {oid}{' tous' if tous else ''} envoyer force`.")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    annonce = ("📢 *Nouvelle offre d'emploi*\n━━━━━━━━━━━━━━━━━━\n"
+               + _format_recruiter_offer(o, for_admin=False)
+               + "\n\n_Diffusé via NexMove · vérifie les détails auprès du recruteur._")
+    sent = 0; failed = 0
+    for g in targets:
         try:
-            opp_store.add_broadcast(session.get("user_id"), f"offre #{oid} · {portee} · -{debite} crédit(s)",
-                                    o.get("titre", ""), len(targets), sent, failed)
-        except Exception:
-            pass
-        # Confirme au recruteur que son offre est diffusée.
+            ok_s = await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, annonce)
+            sent += 1 if ok_s else 0
+            failed += 0 if ok_s else 1
+        except Exception as e:
+            failed += 1
+            logger.warning(f"[valider] envoi {g.get('chat_id')}: {e}")
+        await asyncio.sleep(0.05)
+    # Débit des crédits du recruteur (après diffusion, sauf offert).
+    debite = 0
+    if not force and rec_sess:
+        debite = cost
+
+        # Le solde lu avant la diffusion a pu changer pendant : on débite le solde du moment.
+        def _debiter(x, _cout=cost):
+            x["credits"] = max(0, _credit_balance(x) - _cout)
+        try:
+            await _maj_session(o.get("recruiter_id"), _debiter, courante=session)
+        except Exception as e:
+            logger.warning(f"[valider] débit crédits: {e}")
+    recruiter_offer_store.set_status(oid, "validee", by=session.get("user_id"), broadcast_count=sent)
+    try:
+        opp_store.add_broadcast(session.get("user_id"), f"offre #{oid} · {portee} · -{debite} crédit(s)",
+                                o.get("titre", ""), len(targets), sent, failed)
+    except Exception as e:
+        logger.warning(f"[valider] diffusion non journalisée : {e}")
+    # Confirme au recruteur que son offre est diffusée.
+    if o.get("recruiter_chat_id") and o.get("recruiter_channel"):
+        try:
+            solde_txt = (f"\n🎟️ {debite} crédit(s) débité(s) · solde : {_credit_balance(rec_sess)}."
+                         if debite and rec_sess else "")
+            await deliver_text({"channel": o["recruiter_channel"], "chat_id": o["recruiter_chat_id"]},
+                               f"✅ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) a été validée et diffusée "
+                               f"à {sent} candidat(s). Merci d'utiliser NexMove !" + solde_txt)
+        except Exception as e:
+            logger.warning(f"[valider] recruteur non prévenu : {e}")
+    msg = (f"✅ Offre *#{oid}* validée et diffusée.\nPortée : {portee}\n"
+           f"Envoyés : *{sent}* · Échecs : {failed} · Ciblés : {len(targets)}\n"
+           + (f"🎟️ Crédits débités au recruteur : *{debite}* (solde : {_credit_balance(rec_sess) if rec_sess else 0})"
+              if debite else "🎁 Diffusion offerte (aucun crédit débité)."))
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_refuser(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    oid = int(re.sub(r"[^0-9]", "", t) or 0)
+    o = recruiter_offer_store.get(oid) if oid else None
+    if not o:
+        msg = "❓ Offre introuvable. `/annonces` pour voir la file."
+    else:
+        recruiter_offer_store.set_status(oid, "refusee", by=session.get("user_id"))
         if o.get("recruiter_chat_id") and o.get("recruiter_channel"):
             try:
-                solde_txt = (f"\n🎟️ {debite} crédit(s) débité(s) · solde : {_credit_balance(rec_sess)}."
-                             if debite and rec_sess else "")
                 await deliver_text({"channel": o["recruiter_channel"], "chat_id": o["recruiter_chat_id"]},
-                                   f"✅ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) a été validée et diffusée "
-                                   f"à {sent} candidat(s). Merci d'utiliser NexMove !" + solde_txt)
-            except Exception:
-                pass
-        msg = (f"✅ Offre *#{oid}* validée et diffusée.\nPortée : {portee}\n"
-               f"Envoyés : *{sent}* · Échecs : {failed} · Ciblés : {len(targets)}\n"
-               + (f"🎟️ Crédits débités au recruteur : *{debite}* (solde : {_credit_balance(rec_sess) if rec_sess else 0})"
-                  if debite else "🎁 Diffusion offerte (aucun crédit débité)."))
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/refuser"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        oid = int(re.sub(r"[^0-9]", "", t) or 0)
-        o = recruiter_offer_store.get(oid) if oid else None
-        if not o:
-            msg = "❓ Offre introuvable. `/annonces` pour voir la file."
-        else:
-            recruiter_offer_store.set_status(oid, "refusee", by=session.get("user_id"))
-            if o.get("recruiter_chat_id") and o.get("recruiter_channel"):
-                try:
-                    await deliver_text({"channel": o["recruiter_channel"], "chat_id": o["recruiter_chat_id"]},
-                                       f"ℹ️ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) n'a pas pu être diffusée "
-                                       "pour le moment. Contacte-nous pour en savoir plus.")
-                except Exception:
-                    pass
-            msg = f"❌ Offre *#{oid}* refusée (déposant notifié)."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if ((low.startswith("/diffuser") and not low.startswith("/diffuser_log"))
-            or low.startswith("/broadcast") or low.startswith("/annonce")) and not low.startswith("/diffusions"):
-        # Diffusion d'un message/publicité ciblée par profil · RÉSERVÉ à l'admin.
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split(maxsplit=1)
-        arg = parts[1].strip() if len(parts) > 1 else ""
-        filters, message_bc, do_send, inclure_dormants = _parse_broadcast_args(arg)
-        if not message_bc:
-            msg = ("📣 *Diffuser une annonce ciblée*\n\n"
-                   "`/diffuser [filtres] <message>`\n"
-                   "Filtres (facultatifs) : `objectif:emploi` `pays:canada` `tier:premium|free` `canal:telegram|whatsapp`.\n"
-                   "Sans filtre = tous les utilisateurs *actifs (30 j)*. Ajoute `tous` pour inclure les dormants.\n\n"
-                   "1) Aperçu (compte les destinataires, n'envoie rien) :\n"
-                   "`/diffuser pays:canada Nouvelle session d'info Campus France samedi`\n"
-                   "2) Envoi réel : ajoute le mot `envoyer` :\n"
-                   "`/diffuser pays:canada envoyer Nouvelle session d'info…`\n\n"
-                   "📜 Historique : `/diffuser_log`\n"
-                   "⚠️ WhatsApp : l'envoi libre ne marche que dans la fenêtre de 24 h après le dernier message du contact ; "
-                   "hors fenêtre il faut un modèle approuvé. Telegram n'a pas cette limite (c'est pourquoi on cible les actifs par défaut).")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        targets = _broadcast_targets(filters, actif_jours=0 if inclure_dormants else 30)
-        par_canal = {}
-        for g in targets:
-            par_canal[g["channel"]] = par_canal.get(g["channel"], 0) + 1
-        resume_canal = ", ".join(f"{k}: {v}" for k, v in par_canal.items()) or "aucun"
-        flt_txt = ", ".join(f"{k}={v}" for k, v in filters.items()) or "aucun"
-        portee = "tous (dormants inclus)" if inclure_dormants else "actifs 30 j"
-        if not do_send:
-            apercu = []
-            for g in targets[:5]:
-                apercu.append(f"• @{_md_clean(str(g.get('username') or 'x'))} ({g['channel']})")
-            msg = (f"📣 *Aperçu de diffusion*\n"
-                   f"Filtres : {flt_txt} · Portée : {portee}\n"
-                   f"Destinataires : *{len(targets)}* ({resume_canal})\n"
-                   + ("\n".join(apercu) + "\n" if apercu else "")
-                   + f"\n📝 Message :\n{_md_clean(message_bc)}\n\n"
-                   f"Pour envoyer réellement, relance avec le mot *envoyer*.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        # Envoi réel, paced pour éviter les limites de débit.
-        sent = 0; failed = 0
-        for g in targets:
-            try:
-                ok_s = await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, message_bc)
-                if ok_s:
-                    sent += 1
-                else:
-                    failed += 1
+                                   f"ℹ️ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) n'a pas pu être diffusée "
+                                   "pour le moment. Contacte-nous pour en savoir plus.")
             except Exception as e:
-                failed += 1
-                logger.warning(f"[diffuser] envoi {g.get('chat_id')}: {e}")
-            await asyncio.sleep(0.05)
-        logger.info(f"[diffuser] admin={session.get('user_id')} filtres={filters} portée={portee} envoyés={sent} échecs={failed}")
-        try:
-            opp_store.add_broadcast(session.get("user_id"), f"{flt_txt} · {portee}", message_bc, len(targets), sent, failed)
-        except Exception as e:
-            logger.warning(f"[diffuser] log: {e}")
-        msg = (f"✅ Diffusion terminée.\n"
+                logger.warning(f"[refuser] recruteur non prévenu : {e}")
+        msg = f"❌ Offre *#{oid}* refusée (déposant notifié)."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Diffusion d'un message/publicité ciblée par profil · RÉSERVÉ à l'admin.
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    parts = t.split(maxsplit=1)
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    filters, message_bc, do_send, inclure_dormants = _parse_broadcast_args(arg)
+    if not message_bc:
+        msg = ("📣 *Diffuser une annonce ciblée*\n\n"
+               "`/diffuser [filtres] <message>`\n"
+               "Filtres (facultatifs) : `objectif:emploi` `pays:canada` `tier:premium|free` `canal:telegram|whatsapp`.\n"
+               "Sans filtre = tous les utilisateurs *actifs (30 j)*. Ajoute `tous` pour inclure les dormants.\n\n"
+               "1) Aperçu (compte les destinataires, n'envoie rien) :\n"
+               "`/diffuser pays:canada Nouvelle session d'info Campus France samedi`\n"
+               "2) Envoi réel : ajoute le mot `envoyer` :\n"
+               "`/diffuser pays:canada envoyer Nouvelle session d'info…`\n\n"
+               "📜 Historique : `/diffuser_log`\n"
+               "⚠️ WhatsApp : l'envoi libre ne marche que dans la fenêtre de 24 h après le dernier message du contact ; "
+               "hors fenêtre il faut un modèle approuvé. Telegram n'a pas cette limite (c'est pourquoi on cible les actifs par défaut).")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    targets = _broadcast_targets(filters, actif_jours=0 if inclure_dormants else 30)
+    par_canal = {}
+    for g in targets:
+        par_canal[g["channel"]] = par_canal.get(g["channel"], 0) + 1
+    resume_canal = ", ".join(f"{k}: {v}" for k, v in par_canal.items()) or "aucun"
+    flt_txt = ", ".join(f"{k}={v}" for k, v in filters.items()) or "aucun"
+    portee = "tous (dormants inclus)" if inclure_dormants else "actifs 30 j"
+    if not do_send:
+        apercu = []
+        for g in targets[:5]:
+            apercu.append(f"• @{_md_clean(str(g.get('username') or 'x'))} ({g['channel']})")
+        msg = (f"📣 *Aperçu de diffusion*\n"
                f"Filtres : {flt_txt} · Portée : {portee}\n"
-               f"Envoyés : *{sent}* · Échecs : {failed} · Total ciblé : {len(targets)}")
+               f"Destinataires : *{len(targets)}* ({resume_canal})\n"
+               + ("\n".join(apercu) + "\n" if apercu else "")
+               + f"\n📝 Message :\n{_md_clean(message_bc)}\n\n"
+               f"Pour envoyer réellement, relance avec le mot *envoyer*.")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if low.startswith("/diffuser_log") or low.startswith("/diffusions"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-        else:
-            rows = opp_store.list_broadcasts(15)
-            if not rows:
-                msg = "📭 Aucune diffusion enregistrée."
-            else:
-                lignes = []
-                for (bid, aid, flt, bmsg, cib, env, ech, dt) in rows:
-                    when = str(dt)[5:16].replace("T", " ")
-                    ex = _md_clean(str(bmsg))[:80]
-                    lignes.append(f"📣 #{bid} · {when} · {env}/{cib} envoyés ({ech} échecs)\n   _{_md_clean(str(flt))}_\n   {ex}")
-                msg = "📜 *15 dernières diffusions*\n\n" + "\n\n".join(lignes)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if ((low.startswith("/offre") and not low.startswith("/offres"))
-            or low.startswith("/ajouteroffre") or low.startswith("/addoffre")):
-        # Ajout MANUEL d'une offre curée par l'admin -> rejoint le pool de veille (matché aux profils).
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split(maxsplit=1)
-        raw = parts[1].strip() if len(parts) > 1 else ""
-        champs = [c.strip() for c in raw.split("|")]
-        if raw and len(champs) < 3:
-            # Un post copié tel quel (LinkedIn, groupe WhatsApp…). On lit, on n'invente pas.
-            lue = emp.lire_annonce_collee(raw)
-            if lue.get("manque") == "lien":
-                msg = ("🔗 Il manque le *lien* de l'annonce. Renvoie `/offre` avec le texte *et* le lien, "
-                       "de préférence celui de l'employeur : sans lui, personne ne peut postuler.")
-            elif lue.get("manque"):
-                msg = ("📋 Je n'ai que le lien, et LinkedIn interdit aux robots de lire ses pages.\n"
-                       "Copie le *texte* du post et renvoie-le avec le lien : `/offre <texte et lien>`."
-                       if emp.est_linkedin(lue.get("url", "")) else
-                       "📋 Je n'ai que le lien. Renvoie `/offre` avec le *texte* de l'annonce et son lien.")
-            else:
-                lue["deadline_iso"] = _echeance_du_corps(lue["titre"], raw)
-                try:
-                    added = opp_store.add_source(lue)
-                except Exception as e:
-                    logger.error(f"[offre] {e}"); added = False
-                _faits = " · ".join(x for x in (lue["type"], so.nom_pays(lue["pays"]),
-                                                lue["deadline_iso"] and f"clôture {lue['deadline_iso']}") if x)
-                msg = (f"✅ Offre ajoutée au pool de veille ({_faits}).\n*{_md_clean(lue['titre'])}*\n{lue['url']}\n\n"
-                       "Un détail est faux ? Refais-la au format complet : "
-                       "`/offre <type> | <titre> | <url> | <description> | <local|intl>`"
-                       if added else "ℹ️ Cette offre (même URL) est déjà dans le pool.")
-        elif raw and len(champs) >= 3:
-            typ_in = champs[0].lower()
-            # « financement » et « benevolat » ajoutés le 19/12/2026 avec la séparation du type
-            # « ong ». L'ordre compte : on teste par inclusion, donc le mot le plus long d'abord
-            # quand l'un contient l'autre. Ici aucun ne contient l'autre, mais la règle reste.
-            typ = next((x for x in TYPES_DE_SOURCE if x in typ_in), "emploi")
-            titre = champs[1]
-            url = emp.nettoie_lien(champs[2])
-            resume = champs[3] if len(champs) > 3 else ""
-            scope_in = (champs[4].lower() if len(champs) > 4 else "")
-            scope = "local" if scope_in.startswith(("loc", "ben")) else ("intl" if scope_in.startswith(("int", "etr", "étr")) else "both")
-            if not url.startswith(("http://", "https://")) or len(titre) < 3:
-                msg = ("❌ URL ou titre invalide.\n"
-                       "Format : `/offre <type> | <titre> | <url> | <description> | <local|intl>`")
-            else:
-                try:
-                    added = opp_store.add_source({"titre": titre, "url": url, "resume": resume,
-                                                  "type": typ, "scope": scope, "date": "",
-                                                  "pays": "bj" if scope == "local" else
-                                                  (so.pays_dans(titre, phrase=False) or [""])[0]})
-                except Exception as e:
-                    logger.error(f"[offre] {e}"); added = False
-                msg = (f"✅ Offre ajoutée au pool de veille ({typ}, {scope}).\n*{_md_clean(titre)}*\n"
-                       "Elle sera proposée aux profils correspondants (et visible via /veille)."
-                       if added else "ℹ️ Cette offre (même URL) est déjà dans le pool.")
-        else:
-            msg = ("➕ *Ajouter une offre manuellement*\n"
-                   "*Le plus simple* : copie le texte d'un post (LinkedIn, WhatsApp…) avec son lien, et envoie "
-                   "`/offre <texte collé>`. Je lis le titre, le type, le pays et la clôture.\n\n"
-                   "*Format complet* :\n"
-                   "`/offre <type> | <titre> | <url> | <description> | <local|intl>`\n\n"
-                   "Types : emploi, stage, bourse, fellowship, formation, ong, financement, benevolat.\n"
-                   "_ong_ = un poste DANS une ONG · _financement_ = une subvention pour un projet · _benevolat_ = un engagement non rémunéré.\n"
-                   "Exemple :\n"
-                   "`/offre emploi | Développeur PHP · Cotonou | https://exemple.com/offre | CDI, 2 ans d'XP | local`\n\n"
-                   "L'offre rejoint la veille et est proposée aux profils qui correspondent.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/formations") or low.startswith("/formation"):
-        profil = session.get("profil", {}) or {}
-        prefs = profil.get("preferences", {}) or {}
-        parts = t.split(maxsplit=1)
-        _arg = parts[1].strip() if len(parts) > 1 else ""
-        # Une URL n'est pas un domaine de recherche : on lit la page au lieu d'inventer une liste.
-        _murl_f = _URL_RE.search(_arg)
-        if _murl_f:
-            return await audit_opportunity_link(session, _murl_f.group(0))
-        # Un domaine doit rester un SUJET. Une phrase entière (« Sure que ce sont des formations
-        # gratuites de l'auf ? ») partait en requête et s'affichait comme titre de la liste.
-        if _arg and (len(_arg) > 60 or "?" in _arg):
-            _liste_prec = session.get("last_liste") or {}
-            _arg = str(_liste_prec.get("sujet") or "").strip()
-        parts = [parts[0], _arg] if _arg else parts[:1]
-        domaine = parts[1].strip() if len(parts) > 1 else (
-            prefs.get("mots_cles") or " ".join((profil.get("competences", {}).get("techniques", []))[:3]) or "informatique")
+    # Envoi réel, paced pour éviter les limites de débit.
+    sent = 0; failed = 0
+    for g in targets:
         try:
-            grounded = await tavily_search(
-                # « en ligne » était écrit en dur dans la requête : une recherche de centre de
-                # formation en soudure à Cotonou partait donc chercher des MOOC. Le mot n'est
-                # ajouté que si la personne l'a demandé.
-                f"formation {domaine} {prefs.get('objectif','')} "
-                + ("en ligne certification" if re.search(r"\ben\s+ligne\b|\bmooc\b|\bdistance\b", domaine.lower())
-                   else "centre école certificat Bénin Afrique de l'Ouest francophone"), 6)
-            # Les formations du catalogue viennent du POOL, triées pour ce métier. On relisait ici
-            # les 21 sources en direct, l'une après l'autre (13 s le 24/12/2026), pour n'en garder
-            # que la première : la coupe à 14 jetait toutes les autres.
-            grounded = await _sans_les_clos((grounded or [])[:6]) + await asyncio.to_thread(
-                _feed_candidates, _sujets_formation(domaine), "formation", None, limit=8,
-                candidat=_candidat(profil, session.get("user_id") or "", session.get("channel") or ""),
-                langues=_langues_du_profil(profil))
-            sources = "\n".join(
-                f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:180]}"
-                for s in grounded[:14]) if grounded else "(pas de résultat web)"
-            # L'invite nommait Coursera, edX, OpenClassrooms, Google, AWS, Cisco, (ISC)². Résultat
-            # mesuré le 13/12/2026 : quelqu'un qui demandait une formation en couture, en soudure
-            # ou en pâtisserie recevait des MOOC de code. Le modèle suivait la consigne — c'est
-            # l'invite qui était fausse. On ne nomme plus AUCUNE plateforme : les sources fournies
-            # décident, et elles contiennent maintenant du professionnel francophone.
-            system = ("Tu es conseiller en formation professionnelle. Recommande des formations "
-                      "RÉELLES, prises UNIQUEMENT dans les sources fournies. "
-                      "Le métier demandé commande tout : pour un métier manuel, artisanal, "
-                      "sanitaire, agricole ou commercial, ne propose PAS de cours en ligne "
-                      "généralistes — cherche le centre, l'école ou le certificat qui correspond. "
-                      "Ne nomme jamais une plateforme qui n'est pas dans les sources. "
-                      "Privilégie, dans cet ordre : ce qui est près de la personne, ce qui est "
-                      "en français, ce qui est gratuit ou financé. "
-                      "Base-toi sur les sources web, garde les URL exactes. "
-                      # Le « conseil » final partait en « vous » alors que tout le reste du bot tutoie.
-                      "TUTOIE toujours dans le champ \"conseil\" : « tu », « ton », jamais « vous » ni « votre ». "
-                      "Si la demande précise GRATUIT, ne propose que du gratuit. "
-                      "N'écris jamais qu'un appel ou une inscription est « ouvert » : tu n'en sais rien. "
-                      "Si une formation est réservée (femmes, pays, âge), dis-le dans \"raison\". JSON uniquement.")
-            prompt = f"""DOMAINE: {domaine}
+            ok_s = await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, message_bc)
+            if ok_s:
+                sent += 1
+            else:
+                failed += 1
+        except Exception as e:
+            failed += 1
+            logger.warning(f"[diffuser] envoi {g.get('chat_id')}: {e}")
+        await asyncio.sleep(0.05)
+    logger.info(f"[diffuser] admin={session.get('user_id')} filtres={filters} portée={portee} envoyés={sent} échecs={failed}")
+    try:
+        opp_store.add_broadcast(session.get("user_id"), f"{flt_txt} · {portee}", message_bc, len(targets), sent, failed)
+    except Exception as e:
+        logger.warning(f"[diffuser] log: {e}")
+    msg = (f"✅ Diffusion terminée.\n"
+           f"Filtres : {flt_txt} · Portée : {portee}\n"
+           f"Envoyés : *{sent}* · Échecs : {failed} · Total ciblé : {len(targets)}")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_journal_diffusions(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+    else:
+        rows = opp_store.list_broadcasts(15)
+        if not rows:
+            msg = "📭 Aucune diffusion enregistrée."
+        else:
+            lignes = []
+            for (bid, aid, flt, bmsg, cib, env, ech, dt) in rows:
+                when = str(dt)[5:16].replace("T", " ")
+                ex = _md_clean(str(bmsg))[:80]
+                lignes.append(f"📣 #{bid} · {when} · {env}/{cib} envoyés ({ech} échecs)\n   _{_md_clean(str(flt))}_\n   {ex}")
+            msg = "📜 *15 dernières diffusions*\n\n" + "\n\n".join(lignes)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_ajouter_offre(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Ajout MANUEL d'une offre curée par l'admin -> rejoint le pool de veille (matché aux profils).
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    parts = t.split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else ""
+    champs = [c.strip() for c in raw.split("|")]
+    if raw and len(champs) < 3:
+        # Un post copié tel quel (LinkedIn, groupe WhatsApp…). On lit, on n'invente pas.
+        lue = emp.lire_annonce_collee(raw)
+        if lue.get("manque") == "lien":
+            msg = ("🔗 Il manque le *lien* de l'annonce. Renvoie `/offre` avec le texte *et* le lien, "
+                   "de préférence celui de l'employeur : sans lui, personne ne peut postuler.")
+        elif lue.get("manque"):
+            msg = ("📋 Je n'ai que le lien, et LinkedIn interdit aux robots de lire ses pages.\n"
+                   "Copie le *texte* du post et renvoie-le avec le lien : `/offre <texte et lien>`."
+                   if emp.est_linkedin(lue.get("url", "")) else
+                   "📋 Je n'ai que le lien. Renvoie `/offre` avec le *texte* de l'annonce et son lien.")
+        else:
+            lue["deadline_iso"] = _echeance_du_corps(lue["titre"], raw)
+            try:
+                added = opp_store.add_source(lue)
+            except Exception as e:
+                logger.error(f"[offre] {e}"); added = False
+            _faits = " · ".join(x for x in (lue["type"], so.nom_pays(lue["pays"]),
+                                            lue["deadline_iso"] and f"clôture {lue['deadline_iso']}") if x)
+            msg = (f"✅ Offre ajoutée au pool de veille ({_faits}).\n*{_md_clean(lue['titre'])}*\n{lue['url']}\n\n"
+                   "Un détail est faux ? Refais-la au format complet : "
+                   "`/offre <type> | <titre> | <url> | <description> | <local|intl>`"
+                   if added else "ℹ️ Cette offre (même URL) est déjà dans le pool.")
+    elif raw and len(champs) >= 3:
+        typ_in = champs[0].lower()
+        # « financement » et « benevolat » ajoutés le 19/12/2026 avec la séparation du type
+        # « ong ». L'ordre compte : on teste par inclusion, donc le mot le plus long d'abord
+        # quand l'un contient l'autre. Ici aucun ne contient l'autre, mais la règle reste.
+        typ = next((x for x in TYPES_DE_SOURCE if x in typ_in), "emploi")
+        titre = champs[1]
+        url = emp.nettoie_lien(champs[2])
+        resume = champs[3] if len(champs) > 3 else ""
+        scope_in = (champs[4].lower() if len(champs) > 4 else "")
+        scope = "local" if scope_in.startswith(("loc", "ben")) else ("intl" if scope_in.startswith(("int", "etr", "étr")) else "both")
+        if not url.startswith(("http://", "https://")) or len(titre) < 3:
+            msg = ("❌ URL ou titre invalide.\n"
+                   "Format : `/offre <type> | <titre> | <url> | <description> | <local|intl>`")
+        else:
+            try:
+                added = opp_store.add_source({"titre": titre, "url": url, "resume": resume,
+                                              "type": typ, "scope": scope, "date": "",
+                                              "pays": "bj" if scope == "local" else
+                                              (so.pays_dans(titre, phrase=False) or [""])[0]})
+            except Exception as e:
+                logger.error(f"[offre] {e}"); added = False
+            msg = (f"✅ Offre ajoutée au pool de veille ({typ}, {scope}).\n*{_md_clean(titre)}*\n"
+                   "Elle sera proposée aux profils correspondants (et visible via /veille)."
+                   if added else "ℹ️ Cette offre (même URL) est déjà dans le pool.")
+    else:
+        msg = ("➕ *Ajouter une offre manuellement*\n"
+               "*Le plus simple* : copie le texte d'un post (LinkedIn, WhatsApp…) avec son lien, et envoie "
+               "`/offre <texte collé>`. Je lis le titre, le type, le pays et la clôture.\n\n"
+               "*Format complet* :\n"
+               "`/offre <type> | <titre> | <url> | <description> | <local|intl>`\n\n"
+               "Types : emploi, stage, bourse, fellowship, formation, ong, financement, benevolat.\n"
+               "_ong_ = un poste DANS une ONG · _financement_ = une subvention pour un projet · _benevolat_ = un engagement non rémunéré.\n"
+               "Exemple :\n"
+               "`/offre emploi | Développeur PHP · Cotonou | https://exemple.com/offre | CDI, 2 ans d'XP | local`\n\n"
+               "L'offre rejoint la veille et est proposée aux profils qui correspondent.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_formations(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    prefs = profil.get("preferences", {}) or {}
+    parts = t.split(maxsplit=1)
+    _arg = parts[1].strip() if len(parts) > 1 else ""
+    # Une URL n'est pas un domaine de recherche : on lit la page au lieu d'inventer une liste.
+    _murl_f = _URL_RE.search(_arg)
+    if _murl_f:
+        return await audit_opportunity_link(session, _murl_f.group(0))
+    # Un domaine doit rester un SUJET. Une phrase entière (« Sure que ce sont des formations
+    # gratuites de l'auf ? ») partait en requête et s'affichait comme titre de la liste.
+    if _arg and (len(_arg) > 60 or "?" in _arg):
+        _liste_prec = session.get("last_liste") or {}
+        _arg = str(_liste_prec.get("sujet") or "").strip()
+    parts = [parts[0], _arg] if _arg else parts[:1]
+    domaine = parts[1].strip() if len(parts) > 1 else (
+        prefs.get("mots_cles") or " ".join((profil.get("competences", {}).get("techniques", []))[:3]) or "informatique")
+    try:
+        grounded = await tavily_search(
+            # « en ligne » était écrit en dur dans la requête : une recherche de centre de
+            # formation en soudure à Cotonou partait donc chercher des MOOC. Le mot n'est
+            # ajouté que si la personne l'a demandé.
+            f"formation {domaine} {prefs.get('objectif','')} "
+            + ("en ligne certification" if re.search(r"\ben\s+ligne\b|\bmooc\b|\bdistance\b", domaine.lower())
+               else "centre école certificat Bénin Afrique de l'Ouest francophone"), 6)
+        # Les formations du catalogue viennent du POOL, triées pour ce métier. On relisait ici
+        # les 21 sources en direct, l'une après l'autre (13 s le 24/12/2026), pour n'en garder
+        # que la première : la coupe à 14 jetait toutes les autres.
+        _cand = _candidat(profil, session.get("user_id") or "", session.get("channel") or "")
+        _nation = so.nom_pays(_cand["iso"])
+        _du_pool = await asyncio.to_thread(
+            _feed_candidates, _sujets_formation(domaine), "formation", None, limit=8,
+            candidat=_cand, langues=_langues_du_profil(profil),
+            garde=lambda o: not _restriction_de_nationalite(o, _nation))
+        grounded = await _sans_les_clos(_ouvertes_a((grounded or [])[:6] + _du_pool, _cand["iso"]), _cand["iso"])
+        sources = "\n".join(
+            f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:180]}"
+            for s in grounded[:14]) if grounded else "(pas de résultat web)"
+        # L'invite nommait Coursera, edX, OpenClassrooms, Google, AWS, Cisco, (ISC)². Résultat
+        # mesuré le 13/12/2026 : quelqu'un qui demandait une formation en couture, en soudure
+        # ou en pâtisserie recevait des MOOC de code. Le modèle suivait la consigne — c'est
+        # l'invite qui était fausse. On ne nomme plus AUCUNE plateforme : les sources fournies
+        # décident, et elles contiennent maintenant du professionnel francophone.
+        system = ("Tu es conseiller en formation professionnelle. Recommande des formations "
+                  "RÉELLES, prises UNIQUEMENT dans les sources fournies. "
+                  "Le métier demandé commande tout : pour un métier manuel, artisanal, "
+                  "sanitaire, agricole ou commercial, ne propose PAS de cours en ligne "
+                  "généralistes — cherche le centre, l'école ou le certificat qui correspond. "
+                  "Ne nomme jamais une plateforme qui n'est pas dans les sources. "
+                  "Privilégie, dans cet ordre : ce qui est près de la personne, ce qui est "
+                  "en français, ce qui est gratuit ou financé. "
+                  "Base-toi sur les sources web, garde les URL exactes. "
+                  # Le « conseil » final partait en « vous » alors que tout le reste du bot tutoie.
+                  "TUTOIE toujours dans le champ \"conseil\" : « tu », « ton », jamais « vous » ni « votre ». "
+                  "Si la demande précise GRATUIT, ne propose que du gratuit. "
+                  "N'écris jamais qu'un appel ou une inscription est « ouvert » : tu n'en sais rien. "
+                  "Si une formation est réservée (femmes, pays, âge), dis-le dans \"raison\". JSON uniquement.")
+        prompt = f"""DOMAINE: {domaine}
 PROFIL: compétences={(profil.get('competences', {}).get('techniques', []))[:8]}
 SOURCES WEB:
 {sources}
 Recommande 3 à 5 formations/certifications pour renforcer ce profil et se démarquer. PRIORISE les formations GRATUITES (place-les en premier).
 JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|diplôme","url":"","duree":"","cout":"gratuit|payant","raison":""}}],"conseil":""}}"""
-            r = await call_groq(system, prompt, temperature=0.2, max_tokens=1300)
-            forms = r.get("formations", [])
-            # Garde-fou déterministe : on ne garde que ce qui est VRAIMENT dans les sources.
-            # Sinon le modèle invente des cours plausibles et les attribue à un vrai organisme.
-            _src_txt = _fold_txt(" ".join(
-                f"{x.get('title','')} {x.get('content','')} {x.get('url','')}" for x in (grounded or [])))
-            _src_urls = {str(x.get("url") or "").strip() for x in (grounded or []) if x.get("url")}
-            _avant = len(forms)
-            forms = [f for f in forms if _formation_ancree(f, _src_txt, _src_urls)]
-            if _avant and not forms:
-                logger.info(f"[formations] {_avant} proposition(s) non ancrée(s) dans les sources, écartées")
-            _avis = {str(x.get("url") or "").strip(): x["_a_verifier"] for x in grounded if x.get("_a_verifier")}
-            for f in forms:
-                f["_avis"] = _avis.get(str(f.get("url") or "").strip(), "")
-            # Ce qu'on a pu vérifier d'abord, puis le gratuit.
-            forms = sorted(forms, key=lambda f: (bool(f["_avis"]), "gratuit" not in str(f.get("cout", "")).lower()))
-            # Si la personne a demandé du GRATUIT, on ne lui propose pas du payant.
-            # Retour terrain : « une formation gratuite en hacking » renvoyait une certification Cisco payante.
-            if re.search(r"\bgratuit\w*\b|\bsans\s+payer\b|\bfree\b|\bpas\s+(cher|payant)\b", domaine.lower()):
-                _libres = [f for f in forms if "gratuit" in str(f.get("cout", "")).lower()]
-                if _libres:
-                    forms = _libres
-            # Mémoire de la liste : sans elle, « il y a des certificats à la fin ? » relançait une
-            # recherche avec la QUESTION comme requête, et renvoyait des formations sans rapport.
-            session["last_liste"] = {
-                "type": "formations", "sujet": domaine[:80],
-                "titres": [str(f.get("titre", ""))[:70] for f in forms[:5] if f.get("titre")],
-                "ts": now,
-            }
-            msg = f"🎓 *Formations pour te distinguer · {_md_clean(domaine)[:40]}*\n━━━━━━━━━━━━━━━━━━\n\n"
-            for i, f in enumerate(forms[:5], 1):
-                titre = _md_clean(_coupe_lisible(str(f.get("titre") or "").strip(" -–—|"), 90))
-                org = _md_clean(f.get("organisme", ""))
-                url = _lien_verifie(str(f.get("url", "")).replace("*", "").replace("`", ""), grounded)
-                cout = _md_clean(f.get("cout", ""))
-                duree = _md_clean(f.get("duree", ""))
-                msg += f"{i}. 📘 *{titre}*\n   🏫 {org}"
-                if duree:
-                    msg += f" · ⏱️ {duree}"
-                if cout:
-                    msg += f" · 💶 {cout}"
-                msg += "\n"
-                _lk = _offer_link(url, session.get("channel", "telegram"))
-                if _lk:
-                    msg += f"   {_lk}\n"
-                if f["_avis"]:
-                    msg += f"   ⚠️ {f['_avis']}\n"
-                # On ne laisse pas « appel ouvert » à côté de « vérifie que c'est ouvert ».
-                if f.get("raison") and not (f["_avis"] and re.search(r"\bouvert", str(f["raison"]), re.I)):
-                    msg += f"   💬 {_md_clean(f.get('raison', ''))}\n"
-                msg += "\n"
-            if r.get("conseil"):
-                msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n\n"
-            if not forms:
-                msg = (f"Je n'ai rien trouvé de vérifiable pour « {_md_clean(domaine)[:40]} ».\n\n"
-                       "Je préfère ne rien te proposer plutôt que d'inventer un cours qui n'existe pas. "
-                       "Précise le domaine (`/formations cybersécurité`), ou envoie-moi le lien du "
-                       "catalogue qui t'intéresse et je lis la page.")
+        r = await call_groq(system, prompt, temperature=0.2, max_tokens=1300)
+        forms = r.get("formations", [])
+        # Garde-fou déterministe : on ne garde que ce qui est VRAIMENT dans les sources.
+        # Sinon le modèle invente des cours plausibles et les attribue à un vrai organisme.
+        _src_txt = _fold_txt(" ".join(
+            f"{x.get('title','')} {x.get('content','')} {x.get('url','')}" for x in (grounded or [])))
+        _src_urls = {str(x.get("url") or "").strip() for x in (grounded or []) if x.get("url")}
+        _avant = len(forms)
+        forms = [f for f in forms if _formation_ancree(f, _src_txt, _src_urls)]
+        if _avant and not forms:
+            logger.info(f"[formations] {_avant} proposition(s) non ancrée(s) dans les sources, écartées")
+        _avis = {str(x.get("url") or "").strip(): x["_a_verifier"] for x in grounded if x.get("_a_verifier")}
+        for f in forms:
+            f["_avis"] = _avis.get(str(f.get("url") or "").strip(), "")
+        # Ce qu'on a pu vérifier d'abord, puis le gratuit.
+        forms = sorted(forms, key=lambda f: (bool(f["_avis"]), "gratuit" not in str(f.get("cout", "")).lower()))
+        # Si la personne a demandé du GRATUIT, on ne lui propose pas du payant.
+        # Retour terrain : « une formation gratuite en hacking » renvoyait une certification Cisco payante.
+        if re.search(r"\bgratuit\w*\b|\bsans\s+payer\b|\bfree\b|\bpas\s+(cher|payant)\b", domaine.lower()):
+            _libres = [f for f in forms if "gratuit" in str(f.get("cout", "")).lower()]
+            if _libres:
+                forms = _libres
+        # Mémoire de la liste : sans elle, « il y a des certificats à la fin ? » relançait une
+        # recherche avec la QUESTION comme requête, et renvoyait des formations sans rapport.
+        session["last_liste"] = {
+            "type": "formations", "sujet": domaine[:80],
+            "titres": [str(f.get("titre", ""))[:70] for f in forms[:5] if f.get("titre")],
+            "ts": now,
+        }
+        msg = f"🎓 *Formations pour te distinguer · {_md_clean(domaine)[:40]}*\n━━━━━━━━━━━━━━━━━━\n\n"
+        for i, f in enumerate(forms[:5], 1):
+            titre = _md_clean(_coupe_lisible(str(f.get("titre") or "").strip(" -–—|"), 90))
+            org = _md_clean(f.get("organisme", ""))
+            url = _lien_verifie(str(f.get("url", "")).replace("*", "").replace("`", ""), grounded)
+            cout = _md_clean(f.get("cout", ""))
+            duree = _md_clean(f.get("duree", ""))
+            msg += f"{i}. 📘 *{titre}*\n   🏫 {org}"
+            if duree:
+                msg += f" · ⏱️ {duree}"
+            if cout:
+                msg += f" · 💶 {cout}"
+            msg += "\n"
+            _lk = _offer_link(url, session.get("channel", "telegram"))
+            if _lk:
+                msg += f"   {_lk}\n"
+            if f["_avis"]:
+                msg += f"   ⚠️ {f['_avis']}\n"
+            # On ne laisse pas « appel ouvert » à côté de « vérifie que c'est ouvert ».
+            if f.get("raison") and not (f["_avis"] and re.search(r"\bouvert", str(f["raison"]), re.I)):
+                msg += f"   💬 {_md_clean(f.get('raison', ''))}\n"
+            msg += "\n"
+        if r.get("conseil"):
+            msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n\n"
+        if not forms:
+            msg = (f"Je n'ai rien trouvé de vérifiable pour « {_md_clean(domaine)[:40]} ».\n\n"
+                   "Je préfère ne rien te proposer plutôt que d'inventer un cours qui n'existe pas. "
+                   "Dis-le autrement (« formation en gestion », « apprendre la soudure »), ou envoie-moi le lien du "
+                   "catalogue qui t'intéresse et je lis la page.")
+        else:
+            msg += "🌐 _Vérifie les infos sur les sites officiels._"
+            _boutons_avis(session, "formations")
+    except Exception as e:
+        logger.error(f"formations: {e}")
+        msg = "😕 La recherche de formations a échoué, réessaie."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_profil(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    if profil:
+        ident = profil.get("identite", {})
+        recap = _resume_prefs(profil.get("preferences", {}) or {}).replace(
+            "\n\nTout est correct ? Réponds *Oui* pour lancer, ou *Non* pour recommencer.", "")
+        msg = (f"👤 *Ton profil*\nNom : {ident.get('nom','—')}\n\n" + recap)
+        pp = profil.get("profil_plus", {}) or {}
+        _pp_lab = {"motivation": "🎯 Motivation", "aspiration": "🌟 Aspiration",
+                   "contraintes": "⛓️ Contraintes", "interets": "💡 Centres d'intérêt",
+                   "savoir_etre": "🤝 Savoir-être"}
+        lignes_pp = [f"{lab} : {_md_clean(str(pp[k]))}" for k, lab in _pp_lab.items() if pp.get(k)]
+        if lignes_pp:
+            msg += "\n\n*Ce que j'ai appris de toi au fil de nos échanges :*\n" + "\n".join(lignes_pp)
+        msg += ("\n\n✏️ *Pour corriger*, écris `champ: valeur` · ex. `objectif: travailler`, "
+                "`pays: Canada`, `langue: anglais`, `mots-clés: data, python`.")
+    else:
+        msg = "Aucun profil pour l'instant. Fais /start puis envoie ton CV (PDF, Word ou image)."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_credits(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    code = parts[1].strip() if len(parts) > 1 else ""
+    if not code:
+        bal = _credit_balance(session)
+        msg = (f"🎟️ *Tes crédits : {bal}*\n"
+               "1 crédit = 1 action (analyse CV, score, simulation…) quand ta *limite gratuite du jour* est "
+               "atteinte. Les crédits *ne périment pas*.\n\n"
+               "➕ *Pour en obtenir* : achète un pack → tu reçois un code → tape */credits TON-CODE*.\n"
+               "💡 Tape /offres pour voir les *packs de crédits* (ou l'abonnement illimité).")
+    else:
+        r = credit_store.redeem(code, session.get("user_id"))
+        if not r.get("ok"):
+            raison = {"introuvable": "ce code n'existe pas", "déjà utilisé": "ce code a déjà été utilisé"}.get(
+                r.get("reason"), r.get("reason", "code invalide"))
+            msg = f"❌ Activation impossible : {raison}. Vérifie le code (format CRD-XXXXXXXX) ou /contact."
+        else:
+            n = int(r.get("credits", 0))
+            session["credits"] = _credit_balance(session) + n
+            session_manager.set(session.get("user_id"), session)
+            msg = (f"✅ *+{n} crédits* ajoutés ! 🎟️\nNouveau solde : *{_credit_balance(session)}* crédits.\n"
+                   "Ils se déclenchent automatiquement dès que tu dépasses une limite gratuite.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+# NB : « /code » (activation) ne doit PAS avaler « /codes » (liste admin) — collision de préfixe.
+async def _cmd_premium(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    code = parts[1].strip() if len(parts) > 1 else ""
+    if not code:
+        msg = ("💎 *Activer un abonnement*\nTape */premium TON-CODE* (le code reçu après ton achat).\n\n"
+               "Pas encore d'abonnement ? Tape /offres pour voir les formules.")
+    else:
+        r = premium_store.redeem(code, session.get("user_id"))
+        if not r.get("ok"):
+            raison = {"introuvable": "ce code n'existe pas", "déjà utilisé": "ce code a déjà été utilisé"}.get(
+                r.get("reason"), r.get("reason", "code invalide"))
+            msg = f"❌ Activation impossible : {raison}. Vérifie le code (format PRM-XXXXXXXX) ou contacte-nous via /contact."
+        else:
+            tier = r["tier"]; days = r["days"]
+            exp = _apply_premium(session, tier, days)
+            session_manager.set(session.get("user_id"), session)   # persiste l'abonnement
+            exp_j = exp[:10]
+            if tier == _TIER_TESTEUR:
+                session["testeur_depuis"] = now
+                msg = ("🧪 *Te voilà testeur ou testeuse NexMove.* Merci, sincèrement.\n"
+                       f"Accès complet jusqu'au *{exp_j}* : pas de limite, pas de filigrane.\n\n"
+                       "*Ce qu'on attend de toi, concrètement :*\n"
+                       "Utilise-le pour de vrai, pour TA situation. Et quand quelque chose cloche, "
+                       "dis-le-moi *ici, avec tes mots* — « ça marche pas », « j'ai pas compris », "
+                       "« c'est bizarre ». Pas besoin de commande, je comprends.\n\n"
+                       "👉 Tape `/mission` pour voir les 5 choses les plus utiles à essayer.\n"
+                       "_Un retour qui dit ce qui ne va pas vaut dix compliments._")
             else:
-                msg += "🌐 _Vérifie les infos sur les sites officiels._"
-                _boutons_avis(session, "formations")
-        except Exception as e:
-            logger.error(f"formations: {e}")
-            msg = "😕 La recherche de formations a échoué, réessaie."
+                msg = (f"✅ *Abonnement {_TIER_LABEL.get(tier, tier)} activé !* 🎉\n"
+                       f"Valable jusqu'au *{exp_j}* ({days} jours).\n\n"
+                       "Tu as maintenant l'accès *illimité* (CV, /guide, /simulation) et les alertes étendues.\n"
+                       "Tape /monabo pour ton statut à tout moment.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_abonnement(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    tier = _user_tier(session)
+    if tier == "admin":
+        msg = "👑 *Statut : Admin* · accès illimité."
+    elif tier in _PREMIUM_TIERS:
+        exp = session.get("premium_until", "")[:10]
+        msg = (f"💎 *Abonnement {_TIER_LABEL.get(tier, tier)}* · actif jusqu'au *{exp}*.\n"
+               "Accès illimité (CV, /guide, /simulation) + alertes étendues.\n"
+               "_Pense à réactiver un code avant l'échéance pour ne pas perdre l'accès._")
+    else:
+        msg = ("🆓 *Statut : Gratuit.*\nTu profites des bases (1 CV/jour, veille à la demande, 1 alerte…).\n\n"
+               "💎 Passe en Premium pour l'illimité : tape /offres, puis active ton code avec /premium.")
+    msg += f"\n🎟️ Crédits : *{_credit_balance(session)}* (1 crédit = 1 action hors quota · /credits)."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_testeur(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    inscrit, raison = _rejoindre_testeur(session)
+    if inscrit:
+        msg = ("✅ *C'est noté : tu es testeur.*\n━━━━━━━━━━━━━━━━━━\n\n"
+               f"Tout est ouvert pour toi jusqu'au *{_lancement_fin_fr()}* : CV, /guide, "
+               "/simulation, /chances, veille — sans quota, sans filigrane.\n\n"
+               "*Ce que j'attends, et rien de plus* : quand quelque chose ne marche pas, "
+               "ou que ma réponse te paraît à côté, dis-le-moi sur le moment. Deux mots "
+               "suffisent — « ça marche pas », « j'ai pas compris ». Pas de formulaire.\n\n"
+               "Tape */mission* pour voir ce qui est neuf et mérite un essai.\n"
+               "_Tu peux arrêter quand tu veux : /contact._")
+    elif raison == "deja_testeur":
+        n = _lancement_jours()
+        msg = ("🧪 *Tu es déjà testeur* — rien à refaire.\n\n"
+               f"Accès complet jusqu'au *{_lancement_fin_fr()}*"
+               + (f" (encore {n} jour{'s' if n > 1 else ''}).\n\n" if n > 0 else ".\n\n")
+               + "Du neuf à essayer ? Tape */mission*.")
+    elif raison == "deja_mieux":
+        msg = ("👍 Ton abonnement actuel va *plus loin* que l'offre de lancement : je n'y touche pas.\n\n"
+               "Tes retours restent les bienvenus — dis-moi simplement quand quelque chose coince.")
+    else:
+        msg = ("⏳ *L'offre de lancement est terminée* "
+               f"(elle courait jusqu'au {_lancement_fin_fr()}).\n\n"
+               "Les formules et les packs de crédits sont dans /offres. "
+               "Et tes retours comptent toujours : /retour.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_tarifs(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Les formules restent affichées pendant le lancement : on annonce une gratuité
+    # DATÉE, pas un produit gratuit. Après le 1er mars, ce bloc disparaît tout seul.
+    formules = ("*Premium* · CV, /guide et /simulation *illimités*, veille quotidienne, 10 alertes.\n"
+                "*Pro* · tout Premium + sources premium, alertes illimitées, relecture.\n\n"
+                "🎟️ *Pas envie d'abonnement ?* Prends un *pack de crédits* : 1 crédit = 1 action (CV, score, "
+                "simulation…) quand ta limite gratuite est atteinte. Ils ne périment pas → /credits.\n\n"
+                "👉 Récupère ton code, puis tape */premium TON-CODE* (abonnement) ou */credits TON-CODE* (pack).\n"
+                "Besoin d'aide ? Tape /contact.")
+    if _lancement_actif() and _est_testeur(session):
+        n = _lancement_jours()
+        msg = (f"🧪 *Tu es testeur : tout est déjà ouvert* jusqu'au *{_lancement_fin_fr()}*"
+               + (f" (encore {n} jour{'s' if n > 1 else ''})" if n > 0 else "") + ".\n\n"
+               "Rien à acheter d'ici là. Pour information, voici ce qui s'appliquera ensuite :\n\n"
+               + formules)
+    elif _lancement_actif():
+        msg = (f"🎁 *Tout est gratuit jusqu'au {_lancement_fin_fr()}*\n━━━━━━━━━━━━━━━━━━\n\n"
+               "Pas de version bridée, pas de carte bancaire : CV, /guide, /simulation, "
+               "/chances, veille — *tout*, sans quota.\n\n"
+               "*En échange, une seule chose* : accepter d'être testeur. Quand quelque chose "
+               "ne marche pas ou que ma réponse tombe à côté, tu me le dis sur le moment. "
+               "Deux mots suffisent. Pas de formulaire, pas de réunion.\n\n"
+               "👉 Tape */testeur* pour accepter.\n\n"
+               f"_Après le {_lancement_fin_fr()}, les quotas gratuits reprennent et "
+               "voici ce qui s'applique :_\n\n" + formules)
+    else:
+        msg = "💎 *Passe au niveau supérieur*\n\n" + formules
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_parrainage(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    code = referral_store.code_for(session.get("user_id"))
+    n = referral_store.count_completed(session.get("user_id"))
+    reste = REFERRAL_GOAL - (n % REFERRAL_GOAL) if (n % REFERRAL_GOAL) else REFERRAL_GOAL
+    lien = f"https://t.me/{BOT_USERNAME}?start={code}" if BOT_USERNAME else ""
+    msg = ("🎁 *Parraine, gagne du Premium !*\n"
+           f"Invite *{REFERRAL_GOAL}* amis qui créent leur profil → *{REFERRAL_REWARD_DAYS} jours Premium* offerts (à chaque palier).\n\n"
+           + (f"🔗 Ton lien à partager : {lien}\n" if lien else f"Ton code : *{code}* · ton ami tape */start {code}* au 1er message.\n")
+           + f"\n✅ Filleuls validés : *{n}* · plus que *{reste}* pour la prochaine récompense.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_banniere(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if low.startswith("/profil"):
-        profil = session.get("profil", {}) or {}
-        if profil:
-            ident = profil.get("identite", {})
-            recap = _resume_prefs(profil.get("preferences", {}) or {}).replace(
-                "\n\nTout est correct ? Réponds *Oui* pour lancer, ou *Non* pour recommencer.", "")
-            msg = (f"👤 *Ton profil*\nNom : {ident.get('nom','—')}\n\n" + recap)
-            pp = profil.get("profil_plus", {}) or {}
-            _pp_lab = {"motivation": "🎯 Motivation", "aspiration": "🌟 Aspiration",
-                       "contraintes": "⛓️ Contraintes", "interets": "💡 Centres d'intérêt",
-                       "savoir_etre": "🤝 Savoir-être"}
-            lignes_pp = [f"{lab} : {_md_clean(str(pp[k]))}" for k, lab in _pp_lab.items() if pp.get(k)]
-            if lignes_pp:
-                msg += "\n\n*Ce que j'ai appris de toi au fil de nos échanges :*\n" + "\n".join(lignes_pp)
-            msg += ("\n\n✏️ *Pour corriger*, écris `champ: valeur` · ex. `objectif: travailler`, "
-                    "`pays: Canada`, `langue: anglais`, `mots-clés: data, python`.")
+    parts = t.split(maxsplit=2)
+    sous = parts[1].lower() if len(parts) > 1 else ""
+    hui = datetime.now(timezone.utc).date().isoformat()
+    if sous in ("retirer", "retire", "supprimer") and len(parts) > 2:
+        bid = re.sub(r"[^0-9]", "", parts[2])
+        ok = opp_store.banniere_retirer(int(bid)) if bid else False
+        msg = (f"🗑️ Bannière #{bid} retirée de la rotation."
+               if ok else f"Aucune bannière #{bid or '?'} à retirer. `/banniere` liste les ids.")
+    elif sous in ("valider", "publier") and len(parts) > 2:
+        bid = re.sub(r"[^0-9]", "", parts[2])
+        ok = opp_store.banniere_valider(int(bid)) if bid else False
+        msg = (f"✅ Bannière #{bid} publiée : elle entre dans la rotation de la vitrine "
+               "(cache de 30 minutes au plus)."
+               if ok else f"Aucune bannière #{bid or '?'} à valider. `/banniere` liste les ids.")
+    elif sous in ("rafraichir", "rafraîchir", "chercher", "refresh"):
+        # Lance maintenant ce que fait le cron, et montre le résultat. Sans ça, une
+        # file vide ne disait pas si le cron avait tourné, échoué ou rien trouvé.
+        # `/banniere rafraichir Canada, Luxembourg` cherche ces pays-là ; sans argument,
+        # c'est le balayage du cron.
+        demandes = [p for p in re.split(r"[,;]| et ", parts[2]) if p.strip()] if len(parts) > 2 else None
+        r = await _banniere_rafraichir(demandes)
+        if r.get("note") == "file pleine":
+            msg = f"🎏 File pleine ({r['file']}). Rien cherché : retire ou laisse expirer."
+        elif r["ajoutees"]:
+            msg = (f"🎏 *{r['ajoutees']} programme(s) trouvé(s)* "
+                   f"({', '.join(r['cherches'])}) :\n"
+                   + "\n".join(f"• {d}" for d in r["details"])
+                   + ("\n\n_Pas encore publiés : vérifie chaque date sur la page de "
+                      "l'organisme, puis `/banniere valider <id>`._" if r.get("a_valider") else ""))
         else:
-            msg = "Aucun profil pour l'instant. Fais /start puis envoie ton CV (PDF, Word ou image)."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/credits") or low.startswith("/credit") or low.startswith("/mescredits"):
-        parts = t.split(maxsplit=1)
-        code = parts[1].strip() if len(parts) > 1 else ""
-        if not code:
-            bal = _credit_balance(session)
-            msg = (f"🎟️ *Tes crédits : {bal}*\n"
-                   "1 crédit = 1 action (analyse CV, score, simulation…) quand ta *limite gratuite du jour* est "
-                   "atteinte. Les crédits *ne périment pas*.\n\n"
-                   "➕ *Pour en obtenir* : achète un pack → tu reçois un code → tape */credits TON-CODE*.\n"
-                   "💡 Tape /offres pour voir les *packs de crédits* (ou l'abonnement illimité).")
+            suiv = ", ".join(r.get("suivants") or []) or "d'autres pays"
+            msg = (f"🎏 Recherche faite sur *{', '.join(r['cherches']) or 'aucun pays'}* : "
+                   "rien de vérifiable trouvé.\n\n"
+                   "C'est un résultat normal en fin d'année : beaucoup d'appels 2027 ne sont "
+                   f"pas encore publiés. Prochain passage : *{suiv}*.\n\n"
+                   "Pour chercher ailleurs tout de suite : "
+                   "`/banniere rafraichir Canada, Luxembourg, Brésil`.")
+    elif sous in ("ajouter", "ajout") and len(parts) > 2:
+        # Saisie manuelle : pays | titre | url | date limite [| date d'ouverture].
+        # Le Propriétaire vérifie une source mieux qu'un cron : ce qu'il ajoute est
+        # publié directement.
+        ch = [c.strip() for c in parts[2].split("|")]
+        if len(ch) not in (4, 5):
+            msg = ("🎏 *Ajouter une bannière*\n"
+                   "`/banniere ajouter Pays | Nom du programme | URL | AAAA-MM-JJ`\n"
+                   "Pour un programme *à venir*, ajoute la date d'ouverture :\n"
+                   "`/banniere ajouter Pays | Nom | URL | date limite | date d'ouverture`\n\n"
+                   "_Exemple :_\n"
+                   "`/banniere ajouter Turquie | Türkiye Bursları 2027 | "
+                   "https://... | 2027-02-20 | 2027-01-10`\n\n"
+                   "Relève les dates sur la page de l'organisme lui-même, pas sur un site "
+                   "qui recense des bourses. Le bandeau disparaît tout seul après la date "
+                   "limite.")
         else:
-            r = credit_store.redeem(code, session.get("user_id"))
-            if not r.get("ok"):
-                raison = {"introuvable": "ce code n'existe pas", "déjà utilisé": "ce code a déjà été utilisé"}.get(
-                    r.get("reason"), r.get("reason", "code invalide"))
-                msg = f"❌ Activation impossible : {raison}. Vérifie le code (format CRD-XXXXXXXX) ou /contact."
+            pays, titre, url, fin = ch[:4]
+            ouv = ch[4] if len(ch) == 5 else ""
+            phrase = _banniere_phrase(pays, titre, fin, ouv)
+            if not phrase:
+                msg = ("❌ Refusé : il faut un pays, un titre et des dates lisibles au format "
+                       "*AAAA-MM-JJ* — et l'ouverture, si tu en mets une, avant la clôture.")
+            elif fin < hui:
+                msg = f"❌ Refusé : le {_date_fr_courte(fin)} est déjà passé."
+            elif not url.startswith(("http://", "https://")):
+                msg = "❌ Refusé : il faut l'URL de la source (elle sera citée publiquement)."
             else:
-                n = int(r.get("credits", 0))
-                session["credits"] = _credit_balance(session) + n
-                session_manager.set(session.get("user_id"), session)
-                msg = (f"✅ *+{n} crédits* ajoutés ! 🎟️\nNouveau solde : *{_credit_balance(session)}* crédits.\n"
-                       "Ils se déclenchent automatiquement dès que tu dépasses une limite gratuite.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    # NB : « /code » (activation) ne doit PAS avaler « /codes » (liste admin) — collision de préfixe.
-    if (low.startswith("/premium") or low.startswith("/activer")
-            or (low.startswith("/code") and not low.startswith("/codes"))):
-        parts = t.split(maxsplit=1)
-        code = parts[1].strip() if len(parts) > 1 else ""
-        if not code:
-            msg = ("💎 *Activer un abonnement*\nTape */premium TON-CODE* (le code reçu après ton achat).\n\n"
-                   "Pas encore d'abonnement ? Tape /offres pour voir les formules.")
-        else:
-            r = premium_store.redeem(code, session.get("user_id"))
-            if not r.get("ok"):
-                raison = {"introuvable": "ce code n'existe pas", "déjà utilisé": "ce code a déjà été utilisé"}.get(
-                    r.get("reason"), r.get("reason", "code invalide"))
-                msg = f"❌ Activation impossible : {raison}. Vérifie le code (format PRM-XXXXXXXX) ou contacte-nous via /contact."
-            else:
-                tier = r["tier"]; days = r["days"]
-                exp = _apply_premium(session, tier, days)
-                session_manager.set(session.get("user_id"), session)   # persiste l'abonnement
-                exp_j = exp[:10]
-                if tier == _TIER_TESTEUR:
-                    session["testeur_depuis"] = now
-                    msg = ("🧪 *Te voilà testeur ou testeuse NexMove.* Merci, sincèrement.\n"
-                           f"Accès complet jusqu'au *{exp_j}* : pas de limite, pas de filigrane.\n\n"
-                           "*Ce qu'on attend de toi, concrètement :*\n"
-                           "Utilise-le pour de vrai, pour TA situation. Et quand quelque chose cloche, "
-                           "dis-le-moi *ici, avec tes mots* — « ça marche pas », « j'ai pas compris », "
-                           "« c'est bizarre ». Pas besoin de commande, je comprends.\n\n"
-                           "👉 Tape `/mission` pour voir les 5 choses les plus utiles à essayer.\n"
-                           "_Un retour qui dit ce qui ne va pas vaut dix compliments._")
-                else:
-                    msg = (f"✅ *Abonnement {_TIER_LABEL.get(tier, tier)} activé !* 🎉\n"
-                           f"Valable jusqu'au *{exp_j}* ({days} jours).\n\n"
-                           "Tu as maintenant l'accès *illimité* (CV, /guide, /simulation) et les alertes étendues.\n"
-                           "Tape /monabo pour ton statut à tout moment.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/monabo") or low.startswith("/monabonnement") or low.startswith("/statut"):
-        tier = _user_tier(session)
-        if tier == "admin":
-            msg = "👑 *Statut : Admin* · accès illimité."
-        elif tier in _PREMIUM_TIERS:
-            exp = session.get("premium_until", "")[:10]
-            msg = (f"💎 *Abonnement {_TIER_LABEL.get(tier, tier)}* · actif jusqu'au *{exp}*.\n"
-                   "Accès illimité (CV, /guide, /simulation) + alertes étendues.\n"
-                   "_Pense à réactiver un code avant l'échéance pour ne pas perdre l'accès._")
-        else:
-            msg = ("🆓 *Statut : Gratuit.*\nTu profites des bases (1 CV/jour, veille à la demande, 1 alerte…).\n\n"
-                   "💎 Passe en Premium pour l'illimité : tape /offres, puis active ton code avec /premium.")
-        msg += f"\n🎟️ Crédits : *{_credit_balance(session)}* (1 crédit = 1 action hors quota · /credits)."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/testeur") or low.startswith("/tester"):
-        inscrit, raison = _rejoindre_testeur(session)
-        if inscrit:
-            msg = ("✅ *C'est noté : tu es testeur.*\n━━━━━━━━━━━━━━━━━━\n\n"
-                   f"Tout est ouvert pour toi jusqu'au *{_lancement_fin_fr()}* : CV, /guide, "
-                   "/simulation, /chances, veille — sans quota, sans filigrane.\n\n"
-                   "*Ce que j'attends, et rien de plus* : quand quelque chose ne marche pas, "
-                   "ou que ma réponse te paraît à côté, dis-le-moi sur le moment. Deux mots "
-                   "suffisent — « ça marche pas », « j'ai pas compris ». Pas de formulaire.\n\n"
-                   "Tape */mission* pour voir ce qui est neuf et mérite un essai.\n"
-                   "_Tu peux arrêter quand tu veux : /contact._")
-        elif raison == "deja_testeur":
-            n = _lancement_jours()
-            msg = ("🧪 *Tu es déjà testeur* — rien à refaire.\n\n"
-                   f"Accès complet jusqu'au *{_lancement_fin_fr()}*"
-                   + (f" (encore {n} jour{'s' if n > 1 else ''}).\n\n" if n > 0 else ".\n\n")
-                   + "Du neuf à essayer ? Tape */mission*.")
-        elif raison == "deja_mieux":
-            msg = ("👍 Ton abonnement actuel va *plus loin* que l'offre de lancement : je n'y touche pas.\n\n"
-                   "Tes retours restent les bienvenus — dis-moi simplement quand quelque chose coince.")
-        else:
-            msg = ("⏳ *L'offre de lancement est terminée* "
-                   f"(elle courait jusqu'au {_lancement_fin_fr()}).\n\n"
-                   "Les formules et les packs de crédits sont dans /offres. "
-                   "Et tes retours comptent toujours : /retour.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/offres") or low.startswith("/tarifs") or low.startswith("/abonnement"):
-        # Les formules restent affichées pendant le lancement : on annonce une gratuité
-        # DATÉE, pas un produit gratuit. Après le 1er mars, ce bloc disparaît tout seul.
-        formules = ("*Premium* · CV, /guide et /simulation *illimités*, veille quotidienne, 10 alertes.\n"
-                    "*Pro* · tout Premium + sources premium, alertes illimitées, relecture.\n\n"
-                    "🎟️ *Pas envie d'abonnement ?* Prends un *pack de crédits* : 1 crédit = 1 action (CV, score, "
-                    "simulation…) quand ta limite gratuite est atteinte. Ils ne périment pas → /credits.\n\n"
-                    "👉 Récupère ton code, puis tape */premium TON-CODE* (abonnement) ou */credits TON-CODE* (pack).\n"
-                    "Besoin d'aide ? Tape /contact.")
-        if _lancement_actif() and _est_testeur(session):
-            n = _lancement_jours()
-            msg = (f"🧪 *Tu es testeur : tout est déjà ouvert* jusqu'au *{_lancement_fin_fr()}*"
-                   + (f" (encore {n} jour{'s' if n > 1 else ''})" if n > 0 else "") + ".\n\n"
-                   "Rien à acheter d'ici là. Pour information, voici ce qui s'appliquera ensuite :\n\n"
-                   + formules)
-        elif _lancement_actif():
-            msg = (f"🎁 *Tout est gratuit jusqu'au {_lancement_fin_fr()}*\n━━━━━━━━━━━━━━━━━━\n\n"
-                   "Pas de version bridée, pas de carte bancaire : CV, /guide, /simulation, "
-                   "/chances, veille — *tout*, sans quota.\n\n"
-                   "*En échange, une seule chose* : accepter d'être testeur. Quand quelque chose "
-                   "ne marche pas ou que ma réponse tombe à côté, tu me le dis sur le moment. "
-                   "Deux mots suffisent. Pas de formulaire, pas de réunion.\n\n"
-                   "👉 Tape */testeur* pour accepter.\n\n"
-                   f"_Après le {_lancement_fin_fr()}, les quotas gratuits reprennent et "
-                   "voici ce qui s'applique :_\n\n" + formules)
-        else:
-            msg = "💎 *Passe au niveau supérieur*\n\n" + formules
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/parrainage") or low.startswith("/parrain") or low.startswith("/invite"):
-        code = referral_store.code_for(session.get("user_id"))
-        n = referral_store.count_completed(session.get("user_id"))
-        reste = REFERRAL_GOAL - (n % REFERRAL_GOAL) if (n % REFERRAL_GOAL) else REFERRAL_GOAL
-        lien = f"https://t.me/{BOT_USERNAME}?start={code}" if BOT_USERNAME else ""
-        msg = ("🎁 *Parraine, gagne du Premium !*\n"
-               f"Invite *{REFERRAL_GOAL}* amis qui créent leur profil → *{REFERRAL_REWARD_DAYS} jours Premium* offerts (à chaque palier).\n\n"
-               + (f"🔗 Ton lien à partager : {lien}\n" if lien else f"Ton code : *{code}* · ton ami tape */start {code}* au 1er message.\n")
-               + f"\n✅ Filleuls validés : *{n}* · plus que *{reste}* pour la prochaine récompense.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/banniere") or low.startswith("/bandeau"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split(maxsplit=2)
-        sous = parts[1].lower() if len(parts) > 1 else ""
-        hui = datetime.now(timezone.utc).date().isoformat()
-        if sous in ("retirer", "retire", "supprimer") and len(parts) > 2:
-            bid = re.sub(r"[^0-9]", "", parts[2])
-            ok = opp_store.banniere_retirer(int(bid)) if bid else False
-            msg = (f"🗑️ Bannière #{bid} retirée de la rotation."
-                   if ok else f"Aucune bannière #{bid or '?'} à retirer. `/banniere` liste les ids.")
-        elif sous in ("valider", "publier") and len(parts) > 2:
-            bid = re.sub(r"[^0-9]", "", parts[2])
-            ok = opp_store.banniere_valider(int(bid)) if bid else False
-            msg = (f"✅ Bannière #{bid} publiée : elle entre dans la rotation de la vitrine "
-                   "(cache de 30 minutes au plus)."
-                   if ok else f"Aucune bannière #{bid or '?'} à valider. `/banniere` liste les ids.")
-        elif sous in ("rafraichir", "rafraîchir", "chercher", "refresh"):
-            # Lance maintenant ce que fait le cron, et montre le résultat. Sans ça, une
-            # file vide ne disait pas si le cron avait tourné, échoué ou rien trouvé.
-            # `/banniere rafraichir Canada, Luxembourg` cherche ces pays-là ; sans argument,
-            # c'est le balayage du cron.
-            demandes = [p for p in re.split(r"[,;]| et ", parts[2]) if p.strip()] if len(parts) > 2 else None
-            r = await _banniere_rafraichir(demandes)
-            if r.get("note") == "file pleine":
-                msg = f"🎏 File pleine ({r['file']}). Rien cherché : retire ou laisse expirer."
-            elif r["ajoutees"]:
-                msg = (f"🎏 *{r['ajoutees']} programme(s) trouvé(s)* "
-                       f"({', '.join(r['cherches'])}) :\n"
-                       + "\n".join(f"• {d}" for d in r["details"])
-                       + ("\n\n_Pas encore publiés : vérifie chaque date sur la page de "
-                          "l'organisme, puis `/banniere valider <id>`._" if r.get("a_valider") else ""))
-            else:
-                suiv = ", ".join(r.get("suivants") or []) or "d'autres pays"
-                msg = (f"🎏 Recherche faite sur *{', '.join(r['cherches']) or 'aucun pays'}* : "
-                       "rien de vérifiable trouvé.\n\n"
-                       "C'est un résultat normal en fin d'année : beaucoup d'appels 2027 ne sont "
-                       f"pas encore publiés. Prochain passage : *{suiv}*.\n\n"
-                       "Pour chercher ailleurs tout de suite : "
-                       "`/banniere rafraichir Canada, Luxembourg, Brésil`.")
-        elif sous in ("ajouter", "ajout") and len(parts) > 2:
-            # Saisie manuelle : pays | titre | url | date limite [| date d'ouverture].
-            # Le Propriétaire vérifie une source mieux qu'un cron : ce qu'il ajoute est
-            # publié directement.
-            ch = [c.strip() for c in parts[2].split("|")]
-            if len(ch) not in (4, 5):
-                msg = ("🎏 *Ajouter une bannière*\n"
-                       "`/banniere ajouter Pays | Nom du programme | URL | AAAA-MM-JJ`\n"
-                       "Pour un programme *à venir*, ajoute la date d'ouverture :\n"
-                       "`/banniere ajouter Pays | Nom | URL | date limite | date d'ouverture`\n\n"
-                       "_Exemple :_\n"
-                       "`/banniere ajouter Turquie | Türkiye Bursları 2027 | "
-                       "https://... | 2027-02-20 | 2027-01-10`\n\n"
-                       "Relève les dates sur la page de l'organisme lui-même, pas sur un site "
-                       "qui recense des bourses. Le bandeau disparaît tout seul après la date "
-                       "limite.")
-            else:
-                pays, titre, url, fin = ch[:4]
-                ouv = ch[4] if len(ch) == 5 else ""
-                phrase = _banniere_phrase(pays, titre, fin, ouv)
-                if not phrase:
-                    msg = ("❌ Refusé : il faut un pays, un titre et des dates lisibles au format "
-                           "*AAAA-MM-JJ* — et l'ouverture, si tu en mets une, avant la clôture.")
-                elif fin < hui:
-                    msg = f"❌ Refusé : le {_date_fr_courte(fin)} est déjà passé."
-                elif not url.startswith(("http://", "https://")):
-                    msg = "❌ Refusé : il faut l'URL de la source (elle sera citée publiquement)."
-                else:
-                    bid = opp_store.banniere_add(pays, titre, phrase, url, hui, fin,
-                                                 origine="admin", ouverture=ouv, statut="publiee")
-                    msg = (f"✅ Bannière #{bid} publiée.\n\n_Aperçu :_\n{phrase}"
-                           if bid else "⚠️ Cette URL est déjà dans la file.")
-        else:
-            liste = opp_store.banniere_liste()
-            if not liste:
-                msg = ("🎏 *Bannières* — la file est vide.\n\n"
-                       "La vitrine affiche alors seulement son relevé officiel intégré "
-                       "(Campus France, Parcoursup). C'est correct : mieux vaut peu qu'une "
-                       "échéance périmée.\n\n"
-                       "`/banniere rafraichir` lance une recherche maintenant · "
-                       "`/banniere rafraichir Canada, Brésil` cherche ces pays-là.\n"
-                       "`/banniere ajouter …` pour en mettre une à la main.")
-            else:
-                lignes = []
-                for b in liste:
-                    if b["fin"] < hui:
-                        etat = "⌛ expirée"
-                    elif b["statut"] != "publiee":
-                        etat = "🔎 à valider"
-                    elif b["ouverture"] and b["ouverture"] > hui:
-                        etat = "🕒 annoncée"
-                    else:
-                        etat = "🔄 en rotation"
-                    fen = (f"du {_date_fr_courte(b['ouverture'])} au {_date_fr_courte(b['fin'])}"
-                           if b["ouverture"] else f"jusqu'au {_date_fr_courte(b['fin'])}")
-                    lignes.append(f"`#{b['id']}` {etat} · *{b['pays']}* · {b['titre'][:50]}\n"
-                                  f"     {fen} · {b['origine']}")
-                pays_distincts = len({b["pays"] for b in liste
-                                      if b["fin"] >= hui and b["statut"] == "publiee"})
-                msg = ("🎏 *Bannières de la vitrine*\n━━━━━━━━━━━━━━━━━━\n\n"
-                       + "\n".join(lignes)
-                       + f"\n\n{pays_distincts} pays publiés. Les programmes ouverts défilent "
-                         "d'abord, échéance la plus proche en tête, puis ceux annoncés ; les "
-                         "pays alternent. Chacun sort seul à sa date limite.\n\n"
-                         "`/banniere valider <id>` · `/banniere retirer <id>`\n"
-                         "`/banniere rafraichir [pays, pays]` · `/banniere ajouter …`")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/gencodes"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split()
-        tier = parts[1].lower() if len(parts) > 1 else ""
-        days = int(re.sub(r"[^0-9]", "", parts[2]) or 0) if len(parts) > 2 else 0
-        count = int(re.sub(r"[^0-9]", "", parts[3]) or 0) if len(parts) > 3 else 0
-        if tier not in _PREMIUM_TIERS + (_TIER_TESTEUR,) or days <= 0 or not (1 <= count <= 500):
-            msg = ("🧰 *Génération de codes* (admin)\n`/gencodes <premium|pro|vip|testeur> <jours> <nombre>`\n"
-                   "Ex : `/gencodes premium 30 50` → 50 codes Premium de 30 jours.\n"
-                   "Ex : `/gencodes testeur 60 10` → 10 codes *Testeur* de 60 jours.\n"
-                   "_Testeur = même confort que Premium, mais le bot le sait : il demande un retour "
-                   "au bon moment et compte ses retours dans `/rapport`._\n"
-                   "Suivi : `/codes` · `/codes valides` · `/codes utilises`\n"
-                   f"État actuel : {premium_store.stats()}")
-        else:
-            codes = premium_store.create_codes(tier, days, count, batch=now[:10])
-            entete = f"{len(codes)} codes {tier} / {days} j :"
-            if len(codes) <= 25:
-                msg = f"✅ {entete}\n" + "\n".join(f"`{c}`" for c in codes)
-            else:
-                data = (entete + "\n" + "\n".join(codes)).encode("utf-8")
-                await deliver_file(session, f"codes_{tier}_{days}j_{now[:10]}.txt", data, f"🧾 {entete}")
-                msg = f"✅ {len(codes)} codes générés (envoyés en fichier). État : {premium_store.stats()}"
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/codes"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = low.split()
-        filtre = parts[1] if len(parts) > 1 else ""
-        status = "used" if filtre in ("used", "utilises", "utilisés", "u") else \
-                 "unused" if filtre in ("unused", "valides", "libres", "restants", "v") else None
-        st = premium_store.stats()
-        used_n = st.get("used", 0); free_n = st.get("unused", 0)
-        codes = premium_store.list_codes(status=status, limit=200)
-        titre = ("✅ *Codes VALIDES (non utilisés)*" if status == "unused" else
-                 "🔴 *Codes déjà utilisés*" if status == "used" else "🧾 *Tous les codes premium*")
-        lignes = [titre, f"_Total : {free_n} valides · {used_n} utilisés._", ""]
-        for c in codes[:40]:
-            if c["status"] == "used":
-                qui = str(c.get("used_by") or "?")
-                quand = str(c.get("used_at") or "")[:10]
-                lignes.append(f"🔴 `{c['code']}` · {c['tier']}/{c['days']}j · par {qui} le {quand}")
-            else:
-                lignes.append(f"✅ `{c['code']}` · {c['tier']}/{c['days']}j · libre")
-        if not codes:
-            lignes.append("_(aucun code)_")
-        elif len(codes) > 40:
-            lignes.append(f"\n… et {len(codes) - 40} autres. Astuce : `/codes valides` ou `/codes utilises`.")
-        if status is None:
-            lignes.append("\n💡 `/codes valides` · `/codes utilises`")
-        msg = "\n".join(lignes)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/gencredits"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        parts = t.split()
-        credits = int(re.sub(r"[^0-9]", "", parts[1]) or 0) if len(parts) > 1 else 0
-        count = int(re.sub(r"[^0-9]", "", parts[2]) or 0) if len(parts) > 2 else 0
-        if credits <= 0 or not (1 <= count <= 500):
-            msg = ("🎟️ *Génération de codes de crédits* (admin)\n`/gencredits <crédits_par_code> <nombre>`\n"
-                   "Ex : `/gencredits 10 50` → 50 codes de 10 crédits.\n"
-                   f"État actuel : {credit_store.stats()}")
-        else:
-            codes = credit_store.create_codes(credits, count, batch=now[:10])
-            entete = f"{len(codes)} codes de {credits} crédits :"
-            if len(codes) <= 25:
-                msg = f"✅ {entete}\n" + "\n".join(f"`{c}`" for c in codes)
-            else:
-                data = (entete + "\n" + "\n".join(codes)).encode("utf-8")
-                await deliver_file(session, f"credits_{credits}_{now[:10]}.txt", data, f"🧾 {entete}")
-                msg = f"✅ {len(codes)} codes générés (envoyés en fichier). État : {credit_store.stats()}"
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/mission") or low.startswith("/missions"):
-        # « Teste comme un sadique » n'est pas une consigne : personne ne sait par où commencer.
-        # Cinq tâches précises, cochées au fur et à mesure, donnent un cadre et des retours
-        # comparables entre testeurs.
-        faites = set(session.get("missions_faites") or [])
-        for cle, fait in (("cv", session.get("cv_parsed")),
-                          ("orientation", bool((_orient_memo(session) or {}).get("riasec"))),
-                          ("recherche", bool(session.get("last_offers")))):
-            if fait:
-                faites.add(cle)
-        session["missions_faites"] = sorted(faites)
-        _m = [("cv", "Envoie ton *vrai* CV", "il doit retrouver ton nom, tes diplômes et tes compétences sans erreur"),
-              ("orientation", "Fais le test d'orientation", "`/testorientation` · puis dis si le résultat te ressemble"),
-              ("recherche", "Cherche une opportunité qui t'intéresse vraiment", "pas un exemple : ta vraie recherche"),
-              ("langage", "Parle-lui mal exprès", "phrase coupée, faute de frappe, argot, demande vague — c'est là qu'on apprend le plus"),
-              ("casse", "Trouve une réponse à côté de la plaque", "quand tu en trouves une, dis-le tout de suite : « ça n'a rien à voir »")]
-        lignes = ["🧪 *Ta mission de testeur* — cinq choses, dans l'ordre que tu veux.", ""]
-        for cle, titre, detail in _m:
-            coche = "✅" if cle in faites else "⬜"
-            lignes.append(f"{coche} *{titre}*\n   _{detail}_")
-        lignes.append("")
-        lignes.append(f"*{len(faites & {c for c, _, _ in _m})}/5 faites.*")
-        lignes.append("\n💬 À tout moment, dis-moi en français ce qui cloche : « ça marche pas », "
-                      "« j'ai pas compris », « c'est bizarre ». Pas besoin de commande.")
-        if not _est_testeur(session):
-            lignes.append("\n_(Tu n'as pas de code testeur — la mission marche quand même.)_")
-        msg = "\n".join(lignes)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/rapport") or low.startswith("/bilan"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        # Hebdomadaire par défaut (01/12/2026) : au volume actuel, une journée ne dit rien.
-        # `/rapport jour` ou `/rapport 1` reste possible pour vérifier un correctif précis.
-        _arg = low.split()[1:2]
-        if _arg and _arg[0] in ("jour", "1"):
-            jours = 1
-        elif _arg and _arg[0].isdigit():
-            jours = int(_arg[0])
-        else:
-            jours = 7
-        jours = max(1, min(90, jours))
-        try:
-            texte = _rapport_testeurs(jours)
-            nom = f"nexmove-terrain-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}-{jours}j.md"
-            await deliver_file(session, nom, texte.encode("utf-8"),
-                               f"📋 Rapport terrain · {jours} jour(s)")
-            msg = (f"📋 *Rapport envoyé* ({jours} jour(s)).\n"
-                   "Transmets-le tel quel à qui corrige : les messages sans route y sont déjà au "
-                   "format du jeu d'évaluation.\n\n"
-                   "`/rapport` sept jours (par défaut) · `/rapport 30` un mois · `/rapport jour` la journée.")
-        except Exception as e:
-            msg = _err("la génération du rapport", e)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/recoupements") or low.startswith("/doublons"):
-        # La boucle de progrès du recoupement, et elle passe par un humain.
-        # Le seuil (0,75) a été réglé sur 285 offres relevées un jour donné : honnête, mais
-        # c'est un échantillon. Plutôt que de laisser le système se re-régler tout seul — ce
-        # qui dérive en silence — on montre ses décisions, et le Propriétaire tranche.
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        st = opp_store.stats_recoupements()
-        rows = opp_store.list_recoupements(15)
-        if not st["total"]:
-            msg = ("🔁 *Regroupements entre sources*\n━━━━━━━━━━━━━━━━━━\n\n"
-                   "*Aucun regroupement enregistré pour l'instant.*\n\n"
-                   "_Le journal se remplit quand une même opportunité est trouvée sur "
-                   "plusieurs sites lors d'une recherche. C'est normal qu'il soit vide au "
-                   "début : il faut du trafic réel._")
-        else:
-            moy = st["proximite_moyenne"] or 0
-            mini = st["proximite_min"] or 0
-            msg = (f"🔁 *Regroupements entre sources*\n━━━━━━━━━━━━━━━━━━\n\n"
-                   f"*{st['total']}* regroupements enregistrés · seuil actuel *{SEUIL_RECOUPEMENT:.2f}*\n"
-                   f"Proximité : moyenne *{moy:.2f}* · la plus basse *{mini:.2f}*\n"
-                   f"*{st['proches_du_seuil']}* se sont joués à moins de 0,05 du seuil — "
-                   f"ce sont ceux-là qu'il faut relire.\n\n")
-            if moy >= 0.92 and st["total"] >= 20:
-                msg += ("💡 _Presque tous se jouent très au-dessus du seuil : on pourrait "
-                        "le descendre et regrouper davantage, sans risque mesuré._\n\n")
-            elif st["proches_du_seuil"] > st["total"] // 2 and st["total"] >= 20:
-                msg += ("⚠️ _Plus de la moitié se jouent au ras du seuil : relis-les avant "
-                        "de le descendre._\n\n")
-            for r in rows[:10]:
-                jour = str(r["ts"])[:10]
-                msg += (f"• *{_md_clean(str(r['garde']))[:58]}*\n"
-                        f"   {r['n']} sources · proximité {float(r['proximite'] or 0):.2f} · {jour}\n"
-                        f"   _{_md_clean(str(r['domaines']))[:70]}_\n")
-                if r["fusionnes"]:
-                    msg += f"   ↪︎ {_md_clean(str(r['fusionnes']))[:90]}\n"
-                msg += "\n"
-            msg += ("_Si l'un de ces regroupements est faux, dis-le : on re-règle le seuil "
-                    "sur des cas réels, pas sur un échantillon._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/misses") or low.startswith("/rates") or low.startswith("/incompris") or low.startswith("/loupes"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        rows = _misses_recent(25)
-        _vu = _routage_totaux()
-        _routes = max(0, _vu["vu"] - _vu["sans_route"])
-        _taux = (f"📊 *{_routes}/{_vu['vu']}* messages libres compris (*{_routes / _vu['vu']:.0%}*) "
-                 f"· {_vu['acquit']} bonjour/merci mis de côté.\n"
-                 if _vu["vu"] else
-                 "📊 *Aucun message libre reçu pour l'instant.*\n"
-                 "_Le compteur se remplit dès qu'on écrit au bot en français, sans commande. "
-                 "Une commande tapée avec « / » n'est pas un test de compréhension._\n")
-        if not rows:
-            msg = (_taux + "\n✅ *Aucun message sans route enregistré.*\n"
-                   "_Un message « sans route » = un message de fond auquel aucune action n'a "
-                   "répondu, et auquel le modèle a dû improviser. C'est ce qui coûte des tokens "
-                   "et du délai, et c'est le carburant du jeu d'évaluation._")
-        else:
-            by_kind = {}
-            for r in rows:
-                by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
-            _fams = rt.par_famille([r.get("text") or "" for r in rows])
-            lignes = [_taux,
-                      f"🔎 *Messages sans route* ({len(rows)} récents · {', '.join(f'{k}:{v}' for k,v in by_kind.items())})",
-                      "🗂️ *Par sujet* : " + " · ".join(f"{f} {n}" for f, n in _fams),
-                      "_Chaque ligne = une occasion d'améliorer (mot-clé à ajouter, cas à gérer)._", ""]
-            for r in rows:
-                lignes.append(f"• [{rt.famille(r.get('text') or '')}] {_md_clean(r['text'])[:120]}"
-                              f"  ·  _{r['ts'][11:16]} {r['canal']} · {_etape_lisible(r.get('etape'))}_")
-            lignes.append("\n📋 `/misses jeu` donne ces mêmes messages au format du jeu "
-                          "d'évaluation du routage (`tests/jeu_routage.jsonl`) · "
-                          "`/misses reset` repart d'un compteur propre.")
-            msg = "\n".join(lignes)
-        # Remise à zéro : pour mesurer une fenêtre propre après un changement de routage,
-        # au lieu de comparer à un total qui traîne depuis des semaines.
-        if low.split()[1:2] in (["reset"], ["zero"], ["raz"]):
-            try:
-                opp_store.reset_counters(["routage_vu", "routage_sans_route", "routage_acquit"])
-                _ROUTAGE_VU.update({"vu": 0, "sans_route": 0, "acquit": 0})
-                msg = ("🔄 *Compteurs de routage remis à zéro.*\n"
-                       "Le journal des messages sans route est conservé : c'est lui qui alimente "
-                       "le jeu d'évaluation (`/misses jeu`).")
-            except Exception as e:
-                msg = _err("la remise à zéro des compteurs", e)
-            _push(session, "user", t); _push(session, "assistant", msg)
-            session["derniere_activite"] = now
-            return msg, session
-        # Export : les ratés du terrain sont la SEULE mesure honnête du routage. Les cas
-        # écrits par celui qui code le routeur mesurent sa mémoire, pas la compréhension.
-        if low.split()[1:2] in (["jeu"], ["json"], ["export"]):
-            if not rows:
-                msg = "Aucun raté à exporter."
-            else:
-                lignes = ["Colle ces lignes dans `tests/jeu_routage.jsonl`, "
-                          "remplis `attendu` avec la ou les commandes correctes "
-                          "(`[]` si le conseiller doit répondre lui-même), puis relance "
-                          "`python3 -m pytest tests/test_routage.py -q -s`.", ""]
-                for r in rows:
-                    txt = json.dumps((r.get("text") or "")[:120], ensure_ascii=False)
-                    lignes.append('{"msg": ' + txt + ', "attendu": [], "source": "terrain", '
-                                  + f'"note": "{r["kind"]} · {r["ts"][:10]} · '
-                                  + f'{_etape_lisible(r.get("etape"))} · {rt.famille(r.get("text") or "")}"}}')
-                lignes.insert(1, "Relis chaque ligne avant de la coller : e-mails et numéros sont "
-                                 "masqués, pas les noms. Le dépôt est public.")
-                msg = "\n".join(lignes)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/qualite") or low.startswith("/qualité") or low.startswith("/qc"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        msg = _qualite_report()
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith(("/admin", "/adminhelp", "/console")):
-        # Le mot le plus évident pour chercher le panneau. Il n'existait pas : on tombait sur
-        # l'orchestrateur, qui répondait poliment à côté. Ici c'est un SOMMAIRE, pas des chiffres :
-        # quelqu'un qui tape /admin cherche la liste de ce qu'il peut faire.
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-        else:
-            msg = ("🛠️ *Panneau admin* · tout est en commandes, il n'y a pas d'autre écran.\n\n"
-                   "*Voir où en est le produit*\n"
-                   "`/stats` traction, funnel, rétention · `/srcstats` d'où viennent les gens\n"
-                   "`/misses` taux de compréhension + messages sans route\n"
-                   "   └ `/misses jeu` au format du jeu d'évaluation · `/misses reset` repartir à zéro\n"
-                   "`/qualite` qualité des réponses\n"
-                   "`/ia` quel fournisseur répond, latence, bascules\n\n"
-                   "*Programme testeurs*\n"
-                   "`/rapport` rapport terrain de la semaine (fichier .md) · `/rapport 30` un mois\n"
-                   "`/gencodes testeur 60 10` créer 10 accès testeur de 60 jours\n"
-                   "_Le bot envoie le rapport seul chaque dimanche si le cron est posé (voir `scripts/nex-cron.sh`)._\n\n"
-                   "*Codes*\n"
-                   "`/codes` tous · `/codes valides` libres · `/codes utilises` consommés\n"
-                   "`/gencodes <premium|pro|vip|testeur> <jours> <nombre>` en créer\n"
-                   "`/gencredits <nombre> <lot>` codes de crédits\n\n"
-                   "*Testeurs et messages*\n"
-                   "`/retours` retours reçus · `/repondre <id> <texte>` répondre à un testeur\n"
-                   "`/contacts_log` demandes de contact · `/diffuser <texte>` message à tous\n"
-                   "`/diffuser_log` historique des diffusions\n\n"
-                   "*Offres recruteurs*\n"
-                   "`/annonces` file d'attente · `/annonce_voir <n>` · `/valider <n>` · `/refuser <n>`\n\n"
-                   "*Technique*\n"
-                   "`/version` · `/id` ton chat_id et ton statut · `/setwebhook` recâbler Telegram\n\n"
-                   "_En langage normal aussi : « stats », « codes valides », « les annonces », « valide 3 »._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if (low.startswith("/stats") or low.startswith("/statistiques") or low.startswith("/stat ")
-            or low == "/stat" or low.startswith("/dashboard") or low.startswith("/panel")):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        d = _admin_stats()
-        pc = d["premium_codes"]; cc = d["credit_codes"]
-        spark = "".join("▁▂▃▄▅▆▇█"[min(7, p["n"])] for p in d.get("inscriptions_14j", []))
-        canal = " · ".join(f"{k}:{v}" for k, v in (d.get("par_canal") or {}).items())
-        lignes = [f"📊 *NexMove · traction* (v{d['version']})",
-                  f"👥 Utilisateurs : *{d['users_total']}*",
-                  f"📈 *Funnel :* CV {d['cv_envoyes']} → onboardés {d['onboarded']} → payants *{d['payants_actifs']}*",
-                  f"⚡ Activation : *{d['taux_activation']}%* · Conversion : *{d['taux_conversion']}%* · Rétention 7j : *{d['taux_retention_7j']}%*",
-                  f"🟢 Actifs 7j : *{d['actifs_7j']}* · 🎟️ avec crédits : {d['users_avec_credits']}",
-                  f"🗓️ Inscriptions 14j : {spark}  (total {sum(p['n'] for p in d.get('inscriptions_14j', []))})"]
-        if canal:
-            lignes.append(f"📲 Canal : {canal}")
-        if d.get("par_objectif"):
-            lignes.append("🎯 Objectifs : " + " · ".join(f"{k} {v}" for k, v in d["par_objectif"].items()))
-        if d.get("top_domaines"):
-            lignes.append("🔎 *Demandes* (domaines cherchés) : "
-                          + " · ".join(f"{k} {v}" for k, v in d["top_domaines"].items()))
-        if d.get("reconversions"):
-            lignes.append(f"🧭 Reconversions en cours : *{d['reconversions']}*")
-        if d.get("misses_recents"):
-            lignes.append(f"🔎 Messages non compris (récents) : *{d['misses_recents']}* → /misses pour les voir")
-        lignes += [f"💎 Codes Premium · libres : {pc.get('unused',0)} · utilisés : {pc.get('used',0)}",
-                   f"🎟️ Codes crédits · libres : {cc.get('unused',0)} · utilisés : {cc.get('used',0)}"]
-        if d["sources_marketing"]:
-            lignes.append("\n*Top sources :*")
-            for r in d["sources_marketing"][:8]:
-                lignes.append(f"• `{r['source']}` · {r['total']} users · {r['paid']} payants")
-        lignes.append("\n_Détail attribution : /srcstats · Panel web : nexmove.blvckunlimited.space/admin.html_")
-        msg = "\n".join(lignes)
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/srcstats") or low.startswith("/sources-stats"):
-        if not _is_admin(session):
-            msg = _refus_admin(session)
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        stats = session_manager.sources_stats()
-        if not stats:
-            msg = "📊 Aucune donnée de source pour l'instant."
+                bid = opp_store.banniere_add(pays, titre, phrase, url, hui, fin,
+                                             origine="admin", ouverture=ouv, statut="publiee")
+                msg = (f"✅ Bannière #{bid} publiée.\n\n_Aperçu :_\n{phrase}"
+                       if bid else "⚠️ Cette URL est déjà dans la file.")
+    else:
+        liste = opp_store.banniere_liste()
+        if not liste:
+            msg = ("🎏 *Bannières* — la file est vide.\n\n"
+                   "La vitrine affiche alors seulement son relevé officiel intégré "
+                   "(Campus France, Parcoursup). C'est correct : mieux vaut peu qu'une "
+                   "échéance périmée.\n\n"
+                   "`/banniere rafraichir` lance une recherche maintenant · "
+                   "`/banniere rafraichir Canada, Brésil` cherche ces pays-là.\n"
+                   "`/banniere ajouter …` pour en mettre une à la main.")
         else:
             lignes = []
-            for r in stats[:25]:
-                tx = f"{round(100*r['onboarded']/r['total'])}%" if r["total"] else "0%"
-                lignes.append(f"• `{r['source']}` · {r['total']} users · {r['onboarded']} onbo. ({tx}) · {r['paid']} payants")
-            msg = ("📊 *Attribution par source* (liens `?start=src_...`)\n" + "\n".join(lignes) +
-                   "\n\n_Convention : `src_<persona>_<canal>` (ex. src_etu_tt, src_dip_wa)._")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/moncode"):
-        code = session.get("recovery_code") or profile_store.code_for(session.get("user_id"))
-        if not code and session.get("onboarding_complete"):
-            try:
-                code = profile_store.save(session.get("user_id"), session)
-                session["recovery_code"] = code
-            except Exception as e:
-                logger.error(f"moncode save: {e}")
-        if code:
-            msg = (f"🔐 *Ton code de récupération :* `{code}`\n\n"
-                   f"Depuis un autre appareil ou WhatsApp, tape */moi {code}* pour retrouver ce profil.\n"
-                   "_Je garde toujours ta version la plus complète._")
-        else:
-            msg = "Tu n'as pas encore de profil enregistré. Envoie ton *CV (PDF, Word ou image)* pour démarrer."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/moi"):
-        parts = t.split(maxsplit=1)
-        code = parts[1].strip().upper() if len(parts) > 1 else ""
-        if not code:
-            msg = "Donne ton code après la commande : */moi NEX-XXXXX* (reçu à la fin de ton profil, ou via /moncode)."
-        else:
-            data = profile_store.restore(code, session.get("user_id"))
-            if not data:
-                msg = f"❌ Aucun profil trouvé pour le code *{_md_clean(code)}*. Vérifie-le (format NEX-XXXXX) ou refais /start."
-            else:
-                profil = data.get("profil") or {}
-                session["profil"] = profil
-                session["etape"] = "ACTIF"; session["onboarding_complete"] = True
-                session["cv_parsed"] = True; session["recovery_code"] = code
-                nom = (profil.get("identite") or {}).get("nom") or "—"
-                msg = (f"✅ *Profil restauré* ({_md_clean(code)}) · content de te revoir, {_md_clean(nom)} !\n\n"
-                       + _resume_prefs(profil.get("preferences", {}) or {})
-                       + "\n\nTape /veille pour tes opportunités, ou /menu.")
-                session["_show_menu"] = True
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if (low.startswith("/supprimer") or low.startswith("/supprime") or low.startswith("/supprimé")
-            or low.startswith("/effacer") or low.startswith("/reset") or low.startswith("/purger")):
-        parts = low.split()
-        confirme = len(parts) > 1 and parts[1] in ("confirmer", "confirm", "oui", "yes", "ok")
-        # Action IRRÉVERSIBLE -> on demande confirmation d'abord (sauf si déjà confirmé).
-        if not confirme and not session.get("awaiting_delete_confirm"):
-            session["awaiting_delete_confirm"] = True
-            msg = ("⚠️ *Confirmer la suppression ?*\n"
-                   "Ça efface *définitivement* ton profil, ton CV analysé et ton historique — c'est *irréversible*.\n\n"
-                   "✅ Pour confirmer : tape */supprimer confirmer* (ou réponds *OUI*).\n"
-                   "❌ Pour annuler : réponds *NON* (ou ignore ce message).")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        # Effacement RÉEL (v3.97) : avant, on ne vidait que le blob de session — le profil
-        # portable (/moncode), les candidatures, les messages et les fichiers déposés
-        # survivaient, alors qu'on annonçait « effacées ». Désormais : toutes les tables en
-        # une transaction, + les fichiers du disque.
-        uid = session.get("user_id")
-        try:
-            detail = delete_user_data(uid)
-        except Exception as e:
-            logger.error(f"[rgpd] échec suppression {uid}: {e}")
-            msg = ("😕 Je n'ai *pas* réussi à effacer tes données à l'instant — je préfère te le dire "
-                   "plutôt que de l'affirmer à tort.\n\nRéessaie dans un moment, ou écris à "
-                   f"{CREATOR_EMAIL} : la demande sera traitée à la main.")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        try:
-            _tool_clear(uid)        # fichiers déposés (CV, PDF) restés sur le disque
-        except Exception as e:
-            logger.warning(f"[rgpd] fichiers {uid}: {e}")
-        logger.info(f"[rgpd] suppression {uid} : {detail or 'aucune donnée'}")
-        cleared = {"user_id": uid, "chat_id": session.get("chat_id"),
-                   "username": session.get("username"), "etape": "WELCOME", "profil": {},
-                   "historique": [], "cv_parsed": False, "cv_file_id": None,
-                   "onboarding_complete": False, "pref_current": None, "derniere_activite": now}
-        msg = ("🗑️ *C'est fait.* Ton profil, ton CV, ton historique, tes candidatures et les fichiers "
-               "que tu m'as envoyés sont supprimés.\n\n"
-               "_Un code promo déjà utilisé reste marqué comme utilisé, sans ton identifiant : "
-               "c'est ce qui empêche qu'il resserve._\n\n"
-               "Fais /start pour repartir de zéro quand tu veux.")
-        cleared["historique"] = [{"role": "assistant", "content": msg, "ts": now}]
-        return msg, cleared
-
-    if low.startswith("/mobilite") or low.startswith("/mobilité"):
-        parts = t.split(maxsplit=1)
-        cible = parts[1].strip() if len(parts) > 1 else ""
-        # Pas de cible et aucun profil exploitable -> on DEMANDE le domaine avant de chercher (qualité).
-        if not cible and _needs_domain(session):
-            session["awaiting_domain"] = True
-            _push(session, "user", t); _push(session, "assistant", _ASK_DOMAIN_MSG); session["derniere_activite"] = now
-            return _ASK_DOMAIN_MSG, session
-        # Conseiller senior : si reconversion détectée (CV ≠ cible), on clarifie AVANT de chercher.
-        if not cible:
-            _rq = _reconv_ask_if_needed(session, t)
-            if _rq:
-                _push(session, "user", t); _push(session, "assistant", _rq); session["derniere_activite"] = now
-                return _rq, session
-            # Mécanisme général : une info cruciale manque ? -> on pose UNE question avant d'agir.
-            _cq = await _clarify_before_search(session, t)
-            if _cq:
-                _push(session, "user", t); _push(session, "assistant", _cq); session["derniere_activite"] = now
-                return _cq, session
-        _vg_ok, _vg_msg = _veille_gate(session)
-        if not _vg_ok:
-            _push(session, "user", t); _push(session, "assistant", _vg_msg); session["derniere_activite"] = now
-            return _vg_msg, session
-        try:
-            seen = set(session.get("seen_urls", []))
-            res = await run_osint(session.get("profil", {}) or {}, cible, session.get("user_id"),
-                                  exclude_urls=seen, alertes=session.get("alertes", []),
-                                  tier=_user_tier(session), channel=session.get("channel", "telegram"),
-                                  session=session)
-            session["_veille_at"] = time.time(); _quota_bump(session, "veille")
-            msg = res.get("message") or "Aucune opportunité trouvée pour le moment."
-            opps = res.get("opportunites", [])
-            for o in opps:
-                u = o.get("url") or o.get("portail_officiel")
-                if u:
-                    seen.add(u)
-            session["seen_urls"] = list(seen)[-60:]
-            _attach_feedback(session, opps, hors_sujet=bool(res.get("_rien_sur_le_sujet")))
-        except Exception as e:
-            logger.error(f"Erreur mobilite: {e}")
-            msg = "😕 L'analyse mobilité a échoué, réessaie dans un instant."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    # « /candidatures » liste le suivi et « /candidature entretien <cible> » met un statut à jour
-    # (plus bas) : les deux partaient ici et préparaient un dossier. Seul le reste est un alias.
-    if low.startswith("/postuler") or (low.startswith("/candidature") and not low.startswith("/candidatures")
-                                       and not _norm_statut((t.split(maxsplit=2) + ["", ""])[1])):
-        parts = t.split(maxsplit=1)
-        cible_desc = parts[1].strip() if len(parts) > 1 else ""
-        profil = session.get("profil", {}) or {}
-        offer_ctx = session.get("offer_ctx") or {}
-        # Pas de cible explicite mais une offre vient d'être analysée -> on candidate à CETTE offre.
-        if not cible_desc and offer_ctx.get("titre"):
-            cible_desc = offer_ctx["titre"]
-        if not profil.get("identite"):
-            msg = "📄 Je dois d'abord connaître ton profil. Fais /start puis envoie ton CV (PDF, Word ou image)."
-        elif not cible_desc:
-            msg = ("✍️ Indique la cible :\n/postuler <poste ou bourse>\n\n"
-                   "Ex : /postuler Analyste SOC chez Orange\n"
-                   "Ex : /postuler Bourse DAAD master cybersécurité")
-        else:
-            try:
-                type_cible = "bourse" if any(k in cible_desc.lower() for k in ("bourse", "scholarship", "master", "phd", "doctorat", "fellowship", "etude", "étude")) else "emploi"
-                # Candidature ADAPTÉE À L'OFFRE : on passe le contexte de l'offre si elle correspond à la cible.
-                _oc = offer_ctx if offer_ctx.get("titre") and not _dom_tokens(offer_ctx["titre"]).isdisjoint(_dom_tokens(cible_desc)) else None
-                _corr = session.pop("_doc_correction", "")   # correction demandée après une 1re génération
-                pack = await generate_pack(profil, cible_desc, type_cible, offer_ctx=_oc, correction=_corr)
-                competences = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))
-                cv_buf = await asyncio.to_thread(build_cv_pdf, profil, pack.get("titre_poste") or cible_desc, pack.get("resume_professionnel", ""), competences, watermark=not _is_premium(session))
-                lm_buf = await asyncio.to_thread(build_letter_pdf, profil, pack.get("lettre_objet") or f"Candidature · {cible_desc}", pack.get("lettre_corps", ""), watermark=not _is_premium(session))
-                nom = _slug(profil.get("identite", {}).get("nom", "candidat"))
-                ok_cv = await deliver_file(session, f"CV_ATS_{nom}.pdf", cv_buf.getvalue(), f"📄 CV *ATS* adapté · {cible_desc[:50]}")
-                ok_lm = await deliver_file(session,f"LM_{nom}.pdf", lm_buf.getvalue(), f"✉️ Lettre de motivation · {cible_desc[:50]}")
-                # On garde le contenu généré pour fournir le Word À LA DEMANDE (moins d'encombrement) et
-                # pour appliquer d'éventuelles CORRECTIONS sans tout refaire.
-                session["_docpack"] = {"cible": cible_desc, "type": type_cible,
-                                       "titre": pack.get("titre_poste") or cible_desc,
-                                       "resume": pack.get("resume_professionnel", ""),
-                                       "objet": pack.get("lettre_objet") or f"Candidature · {cible_desc}",
-                                       "corps": pack.get("lettre_corps", ""), "competences": list(competences)}
-                if ok_cv and ok_lm:
-                    _focus_touch(session, cible_desc, "docs")
-                    _fili = "" if _is_premium(session) else "\n🔒 _Filigrane présent (compte gratuit) · le Premium l'enlève._"
-                    # Alerte DOSSIER INCOMPLET : un recruteur doit pouvoir te joindre. On ne bloque pas
-                    # (les docs sont déjà envoyés), mais on signale les coordonnées absentes à compléter.
-                    _ident = profil.get("identite", {}) or {}
-                    _manque = [lbl for lbl, k in (("e-mail", "email"), ("téléphone", "telephone"), ("ville", "localisation"))
-                               if not str(_ident.get(k, "")).strip()]
-                    _warn = (f"\n\n⚠️ *Coordonnées incomplètes* : il manque {', '.join(_manque)} sur ton CV/lettre — "
-                             "un recruteur ne pourra pas te recontacter. Ajoute-les via `profil` "
-                             "(ex. `email: toi@mail.com`) puis relance `/postuler`.") if _manque else ""
-                    msg = (f"✅ CV adapté + lettre de motivation générés pour : *{_md_clean(cible_desc)}*." + _fili + _warn + "\n\n"
-                           + _ATS_INFO + "\n\n"
-                           "⚠️ Relis et personnalise (dates, détails concrets) avant d'envoyer.\n"
-                           "👇 Besoin de la version *Word* modifiable, de *corriger* un détail, ou d'un CV *graphique* ?")
-                    session["_kb_options"] = [("📝 Versions Word", "act:word"), ("✏️ Corriger", "act:corriger"),
-                                              ("🎨 CV graphique", "act:cv_graphique")]
-                elif ok_cv or ok_lm:
-                    msg = "⚠️ Un seul document a pu être envoyé. Réessaie dans un instant."
+            for b in liste:
+                if b["fin"] < hui:
+                    etat = "⌛ expirée"
+                elif b["statut"] != "publiee":
+                    etat = "🔎 à valider"
+                elif b["ouverture"] and b["ouverture"] > hui:
+                    etat = "🕒 annoncée"
                 else:
-                    msg = "😕 Documents générés mais l'envoi Telegram a échoué (variable TELEGRAM_BOT_TOKEN manquante côté API ?)."
-            except Exception as e:
-                logger.error(f"Erreur postuler: {e}")
-                msg = "😕 La génération des documents a échoué, réessaie."
+                    etat = "🔄 en rotation"
+                fen = (f"du {_date_fr_courte(b['ouverture'])} au {_date_fr_courte(b['fin'])}"
+                       if b["ouverture"] else f"jusqu'au {_date_fr_courte(b['fin'])}")
+                lignes.append(f"`#{b['id']}` {etat} · *{b['pays']}* · {b['titre'][:50]}\n"
+                              f"     {fen} · {b['origine']}")
+            pays_distincts = len({b["pays"] for b in liste
+                                  if b["fin"] >= hui and b["statut"] == "publiee"})
+            msg = ("🎏 *Bannières de la vitrine*\n━━━━━━━━━━━━━━━━━━\n\n"
+                   + "\n".join(lignes)
+                   + f"\n\n{pays_distincts} pays publiés. Les programmes ouverts défilent "
+                     "d'abord, échéance la plus proche en tête, puis ceux annoncés ; les "
+                     "pays alternent. Chacun sort seul à sa date limite.\n\n"
+                     "`/banniere valider <id>` · `/banniere retirer <id>`\n"
+                     "`/banniere rafraichir [pays, pays]` · `/banniere ajouter …`")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_gencodes(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
+    parts = t.split()
+    tier = parts[1].lower() if len(parts) > 1 else ""
+    days = int(re.sub(r"[^0-9]", "", parts[2]) or 0) if len(parts) > 2 else 0
+    count = int(re.sub(r"[^0-9]", "", parts[3]) or 0) if len(parts) > 3 else 0
+    if tier not in _PREMIUM_TIERS + (_TIER_TESTEUR,) or days <= 0 or not (1 <= count <= 500):
+        msg = ("🧰 *Génération de codes* (admin)\n`/gencodes <premium|pro|vip|testeur> <jours> <nombre>`\n"
+               "Ex : `/gencodes premium 30 50` → 50 codes Premium de 30 jours.\n"
+               "Ex : `/gencodes testeur 60 10` → 10 codes *Testeur* de 60 jours.\n"
+               "_Testeur = même confort que Premium, mais le bot le sait : il demande un retour "
+               "au bon moment et compte ses retours dans `/rapport`._\n"
+               "Suivi : `/codes` · `/codes valides` · `/codes utilises`\n"
+               f"État actuel : {premium_store.stats()}")
+    else:
+        codes = premium_store.create_codes(tier, days, count, batch=now[:10])
+        entete = f"{len(codes)} codes {tier} / {days} j :"
+        if len(codes) <= 25:
+            msg = f"✅ {entete}\n" + "\n".join(f"`{c}`" for c in codes)
+        else:
+            data = (entete + "\n" + "\n".join(codes)).encode("utf-8")
+            await deliver_file(session, f"codes_{tier}_{days}j_{now[:10]}.txt", data, f"🧾 {entete}")
+            msg = f"✅ {len(codes)} codes générés (envoyés en fichier). État : {premium_store.stats()}"
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/lien") or low.startswith("/analyser") or low.startswith("/analyselien") or low.startswith("/audit"):
-        m = _URL_RE.search(t)
-        if not m:
-            msg = ("🔗 *Analyser un lien d'opportunité*\nColle simplement le lien (offre, bourse, programme…) "
-                   "et je te dis s'il te correspond, ton admissibilité et comment postuler.\n\n"
-                   "Ex : `https://…` ou `/lien https://…`")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        return await audit_opportunity_link(session, m.group(0))
 
-    if low.startswith("/programme") or low.startswith("/infoprog"):
-        # Une QUESTION sur un programme nommé. Elle veut une réponse, pas une liste d'offres.
-        # Règle de fer, posée le 12/12/2026 : on ne répond JAMAIS de mémoire. Soit le web
-        # confirme le nom, soit on dit qu'on n'a pas trouvé. Servir une opportunité générique
-        # à la place, avec un score de pertinence, est la faute qui a motivé tout ce bloc.
-        parts = t.split(maxsplit=1)
-        nom = (parts[1].strip() if len(parts) > 1 else "").strip(" ?.!\"'«»")
-        if not nom:
-            msg = ("🔎 *Quel programme ?*\n\n"
-                   "Donne-moi son nom et je regarde : `/programme Erasmus Mundus`.\n"
-                   "Si tu l'as vu passer quelque part, colle-moi le lien — je lis la page.")
-            _push(session, "user", t); _push(session, "assistant", msg)
-            session["derniere_activite"] = now
-            return msg, session
-        _push(session, "user", t)
-        grounded = await tavily_search(f"{nom} bourse programme candidature conditions officiel", 7)
-        # Le web a-t-il VRAIMENT parlé de ce nom ? On exige qu'une source au moins contienne
-        # tous les mots porteurs du nom. Sans cette vérification, le modèle résume les
-        # résultats voisins et les attribue au programme demandé — exactement ce qu'on corrige.
-        mots = [rt._plie(w) for w in nom.split() if len(w) >= 3]
-        confirme = []
-        for src in (grounded or []):
-            blob = rt._plie(" ".join(str(src.get(k, "") or "") for k in ("title", "url", "content")))
-            if mots and all(w in blob for w in mots):
-                confirme.append(src)
-        if not confirme:
-            msg = (f"🔎 *{_md_clean(nom)}*\n\n"
-                   "Je n'ai rien trouvé de fiable sous ce nom — ni site officiel, ni appel à "
-                   "candidatures en cours. Je préfère te le dire que t'inventer une réponse.\n\n"
-                   "Ça peut vouloir dire trois choses :\n"
-                   "• le nom est un peu différent (sigle, orthographe)\n"
-                   "• c'est un programme local, peu référencé en ligne\n"
-                   "• il n'est pas encore ouvert\n\n"
-                   "*Tu l'as vu passer où ?* Colle-moi le lien ou une capture : je lis la page "
-                   "et je te dis ce que ça vaut, et si c'est sérieux.")
-            _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        sources = "\n".join(
-            f"- {c.get('title','')} | {c.get('url','')} | {(c.get('content','') or '')[:400]}"
-            for c in confirme[:6])
-        system = (CONSEILLER_PERSONA +
-                  " On te demande ce que tu sais d'un programme PRÉCIS. Tu réponds UNIQUEMENT "
-                  "à partir des SOURCES fournies : aucune donnée de mémoire, aucun chiffre, "
-                  "aucune date, aucun montant qui n'y figure pas. Si une information manque "
-                  "(montant, échéance, critères), écris franchement qu'elle n'est pas précisée "
-                  "plutôt que de la deviner. JSON uniquement.")
-        prompt = (f"PROGRAMME DEMANDÉ : {nom}\n"
-                  f"PROFIL : {_profil_txt_court(session.get('profil') or {})}\n"
-                  f"DATE DU JOUR : {datetime.now(timezone.utc).date().isoformat()} · "
-                  "n'annonce jamais une échéance déjà passée.\n"
-                  f"SOURCES :\n{sources}\n\n"
-                  'JSON: {"resume":"2 phrases max, ce que c\'est","points":'
-                  '[{"titre":"","detail":"","lien":""}],"pour_toi":"une phrase : en quoi ça '
-                  'concerne cette personne, ou \'\' si on ne sait pas"}')
-        r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
-        msg = f"🔎 *{_md_clean(nom)}*\n━━━━━━━━━━━━━━━━━━\n\n"
-        if r.get("resume"):
-            msg += _md_clean(_sanitize_doc_text(str(r["resume"]))) + "\n\n"
-        urls_ok = [str(c.get("url", "")) for c in confirme]
-        for pt in (r.get("points") or [])[:5]:
-            ti = _md_clean(str(pt.get("titre", "") or ""))
-            if not ti:
-                continue
-            msg += f"• *{ti}*"
-            if pt.get("detail"):
-                msg += f" · {_md_clean(_sanitize_doc_text(str(pt['detail'])))}"
-            lien = _lien_verifie(str(pt.get("lien", "") or ""), confirme, urls_ok)
-            if lien:
-                msg += f"\n  🔗 {_offer_link(lien, session.get('channel', 'telegram'))}"
+async def _cmd_codes(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    parts = low.split()
+    filtre = parts[1] if len(parts) > 1 else ""
+    status = "used" if filtre in ("used", "utilises", "utilisés", "u") else \
+             "unused" if filtre in ("unused", "valides", "libres", "restants", "v") else None
+    st = premium_store.stats()
+    used_n = st.get("used", 0); free_n = st.get("unused", 0)
+    codes = premium_store.list_codes(status=status, limit=200)
+    titre = ("✅ *Codes VALIDES (non utilisés)*" if status == "unused" else
+             "🔴 *Codes déjà utilisés*" if status == "used" else "🧾 *Tous les codes premium*")
+    lignes = [titre, f"_Total : {free_n} valides · {used_n} utilisés._", ""]
+    for c in codes[:40]:
+        if c["status"] == "used":
+            qui = str(c.get("used_by") or "?")
+            quand = str(c.get("used_at") or "")[:10]
+            lignes.append(f"🔴 `{c['code']}` · {c['tier']}/{c['days']}j · par {qui} le {quand}")
+        else:
+            lignes.append(f"✅ `{c['code']}` · {c['tier']}/{c['days']}j · libre")
+    if not codes:
+        lignes.append("_(aucun code)_")
+    elif len(codes) > 40:
+        lignes.append(f"\n… et {len(codes) - 40} autres. Astuce : `/codes valides` ou `/codes utilises`.")
+    if status is None:
+        lignes.append("\n💡 `/codes valides` · `/codes utilises`")
+    msg = "\n".join(lignes)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_gencredits(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    parts = t.split()
+    credits = int(re.sub(r"[^0-9]", "", parts[1]) or 0) if len(parts) > 1 else 0
+    count = int(re.sub(r"[^0-9]", "", parts[2]) or 0) if len(parts) > 2 else 0
+    if credits <= 0 or not (1 <= count <= 500):
+        msg = ("🎟️ *Génération de codes de crédits* (admin)\n`/gencredits <crédits_par_code> <nombre>`\n"
+               "Ex : `/gencredits 10 50` → 50 codes de 10 crédits.\n"
+               f"État actuel : {credit_store.stats()}")
+    else:
+        codes = credit_store.create_codes(credits, count, batch=now[:10])
+        entete = f"{len(codes)} codes de {credits} crédits :"
+        if len(codes) <= 25:
+            msg = f"✅ {entete}\n" + "\n".join(f"`{c}`" for c in codes)
+        else:
+            data = (entete + "\n" + "\n".join(codes)).encode("utf-8")
+            await deliver_file(session, f"credits_{credits}_{now[:10]}.txt", data, f"🧾 {entete}")
+            msg = f"✅ {len(codes)} codes générés (envoyés en fichier). État : {credit_store.stats()}"
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_mission(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # « Teste comme un sadique » n'est pas une consigne : personne ne sait par où commencer.
+    # Cinq tâches précises, cochées au fur et à mesure, donnent un cadre et des retours
+    # comparables entre testeurs.
+    faites = set(session.get("missions_faites") or [])
+    for cle, fait in (("cv", session.get("cv_parsed")),
+                      ("orientation", bool((_orient_memo(session) or {}).get("riasec"))),
+                      ("recherche", bool(session.get("last_offers")))):
+        if fait:
+            faites.add(cle)
+    session["missions_faites"] = sorted(faites)
+    _m = [("cv", "Envoie ton *vrai* CV", "il doit retrouver ton nom, tes diplômes et tes compétences sans erreur"),
+          ("orientation", "Fais le test d'orientation", "`/testorientation` · puis dis si le résultat te ressemble"),
+          ("recherche", "Cherche une opportunité qui t'intéresse vraiment", "pas un exemple : ta vraie recherche"),
+          ("langage", "Parle-lui mal exprès", "phrase coupée, faute de frappe, argot, demande vague — c'est là qu'on apprend le plus"),
+          ("casse", "Trouve une réponse à côté de la plaque", "quand tu en trouves une, dis-le tout de suite : « ça n'a rien à voir »")]
+    lignes = ["🧪 *Ta mission de testeur* — cinq choses, dans l'ordre que tu veux.", ""]
+    for cle, titre, detail in _m:
+        coche = "✅" if cle in faites else "⬜"
+        lignes.append(f"{coche} *{titre}*\n   _{detail}_")
+    lignes.append("")
+    lignes.append(f"*{len(faites & {c for c, _, _ in _m})}/5 faites.*")
+    lignes.append("\n💬 À tout moment, dis-moi en français ce qui cloche : « ça marche pas », "
+                  "« j'ai pas compris », « c'est bizarre ». Pas besoin de commande.")
+    if not _est_testeur(session):
+        lignes.append("\n_(Tu n'as pas de code testeur — la mission marche quand même.)_")
+    msg = "\n".join(lignes)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_rapport(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    # Hebdomadaire par défaut (01/12/2026) : au volume actuel, une journée ne dit rien.
+    # `/rapport jour` ou `/rapport 1` reste possible pour vérifier un correctif précis.
+    _arg = low.split()[1:2]
+    if _arg and _arg[0] in ("jour", "1"):
+        jours = 1
+    elif _arg and _arg[0].isdigit():
+        jours = int(_arg[0])
+    else:
+        jours = 7
+    jours = max(1, min(90, jours))
+    try:
+        texte = _rapport_testeurs(jours)
+        nom = f"nexmove-terrain-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}-{jours}j.md"
+        await deliver_file(session, nom, texte.encode("utf-8"),
+                           f"📋 Rapport terrain · {jours} jour(s)")
+        msg = (f"📋 *Rapport envoyé* ({jours} jour(s)).\n"
+               "Transmets-le tel quel à qui corrige : les messages sans route y sont déjà au "
+               "format du jeu d'évaluation.\n\n"
+               "`/rapport` sept jours (par défaut) · `/rapport 30` un mois · `/rapport jour` la journée.")
+    except Exception as e:
+        msg = _err("la génération du rapport", e)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_recoupements(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # La boucle de progrès du recoupement, et elle passe par un humain.
+    # Le seuil (0,75) a été réglé sur 285 offres relevées un jour donné : honnête, mais
+    # c'est un échantillon. Plutôt que de laisser le système se re-régler tout seul — ce
+    # qui dérive en silence — on montre ses décisions, et le Propriétaire tranche.
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    st = opp_store.stats_recoupements()
+    rows = opp_store.list_recoupements(15)
+    if not st["total"]:
+        msg = ("🔁 *Regroupements entre sources*\n━━━━━━━━━━━━━━━━━━\n\n"
+               "*Aucun regroupement enregistré pour l'instant.*\n\n"
+               "_Le journal se remplit quand une même opportunité est trouvée sur "
+               "plusieurs sites lors d'une recherche. C'est normal qu'il soit vide au "
+               "début : il faut du trafic réel._")
+    else:
+        moy = st["proximite_moyenne"] or 0
+        mini = st["proximite_min"] or 0
+        msg = (f"🔁 *Regroupements entre sources*\n━━━━━━━━━━━━━━━━━━\n\n"
+               f"*{st['total']}* regroupements enregistrés · seuil actuel *{SEUIL_RECOUPEMENT:.2f}*\n"
+               f"Proximité : moyenne *{moy:.2f}* · la plus basse *{mini:.2f}*\n"
+               f"*{st['proches_du_seuil']}* se sont joués à moins de 0,05 du seuil — "
+               f"ce sont ceux-là qu'il faut relire.\n\n")
+        if moy >= 0.92 and st["total"] >= 20:
+            msg += ("💡 _Presque tous se jouent très au-dessus du seuil : on pourrait "
+                    "le descendre et regrouper davantage, sans risque mesuré._\n\n")
+        elif st["proches_du_seuil"] > st["total"] // 2 and st["total"] >= 20:
+            msg += ("⚠️ _Plus de la moitié se jouent au ras du seuil : relis-les avant "
+                    "de le descendre._\n\n")
+        for r in rows[:10]:
+            jour = str(r["ts"])[:10]
+            msg += (f"• *{_md_clean(str(r['garde']))[:58]}*\n"
+                    f"   {r['n']} sources · proximité {float(r['proximite'] or 0):.2f} · {jour}\n"
+                    f"   _{_md_clean(str(r['domaines']))[:70]}_\n")
+            if r["fusionnes"]:
+                msg += f"   ↪︎ {_md_clean(str(r['fusionnes']))[:90]}\n"
             msg += "\n"
-        if r.get("pour_toi"):
-            msg += f"\n💡 {_md_clean(_sanitize_doc_text(str(r['pour_toi'])))}\n"
-        msg += ("\n⚠️ _Vérifie toujours l'échéance et les critères sur le site officiel : "
-                "ces pages changent souvent._")
+        msg += ("_Si l'un de ces regroupements est faux, dis-le : on re-règle le seuil "
+                "sur des cas réels, pas sur un échantillon._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_rates(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    rows = _misses_recent(25)
+    _vu = _routage_totaux()
+    _routes = max(0, _vu["vu"] - _vu["sans_route"])
+    _taux = (f"📊 *{_routes}/{_vu['vu']}* messages libres compris (*{_routes / _vu['vu']:.0%}*) "
+             f"· {_vu['acquit']} bonjour/merci mis de côté.\n"
+             if _vu["vu"] else
+             "📊 *Aucun message libre reçu pour l'instant.*\n"
+             "_Le compteur se remplit dès qu'on écrit au bot en français, sans commande. "
+             "Une commande tapée avec « / » n'est pas un test de compréhension._\n")
+    if not rows:
+        msg = (_taux + "\n✅ *Aucun message sans route enregistré.*\n"
+               "_Un message « sans route » = un message de fond auquel aucune action n'a "
+               "répondu, et auquel le modèle a dû improviser. C'est ce qui coûte des tokens "
+               "et du délai, et c'est le carburant du jeu d'évaluation._")
+    else:
+        by_kind = {}
+        for r in rows:
+            by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
+        _fams = rt.par_famille([r.get("text") or "" for r in rows])
+        lignes = [_taux,
+                  f"🔎 *Messages sans route* ({len(rows)} récents · {', '.join(f'{k}:{v}' for k,v in by_kind.items())})",
+                  "🗂️ *Par sujet* : " + " · ".join(f"{f} {n}" for f, n in _fams),
+                  "_Chaque ligne = une occasion d'améliorer (mot-clé à ajouter, cas à gérer)._", ""]
+        for r in rows:
+            lignes.append(f"• [{rt.famille(r.get('text') or '')}] {_md_clean(r['text'])[:120]}"
+                          f"  ·  _{r['ts'][11:16]} {r['canal']} · {_etape_lisible(r.get('etape'))}_")
+        lignes.append("\n📋 `/misses jeu` donne ces mêmes messages au format du jeu "
+                      "d'évaluation du routage (`tests/jeu_routage.jsonl`) · "
+                      "`/misses reset` repart d'un compteur propre.")
+        msg = "\n".join(lignes)
+    # Remise à zéro : pour mesurer une fenêtre propre après un changement de routage,
+    # au lieu de comparer à un total qui traîne depuis des semaines.
+    if low.split()[1:2] in (["reset"], ["zero"], ["raz"]):
+        try:
+            opp_store.reset_counters(["routage_vu", "routage_sans_route", "routage_acquit"])
+            _ROUTAGE_VU.update({"vu": 0, "sans_route": 0, "acquit": 0})
+            msg = ("🔄 *Compteurs de routage remis à zéro.*\n"
+                   "Le journal des messages sans route est conservé : c'est lui qui alimente "
+                   "le jeu d'évaluation (`/misses jeu`).")
+        except Exception as e:
+            msg = _err("la remise à zéro des compteurs", e)
+        _push(session, "user", t); _push(session, "assistant", msg)
+        session["derniere_activite"] = now
+        return msg, session
+    # Export : les ratés du terrain sont la SEULE mesure honnête du routage. Les cas
+    # écrits par celui qui code le routeur mesurent sa mémoire, pas la compréhension.
+    if low.split()[1:2] in (["jeu"], ["json"], ["export"]):
+        if not rows:
+            msg = "Aucun raté à exporter."
+        else:
+            lignes = ["Colle ces lignes dans `tests/jeu_routage.jsonl`, "
+                      "remplis `attendu` avec la ou les commandes correctes "
+                      "(`[]` si le conseiller doit répondre lui-même), puis relance "
+                      "`python3 -m pytest tests/test_routage.py -q -s`.", ""]
+            for r in rows:
+                txt = json.dumps((r.get("text") or "")[:120], ensure_ascii=False)
+                lignes.append('{"msg": ' + txt + ', "attendu": [], "source": "terrain", '
+                              + f'"note": "{r["kind"]} · {r["ts"][:10]} · '
+                              + f'{_etape_lisible(r.get("etape"))} · {rt.famille(r.get("text") or "")}"}}')
+            lignes.insert(1, "Relis chaque ligne avant de la coller : e-mails et numéros sont "
+                             "masqués, pas les noms. Le dépôt est public.")
+            msg = "\n".join(lignes)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_qualite(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    msg = _qualite_report()
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_admin(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Le mot le plus évident pour chercher le panneau. Il n'existait pas : on tombait sur
+    # l'orchestrateur, qui répondait poliment à côté. Ici c'est un SOMMAIRE, pas des chiffres :
+    # quelqu'un qui tape /admin cherche la liste de ce qu'il peut faire.
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+    else:
+        msg = ("🛠️ *Panneau admin* · tout est en commandes, il n'y a pas d'autre écran.\n\n"
+               "*Voir où en est le produit*\n"
+               "`/stats` traction, funnel, rétention · `/srcstats` d'où viennent les gens\n"
+               "`/misses` taux de compréhension + messages sans route\n"
+               "   └ `/misses jeu` au format du jeu d'évaluation · `/misses reset` repartir à zéro\n"
+               "`/qualite` qualité des réponses\n"
+               "`/ia` quel fournisseur répond, latence, bascules\n\n"
+               "*Programme testeurs*\n"
+               "`/rapport` rapport terrain de la semaine (fichier .md) · `/rapport 30` un mois\n"
+               "`/gencodes testeur 60 10` créer 10 accès testeur de 60 jours\n"
+               "_Le bot envoie le rapport seul chaque dimanche si le cron est posé (voir `scripts/nex-cron.sh`)._\n\n"
+               "*Codes*\n"
+               "`/codes` tous · `/codes valides` libres · `/codes utilises` consommés\n"
+               "`/gencodes <premium|pro|vip|testeur> <jours> <nombre>` en créer\n"
+               "`/gencredits <nombre> <lot>` codes de crédits\n\n"
+               "*Testeurs et messages*\n"
+               "`/retours` retours reçus · `/repondre <id> <texte>` répondre à un testeur\n"
+               "`/contacts_log` demandes de contact · `/diffuser <texte>` message à tous\n"
+               "`/diffuser_log` historique des diffusions\n\n"
+               "*Offres recruteurs*\n"
+               "`/annonces` file d'attente · `/annonce_voir <n>` · `/valider <n>` · `/refuser <n>`\n\n"
+               "*Technique*\n"
+               "`/version` · `/id` ton chat_id et ton statut · `/setwebhook` recâbler Telegram\n\n"
+               "_En langage normal aussi : « stats », « codes valides », « les annonces », « valide 3 »._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_stats(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    d = _admin_stats()
+    pc = d["premium_codes"]; cc = d["credit_codes"]
+    spark = "".join("▁▂▃▄▅▆▇█"[min(7, p["n"])] for p in d.get("inscriptions_14j", []))
+    canal = " · ".join(f"{k}:{v}" for k, v in (d.get("par_canal") or {}).items())
+    lignes = [f"📊 *NexMove · traction* (v{d['version']})",
+              f"👥 Utilisateurs : *{d['users_total']}*",
+              f"📈 *Funnel :* CV {d['cv_envoyes']} → onboardés {d['onboarded']} → payants *{d['payants_actifs']}*",
+              f"⚡ Activation : *{d['taux_activation']}%* · Conversion : *{d['taux_conversion']}%* · Rétention 7j : *{d['taux_retention_7j']}%*",
+              f"🟢 Actifs 7j : *{d['actifs_7j']}* · 🎟️ avec crédits : {d['users_avec_credits']}",
+              f"🗓️ Inscriptions 14j : {spark}  (total {sum(p['n'] for p in d.get('inscriptions_14j', []))})"]
+    if canal:
+        lignes.append(f"📲 Canal : {canal}")
+    if d.get("par_objectif"):
+        lignes.append("🎯 Objectifs : " + " · ".join(f"{k} {v}" for k, v in d["par_objectif"].items()))
+    if d.get("top_domaines"):
+        lignes.append("🔎 *Demandes* (domaines cherchés) : "
+                      + " · ".join(f"{k} {v}" for k, v in d["top_domaines"].items()))
+    if d.get("reconversions"):
+        lignes.append(f"🧭 Reconversions en cours : *{d['reconversions']}*")
+    if d.get("misses_recents"):
+        lignes.append(f"🔎 Messages non compris (récents) : *{d['misses_recents']}* → /misses pour les voir")
+    lignes += [f"💎 Codes Premium · libres : {pc.get('unused',0)} · utilisés : {pc.get('used',0)}",
+               f"🎟️ Codes crédits · libres : {cc.get('unused',0)} · utilisés : {cc.get('used',0)}"]
+    if d["sources_marketing"]:
+        lignes.append("\n*Top sources :*")
+        for r in d["sources_marketing"][:8]:
+            lignes.append(f"• `{r['source']}` · {r['total']} users · {r['paid']} payants")
+    lignes.append("\n_Détail attribution : /srcstats · Panel web : nexmove.blvckunlimited.space/admin.html_")
+    msg = "\n".join(lignes)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_stats_sources(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    stats = session_manager.sources_stats()
+    if not stats:
+        msg = "📊 Aucune donnée de source pour l'instant."
+    else:
+        lignes = []
+        for r in stats[:25]:
+            tx = f"{round(100*r['onboarded']/r['total'])}%" if r["total"] else "0%"
+            lignes.append(f"• `{r['source']}` · {r['total']} users · {r['onboarded']} onbo. ({tx}) · {r['paid']} payants")
+        msg = ("📊 *Attribution par source* (liens `?start=src_...`)\n" + "\n".join(lignes) +
+               "\n\n_Convention : `src_<persona>_<canal>` (ex. src_etu_tt, src_dip_wa)._")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_mon_code(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    code = session.get("recovery_code") or profile_store.code_for(session.get("user_id"))
+    if not code and session.get("onboarding_complete"):
+        try:
+            code = profile_store.save(session.get("user_id"), session)
+            session["recovery_code"] = code
+        except Exception as e:
+            logger.error(f"moncode save: {e}")
+    if code:
+        msg = (f"🔐 *Ton code de récupération :* `{code}`\n\n"
+               f"Depuis un autre appareil ou WhatsApp, tape */moi {code}* pour retrouver ce profil.\n"
+               "_Je garde toujours ta version la plus complète._")
+    else:
+        msg = "Tu n'as pas encore de profil enregistré. Envoie ton *CV (PDF, Word ou image)* pour démarrer."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_moi(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    profil = session.get("profil", {}) or {}
+    parts = t.split(maxsplit=1)
+    code = parts[1].strip().upper() if len(parts) > 1 else ""
+    if not code:
+        msg = "Donne ton code après la commande : */moi NEX-XXXXX* (reçu à la fin de ton profil, ou via /moncode)."
+    else:
+        data = profile_store.restore(code, session.get("user_id"))
+        if not data:
+            msg = f"❌ Aucun profil trouvé pour le code *{_md_clean(code)}*. Vérifie-le (format NEX-XXXXX) ou refais /start."
+        else:
+            profil = data.get("profil") or {}
+            session["profil"] = profil
+            session["etape"] = "ACTIF"; session["onboarding_complete"] = True
+            session["cv_parsed"] = True; session["recovery_code"] = code
+            nom = (profil.get("identite") or {}).get("nom") or "—"
+            msg = (f"✅ *Profil restauré* ({_md_clean(code)}) · content de te revoir, {_md_clean(nom)} !\n\n"
+                   + _resume_prefs(profil.get("preferences", {}) or {})
+                   + "\n\nTape /veille pour tes opportunités, ou /menu.")
+            session["_show_menu"] = True
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_supprimer(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = low.split()
+    confirme = len(parts) > 1 and parts[1] in ("confirmer", "confirm", "oui", "yes", "ok")
+    # Action IRRÉVERSIBLE -> on demande confirmation d'abord (sauf si déjà confirmé).
+    if not confirme and not session.get("awaiting_delete_confirm"):
+        session["awaiting_delete_confirm"] = True
+        msg = ("⚠️ *Confirmer la suppression ?*\n"
+               "Ça efface *définitivement* ton profil, ton CV analysé et ton historique — c'est *irréversible*.\n\n"
+               "✅ Pour confirmer : tape */supprimer confirmer* (ou réponds *OUI*).\n"
+               "❌ Pour annuler : réponds *NON* (ou ignore ce message).")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    # Effacement RÉEL (v3.97) : avant, on ne vidait que le blob de session — le profil
+    # portable (/moncode), les candidatures, les messages et les fichiers déposés
+    # survivaient, alors qu'on annonçait « effacées ». Désormais : toutes les tables en
+    # une transaction, + les fichiers du disque.
+    uid = session.get("user_id")
+    try:
+        detail = delete_user_data(uid)
+    except Exception as e:
+        logger.error(f"[rgpd] échec suppression {uid}: {e}")
+        msg = ("😕 Je n'ai *pas* réussi à effacer tes données à l'instant — je préfère te le dire "
+               "plutôt que de l'affirmer à tort.\n\nRéessaie dans un moment, ou écris à "
+               f"{CREATOR_EMAIL} : la demande sera traitée à la main.")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    try:
+        _tool_clear(uid)        # fichiers déposés (CV, PDF) restés sur le disque
+    except Exception as e:
+        logger.warning(f"[rgpd] fichiers {uid}: {e}")
+    logger.info(f"[rgpd] suppression {uid} : {detail or 'aucune donnée'}")
+    cleared = {"user_id": uid, "chat_id": session.get("chat_id"),
+               "username": session.get("username"), "etape": "WELCOME", "profil": {},
+               "historique": [], "cv_parsed": False, "cv_file_id": None,
+               "onboarding_complete": False, "pref_current": None, "derniere_activite": now}
+    msg = ("🗑️ *C'est fait.* Ton profil, ton CV, ton historique, tes candidatures et les fichiers "
+           "que tu m'as envoyés sont supprimés.\n\n"
+           "_Un code promo déjà utilisé reste marqué comme utilisé, sans ton identifiant : "
+           "c'est ce qui empêche qu'il resserve._\n\n"
+           "Fais /start pour repartir de zéro quand tu veux.")
+    cleared["historique"] = [{"role": "assistant", "content": msg, "ts": now}]
+    return msg, cleared
+
+
+async def _cmd_mobilite(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    cible = parts[1].strip() if len(parts) > 1 else ""
+    # Pas de cible et aucun profil exploitable -> on DEMANDE le domaine avant de chercher (qualité).
+    if not cible and _needs_domain(session):
+        session["awaiting_domain"] = True
+        _push(session, "user", t); _push(session, "assistant", _ASK_DOMAIN_MSG); session["derniere_activite"] = now
+        return _ASK_DOMAIN_MSG, session
+    # Conseiller senior : si reconversion détectée (CV ≠ cible), on clarifie AVANT de chercher.
+    if not cible:
+        _rq = _reconv_ask_if_needed(session, t)
+        if _rq:
+            _push(session, "user", t); _push(session, "assistant", _rq); session["derniere_activite"] = now
+            return _rq, session
+        # Mécanisme général : une info cruciale manque ? -> on pose UNE question avant d'agir.
+        _cq = await _clarify_before_search(session, t)
+        if _cq:
+            _push(session, "user", t); _push(session, "assistant", _cq); session["derniere_activite"] = now
+            return _cq, session
+    await _laisse_souffler(session)
+    _vg_ok, _vg_msg = _veille_gate(session)
+    if not _vg_ok:
+        _push(session, "user", t); _push(session, "assistant", _vg_msg); session["derniere_activite"] = now
+        return _vg_msg, session
+    try:
+        seen = set(session.get("seen_urls", []))
+        res = await run_osint(session.get("profil", {}) or {}, cible, session.get("user_id"),
+                              exclude_urls=seen, alertes=session.get("alertes", []),
+                              tier=_user_tier(session), channel=session.get("channel", "telegram"),
+                              session=session)
+        session["_veille_at"] = time.time(); _quota_bump(session, "veille")
+        msg = res.get("message") or "Aucune opportunité trouvée pour le moment."
+        opps = res.get("opportunites", [])
+        for o in opps:
+            u = o.get("url") or o.get("portail_officiel")
+            if u:
+                seen.add(u)
+        session["seen_urls"] = list(seen)[-60:]
+        _attach_feedback(session, opps, hors_sujet=bool(res.get("_rien_sur_le_sujet")))
+    except Exception as e:
+        logger.error(f"Erreur mobilite: {e}")
+        msg = "😕 L'analyse mobilité a échoué, réessaie dans un instant."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+# « /candidatures » liste le suivi et « /candidature entretien <cible> » met un statut à jour
+# (plus bas) : les deux partaient ici et préparaient un dossier. Seul le reste est un alias.
+async def _cmd_postuler(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    cible_desc = parts[1].strip() if len(parts) > 1 else ""
+    profil = session.get("profil", {}) or {}
+    offer_ctx = session.get("offer_ctx") or {}
+    # Pas de cible explicite mais une offre vient d'être analysée -> on candidate à CETTE offre.
+    if not cible_desc and offer_ctx.get("titre"):
+        cible_desc = offer_ctx["titre"]
+    if not _parcours_connu(profil):
+        msg = "📄 Pour écrire ta candidature, il me faut ton parcours : envoie ton CV (PDF, Word ou photo), ou tape /creercv."
+    elif not cible_desc:
+        msg = ("✍️ Indique la cible :\n/postuler <poste ou bourse>\n\n"
+               "Ex : /postuler Analyste SOC chez Orange\n"
+               "Ex : /postuler Bourse DAAD master cybersécurité")
+    else:
+        try:
+            type_cible = "bourse" if any(k in cible_desc.lower() for k in ("bourse", "scholarship", "master", "phd", "doctorat", "fellowship", "etude", "étude")) else "emploi"
+            # Candidature ADAPTÉE À L'OFFRE : on passe le contexte de l'offre si elle correspond à la cible.
+            _oc = offer_ctx if offer_ctx.get("titre") and not _dom_tokens(offer_ctx["titre"]).isdisjoint(_dom_tokens(cible_desc)) else None
+            _corr = session.pop("_doc_correction", "")   # correction demandée après une 1re génération
+            pack = await generate_pack(profil, cible_desc, type_cible, offer_ctx=_oc, correction=_corr)
+            competences = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))
+            cv_buf = await asyncio.to_thread(build_cv_pdf, profil, pack.get("titre_poste") or cible_desc, pack.get("resume_professionnel", ""), competences, watermark=not _is_premium(session))
+            lm_buf = await asyncio.to_thread(build_letter_pdf, profil, pack.get("lettre_objet") or f"Candidature · {cible_desc}", pack.get("lettre_corps", ""), watermark=not _is_premium(session))
+            nom = _slug(profil.get("identite", {}).get("nom", "candidat"))
+            ok_cv = await deliver_file(session, f"CV_ATS_{nom}.pdf", cv_buf.getvalue(), f"📄 CV *ATS* adapté · {cible_desc[:50]}")
+            ok_lm = await deliver_file(session,f"LM_{nom}.pdf", lm_buf.getvalue(), f"✉️ Lettre de motivation · {cible_desc[:50]}")
+            # On garde le contenu généré pour fournir le Word À LA DEMANDE (moins d'encombrement) et
+            # pour appliquer d'éventuelles CORRECTIONS sans tout refaire.
+            session["_docpack"] = {"cible": cible_desc, "type": type_cible,
+                                   "titre": pack.get("titre_poste") or cible_desc,
+                                   "resume": pack.get("resume_professionnel", ""),
+                                   "objet": pack.get("lettre_objet") or f"Candidature · {cible_desc}",
+                                   "corps": pack.get("lettre_corps", ""), "competences": list(competences)}
+            if ok_cv and ok_lm:
+                _focus_touch(session, cible_desc, "docs")
+                _fili = "" if _is_premium(session) else "\n🔒 _Filigrane présent (compte gratuit) · le Premium l'enlève._"
+                # Alerte DOSSIER INCOMPLET : un recruteur doit pouvoir te joindre. On ne bloque pas
+                # (les docs sont déjà envoyés), mais on signale les coordonnées absentes à compléter.
+                _ident = profil.get("identite", {}) or {}
+                _manque = [lbl for lbl, k in (("e-mail", "email"), ("téléphone", "telephone"), ("ville", "localisation"))
+                           if not str(_ident.get(k, "")).strip()]
+                _warn = (f"\n\n⚠️ *Coordonnées incomplètes* : il manque {', '.join(_manque)} sur ton CV/lettre — "
+                         "un recruteur ne pourra pas te recontacter. Ajoute-les via `profil` "
+                         "(ex. `email: toi@mail.com`) puis relance `/postuler`.") if _manque else ""
+                msg = (f"✅ CV adapté + lettre de motivation générés pour : *{_md_clean(cible_desc)}*." + _fili + _warn + "\n\n"
+                       + _ATS_INFO + "\n\n"
+                       "⚠️ Relis et personnalise (dates, détails concrets) avant d'envoyer.\n"
+                       "👇 Besoin de la version *Word* modifiable, de *corriger* un détail, ou d'un CV *graphique* ?")
+                session["_kb_options"] = [("📝 Versions Word", "act:word"), ("✏️ Corriger", "act:corriger"),
+                                          ("🎨 CV graphique", "act:cv_graphique")]
+            elif ok_cv or ok_lm:
+                msg = "⚠️ Un seul document a pu être envoyé. Réessaie dans un instant."
+            else:
+                msg = "😕 Documents générés mais l'envoi Telegram a échoué (variable TELEGRAM_BOT_TOKEN manquante côté API ?)."
+        except Exception as e:
+            logger.error(f"Erreur postuler: {e}")
+            msg = "😕 La génération des documents a échoué, réessaie."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_lien(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    m = _URL_RE.search(t)
+    if not m:
+        msg = ("🔗 *Analyser un lien d'opportunité*\nColle simplement le lien (offre, bourse, programme…) "
+               "et je te dis s'il te correspond, ton admissibilité et comment postuler.\n\n"
+               "Ex : `https://…` ou `/lien https://…`")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    return await audit_opportunity_link(session, m.group(0))
+
+
+async def _cmd_programme(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Une QUESTION sur un programme nommé. Elle veut une réponse, pas une liste d'offres.
+    # Règle de fer, posée le 12/12/2026 : on ne répond JAMAIS de mémoire. Soit le web
+    # confirme le nom, soit on dit qu'on n'a pas trouvé. Servir une opportunité générique
+    # à la place, avec un score de pertinence, est la faute qui a motivé tout ce bloc.
+    parts = t.split(maxsplit=1)
+    nom = (parts[1].strip() if len(parts) > 1 else "").strip(" ?.!\"'«»")
+    if not nom:
+        msg = ("🔎 *Quel programme ?*\n\n"
+               "Donne-moi son nom et je regarde : `/programme Erasmus Mundus`.\n"
+               "Si tu l'as vu passer quelque part, colle-moi le lien — je lis la page.")
+        _push(session, "user", t); _push(session, "assistant", msg)
+        session["derniere_activite"] = now
+        return msg, session
+    _push(session, "user", t)
+    grounded = await tavily_search(f"{nom} bourse programme candidature conditions officiel", 7)
+    # Le web a-t-il VRAIMENT parlé de ce nom ? On exige qu'une source au moins contienne
+    # tous les mots porteurs du nom. Sans cette vérification, le modèle résume les
+    # résultats voisins et les attribue au programme demandé — exactement ce qu'on corrige.
+    mots = [rt._plie(w) for w in nom.split() if len(w) >= 3]
+    confirme = []
+    for src in (grounded or []):
+        blob = rt._plie(" ".join(str(src.get(k, "") or "") for k in ("title", "url", "content")))
+        if mots and all(w in blob for w in mots):
+            confirme.append(src)
+    if not confirme:
+        msg = (f"🔎 *{_md_clean(nom)}*\n\n"
+               "Je n'ai rien trouvé de fiable sous ce nom — ni site officiel, ni appel à "
+               "candidatures en cours. Je préfère te le dire que t'inventer une réponse.\n\n"
+               "Ça peut vouloir dire trois choses :\n"
+               "• le nom est un peu différent (sigle, orthographe)\n"
+               "• c'est un programme local, peu référencé en ligne\n"
+               "• il n'est pas encore ouvert\n\n"
+               "*Tu l'as vu passer où ?* Colle-moi le lien ou une capture : je lis la page "
+               "et je te dis ce que ça vaut, et si c'est sérieux.")
         _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
+    sources = "\n".join(
+        f"- {c.get('title','')} | {c.get('url','')} | {(c.get('content','') or '')[:400]}"
+        for c in confirme[:6])
+    system = (CONSEILLER_PERSONA +
+              " On te demande ce que tu sais d'un programme PRÉCIS. Tu réponds UNIQUEMENT "
+              "à partir des SOURCES fournies : aucune donnée de mémoire, aucun chiffre, "
+              "aucune date, aucun montant qui n'y figure pas. Si une information manque "
+              "(montant, échéance, critères), écris franchement qu'elle n'est pas précisée "
+              "plutôt que de la deviner. JSON uniquement.")
+    prompt = (f"PROGRAMME DEMANDÉ : {nom}\n"
+              f"PROFIL : {_profil_txt_court(session.get('profil') or {})}\n"
+              f"DATE DU JOUR : {datetime.now(timezone.utc).date().isoformat()} · "
+              "n'annonce jamais une échéance déjà passée.\n"
+              f"SOURCES :\n{sources}\n\n"
+              'JSON: {"resume":"2 phrases max, ce que c\'est","points":'
+              '[{"titre":"","detail":"","lien":""}],"pour_toi":"une phrase : en quoi ça '
+              'concerne cette personne, ou \'\' si on ne sait pas"}')
+    r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
+    msg = f"🔎 *{_md_clean(nom)}*\n━━━━━━━━━━━━━━━━━━\n\n"
+    if r.get("resume"):
+        msg += _md_clean(_sanitize_doc_text(str(r["resume"]))) + "\n\n"
+    urls_ok = [str(c.get("url", "")) for c in confirme]
+    for pt in (r.get("points") or [])[:5]:
+        ti = _md_clean(str(pt.get("titre", "") or ""))
+        if not ti:
+            continue
+        msg += f"• *{ti}*"
+        if pt.get("detail"):
+            msg += f" · {_md_clean(_sanitize_doc_text(str(pt['detail'])))}"
+        lien = _lien_verifie(str(pt.get("lien", "") or ""), confirme, urls_ok)
+        if lien:
+            msg += f"\n  🔗 {_offer_link(lien, session.get('channel', 'telegram'))}"
+        msg += "\n"
+    if r.get("pour_toi"):
+        msg += f"\n💡 {_md_clean(_sanitize_doc_text(str(r['pour_toi'])))}\n"
+    msg += ("\n⚠️ _Vérifie toujours l'échéance et les critères sur le site officiel : "
+            "ces pages changent souvent._")
+    _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/commentpostuler") or low.startswith("/comment-postuler") or low.startswith("/howto"):
-        parts = t.split(maxsplit=1)
-        cible = parts[1].strip() if len(parts) > 1 else ""
-        # Sélection par numéro depuis les dernières offres affichées : "/commentpostuler 2"
-        if cible.isdigit():
-            idx = int(cible) - 1
-            lo = session.get("last_offers") or []
-            if 0 <= idx < len(lo):
-                cible = (lo[idx].get("titre") or "").strip() or cible
-        profil = session.get("profil", {}) or {}
-        if not profil.get("identite"):
-            msg = "📄 Je dois d'abord connaître ton profil. Fais /start puis envoie ton CV (PDF, Word ou image)."
-        elif not cible:
-            exemple = ""
-            lo = session.get("last_offers") or []
-            if lo:
-                exemple = "\n\nOu choisis une offre affichée : `/commentpostuler 1`"
-            msg = ("✍️ Indique l'offre :\n/commentpostuler <poste ou bourse>\n\n"
-                   "Ex : `/commentpostuler Analyste SOC chez Orange`" + exemple)
-        else:
-            ok, used_credit, reste = _quota_or_credit(session, "apply", FREE_APPLY_DAILY)
-            if not ok:
-                msg = _quota_exceeded_msg("le guide de candidature") + "\n🎟️ Ou utilise des *crédits* : /credits."
-            else:
-                ident = profil.get("identite", {}) or {}
-                forces = ", ".join((profil.get("bilan", {}) or {}).get("forces", [])[:3])
-                system = ("Tu es " + CONSEILLER_PERSONA + " Tu expliques TRÈS concrètement comment postuler à une "
-                          "offre précise et tu rédiges un e-mail de candidature prêt à copier-coller, personnalisé "
-                          "avec le profil (sans crochets à remplir sauf si vraiment indispensable). Réponds en JSON uniquement.")
-                prompt = (f"Offre visée: {cible}\n"
-                          f"Profil: nom={ident.get('nom','')}, email={ident.get('email','')}, "
-                          f"tel={ident.get('telephone','')}, localisation={ident.get('localisation','')}, "
-                          f"points_forts={forces}, resume={profil.get('resume_profil','')}\n\n"
-                          'JSON: {"mode":"email|formulaire|plateforme","destinataire":"adresse e-mail si plausible/connue sinon vide",'
-                          '"objet":"objet de l\'e-mail","message":"corps de l\'e-mail, 6-10 lignes, personnalisé, prêt à envoyer",'
-                          '"champs":["champs d\'un formulaire à préparer"],"pieces":["CV adapté","lettre de motivation"],'
-                          '"etapes":["étape 1","étape 2","étape 3"],"conseil":"un conseil clé"}')
-                try:
-                    r = await call_groq(system, prompt, temperature=0.3, max_tokens=900)
-                    if used_credit:
-                        pass
-                    else:
-                        _quota_bump(session, "apply")
-                    _focus_touch(session, cible, "postuler")
-                    mode = str(r.get("mode", "") or "").lower()
-                    mode_lbl = {"email": "📧 Candidature par e-mail", "formulaire": "📝 Formulaire en ligne",
-                                "plateforme": "🌐 Plateforme de recrutement"}.get(mode, "✉️ Candidature")
-                    msg = f"🧭 *Comment postuler · {_md_clean(cible)[:60]}*\n{mode_lbl}\n"
-                    # ANTI-E-MAIL INVENTÉ (v3.77) : on n'affiche un destinataire que s'il est ANCRÉ
-                    # (offre analysée / fourni). Sinon le LLM l'a deviné -> on guide vers le contact officiel.
-                    _allowed = _grounded_emails(session, cible)
-                    dest = str(r.get("destinataire", "") or "").strip()
-                    _dest_mail = _EMAIL_RE.search(dest)
-                    if _dest_mail and _dest_mail.group(0).lower() in _allowed:
-                        msg += f"\n📧 *Destinataire :* {dest}"
-                    elif _dest_mail:   # adresse non vérifiée -> on ne la donne PAS (anti-envoi dans le vide)
-                        msg += ("\n📧 *Destinataire :* à trouver sur l'annonce / le site officiel "
-                                "_(je n'invente pas d'adresse)_.")
-                    objet = str(r.get("objet", "") or "").strip()
-                    if objet:
-                        msg += f"\n\n✉️ *Objet (à copier) :*\n`{objet}`"
-                    message = _strip_invented_emails(str(r.get("message", "") or "").strip(), _allowed)
-                    if message:
-                        msg += f"\n\n📝 *Message (à copier-coller) :*\n{message}"
-                    champs = [c for c in (r.get("champs") or []) if isinstance(c, str) and c.strip()]
-                    if champs and mode != "email":
-                        msg += "\n\n🗂️ *Champs à préparer :* " + ", ".join(champs[:8])
-                    pieces = [p for p in (r.get("pieces") or []) if isinstance(p, str) and p.strip()]
-                    if pieces:
-                        msg += "\n\n📎 *À joindre :* " + ", ".join(pieces[:5])
-                    etapes = [e for e in (r.get("etapes") or []) if isinstance(e, str) and e.strip()]
-                    if etapes:
-                        msg += "\n\n✅ *Étapes :*\n" + "\n".join(f"{i}. {_md_clean(e)}" for i, e in enumerate(etapes[:5], 1))
-                    conseil = str(r.get("conseil", "") or "").strip()
-                    if conseil:
-                        msg += f"\n\n💡 {_md_clean(conseil)}"
-                    msg += f"\n\n▶️ *Génère tes documents :* /postuler {cible[:40]}"
-                    if reste:
-                        msg += f"\n_Il te reste {reste} guide(s) gratuit(s) aujourd'hui._"
-                    msg += _credit_note(session, used_credit)
-                except Exception as e:
-                    logger.error(f"commentpostuler: {e}")
-                    msg = "😕 Je n'ai pas pu préparer le guide, réessaie dans un instant."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/dossier"):
-        parts = t.split(maxsplit=1)
-        cible_desc = parts[1].strip() if len(parts) > 1 else ""
-        profil = session.get("profil", {}) or {}
-        if not profil.get("identite"):
-            msg = "📄 Pour ça, j'ai besoin de ton CV. Envoie-le en PDF, Word ou photo, ou tape /creercv."
-        elif not cible_desc:
-            msg = ("🗂️ Indique la cible du dossier :\n/dossier <bourse ou programme>\n\n"
-                   "Ex : /dossier Bourse Eiffel master cybersécurité\n"
-                   "Ex : /dossier Master Université de Montréal")
+async def _cmd_comment_postuler(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    cible = parts[1].strip() if len(parts) > 1 else ""
+    # Sélection par numéro depuis les dernières offres affichées : "/commentpostuler 2"
+    if cible.isdigit():
+        idx = int(cible) - 1
+        lo = session.get("last_offers") or []
+        if 0 <= idx < len(lo):
+            cible = (lo[idx].get("titre") or "").strip() or cible
+    profil = session.get("profil", {}) or {}
+    if not _parcours_connu(profil):
+        msg = "📄 Je dois d'abord connaître ton profil. Fais /start puis envoie ton CV (PDF, Word ou image)."
+    elif not cible:
+        exemple = ""
+        lo = session.get("last_offers") or []
+        if lo:
+            exemple = "\n\nOu choisis une offre affichée : `/commentpostuler 1`"
+        msg = ("✍️ Indique l'offre :\n/commentpostuler <poste ou bourse>\n\n"
+               "Ex : `/commentpostuler Analyste SOC chez Orange`" + exemple)
+    else:
+        ok, used_credit, reste = _quota_or_credit(session, "apply", FREE_APPLY_DAILY)
+        if not ok:
+            msg = _quota_exceeded_msg("le guide de candidature") + "\n🎟️ Ou utilise des *crédits* : /credits."
         else:
+            ident = profil.get("identite", {}) or {}
+            forces = ", ".join((profil.get("bilan", {}) or {}).get("forces", [])[:3])
+            system = ("Tu es " + CONSEILLER_PERSONA + " Tu expliques TRÈS concrètement comment postuler à une "
+                      "offre précise et tu rédiges un e-mail de candidature prêt à copier-coller, personnalisé "
+                      "avec le profil (sans crochets à remplir sauf si vraiment indispensable). Réponds en JSON uniquement.")
+            prompt = (f"Offre visée: {cible}\n"
+                      f"Profil: nom={ident.get('nom','')}, email={ident.get('email','')}, "
+                      f"tel={ident.get('telephone','')}, localisation={ident.get('localisation','')}, "
+                      f"points_forts={forces}, resume={profil.get('resume_profil','')}\n\n"
+                      'JSON: {"mode":"email|formulaire|plateforme","destinataire":"adresse e-mail si plausible/connue sinon vide",'
+                      '"objet":"objet de l\'e-mail","message":"corps de l\'e-mail, 6-10 lignes, personnalisé, prêt à envoyer",'
+                      '"champs":["champs d\'un formulaire à préparer"],"pieces":["CV adapté","lettre de motivation"],'
+                      '"etapes":["étape 1","étape 2","étape 3"],"conseil":"un conseil clé"}')
             try:
-                grounded = await tavily_search(f"{cible_desc} documents requis dossier candidature éligibilité deadline {_annee_scolaire()}", 6)
-                sources = "\n".join(
-                    f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:200]}"
-                    for s in grounded[:6]) if grounded else "(pas de résultat web)"
-                ident = profil.get("identite", {})
-                comp = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
-                # Nommait « candidatures internationales (Campus France, bourses) » : un dossier
-                # de candidature pour un poste à Cotonou recevait donc un cadrage académique
-                # et français. La cible est dans la demande ; l'invite ne doit rien présumer.
-                system = ("Tu es conseiller en candidatures. Adapte-toi à la CIBLE indiquée : "
-                          "un poste, un concours, une école ou une bourse n'exigent pas les "
-                          "mêmes pièces. Ne présume ni l'étranger, ni le cadre académique. "
-                          "Base-toi sur les sources web pour les exigences RÉELLES, sans inventer. "
-                          "Rédige aussi un projet d'études / lettre de motivation adapté. JSON uniquement.")
-                prompt = f"""CIBLE: {cible_desc}
+                r = await call_groq(system, prompt, temperature=0.3, max_tokens=900)
+                if used_credit:
+                    pass
+                else:
+                    _quota_bump(session, "apply")
+                _focus_touch(session, cible, "postuler")
+                mode = str(r.get("mode", "") or "").lower()
+                mode_lbl = {"email": "📧 Candidature par e-mail", "formulaire": "📝 Formulaire en ligne",
+                            "plateforme": "🌐 Plateforme de recrutement"}.get(mode, "✉️ Candidature")
+                msg = f"🧭 *Comment postuler · {_md_clean(cible)[:60]}*\n{mode_lbl}\n"
+                # ANTI-E-MAIL INVENTÉ (v3.77) : on n'affiche un destinataire que s'il est ANCRÉ
+                # (offre analysée / fourni). Sinon le LLM l'a deviné -> on guide vers le contact officiel.
+                _allowed = _grounded_emails(session, cible)
+                dest = str(r.get("destinataire", "") or "").strip()
+                _dest_mail = _EMAIL_RE.search(dest)
+                if _dest_mail and _dest_mail.group(0).lower() in _allowed:
+                    msg += f"\n📧 *Destinataire :* {dest}"
+                elif _dest_mail:   # adresse non vérifiée -> on ne la donne PAS (anti-envoi dans le vide)
+                    msg += ("\n📧 *Destinataire :* à trouver sur l'annonce / le site officiel "
+                            "_(je n'invente pas d'adresse)_.")
+                objet = str(r.get("objet", "") or "").strip()
+                if objet:
+                    msg += f"\n\n✉️ *Objet (à copier) :*\n`{objet}`"
+                message = _strip_invented_emails(str(r.get("message", "") or "").strip(), _allowed)
+                if message:
+                    msg += f"\n\n📝 *Message (à copier-coller) :*\n{message}"
+                champs = [c for c in (r.get("champs") or []) if isinstance(c, str) and c.strip()]
+                if champs and mode != "email":
+                    msg += "\n\n🗂️ *Champs à préparer :* " + ", ".join(champs[:8])
+                pieces = [p for p in (r.get("pieces") or []) if isinstance(p, str) and p.strip()]
+                if pieces:
+                    msg += "\n\n📎 *À joindre :* " + ", ".join(pieces[:5])
+                etapes = [e for e in (r.get("etapes") or []) if isinstance(e, str) and e.strip()]
+                if etapes:
+                    msg += "\n\n✅ *Étapes :*\n" + "\n".join(f"{i}. {_md_clean(e)}" for i, e in enumerate(etapes[:5], 1))
+                conseil = str(r.get("conseil", "") or "").strip()
+                if conseil:
+                    msg += f"\n\n💡 {_md_clean(conseil)}"
+                msg += f"\n\n▶️ *Génère tes documents :* /postuler {cible[:40]}"
+                if reste:
+                    msg += f"\n_Il te reste {reste} guide(s) gratuit(s) aujourd'hui._"
+                msg += _credit_note(session, used_credit)
+            except Exception as e:
+                logger.error(f"commentpostuler: {e}")
+                msg = "😕 Je n'ai pas pu préparer le guide, réessaie dans un instant."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_dossier(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=1)
+    cible_desc = parts[1].strip() if len(parts) > 1 else ""
+    profil = session.get("profil", {}) or {}
+    if not _parcours_connu(profil):
+        msg = "📄 Pour ça, j'ai besoin de ton CV. Envoie-le en PDF, Word ou photo, ou tape /creercv."
+    elif not cible_desc:
+        msg = ("🗂️ Indique la cible du dossier :\n/dossier <bourse ou programme>\n\n"
+               "Ex : /dossier Bourse Eiffel master cybersécurité\n"
+               "Ex : /dossier Master Université de Montréal")
+    else:
+        try:
+            grounded = await tavily_search(f"{cible_desc} documents requis dossier candidature éligibilité deadline {_annee_scolaire()}", 6)
+            sources = "\n".join(
+                f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:200]}"
+                for s in grounded[:6]) if grounded else "(pas de résultat web)"
+            ident = profil.get("identite", {})
+            comp = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
+            # Nommait « candidatures internationales (Campus France, bourses) » : un dossier
+            # de candidature pour un poste à Cotonou recevait donc un cadrage académique
+            # et français. La cible est dans la demande ; l'invite ne doit rien présumer.
+            system = ("Tu es conseiller en candidatures. Adapte-toi à la CIBLE indiquée : "
+                      "un poste, un concours, une école ou une bourse n'exigent pas les "
+                      "mêmes pièces. Ne présume ni l'étranger, ni le cadre académique. "
+                      "Base-toi sur les sources web pour les exigences RÉELLES, sans inventer. "
+                      "Rédige aussi un projet d'études / lettre de motivation adapté. JSON uniquement.")
+            prompt = f"""CIBLE: {cible_desc}
 CANDIDAT: {ident.get('nom','')}, résumé: {profil.get('resume_profil','')}, compétences: {comp}
 SOURCES WEB:
 {sources}
@@ -10402,308 +10803,488 @@ Donne la liste EXHAUSTIVE des documents requis, ce qui est à traduire/légalise
 des conseils, et une lettre/projet d'études (corps 250-320 mots, paragraphes séparés par une ligne vide).
 Donne aussi la deadline au format ISO (deadline_iso: "AAAA-MM-JJ") si une date précise et À VENIR est connue, sinon "".
 JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":"","conseils":["..."],"objet":"","corps":""}}"""
-                r = await call_groq(system, prompt, temperature=0.2, max_tokens=1700)
-                # QC du PROJET D'ÉTUDES : ancré au profil + spécifique au programme + sans cliché -> relance 1 fois.
-                _pf = [str(x) for x in ([ident.get("nom", ""), profil.get("resume_profil", "")] + list(comp)) if str(x).strip()]
-                _pj_issues = _projet_issues(str(r.get("corps", "")), facts=_pf, target_terms=cible_desc)
-                if _pj_issues:
-                    logger.info(f"[dossier] QC projet: {_pj_issues} -> relance")
-                    try:
-                        r2 = await call_groq(system, prompt + "\n\nIMPÉRATIF : le 'corps' doit NOMMER le programme/la "
-                                             "bourse visé(e) ET au moins deux éléments concrets du profil (diplôme, "
-                                             "compétence, expérience réels). INTERDIT les clichés d'IA et tout crochet [ ].",
-                                             temperature=0.3, max_tokens=1700)
-                        if isinstance(r2, dict) and len(_projet_issues(str(r2.get("corps", "")), facts=_pf, target_terms=cible_desc)) <= len(_pj_issues):
-                            r = r2
-                    except Exception as e:
-                        logger.warning(f"[dossier] relance QC: {e}")
-                docs = r.get("documents", [])
-                msg = f"🗂️ *Dossier · {_md_clean(cible_desc)}*\n━━━━━━━━━━━━━━━━━━\n\n"
-                if r.get("deadline"):
-                    msg += f"📅 *Deadline :* {_md_clean(r['deadline'])}\n\n"
-                if docs:
-                    msg += "📎 *Documents nécessaires :*\n" + "\n".join(f"⬜ {_md_clean(d)}" for d in docs[:12]) + "\n\n"
-                if r.get("a_traduire"):
-                    msg += "🌐 *À traduire / légaliser :*\n" + "\n".join(f"• {_md_clean(x)}" for x in r["a_traduire"][:6]) + "\n\n"
-                if r.get("conseils"):
-                    msg += "💡 *Conseils :*\n" + "\n".join(f"• {_md_clean(c)}" for c in r["conseils"][:5]) + "\n\n"
-                competences = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))
-                cv_buf = await asyncio.to_thread(build_cv_pdf, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
-                lm_buf = await asyncio.to_thread(build_letter_pdf, profil, r.get("objet") or f"Projet d'études · {cible_desc}", r.get("corps", ""), watermark=not _is_premium(session))
-                nom = _slug(ident.get("nom", "candidat"))
-                await deliver_file(session,f"CV_{nom}.pdf", cv_buf.getvalue(), "📄 CV")
-                await deliver_file(session,f"Projet_{nom}.pdf", lm_buf.getvalue(), "✍️ Lettre / projet d'études")
-                if _DOCX_OK:
-                    try:
-                        cv_dx = await asyncio.to_thread(build_cv_docx, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
-                        pr_dx = await asyncio.to_thread(build_letter_docx, profil, r.get("objet") or f"Projet d'études · {cible_desc}", r.get("corps", ""), watermark=not _is_premium(session))
-                        await deliver_file(session, f"CV_{nom}.docx", cv_dx.getvalue(), "📝 CV Word (modifiable)")
-                        await deliver_file(session, f"Projet_{nom}.docx", pr_dx.getvalue(), "📝 Projet Word (modifiable)")
-                    except Exception as de:
-                        logger.warning(f"[docx] dossier: {de}")
-                opp_store.add_candidature(session.get("user_id"), cible_desc, r.get("deadline", ""), r.get("deadline_iso", ""))
-                msg += ("📄 CV + lettre/projet d'études envoyés (PDF + 📝 Word modifiable). Dossier ajouté à ton suivi (/status).\n"
-                        "⚠️ _Vérifie les exigences exactes sur le site officiel._")
-                up = _upsell_line(session, "success")
-                if up:
-                    msg += "\n\n" + up
-            except Exception as e:
-                logger.error(f"dossier: {e}")
-                msg = "😕 La préparation du dossier a échoué, réessaie."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/alerte"):
-        alertes = list(session.get("alertes", []) or [])
-        parts = t.split(maxsplit=1)
-        arg = parts[1].strip() if len(parts) > 1 else ""
-        low_arg = arg.lower()
-        if not arg:
-            if alertes:
-                msg = ("🔔 *Tes alertes mots-clés :*\n" + "\n".join(f"• {_md_clean(a)}" for a in alertes)
-                       + "\n\nAjouter : /alerte <mot> · Retirer : /alerte off <mot>")
-            else:
-                msg = ("🔔 *Alertes mots-clés* · sois prévenu·e en priorité quand une offre contient TES mots-clés.\n\n"
-                       "Ex : /alerte cybersécurité · /alerte bourse master\nRetirer : /alerte off <mot>")
-        elif low_arg in ("off", "clear", "reset", "vider", "stop"):
-            session["alertes"] = []
-            msg = "🔕 Toutes tes alertes ont été retirées."
-        elif low_arg.split(maxsplit=1)[0] in ("off", "supprimer", "retirer", "stop", "-"):
-            cible = arg.split(maxsplit=1)[1].strip().lower() if len(arg.split(maxsplit=1)) > 1 else ""
-            alertes = [a for a in alertes if a.lower() != cible]
-            session["alertes"] = alertes
-            msg = f"🔕 Alerte « {_md_clean(cible)} » retirée." if cible else "Précise le mot à retirer : /alerte off <mot>."
-        else:
-            kw = arg.strip()
-            if len(kw) < 2:
-                msg = "Donne un mot-clé d'au moins 2 lettres (ex : /alerte data)."
-            elif kw.lower() in [a.lower() for a in alertes]:
-                msg = f"🔔 « {_md_clean(kw)} » est déjà dans tes alertes."
-            elif len(alertes) >= ALERTES_MAX.get(_user_tier(session), 1):
-                cap = ALERTES_MAX.get(_user_tier(session), 1)
-                extra = "" if _is_premium(session) else " 💎 Passe en Premium pour en ajouter plus (/offres)."
-                msg = f"⚠️ Limite atteinte ({cap} alerte·s). Retires-en une : /alerte off <mot>.{extra}"
-            else:
-                alertes.append(kw); session["alertes"] = alertes
-                msg = f"🔔 Alerte ajoutée : « {_md_clean(kw)} ». Je te la signalerai en priorité dans /veille et le digest."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/veille"):
-        if _needs_domain(session):
-            session["awaiting_domain"] = True
-            _push(session, "user", t); _push(session, "assistant", _ASK_DOMAIN_MSG); session["derniere_activite"] = now
-            return _ASK_DOMAIN_MSG, session
-        # Conseiller senior : reconversion détectée -> on clarifie une fois avant de chercher.
-        _rq = _reconv_ask_if_needed(session, "/veille")
-        if _rq:
-            _push(session, "user", t); _push(session, "assistant", _rq); session["derniere_activite"] = now
-            return _rq, session
-        _cq = await _clarify_before_search(session, "/veille")
-        if _cq:
-            _push(session, "user", t); _push(session, "assistant", _cq); session["derniere_activite"] = now
-            return _cq, session
-        _vg_ok, _vg_msg = _veille_gate(session)
-        if not session.get("onboarding_complete"):
-            # Un nouveau qui a dit son métier n'a pas à « refaire /start », qui efface tout.
-            if _cmd := _accueil_commande(session):
-                return await _accueil_agir(session, _cmd, now)
-            msg = _profil_requis(session, "chercher les offres qui te correspondent")
-        elif not _vg_ok:
-            msg = _vg_msg
-        else:
-            try:
-                res = await run_osint(session.get("profil", {}) or {}, "", session.get("user_id"),
-                                      alertes=session.get("alertes", []), tier=_user_tier(session), channel=session.get("channel","telegram"),
-                                      session=session)
-                session["_veille_at"] = time.time(); _quota_bump(session, "veille")
-                new = 0
-                for opp in res.get("opportunites", []):
-                    if opp_store.add(session.get("user_id"), opp):
-                        new += 1
-                msg = res.get("message") or "Aucune opportunité trouvée pour l'instant."
-                msg += f"\n\n🆕 {new} nouvelle(s) opportunité(s) ajoutée(s) à ta veille."
-                _attach_feedback(session, res.get("opportunites", []),
-                                 hors_sujet=bool(res.get("_rien_sur_le_sujet")))
-            except Exception as e:
-                logger.error(f"Erreur veille: {e}")
-                msg = "😕 La veille a échoué, réessaie dans un instant."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/timeline") or low.startswith("/planning") or low.startswith("/feuille"):
-        if not session.get("onboarding_complete"):
-            msg = _profil_requis(session, "tracer ta feuille de route")
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        if not _PIL_OK:
-            msg = "🖼️ La génération d'image n'est pas disponible sur ce serveur. Tape /status pour ta progression en texte."
-            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-            return msg, session
-        cf = int(session.get("cf_stage", 0) or 0)
-        deadlines = opp_store.list_candidatures(session.get("user_id"))
-        prenom = ((session.get("profil", {}) or {}).get("identite", {}) or {}).get("nom", "") or ""
-        titre = f"Feuille de route · {prenom.split()[0]}" if prenom.strip() else "Ma feuille de route Campus France"
-        try:
-            png = await asyncio.to_thread(render_timeline_png, CF_STAGES, cf, titre, deadlines)
-            if png:
-                await deliver_file(session, "NexMove_timeline.png", png, "🗺️ Ta feuille de route visuelle")
-                msg = "🗺️ Voici ta *feuille de route* ! Étapes ✅ faites · 🟠 en cours · ⚪ à venir.\nFais /etape quand tu avances, puis /timeline pour la remettre à jour."
-            else:
-                msg = _err("construire ta feuille de route", None,
-                           ["Fais /parcours pour vérifier où tu en es, puis retente /timeline."])
+            r = await call_groq(system, prompt, temperature=0.2, max_tokens=1700)
+            # QC du PROJET D'ÉTUDES : ancré au profil + spécifique au programme + sans cliché -> relance 1 fois.
+            _pf = [str(x) for x in ([ident.get("nom", ""), profil.get("resume_profil", "")] + list(comp)) if str(x).strip()]
+            _pj_issues = _projet_issues(str(r.get("corps", "")), facts=_pf, target_terms=cible_desc)
+            if _pj_issues:
+                logger.info(f"[dossier] QC projet: {_pj_issues} -> relance")
+                try:
+                    r2 = await call_groq(system, prompt + "\n\nIMPÉRATIF : le 'corps' doit NOMMER le programme/la "
+                                         "bourse visé(e) ET au moins deux éléments concrets du profil (diplôme, "
+                                         "compétence, expérience réels). INTERDIT les clichés d'IA et tout crochet [ ].",
+                                         temperature=0.3, max_tokens=1700)
+                    if isinstance(r2, dict) and len(_projet_issues(str(r2.get("corps", "")), facts=_pf, target_terms=cible_desc)) <= len(_pj_issues):
+                        r = r2
+                except Exception as e:
+                    logger.warning(f"[dossier] relance QC: {e}")
+            docs = r.get("documents", [])
+            msg = f"🗂️ *Dossier · {_md_clean(cible_desc)}*\n━━━━━━━━━━━━━━━━━━\n\n"
+            if r.get("deadline"):
+                msg += f"📅 *Deadline :* {_md_clean(r['deadline'])}\n\n"
+            if docs:
+                msg += "📎 *Documents nécessaires :*\n" + "\n".join(f"⬜ {_md_clean(d)}" for d in docs[:12]) + "\n\n"
+            if r.get("a_traduire"):
+                msg += "🌐 *À traduire / légaliser :*\n" + "\n".join(f"• {_md_clean(x)}" for x in r["a_traduire"][:6]) + "\n\n"
+            if r.get("conseils"):
+                msg += "💡 *Conseils :*\n" + "\n".join(f"• {_md_clean(c)}" for c in r["conseils"][:5]) + "\n\n"
+            competences = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))
+            cv_buf = await asyncio.to_thread(build_cv_pdf, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
+            lm_buf = await asyncio.to_thread(build_letter_pdf, profil, r.get("objet") or f"Projet d'études · {cible_desc}", r.get("corps", ""), watermark=not _is_premium(session))
+            nom = _slug(ident.get("nom", "candidat"))
+            await deliver_file(session,f"CV_{nom}.pdf", cv_buf.getvalue(), "📄 CV")
+            await deliver_file(session,f"Projet_{nom}.pdf", lm_buf.getvalue(), "✍️ Lettre / projet d'études")
+            if _DOCX_OK:
+                try:
+                    cv_dx = await asyncio.to_thread(build_cv_docx, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
+                    pr_dx = await asyncio.to_thread(build_letter_docx, profil, r.get("objet") or f"Projet d'études · {cible_desc}", r.get("corps", ""), watermark=not _is_premium(session))
+                    await deliver_file(session, f"CV_{nom}.docx", cv_dx.getvalue(), "📝 CV Word (modifiable)")
+                    await deliver_file(session, f"Projet_{nom}.docx", pr_dx.getvalue(), "📝 Projet Word (modifiable)")
+                except Exception as de:
+                    logger.warning(f"[docx] dossier: {de}")
+            opp_store.add_candidature(session.get("user_id"), cible_desc, r.get("deadline", ""), r.get("deadline_iso", ""))
+            msg += ("📄 CV + lettre/projet d'études envoyés (PDF + 📝 Word modifiable). Dossier ajouté à ton suivi (/status).\n"
+                    "⚠️ _Vérifie les exigences exactes sur le site officiel._")
+            up = _upsell_line(session, "success")
+            if up:
+                msg += "\n\n" + up
         except Exception as e:
-            logger.error(f"[timeline] {e}")
-            msg = _err("construire ta feuille de route", e, ["Précise ta cible : `/parcours <pays ou programme>`."])
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            logger.error(f"dossier: {e}")
+            msg = "😕 La préparation du dossier a échoué, réessaie."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/mescandidatures") or low.startswith("/candidatures") or low.startswith("/suivi") or low.startswith("/pipeline"):
-        cands = opp_store.list_candidatures_full(session.get("user_id"))
-        if not cands:
-            msg = ("🗂️ *Tes candidatures* · vide pour l'instant.\n"
-                   "Prépare un dossier avec /dossier <cible> ou /postuler <cible> : il apparaîtra ici, et tu suivras son avancement.")
+
+async def _cmd_alerte(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    alertes = list(session.get("alertes", []) or [])
+    parts = t.split(maxsplit=1)
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    low_arg = arg.lower()
+    if not arg:
+        if alertes:
+            msg = ("🔔 *Tes alertes mots-clés :*\n" + "\n".join(f"• {_md_clean(a)}" for a in alertes)
+                   + "\n\nAjouter : /alerte <mot> · Retirer : /alerte off <mot>")
         else:
-            # Vue PIPELINE : regroupées par statut, dans l'ordre d'avancement.
-            ordre = ["en_preparation", "envoyee", "relance", "entretien", "reponse", "acceptee", "refusee", "cloturee"]
-            groupes = {k: [] for k in ordre}
-            for (cible, deadline, statut, note, cree, maj) in cands[:40]:
-                groupes.setdefault(statut or "en_preparation", groupes["en_preparation"]).append((cible, deadline, note))
-            blocs = []
-            for st in ordre:
-                items = groupes.get(st) or []
-                if not items:
-                    continue
-                lib, emo = _CAND_STATUTS[st]
-                lignes = []
-                for (cible, deadline, note) in items:
-                    ligne = f"   • *{_md_clean(cible)[:48]}*"
-                    if deadline:
-                        ligne += f" · 📅 {_md_clean(deadline)}"
-                    if note:
-                        ligne += f"\n     🗒️ _{_md_clean(note)[:90]}_"
-                    lignes.append(ligne)
-                blocs.append(f"{emo} *{lib}* ({len(items)})\n" + "\n".join(lignes))
-            msg = ("🗂️ *Suivi de tes candidatures*\n\n" + "\n\n".join(blocs)
-                   + "\n\n✏️ Statut : `/candidature <statut> <cible>`"
-                     "\n🗒️ Note : `/note <cible> : <texte>`"
-                     "\n_statuts : envoyée · relancée · entretien · réponse · acceptée · refusée · clôturée_")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
-
-    if low.startswith("/note") or low.startswith("/noter"):
-        reste = t.split(maxsplit=1)
-        corps = reste[1].strip() if len(reste) > 1 else ""
-        # Séparateur cible / note : " : " en priorité, sinon " | " ou " - ".
-        sep = next((s for s in (" : ", " | ", " · ", " - ") if s in corps), None)
-        cible, note = ("", "")
-        if sep:
-            cible, note = corps.split(sep, 1)
-            cible, note = cible.strip(), note.strip()
-        if not cible or not note:
-            msg = ("🗒️ *Ajouter une note à une candidature*\n`/note <cible> : <texte>`\n"
-                   "Ex : `/note Master informatique : entretien jeudi 14h, relire le projet`")
+            msg = ("🔔 *Alertes mots-clés* · sois prévenu·e en priorité quand une offre contient TES mots-clés.\n\n"
+                   "Ex : /alerte cybersécurité · /alerte bourse master\nRetirer : /alerte off <mot>")
+    elif low_arg in ("off", "clear", "reset", "vider", "stop"):
+        session["alertes"] = []
+        msg = "🔕 Toutes tes alertes ont été retirées."
+    elif low_arg.split(maxsplit=1)[0] in ("off", "supprimer", "retirer", "stop", "-"):
+        cible = arg.split(maxsplit=1)[1].strip().lower() if len(arg.split(maxsplit=1)) > 1 else ""
+        alertes = [a for a in alertes if a.lower() != cible]
+        session["alertes"] = alertes
+        msg = f"🔕 Alerte « {_md_clean(cible)} » retirée." if cible else "Précise le mot à retirer : /alerte off <mot>."
+    else:
+        kw = arg.strip()
+        if len(kw) < 2:
+            msg = "Donne un mot-clé d'au moins 2 lettres (ex : /alerte data)."
+        elif kw.lower() in [a.lower() for a in alertes]:
+            msg = f"🔔 « {_md_clean(kw)} » est déjà dans tes alertes."
+        elif len(alertes) >= ALERTES_MAX.get(_user_tier(session), 1):
+            cap = ALERTES_MAX.get(_user_tier(session), 1)
+            extra = "" if _is_premium(session) else " 💎 Passe en Premium pour en ajouter plus (/offres)."
+            msg = f"⚠️ Limite atteinte ({cap} alerte·s). Retires-en une : /alerte off <mot>.{extra}"
         else:
-            n = opp_store.set_note(session.get("user_id"), cible, note)
-            msg = (f"🗒️ Note enregistrée pour *{_md_clean(cible)[:48]}*." if n else
-                   f"🤔 Aucune candidature ne correspond à « {_md_clean(cible)} ». Vérifie avec /mescandidatures (ou prépare-la via /postuler).")
+            alertes.append(kw); session["alertes"] = alertes
+            msg = f"🔔 Alerte ajoutée : « {_md_clean(kw)} ». Je te la signalerai en priorité dans /veille et le digest."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_veille(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if _needs_domain(session):
+        session["awaiting_domain"] = True
+        _push(session, "user", t); _push(session, "assistant", _ASK_DOMAIN_MSG); session["derniere_activite"] = now
+        return _ASK_DOMAIN_MSG, session
+    # Conseiller senior : reconversion détectée -> on clarifie une fois avant de chercher.
+    _rq = _reconv_ask_if_needed(session, "/veille")
+    if _rq:
+        _push(session, "user", t); _push(session, "assistant", _rq); session["derniere_activite"] = now
+        return _rq, session
+    _cq = await _clarify_before_search(session, "/veille")
+    if _cq:
+        _push(session, "user", t); _push(session, "assistant", _cq); session["derniere_activite"] = now
+        return _cq, session
+    await _laisse_souffler(session)
+    _vg_ok, _vg_msg = _veille_gate(session)
+    if not session.get("onboarding_complete"):
+        # Un nouveau qui a dit son métier n'a pas à « refaire /start », qui efface tout.
+        if _cmd := _accueil_commande(session):
+            return await _accueil_agir(session, _cmd, now)
+        msg = _profil_requis(session, "chercher les offres qui te correspondent")
+    elif not _vg_ok:
+        msg = _vg_msg
+    else:
+        try:
+            res = await run_osint(session.get("profil", {}) or {}, "", session.get("user_id"),
+                                  alertes=session.get("alertes", []), tier=_user_tier(session), channel=session.get("channel","telegram"),
+                                  session=session)
+            session["_veille_at"] = time.time(); _quota_bump(session, "veille")
+            new = 0
+            for opp in res.get("opportunites", []):
+                if opp_store.add(session.get("user_id"), opp):
+                    new += 1
+            msg = res.get("message") or "Aucune opportunité trouvée pour l'instant."
+            msg += f"\n\n🆕 {new} nouvelle(s) opportunité(s) ajoutée(s) à ta veille."
+            _attach_feedback(session, res.get("opportunites", []),
+                             hors_sujet=bool(res.get("_rien_sur_le_sujet")))
+        except Exception as e:
+            logger.error(f"Erreur veille: {e}")
+            msg = "😕 La veille a échoué, réessaie dans un instant."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_calendrier(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not session.get("onboarding_complete"):
+        msg = _profil_requis(session, "tracer ta feuille de route")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-
-    if low.startswith("/candidature") and not low.startswith("/candidatures"):
-        parts = t.split(maxsplit=2)   # /candidature <statut> <cible...>
-        statut = _norm_statut(parts[1]) if len(parts) > 1 else ""
-        cible = parts[2].strip() if len(parts) > 2 else ""
-        if not statut or not cible:
-            msg = ("✏️ *Mettre à jour une candidature*\n`/candidature <statut> <cible>`\n"
-                   "Ex : `/candidature entretien Master informatique`\n"
-                   "_statuts : envoyée · relancée · entretien · réponse · acceptée · refusée · clôturée_")
+    if not _PIL_OK:
+        msg = "🖼️ La génération d'image n'est pas disponible sur ce serveur. Tape /status pour ta progression en texte."
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    cf = int(session.get("cf_stage", 0) or 0)
+    deadlines = opp_store.list_candidatures(session.get("user_id"))
+    prenom = ((session.get("profil", {}) or {}).get("identite", {}) or {}).get("nom", "") or ""
+    titre = f"Feuille de route · {prenom.split()[0]}" if prenom.strip() else "Ma feuille de route Campus France"
+    try:
+        png = await asyncio.to_thread(render_timeline_png, CF_STAGES, cf, titre, deadlines)
+        if png:
+            await deliver_file(session, "NexMove_timeline.png", png, "🗺️ Ta feuille de route visuelle")
+            msg = "🗺️ Voici ta *feuille de route* ! Étapes ✅ faites · 🟠 en cours · ⚪ à venir.\nFais /etape quand tu avances, puis /timeline pour la remettre à jour."
         else:
-            n = opp_store.update_statut(session.get("user_id"), cible, statut)
-            lib, emo = _CAND_STATUTS[statut]
-            msg = (f"{emo} Mis à jour : *{_md_clean(cible)[:48]}* → _{lib}_." if n else
-                   f"🤔 Aucune candidature ne correspond à « {_md_clean(cible)} ». Vérifie avec /mescandidatures.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            msg = _err("construire ta feuille de route", None,
+                       ["Fais /parcours pour vérifier où tu en es, puis retente /timeline."])
+    except Exception as e:
+        logger.error(f"[timeline] {e}")
+        msg = _err("construire ta feuille de route", e, ["Précise ta cible : `/parcours <pays ou programme>`."])
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/status"):
-        prefs = (session.get("profil", {}) or {}).get("preferences", {}) or {}
-        if session.get("onboarding_complete"):
-            _tier = _user_tier(session)
-            _tier_line = (f"Abonnement : 💎 {_TIER_LABEL.get(_tier, _tier)}"
-                          + (f" (jusqu'au {session.get('premium_until','')[:10]})" if _tier in _PREMIUM_TIERS else "")
-                          ) if _tier != "free" else "Abonnement : 🆓 Gratuit · /offres pour l'illimité"
-            msg = ("📊 *Ton statut NexMove*\nProfil : ✅ actif\n"
-                   f"{_tier_line}\n"
-                   f"Objectif : {prefs.get('objectif','—')} · Pays : {prefs.get('pays_cibles','—')}\n\n")
-            cands = opp_store.list_candidatures(session.get("user_id"))
-            if cands:
-                msg += "🗂️ *Tes dossiers :*\n"
-                for (cible, deadline, statut) in cands[:8]:
-                    d = f" · 📅 {_md_clean(deadline)}" if deadline else ""
-                    msg += f"• {_md_clean(cible)[:55]} · _{statut}_{d}\n"
-                msg += "\n"
-            else:
-                msg += "🗂️ Aucun dossier en cours. Lance /dossier <cible> pour en préparer un.\n\n"
-            # 🏅 Progression (gamification)
-            st = opp_store.user_stats(session.get("user_id"))
-            cf = int(session.get("cf_stage", 0) or 0)
-            msg += ("🏅 *Ta progression*\n"
-                    f"• Opportunités trouvées : *{st['total']}*"
-                    + (f"  ( +{st['recent']} cette semaine 🔥)" if st['recent'] else "") + "\n"
-                    f"• Dossiers suivis : *{len(cands)}*\n"
-                    f"• Campus France : {_progress_bar(cf, len(CF_STAGES))}\n\n")
-            msg += "Continue : /veille · /parcours · /campusfrance · /ecoles · /canada."
+
+async def _cmd_candidatures(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    cands = opp_store.list_candidatures_full(session.get("user_id"))
+    if not cands:
+        msg = ("🗂️ *Tes candidatures* · vide pour l'instant.\n"
+               "Prépare un dossier avec /dossier <cible> ou /postuler <cible> : il apparaîtra ici, et tu suivras son avancement.")
+    else:
+        # Vue PIPELINE : regroupées par statut, dans l'ordre d'avancement.
+        ordre = ["en_preparation", "envoyee", "relance", "entretien", "reponse", "acceptee", "refusee", "cloturee"]
+        groupes = {k: [] for k in ordre}
+        for (cible, deadline, statut, note, cree, maj) in cands[:40]:
+            groupes.setdefault(statut or "en_preparation", groupes["en_preparation"]).append((cible, deadline, note))
+        blocs = []
+        for st in ordre:
+            items = groupes.get(st) or []
+            if not items:
+                continue
+            lib, emo = _CAND_STATUTS[st]
+            lignes = []
+            for (cible, deadline, note) in items:
+                ligne = f"   • *{_md_clean(cible)[:48]}*"
+                if deadline:
+                    ligne += f" · 📅 {_md_clean(deadline)}"
+                if note:
+                    ligne += f"\n     🗒️ _{_md_clean(note)[:90]}_"
+                lignes.append(ligne)
+            blocs.append(f"{emo} *{lib}* ({len(items)})\n" + "\n".join(lignes))
+        msg = ("🗂️ *Suivi de tes candidatures*\n\n" + "\n\n".join(blocs)
+               + "\n\n✏️ Statut : `/candidature <statut> <cible>`"
+                 "\n🗒️ Note : `/note <cible> : <texte>`"
+                 "\n_statuts : envoyée · relancée · entretien · réponse · acceptée · refusée · clôturée_")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_note(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    reste = t.split(maxsplit=1)
+    corps = reste[1].strip() if len(reste) > 1 else ""
+    # Séparateur cible / note : " : " en priorité, sinon " | " ou " - ".
+    sep = next((s for s in (" : ", " | ", " · ", " - ") if s in corps), None)
+    cible, note = ("", "")
+    if sep:
+        cible, note = corps.split(sep, 1)
+        cible, note = cible.strip(), note.strip()
+    if not cible or not note:
+        msg = ("🗒️ *Ajouter une note à une candidature*\n`/note <cible> : <texte>`\n"
+               "Ex : `/note Master informatique : entretien jeudi 14h, relire le projet`")
+    else:
+        n = opp_store.set_note(session.get("user_id"), cible, note)
+        msg = (f"🗒️ Note enregistrée pour *{_md_clean(cible)[:48]}*." if n else
+               f"🤔 Aucune candidature ne correspond à « {_md_clean(cible)} ». Vérifie avec /mescandidatures (ou prépare-la via /postuler).")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_statut_candidature(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    parts = t.split(maxsplit=2)   # /candidature <statut> <cible...>
+    statut = _norm_statut(parts[1]) if len(parts) > 1 else ""
+    cible = parts[2].strip() if len(parts) > 2 else ""
+    if not statut or not cible:
+        msg = ("✏️ *Mettre à jour une candidature*\n`/candidature <statut> <cible>`\n"
+               "Ex : `/candidature entretien Master informatique`\n"
+               "_statuts : envoyée · relancée · entretien · réponse · acceptée · refusée · clôturée_")
+    else:
+        n = opp_store.update_statut(session.get("user_id"), cible, statut)
+        lib, emo = _CAND_STATUTS[statut]
+        msg = (f"{emo} Mis à jour : *{_md_clean(cible)[:48]}* → _{lib}_." if n else
+               f"🤔 Aucune candidature ne correspond à « {_md_clean(cible)} ». Vérifie avec /mescandidatures.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_status(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    prefs = (session.get("profil", {}) or {}).get("preferences", {}) or {}
+    if session.get("onboarding_complete"):
+        _tier = _user_tier(session)
+        _tier_line = (f"Abonnement : 💎 {_TIER_LABEL.get(_tier, _tier)}"
+                      + (f" (jusqu'au {session.get('premium_until','')[:10]})" if _tier in _PREMIUM_TIERS else "")
+                      ) if _tier != "free" else "Abonnement : 🆓 Gratuit · /offres pour l'illimité"
+        msg = ("📊 *Ton statut NexMove*\nProfil : ✅ actif\n"
+               f"{_tier_line}\n"
+               f"Objectif : {prefs.get('objectif','—')} · Pays : {prefs.get('pays_cibles','—')}\n\n")
+        cands = opp_store.list_candidatures(session.get("user_id"))
+        if cands:
+            msg += "🗂️ *Tes dossiers :*\n"
+            for (cible, deadline, statut) in cands[:8]:
+                d = f" · 📅 {_md_clean(deadline)}" if deadline else ""
+                msg += f"• {_md_clean(cible)[:55]} · _{statut}_{d}\n"
+            msg += "\n"
         else:
-            msg = f"📊 Onboarding en cours (étape : {session.get('etape','WELCOME')}). Fais /start."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            msg += "🗂️ Aucun dossier en cours. Lance /dossier <cible> pour en préparer un.\n\n"
+        # 🏅 Progression (gamification)
+        st = opp_store.user_stats(session.get("user_id"))
+        cf = int(session.get("cf_stage", 0) or 0)
+        msg += ("🏅 *Ta progression*\n"
+                f"• Opportunités trouvées : *{st['total']}*"
+                + (f"  ( +{st['recent']} cette semaine 🔥)" if st['recent'] else "") + "\n"
+                f"• Dossiers suivis : *{len(cands)}*\n"
+                f"• Campus France : {_progress_bar(cf, len(CF_STAGES))}\n\n")
+        msg += "Continue : /veille · /parcours · /campusfrance · /ecoles · /canada."
+    else:
+        msg = f"📊 Onboarding en cours (étape : {session.get('etape','WELCOME')}). Fais /start."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
-    if low.startswith("/stop") or low in ("stop", "stop relances", "arreter", "arrêter", "unsubscribe"):
-        # Opt-out global des messages proactifs (relances + digest) · conformité.
-        session["relances_off"] = True
-        n = _get_notif(session); n["enabled"] = False; session["notif"] = n
-        msg = ("🔕 *C'est noté.* Je ne t'enverrai plus de rappels ni de messages automatiques.\n"
-               "Tu peux toujours m'écrire quand tu veux. Pour réactiver les offres du jour : /rappels on.")
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
 
-    if low.startswith("/rappels") or low.startswith("/notifications"):
-        n = _get_notif(session)
-        # Réactiver les notifications lève aussi l'opt-out global des relances.
-        if session.get("relances_off") and len(t.split(maxsplit=1)) > 1 and t.split(maxsplit=1)[1].strip().lower() in ("on", "oui", "activer", "active", "1"):
-            session["relances_off"] = False
-        sp = t.split(maxsplit=1)
-        arg = sp[1].strip().lower() if len(sp) > 1 else ""
-        if arg in ("on", "oui", "activer", "active", "1"):
-            n["enabled"] = True; msg = "🔔 Notifications *activées*."
-        elif arg in ("off", "non", "desactiver", "désactiver", "stop", "0"):
-            n["enabled"] = False
-            msg = "🔕 Notifications d'opportunités *désactivées*.\n_(Les rappels de deadline de tes dossiers restent actifs.)_"
+async def _cmd_stop(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    # Opt-out global des messages proactifs (relances + digest) · conformité.
+    session["relances_off"] = True
+    n = _get_notif(session); n["enabled"] = False; session["notif"] = n
+    msg = ("🔕 *C'est noté.* Je ne t'enverrai plus de rappels ni de messages automatiques.\n"
+           "Tu peux toujours m'écrire quand tu veux. Pour réactiver les offres du jour : /rappels on.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_rappels(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    n = _get_notif(session)
+    # Réactiver les notifications lève aussi l'opt-out global des relances.
+    if session.get("relances_off") and len(t.split(maxsplit=1)) > 1 and t.split(maxsplit=1)[1].strip().lower() in ("on", "oui", "activer", "active", "1"):
+        session["relances_off"] = False
+    sp = t.split(maxsplit=1)
+    arg = sp[1].strip().lower() if len(sp) > 1 else ""
+    if arg in ("on", "oui", "activer", "active", "1"):
+        n["enabled"] = True; msg = "🔔 Notifications *activées*."
+    elif arg in ("off", "non", "desactiver", "désactiver", "stop", "0"):
+        n["enabled"] = False
+        msg = "🔕 Notifications d'opportunités *désactivées*.\n_(Les rappels de deadline de tes dossiers restent actifs.)_"
+    else:
+        etat = "activées 🔔" if n["enabled"] else "désactivées 🔕"
+        freq = "quotidien" if n["freq"] == "quotidien" else f"hebdo (chaque {n['jour']})"
+        msg = (f"⚙️ *Tes notifications*\nÉtat : {etat}\nFréquence : {freq}\n\n"
+               "Modifier :\n• /rappels on · /rappels off\n• /digest quotidien · /digest hebdo <jour>")
+    session["notif"] = n
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_digest(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    n = _get_notif(session)
+    parts = low.split()
+    if len(parts) >= 2 and parts[1] in ("quotidien", "quotidienne", "jour", "daily"):
+        n["freq"] = "quotidien"; msg = "🗓️ Digest *quotidien* activé."
+    elif len(parts) >= 2 and parts[1] in ("hebdo", "hebdomadaire", "semaine", "weekly"):
+        jour = next((p for p in parts[2:] if p in JOURS), "lundi")
+        n["freq"] = "hebdo"; n["jour"] = jour
+        msg = f"🗓️ Digest *hebdomadaire* activé (chaque *{jour}*)."
+    else:
+        msg = ("🗓️ *Fréquence du digest*\n• /digest quotidien\n• /digest hebdo <jour>\n\nEx : /digest hebdo lundi")
+    n["enabled"] = True
+    session["notif"] = n
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_candidature(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if _norm_statut((t.split(maxsplit=2) + ["", ""])[1]):
+        return await _cmd_statut_candidature(session, t, low, now)
+    return await _cmd_postuler(session, t, low, now)
+
+
+_COMMANDES = {
+    "start": _cmd_start,
+    "aide": _cmd_aide,
+    "tuto": _cmd_tuto,
+    "outils": _cmd_outils,
+    "guide": _cmd_guide,
+    "creer_cv": _cmd_creer_cv,
+    "publier": _cmd_publier,
+    "simulation": _cmd_simulation,
+    "campus_france": _cmd_campus_france,
+    "test_orientation": _cmd_test_orientation,
+    "orientation": _cmd_orientation,
+    "ia": _cmd_ia,
+    "parcours": _cmd_parcours,
+    "etape": _cmd_etape,
+    "ecoles": _cmd_ecoles,
+    "logement": _cmd_logement,
+    "entretien": _cmd_entretien,
+    "compatibilite": _cmd_compatibilite,
+    "chances": _cmd_chances,
+    "canada": _cmd_canada,
+    "compresser": _cmd_compresser,
+    "fusionner": _cmd_fusionner,
+    "en_pdf": _cmd_en_pdf,
+    "decouper": _cmd_decouper,
+    "extraire": _cmd_extraire,
+    "compresser_image": _cmd_compresser_image,
+    "en_images": _cmd_en_images,
+    "cv_une_page": _cmd_cv_une_page,
+    "anonymiser": _cmd_anonymiser,
+    "cv": _cmd_cv,
+    "terminer": _cmd_terminer,
+    "annuler": _cmd_annuler,
+    "budget": _cmd_budget,
+    "eligibilite": _cmd_eligibilite,
+    "traduire": _cmd_traduire,
+    "procedure": _cmd_procedure,
+    "webhook": _cmd_webhook,
+    "identifiant": _cmd_identifiant,
+    "version": _cmd_version,
+    "avis": _cmd_avis,
+    "contact": _cmd_contact,
+    "retours": _cmd_retours,
+    "journal_contacts": _cmd_journal_contacts,
+    "repondre": _cmd_repondre,
+    "annonces": _cmd_annonces,
+    "voir_annonce": _cmd_voir_annonce,
+    "valider": _cmd_valider,
+    "refuser": _cmd_refuser,
+    "diffuser": _cmd_diffuser,
+    "journal_diffusions": _cmd_journal_diffusions,
+    "ajouter_offre": _cmd_ajouter_offre,
+    "formations": _cmd_formations,
+    "profil": _cmd_profil,
+    "credits": _cmd_credits,
+    "premium": _cmd_premium,
+    "abonnement": _cmd_abonnement,
+    "testeur": _cmd_testeur,
+    "tarifs": _cmd_tarifs,
+    "parrainage": _cmd_parrainage,
+    "banniere": _cmd_banniere,
+    "gencodes": _cmd_gencodes,
+    "codes": _cmd_codes,
+    "gencredits": _cmd_gencredits,
+    "mission": _cmd_mission,
+    "rapport": _cmd_rapport,
+    "recoupements": _cmd_recoupements,
+    "rates": _cmd_rates,
+    "qualite": _cmd_qualite,
+    "admin": _cmd_admin,
+    "stats": _cmd_stats,
+    "stats_sources": _cmd_stats_sources,
+    "mon_code": _cmd_mon_code,
+    "moi": _cmd_moi,
+    "supprimer": _cmd_supprimer,
+    "mobilite": _cmd_mobilite,
+    "postuler": _cmd_postuler,
+    "lien": _cmd_lien,
+    "programme": _cmd_programme,
+    "comment_postuler": _cmd_comment_postuler,
+    "dossier": _cmd_dossier,
+    "alerte": _cmd_alerte,
+    "veille": _cmd_veille,
+    "calendrier": _cmd_calendrier,
+    "candidatures": _cmd_candidatures,
+    "note": _cmd_note,
+    "status": _cmd_status,
+    "stop": _cmd_stop,
+    "rappels": _cmd_rappels,
+    "digest": _cmd_digest,
+    "candidature": _cmd_candidature,
+    "parcoursup": functools.partial(_cmd_procedure_france, "parcoursup"),
+    "monmaster": functools.partial(_cmd_procedure_france, "monmaster"),
+    "ecandidat": functools.partial(_cmd_procedure_france, "ecandidat"),
+    "dap": functools.partial(_cmd_procedure_france, "dap"),
+    "visa": functools.partial(_cmd_procedure_france, "visa"),
+    "recours": functools.partial(_cmd_procedure_france, "recours"),
+}
+
+
+async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
+    t = (text or "").strip()
+    # Arrivée par un lien de campagne WhatsApp (/wa/<code> sur la vitrine). Le message
+    # pré-rempli était « /start src_dec_wa_2212 » : une commande que la personne voit et
+    # doit envoyer elle-même, qui a l'air d'un code et la fait hésiter (relevé le 22/12/2026).
+    # C'est désormais une phrase, « Bonjour NexMove 👋 (réf. src_…) ». Laissée telle quelle,
+    # elle vaut /start <code> ; si la personne a ajouté sa question, on garde la source et on
+    # répond à la question.
+    _ref = _REF_CAMPAGNE.search(t)
+    if _ref:
+        _reste = (t[:_ref.start()] + t[_ref.end():]).strip()
+        # Un résultat de test a son propre accueil, qui reprend le résultat : la phrase
+        # qui l'accompagne (« j'ai fait le test… ») n'a pas besoin d'autre réponse.
+        if _SALUT_SEUL.fullmatch(_reste) or _ref.group(1).lower().startswith("ori_"):
+            t = f"/start {_ref.group(1)}"
         else:
-            etat = "activées 🔔" if n["enabled"] else "désactivées 🔕"
-            freq = "quotidien" if n["freq"] == "quotidien" else f"hebdo (chaque {n['jour']})"
-            msg = (f"⚙️ *Tes notifications*\nÉtat : {etat}\nFréquence : {freq}\n\n"
-                   "Modifier :\n• /rappels on · /rappels off\n• /digest quotidien · /digest hebdo <jour>")
-        session["notif"] = n
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+            _noter_source(session, _ref.group(1))
+            t = _reste
+    low = t.lower()
+    now = datetime.now(timezone.utc).isoformat()
+    # Compteur de routage : on compte à l'ENTRÉE, pas en fin de chaîne — sinon tous les
+    # messages attrapés par un handler précoce manquent à l'appel et le taux est faux.
+    # Les appels internes passent une commande « /… » : ils ne sont donc jamais recomptés.
+    if not low.startswith("/"):
+        _note_routage("acquit" if _est_politesse(t) else "vu")
+    # Gating modèles par TIER : premium (Tchavi) pour admin/payant, modèles gratuits pour les gratuits.
+    set_allow_premium(_user_tier(session) != "free")
 
-    if low.startswith("/digest"):
-        n = _get_notif(session)
-        parts = low.split()
-        if len(parts) >= 2 and parts[1] in ("quotidien", "quotidienne", "jour", "daily"):
-            n["freq"] = "quotidien"; msg = "🗓️ Digest *quotidien* activé."
-        elif len(parts) >= 2 and parts[1] in ("hebdo", "hebdomadaire", "semaine", "weekly"):
-            jour = next((p for p in parts[2:] if p in JOURS), "lundi")
-            n["freq"] = "hebdo"; n["jour"] = jour
-            msg = f"🗓️ Digest *hebdomadaire* activé (chaque *{jour}*)."
-        else:
-            msg = ("🗓️ *Fréquence du digest*\n• /digest quotidien\n• /digest hebdo <jour>\n\nEx : /digest hebdo lundi")
-        n["enabled"] = True
-        session["notif"] = n
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+    # Bug en attente de capture : un message TEXTE qui n'est pas un /bug annule l'attente
+    # (évite qu'un CV envoyé ensuite parte par erreur comme capture de bug).
+    if session.get("bug_mode") and not low.startswith(_MOTS_BUG):
+        session["bug_mode"] = False; session.pop("bug_text", None)
+    # Une commande fait sortir du test d'orientation (sauf la sienne).
+    if session.get("orient_test") and low.startswith("/") and not low.startswith("/testorientation"):
+        session.pop("orient_test", None)
+    # Garde-fou anti-flag coincé : si l'utilisateur lance une COMMANDE au lieu de répondre à une
+    # question en attente (confirmation de suppression, reconversion, clarification, domaine), il a
+    # changé d'avis -> on annule proprement l'attente (sauf la poursuite directe /supprimer confirmer).
+    if low.startswith("/") and not low.startswith("/supprimer confirmer"):
+        for _flag in ("awaiting_delete_confirm", "reconv_pending", "clarify_pending", "objectif_clarify_pending", "awaiting_domain", "doc_correct_pending"):
+            if session.get(_flag):
+                session[_flag] = False
+
+    # Aiguillage du texte libre : l'ORDRE est dans api/routage.py, qui dit pourquoi chaque étape
+    # est à sa place. Ici on exécute. Un gestionnaire qui rend None décline : on reprend à
+    # l'étape suivante, avec l'état relu (le gestionnaire a pu le changer).
+    _sonde = _sonde_routage(session, t, low)
+    _ai = rt.aiguiller(rt.Etat.depuis_session(session, t, _is_admin(session)), _sonde)
+    while _ai:
+        _r = await _AIGUILLAGES[_ai.nom](session, t, low, now, _ai.valeur)
+        if _r is not None:
+            return _r
+        _ai = rt.aiguiller(rt.Etat.depuis_session(session, t, _is_admin(session)), _sonde,
+                           depuis=_ai.index + 1)
+
+    # Quel mot appelle quoi : api/commandes.py. Un gestionnaire qui rend None décline.
+    _nom = commandes.trouver(low)
+    if _nom:
+        _r = await _COMMANDES[_nom](session, t, low, now)
+        if _r is not None:
+            return _r
 
     # Préférence « pas de menus / pas d'options » (v3.91) : retenue pour tous, onboardé ou non.
     if _PREF_NO_MENU.search(low):
@@ -10741,23 +11322,28 @@ def session_to_sheets_row(session: dict) -> dict:
         "derniere_activite": session.get("derniere_activite", datetime.now(timezone.utc).isoformat())
     }
 
+def _lire_image(img) -> str:
+    """Le texte d'une image. Le délai tue une lecture bloquée : sans lui, la personne n'avait jamais
+    de réponse, et le serveur gardait un cœur occupé pour rien."""
+    return (pytesseract.image_to_string(img, lang=OCR_LANG, timeout=OCR_DELAI_S) or "").strip()
+
+
 def _ocr_pdf(pdf_bytes: bytes) -> str:
     """OCR de secours pour PDF scannés/images : rend chaque page en image puis tesseract."""
     if not _ocr_available():
         return ""
     parts = []
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-        mat = fitz.Matrix(OCR_ZOOM, OCR_ZOOM)
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        mat = pymupdf.Matrix(OCR_ZOOM, OCR_ZOOM)
         for i, page in enumerate(doc):
             if i >= OCR_MAX_PAGES:
                 break
             try:
                 pix = page.get_pixmap(matrix=mat, alpha=False)
                 img = Image.open(io.BytesIO(pix.tobytes("png")))
-                txt = pytesseract.image_to_string(img, lang=OCR_LANG)
-                if txt and txt.strip():
-                    parts.append(txt.strip())
+                if txt := _lire_image(img):
+                    parts.append(txt)
             except Exception as pe:
                 logger.warning(f"[ocr] page {i} échouée: {pe}")
         doc.close()
@@ -10771,7 +11357,7 @@ def _ocr_pdf(pdf_bytes: bytes) -> str:
 
 def extract_text_pdf(pdf_bytes: bytes) -> str:
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         text = "\n".join(p.get_text("text") for p in doc if p.get_text("text").strip())
         doc.close()
         text = text.strip()
@@ -10810,8 +11396,7 @@ def extract_text_image(img_bytes: bytes) -> str:
         img = Image.open(io.BytesIO(img_bytes))
         if img.mode != "RGB":
             img = img.convert("RGB")
-        txt = pytesseract.image_to_string(img, lang=OCR_LANG)
-        return (txt or "").strip()
+        return _lire_image(img)
     except Exception as e:
         logger.warning(f"[img-ocr] {e}")
         return ""
@@ -10832,7 +11417,7 @@ def _parse_pages(spec: str, n: int) -> list:
             try:
                 a, b = part.split("-", 1)
                 a = int(a); b = int(b)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             for p in range(min(a, b), max(a, b) + 1):
                 if 1 <= p <= n:
@@ -10842,7 +11427,7 @@ def _parse_pages(spec: str, n: int) -> list:
                 p = int(part)
                 if 1 <= p <= n:
                     out.append(p - 1)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
     seen = set(); res = []
     for i in out:
@@ -10851,31 +11436,31 @@ def _parse_pages(spec: str, n: int) -> list:
     return res
 
 def merge_pdfs(paths: list) -> bytes:
-    out = fitz.open()
+    out = pymupdf.open()
     for p in paths:
         try:
-            src = fitz.open(p); out.insert_pdf(src); src.close()
+            src = pymupdf.open(p); out.insert_pdf(src); src.close()
         except Exception as e:
             logger.warning(f"[merge] {p}: {e}")
     data = out.tobytes(garbage=4, deflate=True); out.close()
     return data
 
 def images_to_pdf(paths: list) -> bytes:
-    out = fitz.open()
+    out = pymupdf.open()
     for p in paths:
         try:
-            im = fitz.open(p)
+            im = pymupdf.open(p)
             pdfbytes = im.convert_to_pdf(); im.close()
-            src = fitz.open("pdf", pdfbytes); out.insert_pdf(src); src.close()
+            src = pymupdf.open("pdf", pdfbytes); out.insert_pdf(src); src.close()
         except Exception as e:
             logger.warning(f"[img2pdf] {p}: {e}")
     data = out.tobytes(garbage=4, deflate=True); out.close()
     return data
 
 def split_pdf(pdf_bytes: bytes, spec: str) -> bytes:
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     idx = _parse_pages(spec, doc.page_count)
-    out = fitz.open()
+    out = pymupdf.open()
     for i in idx:
         out.insert_pdf(doc, from_page=i, to_page=i)
     data = out.tobytes(garbage=4, deflate=True); out.close(); doc.close()
@@ -10907,7 +11492,7 @@ def compress_pdf(pdf_bytes: bytes, target_kb: int = 2000) -> tuple:
     """Compresse un PDF sous ~target_kb. 1) reconstruction lossless (nettoyage/deflate).
     2) si toujours trop lourd et Pillow dispo, rendu des pages en JPEG à DPI décroissant.
     Renvoie (bytes, taille_ko_finale)."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
         best = doc.tobytes(garbage=4, deflate=True, clean=True, deflate_images=True, deflate_fonts=True)
     except Exception:
@@ -10918,7 +11503,7 @@ def compress_pdf(pdf_bytes: bytes, target_kb: int = 2000) -> tuple:
         return best, len(best) // 1024
     for dpi, q in ((150, 75), (120, 70), (96, 65), (72, 55)):
         try:
-            nd = fitz.open()
+            nd = pymupdf.open()
             for page in doc:
                 pix = page.get_pixmap(dpi=dpi, alpha=False)
                 img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
@@ -10960,7 +11545,7 @@ def compress_image(data: bytes, target_kb: int = 300) -> tuple:
 def pdf_to_images_zip(pdf_bytes: bytes, dpi: int = 150, max_pages: int = 30) -> bytes:
     """Rend chaque page d'un PDF en PNG et renvoie un ZIP (1 PNG par page)."""
     import zipfile
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     buf = io.BytesIO()
     try:
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -11016,14 +11601,11 @@ def _draw_wm_footer(canvas, doc):
         w, _h = A4
         canvas.setFont("Helvetica-Oblique", 8)
         canvas.setFillColor(GRIS)
-        try:
-            canvas.setFillAlpha(0.95)
-        except Exception:
-            pass
+        canvas.setFillAlpha(0.95)
         canvas.drawCentredString(w / 2, 0.75 * cm,
                                  "— Généré gratuitement avec NexMove · passe en Premium pour retirer ce filigrane —")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[filigrane] pied de page : {e}")
     finally:
         canvas.restoreState()
 
@@ -11035,10 +11617,7 @@ def _draw_watermark(canvas, doc):
         w, h = A4
         canvas.setFont("Helvetica-Bold", 30)
         canvas.setFillColor(_WM_GREY)
-        try:
-            canvas.setFillAlpha(0.22)
-        except Exception:
-            pass
+        canvas.setFillAlpha(0.22)
         # Grille diagonale de « NexMove »
         canvas.translate(w / 2, h / 2)
         canvas.rotate(35)
@@ -11046,8 +11625,8 @@ def _draw_watermark(canvas, doc):
         for yy in range(-int(h), int(h), step):
             for xx in range(-int(w), int(w), 230):
                 canvas.drawCentredString(xx, yy, "NexMove")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[filigrane] fond : {e}")
     finally:
         canvas.restoreState()
     _draw_wm_footer(canvas, doc)
@@ -11508,8 +12087,8 @@ def _docx_watermark_footer(d):
         p = d.add_paragraph(); r = p.add_run(
             "— Généré gratuitement avec NexMove · passe en Premium pour un document sans filigrane —")
         r.italic = True; r.font.size = _DocxPt(8); r.font.color.rgb = _DocxRGB(*_GRIS_RGB)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[filigrane] docx : {e}")
 
 def build_cv_docx(profil: dict, titre: str, resume: str, competences: list,
                   watermark: bool = False) -> io.BytesIO:
@@ -11575,7 +12154,7 @@ async def _deliver_cv(session: dict, style: str = "ats", template=None) -> bool:
     partiel), ou bien un modèle déjà fabriqué à la demande — un dictionnaire rendu par
     `_cv_depuis_description()`. Défaut : `_CV_TEMPLATE_DEFAULT`."""
     profil = session.get("profil") or {}
-    if not profil.get("identite"):
+    if not _parcours_connu(profil):
         return False
     nom = _slug((profil.get("identite") or {}).get("nom") or "candidat")
     comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("outils", []))[:14]
@@ -11647,8 +12226,8 @@ def get_menu(session, key):
         try:
             for (cible, dl, st) in (opp_store.list_candidatures(session.get("user_id")) or [])[:2]:
                 opts.append((("🗂️ " + str(cible))[:20], "act:status"))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[menu] candidatures illisibles : {e}")
         opts.append(("⬅️ Retour", "m:root"))
         return ("🗂️ *Procédures & accompagnement*", opts)
     if key == "apply":
@@ -11713,10 +12292,10 @@ async def deliver_text(session, text, with_menu=False, options=None):
     if ch == "whatsapp":
         if options:
             return await wa_menu(to, text, options)
-        await wa_text(to, text)
+        ok = await wa_text(to, text)
         if with_menu:
-            await wa_menu(to, "👉 Que veux-tu faire ?", get_menu(session, "root")[1])
-        return True
+            ok = await wa_menu(to, "👉 Que veux-tu faire ?", get_menu(session, "root")[1]) and ok
+        return ok
     if ch == "messenger":
         if options:
             return await fb_menu(to, text, options)
@@ -11940,7 +12519,7 @@ def _tl_font(size: int):
                  "DejaVuSans-Bold.ttf"):
         try:
             return _PILFont.truetype(name, size)
-        except Exception:
+        except OSError:
             continue
     return _PILFont.load_default()
 
@@ -12048,8 +12627,8 @@ async def _process_general_screenshot(session, img_bytes, filename, caption):
         if len((txt or "").strip()) < 200:
             try:
                 txt = await extract_text_vision(img_bytes, mime) or txt
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"[image] texte non lu : {e}")
         return txt or ""
 
     try:
@@ -12694,7 +13273,7 @@ async def _verrou_utilisateur(user_id: str):
     try:
         jeton = await _prendre_verrou_partage(uid, fin)
         if jeton:
-            battement = asyncio.create_task(_garder_verrou(uid, jeton))
+            battement = fond.lancer(_garder_verrou(uid, jeton), "verrou")
         yield
     finally:
         if battement:
@@ -12817,7 +13396,7 @@ def _profil_txt_court(profil: dict) -> str:
 async def conseil_grounded(profil: dict, titre_aff: str, tavily_query: str, consigne: str, cta: str = "") -> str:
     """Conseil personnalisé façon conseiller senior, ancré sur le web (Tavily) · réutilisé par
     /ecoles, /logement, /entretien, /canada. Liens réels uniquement, jamais d'échéance passée."""
-    grounded = await tavily_search(tavily_query, 6)
+    grounded = _ouvertes_a(await tavily_search(tavily_query, 6), _candidat(profil)["iso"])
     sources = "\n".join(f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:180]}"
                         for s in grounded[:6]) if grounded else "(pas de résultat web · n'utilise que des organismes/plateformes RÉELS et connus, sans inventer d'URL)"
     system = (CONSEILLER_PERSONA + " " + consigne +
@@ -13147,8 +13726,8 @@ JSON: {{"titre_poste":"","resume_professionnel":"","competences_mises_en_avant":
         logger.info(f"[pack] rédigé par {prov} ({_llm.LAST_MODEL}) · cible={type_cible} · "
                     f"relance={bool(issues)} · filet_dur={_residu}")
         _record_pack_stat(prov, bool(issues), _residu)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[pack] trace non notée : {e}")
     return pack
 
 @app.post("/api/chat")
@@ -13267,20 +13846,6 @@ async def generate_documents(request: GenerateDocumentsRequest, _auth: bool = De
             "lettre_pdf_base64": pdf_to_b64(lm_buf), "lettre_filename": f"LM_{nom}.pdf",
             "generated_at": datetime.now(timezone.utc).isoformat()}
 
-VISA_DB = {
-    "france":{"facilite":58,"delai":21,"refus_pct":30,"cout_usd":80,"type":"schengen"},
-    "allemagne":{"facilite":52,"delai":30,"refus_pct":36,"cout_usd":80,"type":"schengen"},
-    "luxembourg":{"facilite":50,"delai":30,"refus_pct":37,"cout_usd":80,"type":"schengen"},
-    "canada":{"facilite":50,"delai":60,"refus_pct":28,"cout_usd":150,"type":"canada_visa"},
-    "usa":{"facilite":38,"delai":120,"refus_pct":42,"cout_usd":185,"type":"j1_b1b2"},
-    "bresil":{"facilite":65,"delai":15,"refus_pct":15,"cout_usd":0,"type":"sans_visa_90j"},
-    "maroc":{"facilite":72,"delai":7,"refus_pct":10,"cout_usd":0,"type":"sans_visa_30j"},
-    "nigeria":{"facilite":90,"delai":3,"refus_pct":2,"cout_usd":0,"type":"cedeao"},
-    "georgie":{"facilite":88,"delai":0,"refus_pct":2,"cout_usd":0,"type":"sans_visa_365j"},
-    "turquie":{"facilite":70,"delai":3,"refus_pct":12,"cout_usd":35,"type":"evisa"},
-    "default":{"facilite":50,"delai":60,"refus_pct":30,"cout_usd":100,"type":"inconnu"}
-}
-
 # --- Préférences géographiques : distinguer les pays VISÉS des pays EXCLUS -----
 # Avant, « oublie la France » était pris à l'envers (le mot « france » était capté
 # comme cible par simple sous-chaîne). On reconnaît désormais la NÉGATION.
@@ -13389,7 +13954,7 @@ def _result_pays_exclu(src: dict, exclus: set) -> bool:
 # liste n'en portait que 19, et « Nigeria » y était écrit autrement que dans la table des
 # nationalités (« Nigéria »). Un Nigérian se voyait donc retirer les offres « for Nigerians ».
 # La comparaison se fait désormais sur le CODE du pays, jamais sur son orthographe.
-_COMMONWEALTH = {
+_COMMONWEALTH = frozenset(so.iso_du_nom(p) for p in (
     "Afrique du Sud", "Botswana", "Cameroun", "Eswatini", "Gabon", "Gambie", "Ghana", "Kenya",
     "Lesotho", "Malawi", "Maurice", "Mozambique", "Namibie", "Nigeria", "Ouganda", "Rwanda",
     "Seychelles", "Sierra Leone", "Tanzanie", "Togo", "Zambie", "Bangladesh", "Brunei", "Inde",
@@ -13398,34 +13963,21 @@ _COMMONWEALTH = {
     "Saint-Christophe-et-Niévès", "Saint-Vincent-et-les-Grenadines", "Trinité-et-Tobago", "Chypre",
     "Malte", "Royaume-Uni", "Australie", "Fidji", "Kiribati", "Nauru", "Nouvelle-Zélande",
     "Papouasie-Nouvelle-Guinée", "Samoa", "Îles Salomon", "Tonga", "Tuvalu", "Vanuatu",
-}
-_UNION_EUROPEENNE = {
-    "Allemagne", "Autriche", "Belgique", "Bulgarie", "Chypre", "Croatie", "Danemark", "Espagne",
-    "Estonie", "Finlande", "France", "Grèce", "Hongrie", "Irlande", "Italie", "Lettonie",
-    "Lituanie", "Luxembourg", "Malte", "Pays-Bas", "Pologne", "Portugal", "Tchéquie", "Roumanie",
-    "Slovaquie", "Slovénie", "Suède",
-}
+))
 
-# Chaque motif décrit une restriction EXPLICITE et nomme les pays qu'elle admet. Les motifs
-# sont volontairement étroits : on préfère laisser passer une offre restreinte (l'utilisateur
-# le verra sur la page) que bloquer une offre ouverte (il ne la verra jamais).
-_RESTRICTIONS_NATIONALITE: list[tuple[str, set]] = [
-    (r"\bfor\s+indians?\b|\(\s*india\s*\)|\bindian\s+(startups?|students?|nationals?|citizens?)\b", {"Inde"}),
-    (r"\bfor\s+nigerians?\b|\(\s*nigeria\s*\)|\bnigerian\s+(students?|citizens?|nationals?)\b", {"Nigeria"}),
-    (r"\bfor\s+ghanaians?\b|\(\s*ghana\s*\)|\bghanaian\s+(students?|citizens?)\b", {"Ghana"}),
-    (r"\bfor\s+kenyans?\b|\(\s*kenya\s*\)|\bkenyan\s+(students?|citizens?)\b", {"Kenya"}),
-    # « driver entrepreneurs » figurait ici : un motif écrit sur UN titre observé. Remplacé par
-    # une liste de qualifiants courants — on vise la forme « South African <qui> », pas un cas.
-    # [\s-] et non \s : « South-African » (trait d'union) échappait au motif. Trouvé par un
-    # test le 20/12/2026, pas par une relecture — et c'est bien pour ça qu'on écrit les tests.
-    (r"\bfor\s+south[\s-]+africans?\b|"
-     r"\bsouth[\s-]+african\s+(students?|citizens?|nationals?|residents?|entrepreneurs?|youth)\b",
-     {"Afrique du Sud"}),
-    (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", {"États-Unis"}),
-    (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b",
-     _UNION_EUROPEENNE),
+# Ce que `so.pays_reserves` ne peut pas lire : un pays entre parenthèses, un groupe de pays.
+# Les nationalités, elles, viennent du registre. Jusqu'à la v4.74, cinq d'entre elles étaient aussi
+# écrites ici, chacune avec son motif : la même règle à deux endroits.
+# Les motifs sont volontairement étroits : on préfère laisser passer une offre restreinte
+# (l'utilisateur le verra sur la page) que bloquer une offre ouverte (il ne la verra jamais).
+_RESTRICTIONS_NATIONALITE: list[tuple[str, frozenset]] = [
+    (r"\(\s*india\s*\)", frozenset({"in"})), (r"\(\s*nigeria\s*\)", frozenset({"ng"})),
+    (r"\(\s*ghana\s*\)", frozenset({"gh"})), (r"\(\s*kenya\s*\)", frozenset({"ke"})),
+    (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", frozenset({"us"})),
+    (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b", so.UNION_EUROPEENNE),
     (r"\bcommonwealth\b", _COMMONWEALTH),
 ]
+_UNE_RESTRICTION = re.compile("|".join(m for m, _ in _RESTRICTIONS_NATIONALITE))
 
 # Une marque d'INCLUSION : si elle est là, on ne filtre pas, quelle que soit la restriction
 # trouvée à côté. Le Bénin est africain, francophone, et pays en développement ; ces mots
@@ -13441,10 +13993,20 @@ _RESTRICTIONS_NATIONALITE: list[tuple[str, set]] = [
 # demanderait d'énumérer les pays de chaque région, et une liste fausse exclurait à tort —
 # on s'abstient plutôt que de deviner. À reprendre avec la liste sous la main.
 _INCLUSION_LARGE = (
-    r"\ball\s+nationalit|\bany\s+nationalit|\bworldwide\b|\binternational\s+students?\b|"
-    r"\bdeveloping\s+countr|\bsub-?saharan\b|\bfrancophon|\bwest\s+africa|\bafrique\b|"
-    r"\bouverte?\s+[àa]\s+tous\b|(?<!south )(?<!south-)\bafrican?\b"
+    r"\bworldwide\b|"
+    r"\bdeveloping\s+countr|\bsub-?saharan\b|\bfrancophon|\bwest\s+africa|\bafrique\b(?!\s+du\s+sud)|"
+    r"\bouverte?s?\s+a\s+tous\b|(?<!south )(?<!south-)\bafrican?\b|"
+    + so.OUVERT_A_TOUS
 )
+_UN_TITRE_ET_SON_SITE = re.compile(r"\s+[|–—-]\s+([^|–—]{3,60})$")
+
+
+def _sans_nom_du_site(titre: str, url: str) -> str:
+    """« Scholarships for Kenyans | Opportunities For Africans » : le nom du SITE n'ouvre rien à personne."""
+    m = _UN_TITRE_ET_SON_SITE.search(titre)
+    lettres = re.sub(r"[^a-z0-9]", "", so.plie(m.group(1))) if m else ""
+    return titre[:m.start()] if lettres and lettres in re.sub(r"[^a-z0-9]", "", _domain(url)) else titre
+
 
 def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
     """Nom de la restriction qui ferme cette offre au candidat, ou "" si elle lui reste ouverte.
@@ -13456,30 +14018,56 @@ def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
     # champ vide. Trouvé par un test le 20/12/2026.
     if not (pays_candidat or "").strip():
         return ""                       # règle 2 : on ne sait pas, on ne filtre pas
-    hay = (f" {(src.get('title') or src.get('titre') or '').lower()} "
-           f"{(src.get('url') or '').lower()} "
-           f"{(src.get('content') or src.get('resume') or '')[:200].lower()} ")
-    if re.search(_INCLUSION_LARGE, hay):
-        return ""                       # règle 1 : l'inclusion bat la restriction
     iso = so.iso_du_nom(pays_candidat)
     if not iso:
         return ""                       # règle 2 encore : un pays illisible n'est pas une preuve
-    for motif, admis in _RESTRICTIONS_NATIONALITE:
-        m = re.search(motif, hay)
-        if m and iso not in {so.iso_du_nom(p) for p in admis}:
-            quoi = sorted(admis)[0] if len(admis) == 1 else "un autre groupe de pays"
-            # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de
-            # production ni la sonde ne peuvent dire POURQUOI une offre a été écartée, et on
-            # se retrouve à deviner si le filtre a vu « for South Africans » (une nationalité)
-            # ou « in South Africa » (un lieu, qui n'exclut personne). Posé le 20/12/2026 après
-            # avoir perdu du temps sur exactement cette question.
-            return f"{quoi} · sur « {m.group(0).strip()} »"
-    # La FAMILLE (23/12/2026) : « for Pakistani Students », « Ugandan citizens »… Les motifs
-    # ci-dessus ne nommaient que cinq nationalités ; le registre en connaît soixante.
-    nommes, vu = so.pays_reserves(hay)
-    if nommes and iso not in nommes:
-        return f"{so.nom_pays(sorted(nommes)[0])} · sur « {vu} »"
-    return ""
+    url, extrait = str(src.get("url") or ""), str(src.get("content") or src.get("resume") or "")
+    titre = _sans_nom_du_site(str(src.get("title") or src.get("titre") or ""), url)
+    hay = so.plie(f"{titre} | {url} | {extrait[:200]}")
+    # Les restrictions d'abord : elles sont rares, et la règle 1 n'a rien à dire sans elles. Dans
+    # l'autre ordre, trier six mille annonces coûtait deux fois plus cher.
+    ferme = ""
+    if _UNE_RESTRICTION.search(hay):
+        for motif, admis in _RESTRICTIONS_NATIONALITE:
+            if iso not in admis and (m := re.search(motif, hay)) and not so.RE_PAS_UNE_CONDITION.search(
+                    hay[max(0, m.start() - 70):m.end() + 60]):
+                ferme = _dit_ferme(admis, m.group(0))
+                break
+    if not ferme:
+        nommes, vu = so.pays_reserves(hay)
+        if not nommes and len(extrait) > 200:
+            hay = so.plie(extrait)      # la condition est souvent écrite plus bas
+            nommes, vu = so.pays_exiges(hay, corps=True)
+        if nommes and iso not in nommes:
+            ferme = _dit_ferme(nommes, vu)
+    return "" if ferme and re.search(_INCLUSION_LARGE, hay) else ferme      # règle 1
+
+
+def _dit_ferme(isos, vu: str) -> str:
+    # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de production ni la
+    # sonde ne peuvent dire POURQUOI une offre a été écartée, et on se retrouve à deviner si le
+    # filtre a vu « for South Africans » (une nationalité) ou « in South Africa » (un lieu, qui
+    # n'exclut personne). Posé le 20/12/2026 après avoir perdu du temps sur exactement cette question.
+    quoi = so.nom_pays(next(iter(isos))) if len(isos) == 1 else "un autre groupe de pays"
+    return f"{quoi} · sur « {vu.strip()} »"
+
+
+def _ouvertes_a(resultats: list, iso: str) -> list:
+    """Retire ce que la nationalité ferme. Une seule règle pour toutes les listes.
+
+    Elle ne vivait que dans la recherche d'offres : `/formations` et les conseils sur les écoles
+    servaient encore des programmes réservés à d'autres (24/12/2026). Si TOUT est fermé, on montre
+    quand même, en le disant : la personne peut vérifier, une liste vide clôt la conversation."""
+    nation = so.nom_pays(iso)
+    juges = [(r, _restriction_de_nationalite(r, nation)) for r in resultats or []]
+    gardes = [r for r, motif in juges if not motif]
+    if not gardes:
+        return [{**r, "_a_verifier": "Réservé à d'autres nationalités, d'après l'annonce : vérifie avant de postuler."}
+                for r, _ in juges]
+    for r, motif in [j for j in juges if j[1]][:5]:
+        logger.info(f"[eligibilite] écartée ({motif} ≠ {nation}) : {str(r.get('title') or r.get('titre') or '')[:70]}")
+    return gardes
+
 
 async def tavily_search(query: str, max_results: int = 7) -> list:
     if not TAVILY_API_KEY:
@@ -13496,6 +14084,8 @@ async def tavily_search(query: str, max_results: int = 7) -> list:
             "max_results": max_results,
             "include_answer": False,
         }, timeout=25.0)
+        pannes.noter("Tavily", r.status_code, "La recherche web est éteinte : seules les sources déjà "
+                                              "collectées répondent.")
         if r.status_code != 200:
             logger.error(f"Tavily {r.status_code}: {r.text[:200]}")
             return []
@@ -13657,19 +14247,22 @@ def _etat_de_lannonce(titre: str, extrait: str, page: dict, jour: date) -> str:
     return ""
 
 
-async def _sans_les_clos(resultats: list) -> list:
+async def _sans_les_clos(resultats: list, iso: str = "") -> list:
     """Retire les annonces closes et pose `_a_verifier` sur celles qu'on ne peut pas trancher.
+
+    `iso` : nationalité de la personne. Si la page pose une condition qui en vise d'autres, on
+    prévient sans retirer : une page parle parfois de plusieurs programmes.
 
     Ne lit que les pages trouvées sur le web : celles du pool ont déjà leur échéance. Les pages sont
     lues ensemble ; celle qui n'a pas répondu à temps compte comme non ouverte."""
     jour = datetime.now(timezone.utc).date()
 
-    async def _etat(r: dict) -> str:
+    async def _etat(r: dict) -> dict:
         url = str(r.get("url") or "")
         titre = str(r.get("title") or r.get("titre") or "")
         if r.get("_feed") or not url.startswith("http") or _est_page_de_liste(titre, url):
-            return ""
-        cle = "etat:" + hashlib.sha1(f"{jour}|{titre}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+            return {}
+        cle = "etat2:" + hashlib.sha1(f"{jour}|{titre}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         if (connu := cache.get(cle)) is not None:
             return connu
         page = {}
@@ -13678,17 +14271,24 @@ async def _sans_les_clos(resultats: list) -> list:
                 page = await asyncio.wait_for(fetch_url_text(url), _DELAI_LECTURE_PAGE)
             except asyncio.TimeoutError:
                 logger.info(f"[clos] trop lent : {_domain(url)}")
-        etat = _etat_de_lannonce(titre, str(r.get("content") or ""), page, jour)
+        etat = {"dit": _etat_de_lannonce(titre, str(r.get("content") or ""), page, jour),
+                "exige": sorted(so.pays_exiges(page.get("corps") or "", corps=True)[0])}
         if page.get("ok"):                     # un échec passager ne doit pas rester six heures
             cache.set(cle, etat, 21600)
         return etat
     etats = await asyncio.gather(*[_etat(r) for r in resultats])
     gardes = []
     for r, etat in zip(resultats, etats, strict=True):
-        if etat == "clos":
+        if etat.get("dit") == "clos":
             logger.info(f"[clos] écarté : {_domain(r.get('url'))}")
             continue
-        gardes.append({**r, "_a_verifier": etat} if etat else r)
+        exige = etat.get("exige") or []
+        avis = etat.get("dit") or ""
+        if iso and exige and iso not in exige:
+            noms = ", ".join(so.nom_pays(i) for i in exige[:3]) + ("…" if len(exige) > 3 else "")
+            avis = f"La page pose une condition de nationalité ({noms}) : vérifie que tu y as droit."
+        avis = r.get("_a_verifier") or avis         # déjà dit fermé : une date manquante n'y change rien
+        gardes.append({**r, "_a_verifier": avis} if avis else r)
     return gardes
 
 
@@ -14005,8 +14605,8 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         opp_store.add(uid, {"titre": titre, "organisation": orga, "type": r.get("type", ""),
                             "url": page["url"], "deadline": dl, "score_composite": int(r.get("score_composite", 0) or 0),
                             "raison": raison})
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[lien] offre non suivie : {e}")
     _push(session, "user", url); _push(session, "assistant", msg)
     session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
     return msg, session
@@ -15272,11 +15872,13 @@ async def fetch_rss(url: str) -> list:
                 pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
                     offre = {"titre": titre, "url": link, "resume": desc, "date": pub}
-                    if not _echeance_de_loffre(titre, desc):
-                        corps = next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), "")
-                        fin = _echeance_du_corps(titre, _texte_de_flux(corps)[:20000])
-                        if fin:
-                            offre["deadline_iso"] = fin
+                    # L'article entier est souvent dans le flux : ni la date ni la nationalité
+                    # exigée ne coûtent une requête de plus.
+                    corps = _texte_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000]
+                    if not _echeance_de_loffre(titre, desc) and (fin := _echeance_du_corps(titre, corps)):
+                        offre["deadline_iso"] = fin
+                    if exiges := so.pays_exiges(corps, corps=True)[0]:
+                        offre["eligibles"] = ",".join(sorted(exiges))
                     items.append(offre)
                     if len(items) >= 30:       # au-delà, la coupe finale jetait le travail
                         break
@@ -15688,6 +16290,8 @@ async def _reliefweb(ressource: str, corps: dict) -> list:
         return []
     r = await http().post(f"https://api.reliefweb.int/v2/{ressource}", params={"appname": appname}, json=corps,
                           headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
+    pannes.noter("ReliefWeb", r.status_code, "Les offres et formations des ONG ne sont plus collectées. "
+                 "Vérifie `RELIEFWEB_APPNAME` dans le `.env`.")
     if r.status_code != 200:
         logger.warning(f"reliefweb {ressource}: HTTP {r.status_code}")
         return []
@@ -15794,6 +16398,7 @@ async def fetch_adzuna(query: str, country: str = "fr") -> list:
         r = await http().get(url, params={"app_id": ADZUNA_APP_ID, "app_key": ADZUNA_APP_KEY,
                                           "results_per_page": 20, "what": query, "content-type": "application/json"},
                              timeout=15.0, follow_redirects=True)
+        pannes.noter("Adzuna", r.status_code, "Ses offres d'emploi ne sont plus collectées.")
         if r.status_code != 200:
             logger.warning(f"adzuna {r.status_code}: {r.text[:120]}")
             return []
@@ -16211,10 +16816,15 @@ def _mentionne_le_sujet(sujet: str, mots_cles, titre: str, contenu: str = "") ->
     dit « j'ai vérifié que ça te va », et ce n'était pas vrai.
 
     Volontairement LEXICAL, et c'est un choix assumé : on peut le mesurer ici, sans clé ni
-    modèle. Il rate un intitulé qui dit la même chose avec d'autres mots (« Ingénieur Cloud
-    & CI/CD » pour du devops) — et ce manque-là coûte une note en moins sur un bon résultat,
-    pas une fausse promesse sur un mauvais. L'asymétrie va dans le bon sens.
+    modèle. Un intitulé hors lexique (« Ingénieur Cloud & CI/CD » pour du devops) perd sa note :
+    mieux vaut une note en moins sur un bon résultat qu'une fausse promesse sur un mauvais.
+
+    Depuis la v4.74 il lit les deux langues, avec le lexique qui trie déjà le pool : « Logistics
+    Assistant » portait la mention « ne parle pas de logistique ».
     """
+    mots = pertinence.termes([sujet, *(mots_cles or [])])
+    if any(m.force(so.plie(titre), so.plie(contenu)) >= 0.45 for m in mots):
+        return True
     def _nu(x):
         return re.sub(r"[^a-z0-9]+", "", rt._plie(str(x or "")))
     # `_nu` retire déjà tout ce qui n'est pas alphanumérique : pas de séparateur à ajouter.
@@ -16300,7 +16910,9 @@ def _residence(profil: dict, user_id: str = "", channel: str = "") -> str:
     """
     ident = (profil or {}).get("identite") or {}
     ident = ident if isinstance(ident, dict) else {}
-    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel in ("whatsapp", "messenger") else ""
+    # L'identifiant Messenger est un numéro interne de Facebook, pas un téléphone : lu comme un
+    # indicatif, il plaçait la personne en Inde ou au Congo, et triait ses bourses là-dessus.
+    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel == "whatsapp" else ""
     if not vit:
         vit = (so.pays_dans(str(ident.get("localisation") or ""), phrase=False) or [""])[0]
     tel = str(ident.get("telephone") or "").strip()
@@ -16425,7 +17037,10 @@ def _attach_feedback(session, opps, hors_sujet: bool = False):
         return
     lo, kb = [], []
     for i, o in enumerate((opps or [])[:5]):
-        lo.append({"sig": _offer_signal(o), "titre": (o.get("titre") or "")[:40]})
+        lo.append({"sig": _offer_signal(o), "titre": (o.get("titre") or "")[:40],
+                   # « la 2e m'intéresse » : il faut pouvoir la retrouver, pas seulement la noter.
+                   "nom": (o.get("titre") or "")[:120], "org": (o.get("organisation") or "")[:60],
+                   "url": o.get("url") or o.get("portail_officiel") or ""})
         kb.append((f"👍 {i+1}", f"fb:u:{i}"))
         kb.append((f"👎 {i+1}", f"fb:d:{i}"))
     if lo:
@@ -16508,7 +17123,10 @@ notion notions connaissance connaissances niveau base bases peu bases rudiments
 avoir eu peut peux peuvent veut veux veulent souhaite souhaites cherche cherches cherchent
 chercher trouver trouve besoin aimerait aimerais voudrais voudrait doit dois
 quitte quitter part partir partent installe installer installant deplace demenage
-vient venir arrive arriver reste rester vit habite habiter
+vient venir arrive arriver reste rester vit habite habiter aller travailler travaille bosser vivre
+montre montrer envoie envoyer donne donner prends prendre dire dit dis vite rapidement urgent urgence asap
+recrute recruter ans age mois jour jours semaine chaque quand nouvelle nouvelles nouveau nouveaux autres rien
+looking for the and with from want need job please am
 est sont etre etait suis es sommes etes fait faire fais font
 actuellement maintenant aujourdhui bientot moment present deja encore toujours
 opportunite opportunites offre offres emploi emplois job jobs poste postes travail boulot
@@ -16536,7 +17154,7 @@ def _sujet_de_la_demande(texte: str) -> tuple:
     if not brut.strip():
         return "", []
     mots = []
-    for m in re.split(r"[^0-9A-Za-zÀ-ÿ+#'\-]+", brut):
+    for m in re.split(r"[^0-9A-Za-zÀ-ÿ+#'\-]+", so.retire_lieux(brut)):
         # Élision : « j'ai » -> « ai », « s'installer » -> « installer », « qu'il » -> « il ».
         # Sans ça, « J'ai » survivait en un seul mot, échappait à la liste d'encadrement, et
         # devenait le SUJET de la recherche. Constaté en mesurant, le 16/12/2026.
@@ -16554,6 +17172,12 @@ def _sujet_de_la_demande(texte: str) -> tuple:
             continue
         if plie_cmp not in [rt._plie(x).replace("'", "") for x in mots]:
             mots.append(m)
+    # L'expression entière d'abord : « sage femme » se cherchait « sage » et ramenait un logiciel de
+    # comptabilité, « public health » se cherchait « public » (conversations rejouées, 24/12/2026).
+    dits = [x.strip() for x in accueil.lire(brut).get("domaine", "").split(",") if x.strip()]
+    if dits:
+        deja = " ".join(rt._plie(d) for d in dits)
+        return dits[0], (dits + [m for m in mots if rt._plie(m) not in deja])[:6]
     if not mots:
         return "", []
     # Un métier reconnu passe devant : c'est le mot qui décrit le mieux ce qu'on cherche.
@@ -16681,6 +17305,7 @@ _TYPES_PAR_BESOIN = {
     "formation": ("formation",),
     "emploi": ("emploi", "stage", "ong", "both"),
     "bourse": ("bourse", "fellowship", "both"),
+    "financement": ("financement", "fellowship", "concours"),
 }
 
 
@@ -16791,7 +17416,7 @@ async def _qc_review_offers(profil_txt: str, domaine: str, opps: list, want_type
     for x in (r.get("ecarter") or []):
         try:
             drop.add(int(x))
-        except Exception:
+        except (TypeError, ValueError):
             continue
     kept = [o for i, o in enumerate(opps) if i not in drop]
     # Garde-fou : ne JAMAIS tout vider à cause de la relecture.
@@ -16851,10 +17476,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         await _send_typing(session)
     # Mémoire qui compose : on écarte aussi les offres DÉJÀ montrées lors des sessions précédentes.
     if session is not None:
-        try:
-            exclude_urls |= _mem_seen(session)
-        except Exception:
-            pass
+        exclude_urls |= _mem_seen(session)
     alertes = alertes or []
     prefs = profil.get("preferences", {}) or {}
     nationalite = prefs.get("nationalite") or "non précisée"
@@ -16867,11 +17489,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # Stock + nouvelles exclusions, MAIS un lieu re-visé explicitement redevient éligible.
     pays_exclus = (_exc | {str(x).lower() for x in (prefs.get("pays_exclus") or [])}) - _inc
     if session is not None and pays_exclus != set(prefs.get("pays_exclus") or []):
-        try:
-            prefs["pays_exclus"] = sorted(pays_exclus)
-            profil["preferences"] = prefs
-        except Exception:
-            pass
+        prefs["pays_exclus"] = sorted(pays_exclus)
+        profil["preferences"] = prefs
     # Cible géographique EFFECTIVE, nettoyée des négations : on ne laisse jamais
     # la phrase d'exclusion (« oublie la France… ») servir de zone de recherche.
     if _inc:
@@ -16895,13 +17514,16 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     cible = (cible or "").strip()
     # Cherche-t-on pour quelqu'un d'autre ? Ça change deux choses : ce qu'on DIT (« son CV »,
     # pas « ton CV ») et ce qu'on MESURE (le profil du demandeur n'est pas celui du candidat).
-    _tiers = _pour_un_tiers(cible)
+    # Avant l'inscription, « bourse informatique » vient souvent d'un « mon fils cherche… » dit plus haut.
+    _dits = ((session or {}).get("accueil") or {}).get("dits") or {}
+    _dits = _dits if _dits.get("tiers") and not (session or {}).get("onboarding_complete") else {}
+    _tiers = _pour_un_tiers(cible) or bool(_dits)
     terms = _profil_search_terms(profil, cible)
     domaine = terms["domaine"]; mots_list = terms["mots_list"]
     type_emploi = prefs.get("type_emploi") or ""
     # DANS QUEL PAYS ? Ce que la phrase nomme maintenant l'emporte sur le pays enregistré, et
     # « je quitte Lomé pour Cotonou » vise Cotonou. Avant le 23/12/2026, la phrase n'était
-    # comparée qu'aux DIX pays de VISA_DB : « emploi au Gabon » lançait la recherche au Bénin.
+    # comparée qu'à une liste de DIX pays : « emploi au Gabon » lançait la recherche au Bénin.
     _exclus_iso = {so.iso_du_nom(x) for x in pays_exclus} - {""}
     _dem_iso = [i for i in so.destinations(cible) if i not in _exclus_iso]
     vises = _dem_iso or [i for i in so.destinations(pays_eff) if i not in _exclus_iso]
@@ -16915,7 +17537,6 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     cible_lower = cible.lower()
     # Un pays EXCLU ne peut jamais être détecté comme cible (garde-fou anti-inversion).
     pays_detecte = " ".join(so.nom_pays(i) for i in vises[:3])
-    visa_info = next((v for i in vises for p, v in VISA_DB.items() if so.iso_du_nom(p) == i), VISA_DB["default"])
     # Champ élargi : proposer aussi des opportunités LOCALES (pas seulement à l'étranger)
     # Pays RÉEL de l'utilisateur : d'abord l'indicatif du numéro (WhatsApp/Messenger), sinon la nationalité.
     # Pour un tiers, le CV enregistré est celui du demandeur ; son numéro reste le meilleur indice.
@@ -16931,6 +17552,9 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # d'expérience ne doivent fermer une offre au candidat.
     candidat = _candidat({"preferences": {"nationalite": prefs.get("nationalite") or ""}} if _tiers else profil,
                          user_id, channel, "" if terms.get("_source") != "demande" else cible)
+    if _dits.get("vit"):                     # « on est au Togo » : l'indicatif du parent ne décide plus
+        local_iso, local_pays = _dits["vit"], so.nom_pays(_dits["vit"])
+        candidat = {**candidat, "iso": local_iso, "residence": local_iso}
     today = datetime.now(timezone.utc).date().isoformat()
     # ORDRE CORRIGÉ le 20/12/2026, et c'est la correction la plus discrète de la journée.
     # Cette chaîne était construite dans l'autre sens : résumé, formations, expériences,
@@ -16951,8 +17575,12 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # Type DEMANDÉ (prioritaire sur l'objectif de profil) : si l'utilisateur demande un emploi,
     # on ne lui sort pas des bourses/formations, et inversement.
     want_type = _requested_type(cible, objectif)
+    # « un financement » pour ouvrir un élevage rendait des postes de coordonnateur de projet.
+    _finance = not want_type and bool(re.search(r"\bfinancement\s+projet\b|\b(?:subvention|incubateur|accelerateur)", so.plie(cible)))
     # Périmètre/type pour les requêtes et l'activation des flux.
-    if want_type == "emploi":
+    if _finance:
+        type_mot = "financement"
+    elif want_type == "emploi":
         type_mot = "emploi"
     elif want_type == "bourse":
         type_mot = "bourse"
@@ -17022,16 +17650,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # il s'abstient dès qu'il ne peut pas conclure, et on ne vide jamais le pool.
     # La NATIONALITÉ décide, pas l'adresse : un Togolais de Paris n'a pas droit aux aides réservées
     # aux Français. On jugeait ici sur le pays de résidence jusqu'à la v4.65.
-    _nation = so.nom_pays(candidat["iso"])
-    if grounded and _nation:
-        _ecartes = [(s, _restriction_de_nationalite(s, _nation)) for s in grounded]
-        _kept = [s for s, r in _ecartes if not r]
-        _motifs = [(s, r) for s, r in _ecartes if r]
-        if _kept and _motifs:
-            for _s, _r in _motifs[:5]:
-                logger.info(f"[eligibilite] écartée ({_r} ≠ {_nation}) : "
-                            f"{str(_s.get('title') or _s.get('titre') or '')[:70]}")
-            grounded = _kept
+    grounded = _ouvertes_a(grounded, candidat["iso"])
 
     if grounded:
         # Tri sémantique : les sources dont le SENS est le plus proche du profil passent en tête
@@ -17115,6 +17734,8 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 o["url"] = src.get("url", "")
                 o["organisation"] = src.get("organisme") or _domain(src.get("url", ""))
                 o["_sim"] = src.get("_sim")
+                if src.get("_a_verifier"):
+                    o["_a_verifier"] = src["_a_verifier"]
                 # Ce que la source affirme prime sur ce que le modèle a lu dans un extrait.
                 o["_officiel"] = bool(src.get("officiel")) or so.est_officiel(src.get("url", ""))
                 if src.get("officiel") and src.get("type") in ("emploi", "stage", "bourse"):
@@ -17188,7 +17809,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         if di:
             try:
                 return datetime.strptime(di, "%Y-%m-%d").date() >= _today_d
-            except Exception:
+            except (TypeError, ValueError):
                 pass
         # Pas d'ISO fiable : on inspecte le texte de la deadline (et le titre) pour une date
         # clairement passée. Conservateur — on n'écarte qu'en cas de date révolue certaine.
@@ -17196,7 +17817,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         return not _deadline_is_past(blob, _today_d)
     opps = [o for o in opps if _open(o)]
     if grounded:
-        opps = await _sans_les_clos(opps)
+        opps = await _sans_les_clos(opps, candidat["iso"])
     # RECOUPEMENT : la même opportunité vue sur plusieurs sources devient UNE ligne, et
     # gagne « vu sur N sources ». Placé ICI, avant la relecture par le modèle : il relit
     # moins d'offres, et aucune en double. Voir le bloc mesuré en tête de fichier.
@@ -17250,13 +17871,13 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
     if not local_pays and not vises_large and not remote and not _tiers:
         footer = ("🌍 _Dis-moi dans quel pays tu vis et ta nationalité : je trierai ce qui est près de "
                   "toi et ce qui t'est vraiment ouvert._\n" + footer).rstrip("\n")
-    titre_aff = _md_clean(domaine)[:40]
+    # « livreur ou gardien » : la recherche couvre les deux, le titre n'en nommait qu'un.
+    _ensemble = accueil.lire(cible).get("domaine", "").split(", ")
+    titre_aff = _md_clean(" ou ".join(_ensemble) if len(_ensemble) > 1 and domaine in _ensemble else domaine)[:40]
     conf_emoji = {"haute": "🟢", "moyenne": "🟡", "faible": "🔴"}
     msg = f"🌍 *NexMove · {titre_aff}*\n━━━━━━━━━━━━━━━━━━\n"
     if n_alertes:
         msg += f"🔔 *{n_alertes} offre(s) correspondent à tes alertes !*\n"
-    if pays_detecte:
-        msg += f"🗺️ Visa {pays_detecte} : {visa_info['facilite']}/100, ~{visa_info['delai']}j\n\n"
     _n_listes = 0          # combien de SOMMAIRES parmi ce qu'on montre (voir plus bas)
     _n_hors = 0            # combien ne parlent PAS du sujet demandé
     for i, opp in enumerate(opps[:4], 1):
@@ -17272,7 +17893,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         # Un SOMMAIRE ne porte pas de note : on ne peut pas mesurer l'adéquation d'une page de
         # recherche à un profil. Et sa « date limite » est celle d'un élément pris au hasard
         # dans la liste — l'afficher serait inventer une échéance. Voir _est_page_de_liste.
-        _liste = _est_page_de_liste(opp.get("titre", ""), raw)
+        _liste = bool(opp.get("_portail")) or _est_page_de_liste(opp.get("titre", ""), raw)
         if _liste:
             _n_listes += 1
             emoji = "🗂️"
@@ -17363,7 +17984,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 "ce soit, vérifie sur le site officiel de l'organisme, et jamais sur un numéro "
                 "donné dans l'annonce._\n\n")
     msg += footer
-    return {"message": msg, "opportunites": opps, "visa_info": visa_info, "grounded": bool(grounded)}
+    return {"message": msg, "opportunites": opps, "grounded": bool(grounded)}
 
 @app.get("/l/{code}")
 async def short_link_redirect(code: str):
@@ -17540,7 +18161,7 @@ async def _banniere_decouvrir(pays: str, today: date) -> list:
             continue
         try:
             d_fin = date.fromisoformat(fin)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if ouv:
             try:
@@ -17809,7 +18430,7 @@ async def notify(_auth: bool = Depends(verify_api_key)):
     for (cid, uid, cible, diso, sent) in opp_store.all_candidatures():
         try:
             d = datetime.strptime(str(diso)[:10], "%Y-%m-%d").date()
-        except Exception:
+        except (TypeError, ValueError):
             continue
         days = (d - today).days
         if days < 0 or days > 14:
@@ -18113,7 +18734,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         try:
             if ns and datetime.fromisoformat(ns) > seuil:
                 continue
-        except Exception:
+        except (TypeError, ValueError):
             pass
         # …et pas indéfiniment. Une offre peut rester « en attente » des mois : sans plafond,
         # ce recruteur recevait la même invitation à acheter tous les deux jours, pour toujours.
@@ -18155,28 +18776,100 @@ async def set_session(user_id: str, session_data: dict, _auth: bool = Depends(ve
         session_manager.set(user_id, session_data)
     return {"ok": True}
 
-def _already_seen(key: str) -> bool:
-    """Déduplication des événements entrants (audit v3.89) : Meta et Telegram peuvent livrer
-    deux fois le même message (relivraison). Sans ça : double analyse de CV, double quota,
-    double réponse. Cache partagé entre workers, fenêtre 1 h."""
-    if not key or key.endswith(":") or key.endswith(":None"):
-        return False
-    k = "evt:" + key
-    try:
-        # Une seule instruction : `get` puis `set` laissait les deux workers se croire premiers.
-        if not cache.prendre(k, ttl=3600):
-            logger.info(f"[dedup] événement déjà traité : {key}")
-            return True
-    except Exception:
-        return False
-    return False
+# Un worker tient ses messages 60 s et prolonge toutes les 20 s. S'il meurt, un autre les reprend
+# dans la minute et demie. Plus court, un gros PDF qui occupe le worker passerait pour une mort.
+_BOITE_TTL = 60.0
+_PORTEUR = f"{os.getpid()}-{secrets.token_hex(6)}"
+# Un message repris deux fois a sans doute fait tomber le worker lui-même : insister l'abattrait encore.
+_REPRISE_ESSAIS = 2
+# Au-delà, « oui » ou « 2 » ne répond plus à rien : on demande de renvoyer plutôt que de deviner.
+_REPRISE_AGE_S = 2 * 3600
+_FENETRE_META_S = 23 * 3600     # Meta refuse un message libre plus de 24 h après le dernier reçu
+_REPRISE_PLACES = 2             # le worker qui reprend sert aussi les messages du moment
 
-async def _bg_route(channel, user_id, chat_id, username, update):
-    """Traite un message en arrière-plan (le webhook a déjà répondu 200 à Telegram → pas de timeout/retry)."""
+
+async def _recevoir(canal: str, ident, user_id: str, chat_id: str, nom: str, brut: dict) -> None:
+    """Met un message reçu à l'abri, puis le traite en arrière-plan.
+
+    Telegram et Meta livrent parfois deux fois le même message, et les deux copies peuvent tomber
+    chacune sur un worker : la seconde est reconnue à son numéro. Sans numéro, on traite toujours."""
+    cle = f"{canal}:{ident or 'sans-numero-' + secrets.token_hex(8)}"
     try:
-        await route_incoming(channel, user_id, chat_id, username, update)
+        if not boite.deposer(cle, canal, user_id, chat_id, nom, brut, _PORTEUR, _BOITE_TTL):
+            logger.info(f"[boite] déjà reçu : {cle}")
+            return
     except Exception as e:
-        logger.error(f"[webhook {channel}] traitement: {e}")
+        # Sans filet, mais traité : ne pas répondre serait pire.
+        logger.warning(f"[boite] indisponible, message traité sans filet : {e}")
+    fond.lancer(_traiter_recu(cle, canal, user_id, chat_id, nom, brut), f"message-{canal}")
+
+
+async def _traiter_recu(cle: str, canal: str, user_id: str, chat_id: str, nom: str, brut: dict) -> None:
+    """Traite un message, puis le marque fini. PAS dans un `finally` : un traitement coupé par
+    l'arrêt du serveur n'est pas fini, et c'est justement lui qu'il faut reprendre."""
+    try:
+        await route_incoming(canal, user_id, chat_id, nom, brut)
+    except Exception as e:
+        logger.error(f"[webhook {canal}] traitement: {e}")
+    await _marquer_fini(cle)
+
+
+async def _marquer_fini(cle: str) -> None:
+    for pause in (0.5, 2.0, 0.0):       # non marqué, il serait traité une seconde fois
+        try:
+            boite.finir(cle)
+            return
+        except Exception as e:
+            logger.warning(f"[boite] {cle} non marqué fini : {e}")
+            await asyncio.sleep(pause)
+
+
+async def _reprendre_messages() -> int:
+    """Reprend les messages laissés par un worker arrêté ou mort. Rend leur nombre."""
+    recus = boite.reprendre(_PORTEUR, _BOITE_TTL)
+    if not recus:
+        return 0
+    places = asyncio.Semaphore(_REPRISE_PLACES)
+    perdus = 0
+
+    async def _un(m: dict) -> None:
+        async with places:
+            await _traiter_recu(m["cle"], m["canal"], m["user_id"], m["chat_id"], m["nom"], m["brut"])
+    for m in recus:
+        if m["essais"] > _REPRISE_ESSAIS or time.time() - m["recu_a"] > _REPRISE_AGE_S:
+            perdus += 1
+            fond.lancer(_demander_de_renvoyer(m), "message-abandonne")
+        else:
+            fond.lancer(_un(m), "message-repris")
+    logger.warning(f"[boite] {len(recus) - perdus} message(s) repris, {perdus} à renvoyer")
+    if perdus:
+        fond.lancer(_alert_admin(f"⚠️ *{perdus} message(s) non traité(s)* malgré {_REPRISE_ESSAIS} essais. "
+                                 "La personne est invitée à renvoyer le sien. Regarde les journaux : "
+                                 "un message qui échoue deux fois fait peut-être tomber le serveur."), "alerte")
+    return len(recus)
+
+
+async def _demander_de_renvoyer(m: dict) -> None:
+    if time.time() - m["recu_a"] < _FENETRE_META_S:
+        await deliver_text({"channel": m["canal"], "chat_id": m["chat_id"]},
+                           "😕 Un incident de mon côté m'a empêché de traiter ton dernier message.\n\n"
+                           "Peux-tu me le renvoyer ?")
+    await _marquer_fini(m["cle"])
+
+
+async def _veiller_boite() -> None:
+    """Prolonge nos messages, reprend ceux des workers morts. Tourne tant que le worker vit."""
+    tour = 0
+    while True:
+        try:
+            boite.prolonger(_PORTEUR, _BOITE_TTL)
+            await _reprendre_messages()
+            if tour % 180 == 0:         # une fois par heure
+                boite.purger()
+        except Exception as e:
+            logger.warning(f"[boite] veille : {e}")
+        tour += 1
+        await asyncio.sleep(_BOITE_TTL / 3)
 
 
 @app.post("/webhook/telegram")
@@ -18190,8 +18883,6 @@ async def telegram_webhook(request: Request):
         update = await request.json()
     except Exception:
         return {"ok": True}
-    if _already_seen(f"tg:{update.get('update_id')}"):
-        return {"ok": True}
     cq = update.get("callback_query")
     src = (cq or {}).get("from", {}) if cq else ((update.get("message") or update.get("edited_message") or {}).get("from", {}) or {})
     chat = ((cq or {}).get("message", {}) or {}).get("chat", {}) if cq else ((update.get("message") or update.get("edited_message") or {}).get("chat", {}) or {})
@@ -18201,7 +18892,7 @@ async def telegram_webhook(request: Request):
     if not _valid_id(chat_id):
         return {"ok": True}
     # Réponse immédiate à Telegram, traitement en tâche de fond (évite les timeouts sur les appels LLM/CV).
-    asyncio.create_task(_bg_route("telegram", user_id, chat_id, username, update))
+    await _recevoir("telegram", update.get("update_id"), user_id, chat_id, username, update)
     return {"ok": True}
 
 
@@ -18235,9 +18926,9 @@ async def wa_webhook(request: Request):
                 names = {c.get("wa_id"): (c.get("profile", {}) or {}).get("name", "utilisateur") for c in val.get("contacts", [])}
                 for m in val.get("messages", []):
                     frm = m.get("from")
-                    if frm and not _already_seen(f"wa:{m.get('id')}"):
+                    if frm:
                         # Réponse immédiate à Meta, traitement en tâche de fond (évite timeouts/retries).
-                        asyncio.create_task(_bg_route("whatsapp", frm, frm, names.get(frm, "utilisateur"), m))
+                        await _recevoir("whatsapp", m.get("id"), frm, frm, names.get(frm, "utilisateur"), m)
     except Exception as e:
         logger.error(f"wa webhook: {e}")
     return {"ok": True}
@@ -18261,8 +18952,8 @@ async def fb_webhook(request: Request):
             for ev in entry.get("messaging", []):
                 psid = (ev.get("sender", {}) or {}).get("id")
                 _mid = (ev.get("message") or {}).get("mid") or (ev.get("postback") or {}).get("mid")
-                if psid and not _already_seen(f"fb:{_mid}"):
-                    asyncio.create_task(_bg_route("messenger", psid, psid, "utilisateur", ev))
+                if psid:
+                    await _recevoir("messenger", _mid, psid, psid, "utilisateur", ev)
     except Exception as e:
         logger.error(f"fb webhook: {e}")
     return {"ok": True}
@@ -18310,7 +19001,10 @@ async def _check_health() -> dict:
         problems.append(f"Fournisseur IA {nom} bloqué depuis {etat.get('depuis')} : "
                         f"{_MOTIF_FOURNISSEUR.get(etat.get('motif'), 'refus')} "
                         f"(HTTP {etat.get('code')}) → recharger les crédits ou remplacer la clé.")
+    refus = pannes.en_cours()
+    problems += [f"{nom} nous refuse l'accès → vérifier sa clé dans le .env." for nom in refus]
     return {"ok": not problems, "problems": problems, "webhook": webhook, "version": VERSION,
+            "acces_refuses": refus, "messages_en_attente": boite.en_attente(),
             "fournisseurs_bloques": bloques,
             "checked_at": datetime.now(timezone.utc).isoformat()}
 
@@ -18439,13 +19133,14 @@ async def selfcheck(alert: int = 1, _auth: bool = Depends(verify_api_key)):
     return res
 
 
-@app.on_event("startup")
 async def _startup_alert():
     """Prévient l'admin quand l'API (re)démarre · utile pour repérer les redémarrages/coupures."""
     # Branche l'alerte « fournisseur IA bloqué » (crédits épuisés, clé révoquée) AVANT le try :
     # un échec du ping de démarrage ne doit pas emporter la surveillance avec lui, et elle doit
     # être posée même sans admin Telegram, sinon un ADMIN_CHAT_ID ajouté plus tard ne recevrait rien.
     set_alerte_fournisseur(_alerte_fournisseur_bloque)
+    pannes.brancher(_alert_admin)
+    fond.lancer(_veiller_boite(), "boite", veille=True)
     try:
         verrous.purger()
         # Un redémarrage rouvre les épisodes : mieux vaut redire une panne que la taire.

@@ -47,6 +47,8 @@ Les pannes déjà vues et leur cause :
 | `ModuleNotFoundError` | un fichier n'a pas été copié au déploiement | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
 | `Clé API non configurée` (503) | `FORGE_NEX_API_KEY` vide dans `.env` | voir [SECURITE.md](SECURITE.md) |
 | le conteneur redémarre en boucle | erreur au démarrage | lire les 50 dernières lignes, c'est écrit dedans |
+| `[acces] … refuse l'accès`, ou l'alerte Telegram 🔑 | la clé du service nommé est refusée, expirée ou au bout de son offre | corriger la valeur dans `.env`, puis `docker compose up -d` ; le bot annonce le retour tout seul |
+| alerte ⚠️ « message(s) non traité(s) » | un message a échoué deux fois, peut-être en faisant tomber le serveur | chercher `[boite]` et l'erreur juste avant dans les logs |
 
 ```bash
 # c) Le tunnel est-il debout ? (API vivante en local mais injoignable de l'extérieur)

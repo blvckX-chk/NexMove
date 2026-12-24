@@ -80,7 +80,9 @@ _ORIENT_RE = re.compile("|".join(f"(?:{p})" for p in _ORIENT_PATTERNS))
 
 # Recherche CONCRÈTE d'opportunités : ce n'est pas de l'orientation, c'est /mobilite.
 _SEARCH_RE = re.compile(r"\b(cherche[sz]?[- ]moi|trouve[sz]?[- ]moi|envoie[sz]?[- ]moi\s+des|des\s+offres|offres?\s+d'?emploi|"
-                        r"je\s+(cherche|recherche)\s+(un|une|des)\s+(stage|emploi|job|boulot|bourse|alternance|poste|travail))\b")
+                        r"je\s+(cherche|recherche)\s+(un|une|des)\s+(stage|emploi|job|boulot|bourse|alternance|poste|travail)|"
+                        # « j'ai fini mon master et je n'ai pas de travail » demande du travail, pas une voie.
+                        r"(?:ai|a)\s+(?:pas|plus|aucun)\s+(?:de\s+|d')?(?:travail|emploi|boulot|job))\b")
 
 _TEST_RE = re.compile(r"\b(test|quiz|questionnaire)\s+(d'?orientation|de\s+personnalite|d'?interets?|riasec|holland|metier)"
                       r"|\b(riasec|holland)\b"
@@ -116,9 +118,26 @@ def detect_situation(text: str) -> dict:
         out["serie"] = m.group(1).upper()
     # « troisième année de médecine » n'est pas la classe de troisième, ni « première année » la
     # classe de première : un étudiant était pris pour un collégien (24/12/2026).
-    if re.search(r"\b(en\s+)?(3e|3eme|troisieme)\b(?!\s+annee)|\bbepc\b|\bbrevet\b|\bcollege\b|\bcollegien\w*", low):
+    # Nommer une classe ou une école ne dit pas qu'on y est élève. Conversations rejouées le
+    # 24/12/2026 : un professeur « de maths au collège » et une coiffeuse qui a « le BEPC » se
+    # voyaient conseiller d'en parler à leurs parents, et « la 1ère m'intéresse », dit d'une
+    # offre, inscrivait un logisticien au lycée.
+    _seul = len(low.split()) <= 3 and not re.search(r"\b(?:la|le|les|un|une)\s+(?:premiere|1ere|seconde|2nde|3e|3eme|troisieme)\b", low)
+    _y_est = r"(?:en|classe\s+de|eleve\s+de|(?:ma|sa|fais\s+(?:la|ma)|fait\s+(?:la|sa)|redouble\s+(?:la|ma))\s+(?:classe\s+de\s+)?)"
+    _y_travaille = re.search(r"\b(?:prof|profs|professeure?|enseign\w*|instit\w*|surveillante?|repetit\w*|censeur|"
+                             r"directeur|directrice|proviseure?|vacataire|contractuel\w*|travaille|gardien|intendante?)\b", low)
+    if re.search(rf"\b{_y_est}\s*(?:3e|3eme|troisieme|4e|4eme|quatrieme|5e|5eme|cinquieme|6e|6eme|sixieme)\b(?!\s+annee)|"
+                 r"\bcollegien\w*|\b(?:prepar\w+|passer?|repasser?)\s+(?:le|mon|son)\s+(?:bepc|brevet)\b", low) \
+            or (_seul and re.search(r"\b(?:3e|3eme|troisieme|bepc|brevet|college)\b(?!\s+annee)", low)
+                and not re.search(r"\b(?:ai|eu)\b", low)) \
+            or (not _y_travaille and re.search(r"\bcollege\b", low)):
         out["niveau"] = "collège / BEPC"
-    if re.search(r"\b(en\s+)?(seconde|2nde|premiere|1ere|terminale|tle)\b(?!\s+annee)|\blyce\w+", low):
+    elif re.search(r"\b(?:ai|a)\s+(?:deja\s+)?(?:eu\s+|obtenu\s+|seulement\s+|juste\s+)?(?:le|mon|son|un)\s+(?:bepc|brevet)\b", low):
+        out["niveau"] = "BEPC obtenu"
+    if re.search(rf"\b{_y_est}\s*(?:seconde|2nde|premiere|1ere)\b(?!\s+annee)|\b(?:terminale|tle)\b|"
+                 r"\b(?:premiere|1ere|seconde|2nde)\s+(?:serie\s+)?[a-g]\d?\b(?!')|\blyceen\w*", low) \
+            or (_seul and re.search(r"\b(?:seconde|2nde|premiere|1ere)\b(?!\s+annee)", low)) \
+            or (not _y_travaille and re.search(r"\blycee\b", low)):
         out["niveau"] = "lycée"
     if re.search(r"\bj'?ai\s+(eu|obtenu|decroche|valide)\s+(mon|le)\s+bac\b|\bnouveau\s+bachelier|\bnouvelle\s+bacheliere|\bbachelier\w*", low):
         out["niveau"] = "bachelier"
@@ -354,7 +373,9 @@ _ARNAQUE_RE = re.compile(
     rf"\b(?:me\s+(?:demande\w*|reclame\w*|exige\w*)|ils?\s+demandent|"
     rf"je\s+dois\s+(?:payer|verser|envoyer)|faut\s+(?:payer|verser)|il\s+faut\s+donner)\b"
     rf"[^.?!]{{0,60}}{_ARG}"
-    rf"|{_ARG}[^.?!]{{0,60}}\b(?:pour\s+(?:avoir|obtenir|le|la|un|une|mon|ma)\s*{_PROMESSE}|"
+    # « on m'a dit de payer 35000f pour avoir un contrat » : le verbe et l'article s'intercalent.
+    rf"|{_ARG}[^.?!]{{0,60}}\b(?:pour\s+(?:(?:avoir|obtenir|gagner|recevoir|debloquer|valider|signer|confirmer)\s+)?"
+    rf"(?:(?:le|la|les|un|une|mon|ma|mes|l')\s*)?{_PROMESSE}|"
     rf"pour\s+(?:que|m'?)\s*\w*\s*(?:aide|arrange|fasse))"
     # Garanties impossibles
     rf"|\b{_PROMESSE}\s+(?:garanti\w*|assure\w*|100\s*%|sans\s+(?:entretien|dossier|refus))"

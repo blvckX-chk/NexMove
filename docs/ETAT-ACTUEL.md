@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.72** · 24 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.77** · 24 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,15 +39,15 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 11 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil) |
-| Taille | ~24 700 lignes au total, dont **~18 450 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 14 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
+| Taille | ~26 200 lignes au total, dont **~19 200 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
 | Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. L'ordre dépend de la tâche. CV, lettres, projets : **Tchavi d'abord**, puis OpenRouter, puis les gratuits. Images : Tchavi, puis Gemini. Conseil et conversation : Gemini d'abord (`SMART_LEAD_PROVIDER`), puis Cerebras → Groq → OpenRouter → Tchavi. Petites tâches : Cerebras → Groq → Gemini → OpenRouter → Tchavi. Un compte gratuit n'utilise ni Tchavi ni OpenRouter ; un testeur, si |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **2102**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Tests | **2381**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 64, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -65,6 +65,8 @@ API      api-nexmove.blvckunlimited.space
 | Vérifier qu'aucune relance ne tourne en boucle | `python3 -m pytest tests/test_relances_bornees.py -q` (v4.61) — les **trois** relances du bot (`relances`, `rappel_testeurs`, `nudge`) doivent passer par `_relance_cap`. Chacune avait une fenêtre anti-doublon et **aucun plafond** : une fenêtre espace les rappels, elle ne les arrête pas, et un compte silencieux six mois en recevait une soixantaine. Le test est paramétré sur les trois, donc une quatrième relance ajoutée sans plafond le fera échouer. Il refuse aussi toute formule qui **affirme avoir trouvé des opportunités** pour quelqu'un sans avoir cherché — docstrings exclues de la lecture, sinon le commentaire qui interdit la tournure se fait signaler à la place du défaut. |
 | Savoir si un fournisseur IA est à court de crédits | `python3 -m pytest tests/test_alerte_fournisseur.py -q` (v4.61), et en production `GET /api/selfcheck` ou le champ `fournisseurs_bloques` de `/api/sante`. Un **402** (crédits épuisés), **401** (clé révoquée) ou **403** (accès retiré) n'est pas une panne passagère : il ne repart pas tout seul. Avant la v4.61 il était avalé par le `except Exception` de `call_groq`, la cascade basculait sur les modèles gratuits et **le premium s'éteignait sans un mot**. L'admin reçoit désormais **une alerte par épisode** — pas une par appel refusé — et une seconde au rétablissement. Depuis la v4.67, **une seule pour les deux workers** (`cache.prendre`), et un fournisseur bloqué passe **en dernier** pendant 10 minutes au lieu d'être rappelé à chaque message. |
 | Modifier le test d'orientation | Éditer **`api/orientation.py`** uniquement, puis `python3 scripts/gen-orientation-web.py`. `web/orientation-data.js` est **généré** : la page web et le bot doivent poser le même test, et la CI échoue sinon. |
+| Vérifier qu'aucun message reçu ne se perd | `python3 -m pytest tests/test_boite_reception.py -q` (v4.73) : tout message est écrit dans la table `recus` avant de répondre « bien reçu », et vidé une fois traité. Un worker arrêté ou mort est relayé par un autre. En production : `messages_en_attente` et `acces_refuses` dans `/api/selfcheck`. **Toute tâche de fond passe par `fond.lancer`** ; un test refuse `create_task` ailleurs |
+| Vérifier que le bot suit une conversation entière | `python3 -m pytest tests/test_conversations.py -q` (v4.74) : la suite d'une recherche (« montre », « la 2e », « préviens-moi », « arrête »), le métier refusé ou quitté, le recruteur, le prix d'autre chose que NexMove, le visa sans pays. Il cherche aussi dans tout `api/` les variables lues sans être définies, le défaut qui cassait `/canada`. Sans IA : il ne juge pas les textes du modèle |
 | Vérifier que deux workers ne s'écrasent pas | `python3 -m pytest tests/test_verrou_partage.py -q` (v4.68) — deux vrais processus passent par `route_incoming` pour la même personne, et aucune écriture ne se perd. La session d'une **autre** personne ne s'écrit que par `_maj_session` |
 | Vérifier les sources | `python3 scripts/sonde-sources.py` (sur le serveur, par le conteneur : la commande est en tête du script) — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Depuis la v4.54 elle dit aussi **GELÉE** : une source qui répond 200 et ne sert que des offres closes. |
 | Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment — **et la DATE de ce qu'il extrait** (v4.54), parce qu'une source peut rendre dix vraies opportunités toutes expirées. `--retenues` n'imprime que ce qui passe. |
@@ -135,9 +137,14 @@ France », et pas du tout « je suis béninois, cette bourse est réservée aux 
 **Ce que ça coûtait, mesuré** : sur 30 sources et 452 titres des domaines bourse, fellowship,
 financement et formation, **16 offres (3,5 %) sont fermées à un candidat béninois** — Commonwealth
 (le Bénin n'en est pas membre), « (India) », « For Nigerians », « for South African Students ».
-Elles cessent d'être proposées. Le chiffre est un **plancher** : on ne lit que le titre, l'URL et
-le début de l'extrait, alors qu'une restriction vit le plus souvent dans le corps de l'annonce.
-`scripts/sonde-eligibilite.py` le reproduit.
+Elles cessent d'être proposées. Le chiffre était un **plancher** : on ne lisait que le titre, l'URL
+et le début de l'extrait, et seulement en anglais.
+
+**Depuis la v4.75**, la règle lit aussi le français, et la collecte lit la condition dans l'article
+entier quand le flux le livre (`sources_officielles.pays_exiges`). Elle est rangée dans `eligibles`,
+que tout le classement respecte. **Une liste montrée à quelqu'un passe par `main._ouvertes_a`** :
+le filtre ne vivait que dans la recherche d'offres, et `/formations` l'ignorait.
+`scripts/sonde-eligibilite.py` mesure le tout.
 
 **Pourquoi on exclut ici alors qu'ailleurs on préfère avertir** : une offre réservée à une autre
 nationalité n'est pas *moins pertinente*, elle est **impossible**. La proposer, c'est faire
@@ -460,6 +467,13 @@ guidés — un questionnaire en cours ne retient jamais quelqu'un dans l'une de 
 Les frais légitimes (Campus France, TLS/VFS/Capago, scolarité, loyer, caution) ne déclenchent
 rien : crier au loup les rendrait suspects.
 
+## Les commandes
+Un message qui commence par « / » est cherché dans **`api/commandes.py`** : une table, un mot, une
+commande, et une seule règle, **le mot le plus long gagne**. `main.py` a une fonction par commande
+(`_cmd_<nom>`), listées dans `_COMMANDES`. Ajouter une commande, c'est ces trois lignes ;
+`tests/test_commandes.py` vérifie qu'elles vont ensemble, et que le bot ne propose jamais une
+commande qui n'existe pas.
+
 ## Chaîne d'aiguillage du texte libre
 Avant les commandes, un message libre traverse une chaîne de 22 étapes : détresse, arnaque,
 annonce collée, lien, parcours guidés, retours, faits produit, questions en attente, codes,
@@ -568,7 +582,7 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~18 450 lignes : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~19 200 lignes : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne

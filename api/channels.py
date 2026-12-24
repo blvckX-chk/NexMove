@@ -5,9 +5,12 @@ Extrait de main.py (PR-C du refactor). Comportement STRICTEMENT identique :
 - mêmes quick replies Messenger
 """
 from __future__ import annotations
-import os, json, logging
+import os, json, logging, asyncio
 from typing import Optional
 
+import httpx
+
+import pannes
 from http_client import http
 
 logger = logging.getLogger("forge-nex")
@@ -24,8 +27,8 @@ def _read_telegram_token() -> str:
                 _v = _f.read().strip()
                 if _v:
                     return _v
-        except Exception:
-            pass
+        except OSError:
+            continue
     return ""
 
 
@@ -90,12 +93,61 @@ def split_head_tail(text: str, limit: int):
     return "\n\n".join(parts[:-1]), parts[-1]
 
 
+# ── Envoi (partagé par les 3 canaux) ──
+_PAUSES_ENVOI = (1.0, 3.0)      # deux nouveaux essais : la personne attend au pire 4 s de plus
+_ATTENTE_MAX_429 = 15.0
+
+
+async def _poster(url: str, **kw):
+    """POST qui réessaie quand le message n'est PAS parti pour une raison passagère.
+
+    Connexion impossible, 429, 5xx : on renvoie. Délai dépassé en attendant la réponse : le message
+    est peut-être arrivé, donc on ne renvoie pas, la personne le recevrait deux fois.
+    """
+    for pause in (*_PAUSES_ENVOI, None):
+        try:
+            r = await http().post(url, **kw)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            if pause is None:
+                raise
+        else:
+            if pause is None or not (r.status_code == 429 or r.status_code >= 500):
+                return r
+            if r.status_code == 429:
+                pause = max(pause, _delai_demande(r))
+                if pause > _ATTENTE_MAX_429:
+                    return r
+        await asyncio.sleep(pause)
+
+
+def _octets(data) -> bytes:
+    """Un flux ne se lit qu'une fois : au second essai, le fichier partirait vide."""
+    return data.getvalue() if hasattr(data, "getvalue") else data
+
+
+def _delai_demande(r) -> float:
+    """Combien de secondes le canal demande d'attendre (Telegram : corps, Meta : en-tête)."""
+    try:
+        return float((r.json().get("parameters") or {}).get("retry_after") or r.headers.get("retry-after") or 0)
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def _suivre_canal(canal: str, r) -> None:
+    """Un jeton refusé éteint TOUT le canal : personne n'y reçoit plus rien. Meta l'annonce en 401,
+    ou en 400 avec le code 190. Un 403 ne dit rien du jeton : la personne a bloqué le bot."""
+    jeton_mort = r.status_code == 401 or (r.status_code == 400 and '"code":190' in r.text.replace(" ", ""))
+    if jeton_mort or r.status_code == 200:
+        pannes.noter(canal, 401 if jeton_mort else 200,
+                     f"Plus personne ne reçoit de réponse sur {canal} : remplace le jeton dans le `.env`.")
+
+
 # ───────────────────────── Telegram ─────────────────────────
 async def _tg(method: str, payload: dict) -> bool:
     if not TELEGRAM_TOKEN:
         return False
     try:
-        r = await http().post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}", json=payload, timeout=25.0)
+        r = await _poster(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}", json=payload, timeout=25.0)
         if r.status_code != 200:
             logger.error(f"tg {method} chat={payload.get('chat_id')} {r.status_code}: {r.text[:150]}")
         return r.status_code == 200
@@ -165,12 +217,14 @@ async def _send_telegram_document(chat_id, filename, pdf_bytes, caption: str = "
     if not TELEGRAM_TOKEN:
         return False
     try:
-        r = await http().post(
+        r = await _poster(
             f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendDocument",
             data={"chat_id": str(chat_id), "caption": (caption or "")[:1000]},
-            files={"document": (filename, pdf_bytes, _mime_for(filename))},
+            files={"document": (filename, _octets(pdf_bytes), _mime_for(filename))},
             timeout=45.0,
         )
+        if r.status_code != 200:
+            logger.error(f"sendDocument {r.status_code}: {r.text[:150]}")
         return r.status_code == 200
     except Exception as e:
         logger.error(f"sendDocument erreur: {e}")
@@ -202,8 +256,9 @@ async def wa_send(payload: dict) -> bool:
     if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
         return False
     try:
-        r = await http().post(f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_ID}/messages",
-                              headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}, json=payload, timeout=25.0)
+        r = await _poster(f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_ID}/messages",
+                          headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}, json=payload, timeout=25.0)
+        _suivre_canal("WhatsApp", r)
         if r.status_code != 200:
             logger.error(f"wa {r.status_code}: {r.text[:200]}")
         return r.status_code == 200
@@ -242,10 +297,10 @@ async def wa_document(to, filename, data, caption: str = "") -> bool:
         return False
     try:
         _mt = _mime_for(filename)
-        up = await http().post(f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_ID}/media",
-                               headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-                               data={"messaging_product": "whatsapp", "type": _mt},
-                               files={"file": (filename, data, _mt)}, timeout=45.0)
+        up = await _poster(f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_ID}/media",
+                           headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+                           data={"messaging_product": "whatsapp", "type": _mt},
+                           files={"file": (filename, _octets(data), _mt)}, timeout=45.0)
         if up.status_code != 200:
             logger.error(f"wa media {up.status_code}: {up.text[:200]}")
             return False
@@ -279,8 +334,9 @@ async def fb_send(payload: dict) -> bool:
     if not MESSENGER_TOKEN:
         return False
     try:
-        r = await http().post("https://graph.facebook.com/v21.0/me/messages",
-                              params={"access_token": MESSENGER_TOKEN}, json=payload, timeout=25.0)
+        r = await _poster("https://graph.facebook.com/v21.0/me/messages",
+                          params={"access_token": MESSENGER_TOKEN}, json=payload, timeout=25.0)
+        _suivre_canal("Messenger", r)
         if r.status_code != 200:
             logger.error(f"fb {r.status_code}: {r.text[:200]}")
         return r.status_code == 200
@@ -313,10 +369,12 @@ async def fb_document(to, filename, data, caption: str = "") -> bool:
     try:
         if caption:
             await fb_text(to, caption)
-        r = await http().post("https://graph.facebook.com/v21.0/me/messages", params={"access_token": MESSENGER_TOKEN},
-                              data={"recipient": json.dumps({"id": str(to)}),
-                                    "message": json.dumps({"attachment": {"type": "file", "payload": {"is_reusable": False}}})},
-                              files={"filedata": (filename, data, _mime_for(filename))}, timeout=45.0)
+        r = await _poster("https://graph.facebook.com/v21.0/me/messages", params={"access_token": MESSENGER_TOKEN},
+                          data={"recipient": json.dumps({"id": str(to)}),
+                                "message": json.dumps({"attachment": {"type": "file", "payload": {"is_reusable": False}}})},
+                          files={"filedata": (filename, _octets(data), _mime_for(filename))}, timeout=45.0)
+        if r.status_code != 200:
+            logger.error(f"fb doc {r.status_code}: {r.text[:200]}")
         return r.status_code == 200
     except Exception as e:
         logger.error(f"fb doc: {e}")

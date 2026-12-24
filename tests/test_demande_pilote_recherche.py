@@ -67,7 +67,10 @@ SUJETS = [
     ("quelles bourses pour un master en agronomie au Canada ?", "agronomie"),
     ("mon frère fait de la soudure, il cherche", "soudure"),
     ("des offres pour un comptable débutant", "comptable"),
-    ("je suis chauffeur poids lourd", "chauffeur"),
+    ("je suis chauffeur poids lourd", "chauffeur poids lourd"),   # l'expression entière (v4.74)
+    ("je suis sage femme", "sage femme"),                          # et non « sage »
+    ("je suis maçon à Calavi", "maçon"),
+    ("I am looking for a PhD scholarship in public health", "public health"),
     ("un ami veut travailler dans la logistique à Abidjan", "logistique"),
 ]
 
@@ -75,6 +78,8 @@ RIEN_A_EN_TIRER = [
     "je cherche du travail",          # aucun sujet : on retombe sur le profil, c'est voulu
     "quelles opportunités actuellement ?",
     "salut",
+    "je cherche un job vite",         # « vite » passait pour un métier
+    "montre les offres",
     "",
 ]
 

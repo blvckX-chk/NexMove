@@ -44,12 +44,10 @@ select = [
 
 # Ce qu'on ÉCARTE, avec la raison. Un ignore sans raison est une dette invisible.
 ignore = [
-    # 40 `except: pass` et 11 `except: continue`. Ils sont presque tous délibérés : une
-    # source qui tombe ne doit pas casser la recherche pour les 21 autres. Le vrai défaut
-    # n'est pas le `pass`, c'est l'absence de journal — c'est un chantier de fond, pas une
-    # correction mécanique, et le faire à l'aveugle rendrait le code plus bavard sans le
-    # rendre plus sûr. À reprendre bloc par bloc.
-    "S110", "S112",
+    # S110 et S112 ne sont PLUS ici depuis le 24/12/2026 (v4.73). Les 43 `except Exception: pass`
+    # ont été repris un par un : ceux qui protégeaient une lecture de date ou de nombre nomment
+    # maintenant l'erreur attendue, les autres écrivent une ligne au journal. Parmi eux, un
+    # abonnement dont la date est illisible passait en gratuit sans que rien ne le dise.
     # `assert` dans du code de démarrage, pas dans un chemin servi à un utilisateur.
     "S101",
     # Trois signalements vérifiés le 12/12 et tous FAUX : les noms de table viennent d'une

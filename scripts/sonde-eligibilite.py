@@ -11,9 +11,9 @@ Le filtre `_restriction_de_nationalite` a été posé le 20/12 en réponse. CETT
 MESURE : elle dit, sur de vraies données du jour, combien d'offres il écarte et lesquelles.
 Sans elle, « 5,8 % » serait une affirmation. Avec elle, c'est un chiffre qu'on peut refaire.
 
-CE QU'ELLE NE DIT PAS. Elle ne lit que le titre, l'URL et le début de l'extrait. Une
-restriction de nationalité vit le plus souvent dans le CORPS de l'annonce, que nous ne
-chargeons pas. Tout chiffre sorti d'ici est donc un PLANCHER, jamais un total.
+CE QU'ELLE NE DIT PAS. Une restriction de nationalité vit le plus souvent dans le CORPS de
+l'annonce. Depuis la v4.75 on le lit quand le flux le livre ; sinon, on ne voit que le titre, l'URL
+et l'extrait. Tout chiffre sorti d'ici est donc un PLANCHER, jamais un total.
 
 Usage :
     python3 scripts/sonde-eligibilite.py                  # candidat béninois, tout le catalogue
@@ -64,6 +64,9 @@ async def run(pays: str, limite: int, graine: int, types: str = "") -> int:
             # La sonde interroge la MÊME fonction que la production : si le filtre change,
             # ce chiffre change avec lui. Une sonde qui réimplémente la règle ne mesure rien.
             motif = main._restriction_de_nationalite(item, pays)
+            admis = [x for x in str(item.get("eligibles") or "").split(",") if x]
+            if not motif and admis and main.so.iso_du_nom(pays) not in admis:
+                motif = f"d'après l'article : {', '.join(main.so.nom_pays(i) for i in admis[:3])}"
             if motif:
                 fermes.append((motif, item.get("titre", ""), s["url"]))
 
@@ -77,8 +80,8 @@ async def run(pays: str, limite: int, graine: int, types: str = "") -> int:
         print(f"   [{motif}] {titre[:88]}")
     if len(fermes) > 25:
         print(f"   … et {len(fermes) - 25} autres")
-    print("\nCe chiffre est un PLANCHER : on ne lit ici que le titre, l'URL et le début de "
-          "l'extrait.\nUne restriction écrite dans le corps de l'annonce n'est pas comptée.")
+    print("\nCe chiffre est un PLANCHER : une source sans article dans son flux n'est jugée que sur "
+          "le titre,\nl'URL et l'extrait.")
     await main.http().aclose()
     return 0
 
