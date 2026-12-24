@@ -102,7 +102,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.73"
+VERSION         = "4.74"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -469,9 +469,10 @@ REPONSES_POSITIVES = {"oui", "yes", "ok", "correct", "exacte", "c'est bon", "par
 def detecter_reponse_positive(text: str) -> bool:
     return any(r in text.lower().strip() for r in REPONSES_POSITIVES)
 
-_NEG_CUES = ("non", "nan", "recommenc", "refai", "refaire", "reprend", "pas bon", "pas correct",
-             "pas juste", "incorrect", "c'est faux", "cest faux", "annule", "tout refaire", "mauvais",
-             "ce n'est pas", "cest pas", "c'est pas ça", "pas ça")
+# Mots entiers (24/12/2026) : « non » cherché n'importe où voyait un refus dans « un financement »
+# et dans « une annonce ». À l'étape de confirmation, ce faux refus effaçait le profil.
+_NEG_RE = re.compile(r"\b(?:non|nan|recommenc\w*|refai\w*|reprend\w*|pas\s+(?:bon|correct|juste|ça|ca)|incorrect\w*|"
+                     r"c'?est\s+(?:faux|pas)|annule\w*|mauvais\w*|ce\s+n'?est\s+pas)\b")
 
 def _is_explicit_negative(text: str) -> bool:
     """Refus EXPLICITE (à CONFIRMATION) : seul un vrai « non » doit réinitialiser le profil —
@@ -479,7 +480,12 @@ def _is_explicit_negative(text: str) -> bool:
     low = (text or "").lower().strip()
     if low in ("non", "nan", "no"):
         return True
-    return any(c in low for c in _NEG_CUES)
+    return bool(_NEG_RE.search(low.replace("’", "'")))
+
+def _refus_net(text: str) -> bool:
+    """« Non merci », et rien d'autre. « master, non licence » précise, « non, une bourse » demande."""
+    return bool(re.match(r"\W*(?:non|nan|no|nope|pas\s+(?:besoin|la\s+peine|maintenant|interesse\w*|pour\s+l'instant))\b", so.plie(text))
+                and not accueil.lire(text) and len(text) <= 40)
 
 _AFFIRM_START = re.compile(r"^(oui|ouais|ok|okay|yes|yep|parfait|c'est bon|cest bon|c bon|valide[rz]?|"
                            r"go|d'accord|daccord|d'acc|exact|nickel|impeccable|top|ça marche|ca marche|"
@@ -1696,6 +1702,15 @@ _ASK_DOMAIN_MSG = ("🔎 Pour te trouver les *bonnes* offres (pas du générique
                    "*compétences*.\n_ex : rédaction, saisie de données, graphisme, développement web, "
                    "community management, traduction…_\n\nTu peux aussi m'envoyer ton *CV* : je personnalise tout.")
 
+async def _laisse_souffler(session: dict) -> None:
+    """« Cotonou », tapé trois secondes après une liste, recevait « patiente quelques secondes »
+    et la précision n'était jamais cherchée. On attend le temps qu'il faut, puis on cherche : le
+    rythme reste borné pareil, puisque les messages d'une personne passent un par un."""
+    reste = VEILLE_COOLDOWN_SEC - (time.time() - (session.get("_veille_at", 0) or 0))
+    if 0 < reste <= VEILLE_COOLDOWN_SEC:
+        await _send_typing(session)
+        await asyncio.sleep(reste)
+
 def _veille_gate(session: dict) -> tuple[bool, str]:
     """Garde-fou coût/abus sur /veille et /mobilite (multi-requêtes Tavily + LLM) :
     cooldown anti-rafale + quota journalier gratuit (illimité pour premium/admin)."""
@@ -1709,6 +1724,13 @@ def _veille_gate(session: dict) -> tuple[bool, str]:
     return True, ""
 
 def _quota_exceeded_msg(feature_label: str) -> str:
+    if _lancement_actif():
+        # On vendait le Premium à -40 % à des gens à qui l'on dit partout que tout est gratuit
+        # jusqu'au 1er mars : la porte ouverte s'appelle /testeur (24/12/2026).
+        return (f"🚦 Tu as atteint la *limite du jour* pour {feature_label}.\n\n"
+                f"👉 Tape */testeur* : tu passes *sans limite et gratuitement* jusqu'au {_lancement_fin_fr()}. "
+                "En échange, tu me dis quand quelque chose ne va pas.\n"
+                "_Ou reviens demain : la limite se recharge chaque jour._")
     return (f"🚦 Tu as atteint ta *limite gratuite du jour* pour {feature_label}.\n\n"
             "💎 *Passe en Premium* pour un accès *illimité* tout de suite · tape /offres.\n"
             "🎁 _Tarif de lancement : -40% (durée limitée)._\n"
@@ -2297,6 +2319,23 @@ def _refers_to_prior_list(low: str, session: dict) -> bool:
         return True
     return _suite_implicite(low, low, session)
 
+# Un prix qui n'est pas le nôtre : « le compte bloqué, c'est combien » recevait nos tarifs.
+_AUTRE_PRIX_RE = re.compile(
+    r"\b(?:compte\s+bloqu|visa|billet|passeport|loyer|logement|chambre|scolarit|tcf|delf|ielts|toefl|salaire|concours|"
+    r"inscription|universit|[ée]cole|master|licence|bourse|formation|certificat|caution|assurance|dossier|campus|"
+    r"proc[ée]dure|traducti|l[ée]galisa|contrat|poste)")
+_CHOSE_PAYANTE_RE = re.compile(_AUTRE_PRIX_RE.pattern[:-1] + r"|centre|atelier|cours\b|appren|certif|mooc|dipl[ôo]me)")
+_NOTRE_PRIX_RE = re.compile(r"\b(?:vous|tu|vos|ton|votre|nexmove|abonnement|premium|service|bot|appli\w*|cv|lettre)\b")
+
+
+def _prix_du_sujet_en_cours(session: dict, low: str) -> bool:
+    """« c'est combien ? », juste après une question sur un centre de couture, demande le prix du
+    centre. On répondait « tout est gratuit » : la personne pouvait croire la formation gratuite."""
+    if _NOTRE_PRIX_RE.search(low):
+        return False
+    avant = [str(h.get("content", "")).lower() for h in (session.get("historique") or []) if h.get("role") == "user"]
+    return any(_CHOSE_PAYANTE_RE.search(x) for x in [x for x in avant if x.strip() != low.strip()][-3:])
+
 # ─────────────────────────────────────────────────────────────────────────────
 # TABLE D'INTENTIONS (source de vérité unique) — routage NL DÉTERMINISTE des commandes
 # critiques, pour ne plus dépendre du LLM (passage systématique v3.65). Chaque entrée :
@@ -2398,7 +2437,7 @@ _NL_INTENTS = [
     ("offres",
      re.compile(r"\b(tarifs?|les\s+prix|combien\s+[çc]a\s+co[ûu]te|c['’]est\s+combien|abonnements?|les\s+formules?|"
                 r"premium\s+combien|passer\s+(en\s+|au\s+)?premium|je\s+veux\s+payer|souscrire|m['’]abonner)\b", re.I),
-     "/offres", False, None, None),
+     "/offres", False, None, _AUTRE_PRIX_RE),
     # Postuler (générer CV + lettre pour une cible) — LARGE, donc EN DERNIER.
     # Exclu : « comment postuler » (déjà géré) et les recherches (« cherche/trouve des offres »).
     ("postuler",
@@ -2813,7 +2852,7 @@ def _free_text_to_command(low: str, t: str) -> str:
     # un titre portant cette URL — des formations qui ne sont PAS sur cette page. Inventer un
     # contenu et l'attribuer à une source est la faute la plus grave que puisse commettre l'outil.
     # Un lien part à l'analyse de lien, qui lit vraiment la page.
-    if _URL_RE.search(t or ""):
+    if _URL_RE.search(t or "") or re.fullmatch(r"\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+\s*", t or ""):
         return ""
     # Une question qui met en cause une LIMITE n'est pas un ordre. Constat du 07/12/2026 sur
     # WhatsApp : « tu ne peux pas chercher sans CV ? » contient « sans cv », partait donc en
@@ -2852,8 +2891,8 @@ def _free_text_to_command(low: str, t: str) -> str:
     # Pas de routage direct si la phrase ENCHAÎNE deux intentions (« mon statut PUIS crée un cv ») :
     # on laisse l'orchestrateur LLM gérer la séquence.
     _sequence = bool(re.search(r"\b(puis|ensuite|apr[èe]s|d'abord|aussi)\b", low))
-    if not _sequence and (re.search(r"\b(cr[ée]er?|cr[ée]e|faire|r[ée]dige\w*|monte\w*|g[ée]n[èe]re\w*|refaire|refais|"
-                 r"refai\w*)\b[^.?!]{0,25}\b(cv|curriculum)\b", low)
+    if not _sequence and (re.search(r"\b(cr[ée]er?|cr[ée]e|faire|fais|faites|write|make|create|r[ée]dige\w*|monte\w*|g[ée]n[èe]re\w*|refaire|refais|"
+                 r"refai\w*)\b[^.?!]{0,25}\b(cv|curriculum|resume)\b", low)
             or _nolow in ("creercv", "creationcv", "nouveaucv", "creemoncv", "creeruncv", "fairemoncv")
             # « je n'ai pas de CV » : toujours le même besoin, quel que soit le contexte.
             or re.search(r"\b(j'?ai\s+pas|je\s+n'?ai\s+pas|pas\s+encore|j'?en\s+ai\s+pas)\b[^.?!]{0,20}\bde\s+cv\b"
@@ -2886,18 +2925,26 @@ def _free_text_to_command(low: str, t: str) -> str:
                          r"[a-zà-ÿ]{3,}", low) \
             or re.search(r"\bcours\s+(?:de|d'|en)\s+[a-zà-ÿ]{3,}", low):
         return "/formations " + t
-    if any(k in low for k in ("logement", "loger", "appartement", "crous", "résidence", "residence")) \
+    if (any(k in low for k in ("logement", "loger", "appartement", "crous", "résidence", "residence"))
+            # Une résidence d'artiste est un programme, pas une chambre.
+            and not re.search(r"\br[ée]sidences?\b[^.?!]{0,25}\b(?:artist|cr[ée]ation|[ée]criture|musi|financement|programme)", low)) \
             or re.search(r"\b(chambre|studio|colocation|coloc|se\s+loger|où\s+(dormir|habiter)|ou\s+(dormir|habiter))\b", low):
         return "/logement " + t
     if "budget" in low or "coût de la vie" in low or "cout de la vie" in low \
             or re.search(r"\bcombien\b[^.?!]{0,30}\b(pour\s+vivre|par\s+mois|faut\s+il\s+pour|il\s+faut\s+pour|"
                          r"co[uû]te\s+la\s+vie|pr[ée]voir)\b", low):
         return "/budget " + t
-    if any(k in low for k in ("école", "ecole", "universit", "quelle formation", "quel master", "programme d'étude")):
+    # « elle peut continuer l'école en même temps ? » pose une question, elle ne veut pas une liste.
+    if any(k in low for k in ("école", "ecole", "universit", "quelle formation", "quel master", "programme d'étude")) \
+            and not re.search(r"\b(?:continu|reprend|repris|quitt|arr[eê]t|abandonn|retourn|fini|pendant|apr[èe]s)\w*\b"
+                              r"[^.?!]{0,20}\b[ée]cole\b", low):
         return "/ecoles " + t
     if "parcoursup" in low or "parcours-sup" in low or "parcours sup" in low:
         return "/parcoursup"
-    if "monmaster" in low or "mon master" in low or "mon-master" in low:
+    # « j'ai fini mon master » parle d'un diplôme ; la plateforme s'écrit pareil.
+    if "monmaster" in low or "mon-master" in low or re.search(
+            r"(?<!fini )(?<!eu )(?<!de )(?<!pour )(?<!avec )(?<!dans )(?<!fait )(?<!valider )(?<!finir )\bmon master\b", low) \
+            and not re.search(r"\b(?:termin|obten|valid|apr[èe]s|soutenu|pendant|financer|continuer|j'?ai)\w*\s+(?:\w+\s+)?mon\s+master\b", low):
         return "/monmaster"
     if "ecandidat" in low or "e-candidat" in low or "candidature directe universit" in low:
         return "/ecandidat"
@@ -2912,7 +2959,8 @@ def _free_text_to_command(low: str, t: str) -> str:
                  r"|\brefus\w*\b[^.?!]{0,25}\b(visa|admission|demande|dossier|inscription)\b|\b(on\s+m'?a|j'?ai\s+(été|ete))\s+refus\w*", low):
         return "/recours"
     if re.search(r"\b(visas?|capago|vfs|consulat|consulaire)\b", low):
-        return "/visa"
+        _ou = next(iter(so.destinations(t)), "")          # « le visa pour l'Allemagne » : le pays était jeté
+        return "/visa " + so.nom_pays(_ou) if _ou and _ou != "fr" else "/visa"
     if low in ("version", "quelle version", "c'est quelle version", "numero de version") or "version du bot" in low:
         return "/version"
     # BOÎTE À OUTILS : les gens décrivent le PROBLÈME, pas l'outil (« mon pdf est trop lourd »,
@@ -2927,10 +2975,12 @@ def _free_text_to_command(low: str, t: str) -> str:
             or ("joindre" in low and not re.search(r"\b(pdf|fichier|document|page|image|photo)s?\b", low)):
         return "/contact" + ((" " + t) if len(t) > 15 else "")
     # PRIX : question très fréquente, aucune route. Avant /offres, qui captait « combien ça coûte ».
-    if re.search(r"\b(combien\s+(ça|ca|cela)\s+(coute|coûte|fait)|c'?est\s+(gratuit|payant|combien)|"
+    # « le compte bloqué, c'est combien » et « le visa est payant » parlent d'un autre prix que le nôtre.
+    if not _AUTRE_PRIX_RE.search(low) and re.search(r"\b(combien\s+(ça|ca|cela)\s+(coute|coûte|fait)|c(?:'?est)?\s+(gratuit|payant|combien)|"
                  r"quel\s+est\s+le\s+(prix|tarif)|vos\s+(prix|tarifs)|[çc]a\s+co[uû]te\s+combien|"
                  r"je\s+dois\s+payer|faut\s+payer|y\s+a\s+t[- ]il\s+un\s+abonnement|"
-                 r"(vous|tu)\s+(prene?z|prends)\s+combien|combien\s+(vous|tu)\s+(prene?z|prends))\b", low):
+                 r"(vous|tu)\s+(prene?z|prends)\s+combien|combien\s+(vous|tu)\s+(prene?z|prends)|"
+                 r"how\s+much\s+(?:is\s+it|does\s+(?:it|this)\s+cost)|is\s+it\s+(?:free|paid))\b", low):
         return "/offres"
     # Accepter d'être testeur du programme de lancement.
     #
@@ -2981,7 +3031,7 @@ def _free_text_to_command(low: str, t: str) -> str:
         return "/campusfrance"
     # Même garde que la France : « des bourses au Canada » cherche des bourses, pas la procédure
     # d'immigration (24/12/2026).
-    if ("canada" in low or "québec" in low or "quebec" in low) and not re.search(
+    if ("canada" in low or "québec" in low or "quebec" in low) and "ca" not in so.ecartes(t) and not re.search(
             r"\bbourses?\b|\boffres?\b|\bstages?\b", low):
         return "/canada"
     # Recherche d'opportunités — vocabulaire LARGE (familier/local Afrique de l'Ouest) MAIS contextuel :
@@ -3187,9 +3237,70 @@ def _flow_input_kind(t: str) -> str:
     if len(tl) <= 60:
         if any(c in tl for c in _SWITCH_CUES):
             return "switch"
-        if _is_meta_question(tl):
-            return "question"
+        suite = rt.suite_recherche(t)        # « ok montre les offres » devenait un diplôme
+        if suite and (suite[0] in ("zero", "alertes") or (suite[0] == "voir" and re.search(r"offre|annonce|poste", tl))):
+            return "switch"
+    if len(tl) <= 120 and (_is_meta_question(tl) or _QUESTION_RE.match(so.plie(tl))):
+        return "question"
     return "answer"
+
+# Une question tapée sans « ? », comme presque toutes sur un téléphone.
+_QUESTION_RE = re.compile(r"(?:et |mais |ok |dis |stp )*(?:c'?\s?(?:est )?combien|combien|comment|pourquoi|est[ -]ce qu|c'?\s?(?:est )?quoi|"
+                          r"quel(?:le)?s? (?:est|sont)|qui (?:va|peut|voit)|(?:il )?(?:faut|dois)[ -](?:je|il|on)?\s?payer|"
+                          r"c'?\s?(?:est )?(?:gratuit|payant)|on peut|je peux|how|why|what)\b")
+
+async def _reponse_en_cours(session: dict, t: str, low: str, now: str, question: str, faq: str = "") -> tuple[str, dict]:
+    """Une question posée au milieu d'un questionnaire : on y répond, PUIS on repose la nôtre.
+    « On y revient juste après » n'y revenait jamais."""
+    _push(session, "user", t)
+    if not (rep := faq):
+        cmd = _free_text_to_command(low, t)
+        if cmd in ("/offres", "/version"):
+            rep, session = await process_text_message(session, cmd)
+            session.pop("_kb_options", None)
+        else:
+            rep = await _preonboarding_reply(session, t)
+    msg = f"{rep}\n\n👇 On reprend\u00a0: {question}\n_(ou */annuler* pour sortir)_"
+    _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+_ARGENT_RE = re.compile(r"\d[\d\s.]*\s*(?:k\b|f\b|fcfa|cfa|xof|xaf|€|euros?|\$|/\s*mois)|\d[\d\s.]{3,}\s*(?:par|le)\s+mois", re.I)
+_CONTRAT_RE = re.compile(r"\b(?:cdi|cdd|stage|freelance|alternance|apprentissage|interim|int[ée]rim|temps\s+(?:plein|partiel)|prestation|"
+                         r"journalier|saisonnier|contrat|consultant\w*|b[ée]n[ée]volat|mission)\b", re.I)
+
+_RECRUIT_CASES = {"remuneration": "la rémunération", "contrat": "le contrat", "lieu": "le lieu"}
+
+def _recruit_faq(t: str) -> str:
+    """Les questions qu'un recruteur pose en remplissant. Des faits du produit : jamais au modèle."""
+    p = so.plie(t)
+    if re.search(r"\b(?:combien|prix|tarif\w*|payer|payant|gratuit|cout\w*|credits?)\b", p):
+        return _recruit_price_line()
+    if re.search(r"\b(?:contact\w*|joindre|joignent|postul\w*|candidats?)\b", p):
+        return ("Les candidats te contactent *directement*, par le moyen que tu indiqueras à la question "
+                "« Comment postuler »\u00a0: numéro, e-mail ou lien. Ce contact sera visible dans l'annonce.")
+    if re.search(r"\b(?:quand|delai|temps|publi\w*|diffus\w*|valid\w*)\b", p):
+        return "Ton offre est relue avant diffusion, puis envoyée aux personnes dont le profil correspond."
+    return ""
+
+def _recruit_ranger(data: dict, field: str, val: str) -> str:
+    """Case où va VRAIMENT la réponse. « 60000 par mois » devenait le nom de l'entreprise."""
+    if field in ("titre", "entreprise", "lieu", "contrat") and _ARGENT_RE.search(val) and not data.get("remuneration"):
+        return "remuneration"
+    if field == "entreprise" and so.pays_dans(" ".join(val.split()[:1]), phrase=False) and not data.get("lieu"):
+        return "lieu"                        # « Cotonou Cadjehoun » n'est pas le nom de la boutique
+    if field in ("entreprise", "lieu") and _CONTRAT_RE.fullmatch(val.strip(" .")) and not data.get("contrat"):
+        return "contrat"
+    return field
+
+def _recruit_poste(t: str) -> str:
+    """« je recrute 2 vendeuses pour ma boutique » → « 2 vendeuses »."""
+    m = re.search(r"\b(?:recrut\w*|embauch\w*|recherch\w*|cherch\w*|besoin\s+d(?:e\s|'|’))\s*((?:\d+|une?|des|deux|trois|quatre|cinq|plusieurs)\s+)?"
+                  r"([^,.;!?\n]{3,60}?)(?=\s+(?:pour|à|a|au|aux|dans|sur|avec|qui|chez|en|de\s+toute\s+urgence|urgent\w*)\b|[,.;!?\n]|$)", t, re.I)
+    if not m or not pertinence.sujet(m.group(2)):
+        return ""                            # rien de sûr : la question se pose
+    nombre = (m.group(1) or "").strip().lower()
+    poste = m.group(2).strip()
+    return poste[:1].upper() + poste[1:] if nombre in ("", "un", "une", "des") else f"{nombre} {poste}"
 
 # Carrefour 3 : coller un lien = analyser une OPPORTUNITÉ. Mais certains liens ne sont pas
 # des opportunités (vidéo, réseau social, messagerie, notre propre site) -> ne pas « auditer ».
@@ -3212,11 +3323,37 @@ _RECRUIT_INTENT_RE = re.compile(
     r"|j['e]\s*ai\s+(?:une\s+)?(?:offre|poste|annonce)\s+[àa]\s+(?:publier|diffuser|proposer|pourvoir))\b",
     re.IGNORECASE)
 
+# « Nous recherchons un comptable pour notre ONG » : personne ne dit « je recrute ». Un métier
+# cherché par un « nous », ou POUR une structure, est un poste à pourvoir.
+_CHERCHE_QUELQUN_RE = re.compile(
+    r"\b(je|nous|on)\s+(?:re)?cherch(?:e|ons)\s+(?:actuellement\s+|urgemment\s+)?(?:un|une|des|deux|trois|quatre|\d+)\s+"
+    r"([^.,;!?]{3,60})", re.I)
+_MA_STRUCTURE_RE = re.compile(
+    r"\b(?:pour|dans|chez)\s+(?:notre|nos|mon|ma|mes|nous)\b(?:\s+(?:\w+\s+)?(?:entreprise|ong|soci[ée]t[ée]|association|structure|cabinet|"
+    r"[ée]cole|clinique|h[ôo]tel|restaurant|maquis|boutique|magasin|agence|[ée]quipe|atelier|chantier|bureau|projet|garage|salon|"
+    r"ferme|pharmacie|start-?up|maison))?", re.I)
+_PAS_UN_POSTE_RE = re.compile(
+    r"^(?:\w+\s+)?(?:emplois?|travail|boulot|jobs?|postes?|stages?|bourses?|formations?|logements?|financements?|[ée]coles?|"
+    r"universit[ée]s?|cours|opportunit[ée]s?|offres?|aide|partenaires?|visa|contrats?|alternances?|concours)\b", re.I)
+
+
+def _cherche_quelquun(tl: str) -> bool:
+    m = _CHERCHE_QUELQUN_RE.search(tl)
+    if not m or _PAS_UN_POSTE_RE.match(m.group(2)):
+        return False
+    structure = _MA_STRUCTURE_RE.search(tl)
+    if m.group(1).lower() == "je":
+        return bool(structure and structure.group(0).split()[-1] not in ("mon", "ma", "mes"))
+    return bool(structure or pertinence.sujet(m.group(2)) or re.match(r"(?:stagiaires?|agents?|employ[ée]e?s?|vendeu)", m.group(2)))
+
+
 def _is_recruiter_intent(t: str) -> bool:
     """Détecte qu'un RECRUTEUR veut déposer une offre (≠ candidat qui cherche un emploi)."""
     tl = (t or "").strip().lower()
     if not tl or len(tl) > 160:
         return False
+    if _cherche_quelquun(tl):
+        return True
     # On exclut clairement la posture candidat.
     if any(k in tl for k in ("je cherche", "je recherche", "je veux un emploi", "trouver un emploi",
                              "je postule", "chercher du travail")):
@@ -4904,16 +5041,25 @@ def _recruit_price_line() -> str:
     return ("💼 La diffusion d'une offre est *payante* : elle consomme des *crédits de diffusion*.\n"
             + _recruit_buy_line())
 
-async def _recruit_start(session: dict) -> tuple[str, dict]:
+def _recruit_suivante(data: dict, step: int) -> int:
+    """La prochaine question dont on n'a pas déjà la réponse."""
+    while step < len(RECRUIT_STEPS) and data.get(RECRUIT_STEPS[step][0]):
+        step += 1
+    return step
+
+async def _recruit_start(session: dict, dit: str = "") -> tuple[str, dict]:
     session["etape"] = "RECRUIT"
-    session["recruit_step"] = 0
-    session["recruit_data"] = {}
+    session["recruit_miss"] = 0
+    poste = _recruit_poste(dit)
+    session["recruit_data"] = {"titre": poste} if poste else {}
+    session["recruit_step"] = _recruit_suivante(session["recruit_data"], 0)
     session["tool_mode"] = None; session["guide_mode"] = False; session["sim_mode"] = False
     msg = ("📢 *Publier une offre de recrutement*\n"
            + _recruit_price_line() + "\n\n"
            "Je te pose quelques questions, puis l'offre part en *validation* avant diffusion "
            "aux profils correspondants (ou à tous).\n"
-           "_Tape /annuler pour arrêter._\n\n" + RECRUIT_STEPS[0][1])
+           "_Tape /annuler pour arrêter._\n\n"
+           + (f"✅ Poste\u00a0: *{_md_clean(poste)}*\n\n" if poste else "") + RECRUIT_STEPS[session["recruit_step"]][1])
     _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
     return msg, session
 
@@ -6307,7 +6453,7 @@ async def _ai_recruteur(session: dict, t: str, low: str, now: str, valeur):
     if not await _wants_to_post_offer(session, t):   # valeur == "llm" : seul cas où le modèle est appelé
         return None
     _push(session, "user", t)
-    return await _recruit_start(session)
+    return await _recruit_start(session, t)
 
 async def _ai_suite_lien(session: dict, t: str, low: str, now: str, valeur):
     return await process_text_message(session, "/" + valeur + " " + session.get("last_link_cible"))
@@ -6362,7 +6508,9 @@ def _sonde_routage(session: dict, t: str, low: str):
         "arnaque": lambda: ori.detecte_arnaque(t),
         "offre": _offre,
         "lien": _lien,
-        "retour_spontane": lambda: rt.retour_dit(t),
+        # « n'importe quoi », en réponse à « dans quel métier ? », n'est pas une plainte.
+        "retour_spontane": lambda: ("" if (_att := (session.get("accueil") or {}).get("attend"))
+                                    and accueil.lire(t, _att).get("sans_avis") else rt.retour_dit(t)),
         "admin_codes_suivi": lambda: _codes_followup(low),
         "admin_commande": lambda: _admin_nl_route(low, t),
         "version": lambda: _is_version_query(low),
@@ -6429,11 +6577,7 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
             if kind in ("command", "switch") or _REPAIR_RE.match(low):
                 return await _flow_interrupt(session, t, low, kind if kind != "answer" else "switch", now)
             if kind == "question":
-                _push(session, "user", t)
-                q = ("🙂 Bonne question — on y revient juste après. D'abord, réponds à ça (ou */annuler* pour sortir) 👇\n\n"
-                     + _cvbuild_question(session, step))
-                _push(session, "assistant", q); session["derniere_activite"] = now
-                return q, session
+                return await _reponse_en_cours(session, t, low, now, _cvbuild_question(session, step))
             if kind == "empty" or len(val) < 2:
                 _push(session, "user", t)
                 q = "🤔 Donne un peu plus de détail 🙂\n\n" + _cvbuild_question(session, step)
@@ -6483,20 +6627,22 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
             if kind in ("command", "switch") or _REPAIR_RE.match(low):
                 return await _flow_interrupt(session, t, low, kind if kind != "answer" else "switch", now)
             if kind == "question":
-                _push(session, "user", t)
-                q = ("🙂 Bonne question — on y revient juste après. D'abord, réponds à ça (ou */annuler* pour sortir) 👇\n\n"
-                     + RECRUIT_STEPS[step][1])
-                _push(session, "assistant", q); session["derniere_activite"] = now
-                return q, session
+                return await _reponse_en_cours(session, t, low, now, RECRUIT_STEPS[step][1], _recruit_faq(t))
             if kind == "empty" or len(val) < 2:
                 _push(session, "user", t)
                 q = "🤔 Donne un peu plus de détail 🙂\n\n" + RECRUIT_STEPS[step][1]
                 _push(session, "assistant", q); session["derniere_activite"] = now
                 return q, session
-            data[field] = val
+            case = _recruit_ranger(data, field, val)
+            data[case] = val
             session["recruit_data"] = data
+            if case != field:                # bonne information, posée une question trop tôt
+                _push(session, "user", t)
+                q = f"✅ Noté pour {_RECRUIT_CASES[case]}.\n\n" + RECRUIT_STEPS[step][1]
+                _push(session, "assistant", q); session["derniere_activite"] = now
+                return q, session
         _push(session, "user", t)
-        step += 1; session["recruit_step"] = step
+        step = _recruit_suivante(data, step + 1); session["recruit_step"] = step
         if step < len(RECRUIT_STEPS):
             q = RECRUIT_STEPS[step][1]
             _push(session, "assistant", q); session["derniere_activite"] = now
@@ -6806,6 +6952,11 @@ def _accueil(session: dict) -> dict:
         a = session["accueil"] = {"dits": {}, "poses": [], "attend": ""}
     return a
 
+def _parcours_connu(profil: dict) -> bool:
+    """De quoi écrire un CV. La ville seule n'en est pas : depuis la v4.72 l'accueil la note dans
+    l'identité, et /postuler rendait alors un CV et une lettre sans nom à qui n'avait rien envoyé."""
+    return bool((profil.get("identite") or {}).get("nom") or profil.get("experience") or profil.get("formation"))
+
 def _profil_requis(session: dict, pour: str) -> str:
     """Il manque quelque chose : on dit pourquoi, et on demande la chose utile à CETTE personne.
     Ces messages renvoyaient à /start, qui efface tout ce que la personne vient de dire."""
@@ -6825,7 +6976,7 @@ def _accueil_prefs(faits: dict) -> dict:
     out = {"objectif": {"emploi": "travailler", "stage": "stage", "bourse": "bourse",
                         "étudier": "étudier"}.get(f.get("objectif"), ""),
            "mots_cles": f.get("domaine", ""),
-           "pays_cibles": ", ".join(so.nom_pays(i) for i in f.get("pays", [])),
+           "pays_cibles": ", ".join(so.nom_pays(i) for i in f.get("pays", [])) or f.get("zone", ""),
            "type_emploi": "télétravail" if f.get("distance") else "",
            "niveau": "étudiant" if f.get("situation") == "etudiant" else ""}
     return {k: v for k, v in out.items() if v}
@@ -6850,6 +7001,11 @@ def _accueil_retenir(session: dict, t: str) -> dict:
     dits = _accueil_prefs(neuf)
     if dits:
         profil["preferences"] = {**(profil.get("preferences") or {}), **dits}
+    if neuf.get("sans_pays") or neuf.get("sans_avis") == "pays":
+        prefs = {**(profil.get("preferences") or {}), "pays_cibles": _accueil_prefs(a["dits"]).get("pays_cibles", "")}
+        if neuf.get("sans_pays"):
+            prefs["pays_exclus"] = sorted({*(prefs.get("pays_exclus") or []), *(so.plie(so.nom_pays(i)) for i in neuf["sans_pays"])})
+        profil["preferences"] = prefs
     if neuf.get("vit"):
         ident = profil.setdefault("identite", {})
         ident["localisation"] = ident.get("localisation") or so.nom_pays(neuf["vit"])
@@ -6863,6 +7019,15 @@ def _accueil_bref(session: dict) -> str:
 
 def _accueil_commande(session: dict) -> str:
     return accueil.commande(_accueil(session)["dits"], _accueil_pays_connu(session))
+
+def _accueil_par_defaut(session: dict) -> str:
+    """Un métier dit, un but jamais dit : des offres de ce métier. C'est ce que veut quelqu'un qui
+    écrit « magasinier ou gardien », et il recevait « dis-moi ce que tu veux qu'on regarde »."""
+    dits = _accueil(session)["dits"]
+    if not dits.get("domaine") or dits.get("objectif") or dits.get("tiers") \
+            or dits.get("situation") in ("college", "lycee", "bachelier", "etudiant", "projet"):
+        return ""
+    return accueil.commande({**dits, "objectif": "emploi"}, _accueil_pays_connu(session))
 
 def _accueil_question(session: dict) -> str:
     """La question suivante pour CETTE personne, notée comme posée. "" s'il n'y en a plus."""
@@ -6914,8 +7079,35 @@ def _accueil_queue(session: dict, base: str) -> str:
         return "\n\n📄 _Pour des offres notées sur ton parcours, envoie ton CV (PDF, Word ou photo), ou tape /creercv._"
     return ""
 
-async def _accueil_agir(session: dict, cmd: str, now: str) -> tuple:
+def _accueil_sans_repeter(session: dict, cmd: str) -> str:
+    """Une fiche déjà lue ne se relit pas. « droit des affaires », dit après la fiche Campus France,
+    renvoyait la même fiche mot pour mot. On passe aux écoles, puis au conseiller ("")."""
+    base = cmd.split()[0].lstrip("/")
+    if base not in ("campusfrance", "canada", "procedure"):
+        return cmd
+    a = _accueil(session)
+    vues, cle = a.setdefault("fiches", []), cmd if base == "procedure" else base
+    if cle not in vues:
+        a["fiches"] = [*vues, cle][-8:]
+        return cmd
+    f = a["dits"]
+    ecoles = "/ecoles " + " ".join(x for x in (f.get("vise"), f.get("domaine"), accueil._noms(f.get("pays"))) if x)
+    if f.get("domaine") and f.get("objectif") == "étudier" and ecoles not in vues:
+        a["fiches"] = [*a["fiches"], ecoles][-8:]
+        return ecoles
+    return ""
+
+# Buts servis par une recherche : « à Lomé », dit après une liste de stages, la précise. Une
+# conversation d'orientation encore ouverte ne doit pas s'en saisir.
+_EN_RECHERCHE = ("emploi", "stage", "bourse", "formation", "financement")
+
+async def _accueil_agir(session: dict, cmd: str, now: str, t: str = "") -> tuple:
     """Lance la commande choisie pour la personne, puis ajoute la suite qui lui va."""
+    if not (cmd := _accueil_sans_repeter(session, cmd)):
+        msg = await _preonboarding_reply(session, t)
+        _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    _accueil(session)["derniere"] = cmd
     msg, session = await process_text_message(session, cmd)
     msg += _accueil_queue(session, cmd.split()[0].lstrip("/"))
     session["derniere_activite"] = now
@@ -6980,6 +7172,79 @@ async def _accueil_garder(session: dict, now: str) -> tuple:
     _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
+_RIEN_A_MONTRER = ("Pour te montrer des offres, dis-moi deux choses\u00a0: le *métier ou le domaine*, et le *pays* "
+                   "si tu en vises un.\n_ex\u00a0: comptable à Lomé, ou bourse en agronomie._")
+
+async def _ap_suite_recherche(session: dict, t: str, low: str, now: str, valeur):
+    """« montre », « la 2e m'intéresse », « préviens-moi » : la suite de ce qu'on vient de faire."""
+    genre, rang = valeur
+    inscrit, a, offres = bool(session.get("onboarding_complete")), _accueil(session), session.get("last_offers") or []
+
+    def repond(msg):
+        a.pop("en_attente", None)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+
+    if genre == "voir":
+        if inscrit:
+            return await process_text_message(session, "/veille")
+        cmd = _accueil_commande(session) or _accueil_par_defaut(session)
+        if cmd:
+            a.pop("en_attente", None)
+            return await _accueil_agir(session, cmd, now, t)
+        return repond(_accueil_question(session) or _RIEN_A_MONTRER)
+    if genre in ("choix", "piece"):
+        choisie = session.get("offre_choisie") or {}
+        if rang:
+            if not offres or rang > len(offres):
+                return None                  # aucune liste sous les yeux : « la 2e » parle d'autre chose
+            choisie = offres[rang - 1 if rang > 0 else -1]
+        elif not choisie and offres:
+            return repond(f"Pour laquelle\u00a0? Donne-moi son numéro, de 1 à {len(offres)}.")
+        if not choisie.get("nom"):
+            return None
+        session["offre_choisie"] = choisie
+        session["offer_ctx"] = {"titre": choisie["nom"], "organisation": choisie.get("org", "")}
+        pret = _parcours_connu(session.get("profil") or {})
+        if genre == "piece" and pret:
+            return await process_text_message(session, "/postuler " + choisie["nom"])
+        lien = _offer_link(_short(choisie["url"]) if choisie.get("url") else "", session.get("channel", "telegram"))
+        msg = f"👌 *{_md_clean(choisie['nom'])}*" + (f"\n{lien}" if lien else "")
+        msg += "\n\nOuvre la page et vérifie deux choses\u00a0: la *date limite* et les *conditions*."
+        msg += ("\n\nEnsuite, tape */postuler* et je prépare ton CV et ta lettre pour cette offre." if pret else
+                "\n\nPour préparer ta candidature, il me faut ton parcours\u00a0: envoie ton CV (PDF, Word ou photo), "
+                "ou tape /creercv, cinq questions suffisent. Puis tape */postuler*.")
+        return repond(msg)
+    if genre == "alertes":
+        if inscrit:
+            return await process_text_message(session, "/rappels on")
+        if not a["dits"].get("objectif") and _accueil_par_defaut(session):
+            a["dits"]["objectif"] = "emploi"     # « préviens-moi des offres », dit par un infirmier : des emplois
+            prefs = (session.setdefault("profil", {})).setdefault("preferences", {})
+            prefs.update(_accueil_prefs(a["dits"]))
+        if accueil.a_retenir(a["dits"]):
+            a.pop("en_attente", None); a["propose"] = True
+            _push(session, "user", t)
+            return await _accueil_garder(session, now)
+        q = _accueil_question(session)
+        return repond("D'accord, je peux te prévenir. " + (q or _RIEN_A_MONTRER))
+    if genre == "stop":
+        return await process_text_message(session, "/stop")
+    if genre == "reprends":
+        if not session.get("relances_off") and _get_notif(session)["enabled"]:
+            return None                      # rien n'est arrêté : « continue » s'adresse au conseiller
+        return await process_text_message(session, "/rappels on")
+    if genre == "zero" and not inscrit:
+        session["accueil"] = {"dits": {}, "poses": [], "attend": "", "presente": a.get("presente", False)}
+        prefs = (session.get("profil") or {}).get("preferences") or {}
+        for k in ("objectif", "mots_cles", "pays_cibles", "type_emploi", "niveau", "pays_exclus"):
+            prefs.pop(k, None)
+        for k in ("last_offers", "offre_choisie", "last_liste"):
+            session.pop(k, None)
+        return repond("D'accord, on repart de zéro. " + _accueil_question(session)
+                      + "\n\n_Pour effacer tout ce que je sais de toi, c'est /supprimer._")
+    return None
+
 async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     """Avant l'inscription. L'ordre compte : la réponse à ce qu'on vient de proposer, la demande
     claire, la réponse à notre question, puis la vraie question posée au conseiller."""
@@ -6990,7 +7255,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
         if _is_clear_affirmation(t):
             _push(session, "user", t)
             return await _accueil_garder(session, now)
-        if _is_explicit_negative(t) and len(low) <= 25 and not a.get("attend"):
+        if _refus_net(t) and not a.get("attend"):
             a["refus"] = True
             msg = ("D'accord, je ne t'écrirai pas de moi-même. Tu peux continuer à me demander ce que tu veux, "
                    "et /supprimer efface tout ce que tu m'as dit.")
@@ -7013,6 +7278,8 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     # 2) « Bonjour » tout court : l'accueil, ou la question suivante si on s'est déjà présentés.
     if accueil.est_un_salut(t):
         premier = not any(m.get("role") == "assistant" for m in (session.get("historique") or []))
+        if a.get("attend") in a["poses"]:    # elle salue, elle n'a pas répondu : la question tient toujours
+            a["poses"] = [x for x in a["poses"] if x != a["attend"]]
         msg = (_accueil_bienvenue(session, session.get("source", "")) if premier
                else "Bonjour 👋 " + (_accueil_question(session) or "Je t'écoute."))
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -7022,6 +7289,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
     attendait = a.get("attend", "")
+    premier = not any(m.get("role") == "assistant" for m in (session.get("historique") or []))
     neuf = _accueil_retenir(session, t)
     a["attend"] = ""
     faits = a["dits"]
@@ -7031,7 +7299,44 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     repond = bool(attendait and neuf and len(t.split()) <= 6 and "?" not in t)
     # 3) Intention CLAIRE : on la traite DIRECTEMENT, même sans CV.
     intent_cmd = "" if repond else _free_text_to_command(low, t)
+    if intent_cmd == "/offres" and _prix_du_sujet_en_cours(session, low):
+        intent_cmd = ""
     base = intent_cmd.split()[0].lstrip("/") if intent_cmd else ""
+    # Un tout premier message sans rien de lisible (« j'ai besoin d'aide », « ??? ») : on se
+    # présente. Il partait au conseiller, qui répondait sans que la personne sache à qui elle parle.
+    if premier and not neuf and not intent_cmd and len(t.split()) <= 5 and "?" not in t.strip("? "):
+        msg = _accueil_bienvenue(session, session.get("source", ""))
+        _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    if base == "formations" and not neuf.get("domaine"):
+        # « il y a un certificat à la fin ? » questionne la liste d'avant, « y a des formations ? »
+        # en demande une dans SON domaine : ni l'une ni l'autre ne relance la phrase telle quelle.
+        if "?" in t and session.get("last_liste") and not re.search(r"\b(?:formations?|cours|mooc)\b", low):
+            intent_cmd = base = ""
+        elif faits.get("domaine"):
+            intent_cmd = "/formations " + faits["domaine"]
+        elif "?" not in t and (q := _accueil_question(session)):
+            # « je veux apprendre quelque chose » cherchait des cours de « quelque chose ».
+            msg = "\n\n".join(x for x in (_accueil_presente(session), q) if x)
+            _push(session, "assistant", msg); session["derniere_activite"] = now
+            return msg, session
+    # « Belgique ou Canada », dit par quelqu'un qui cherche une bourse, donne deux pays à fouiller.
+    if base == "canada" and "?" not in t and (len(neuf.get("pays") or []) > 1 or faits.get("objectif") in ("bourse", "stage")):
+        intent_cmd = base = ""
+    if base == "canada" and faits.get("domaine"):
+        intent_cmd = "/canada " + (t if neuf.get("domaine") else accueil.en_bref(faits))
+    # Le visa dépend du pays : sans lui, on donnait la fiche de la France à tout le monde.
+    veut_visa = a.pop("visa", False)
+    if intent_cmd == "/visa" and veut_visa and not neuf.get("pays"):
+        intent_cmd = base = ""               # « rendez-vous complet » : on a déjà demandé le pays, le conseiller répond
+    if intent_cmd == "/visa" and not faits.get("pays") and "france" not in low:
+        a["visa"], a["attend"] = True, "pays"
+        msg = ("🛂 Un visa pour *quel pays*, et pour quoi\u00a0: étudier, travailler, ou une visite\u00a0?\n"
+               "_Ce ne sont ni les mêmes papiers, ni les mêmes délais._")
+        _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    if veut_visa and neuf.get("pays") and not intent_cmd:
+        return await _accueil_agir(session, "/visa", now, t)
     # « je cherche du travail », sans métier ni pays : chercher tout de suite rendrait des offres
     # au hasard. On demande d'abord dans quoi, une fois ; ensuite on cherche avec ce qu'on a.
     if base == "mobilite" and not (faits.get("domaine") or faits.get("pays") or faits.get("vise")
@@ -7050,7 +7355,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
         # « je cherche un stage », dit après « je suis en licence de droit » : le droit compte.
         if base == "mobilite" and faits.get("domaine") and not neuf.get("domaine") and not faits.get("tiers"):
             intent_cmd = _accueil_commande(session) or intent_cmd
-        return await _accueil_agir(session, intent_cmd, now)
+        return await _accueil_agir(session, intent_cmd, now, t)
     if intent_cmd and len(t) > 3:
         session["pending_intent"] = intent_cmd   # intention nécessitant le profil : relancée après l'onboarding
     # 4) Un élève ou un nouveau bachelier qui dit où il en est : le conseiller d'orientation, pas
@@ -7058,7 +7363,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     if not intent_cmd and (
             (neuf and faits.get("situation") in ("college", "lycee", "bachelier") and not faits.get("objectif"))
             or neuf.get("objectif") == "orientation" or (attendait == "gouts" and "?" not in t)) or (
-            not repond and _orient_followup(session, low, t)):
+            not repond and not (neuf and faits.get("objectif") in _EN_RECHERCHE) and _orient_followup(session, low, t)):
         session["historique"] = (session.get("historique") or [])[:-1]   # le handler re-pousse le message
         return await process_text_message(session, "/orientation " + t)
     # 5) La personne parle d'elle, ou répond à notre question : on avance, sans appel au modèle.
@@ -7066,12 +7371,21 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     if not intent_cmd and (parle_delle or repond):
         q = _accueil_question(session)
         if not q:
-            cmd = _accueil_commande(session)
+            cmd = _accueil_commande(session) or _accueil_par_defaut(session)
+            # « j'ai arrêté en 3e », dit après une liste, ne change pas ce qu'on cherche : relancer la
+            # même recherche brûlait une des trois du jour. Le conseiller répond, avec ce fait en main.
+            if cmd and cmd == a.get("derniere"):
+                msg = await _preonboarding_reply(session, t)
+                _push(session, "assistant", msg); session["derniere_activite"] = now
+                return msg, session
             if cmd:
                 session["historique"] = (session.get("historique") or [])[:-1]
-                return await _accueil_agir(session, cmd, now)
+                return await _accueil_agir(session, cmd, now, t)
+        if not q:
+            a["attend"] = "objectif"         # la phrase ci-dessous EST une question : « travailler » y répond
         msg = "\n\n".join(x for x in (accueil.accuse({k: _md_clean(v) if isinstance(v, str) else v for k, v in neuf.items()}), _accueil_presente(session),
-                                      q or "Dis-moi ce que tu veux qu'on regarde en premier.") if x)
+                                      q or ("Et c'est plutôt pour *étudier* ou pour *travailler*\u00a0?" if (faits.get("partir") or faits.get("pays"))
+                                            and not faits.get("objectif") else "Dis-moi ce que tu veux qu'on regarde en premier.")) if x)
         _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
     # 6) Sinon, on répond VRAIMENT à sa question (RGPD, prix, « c'est quoi »…) via l'IA.
@@ -7235,7 +7549,7 @@ async def _ap_mots_cles(session: dict, t: str, low: str, now: str, valeur):
     if _refers_to_prior_list(low, session):
         return None
     cmd = _free_text_to_command(low, t)
-    if not cmd:
+    if not cmd or (cmd == "/offres" and _prix_du_sujet_en_cours(session, low)):
         return None
     return await process_text_message(session, cmd)
 
@@ -7347,6 +7661,7 @@ _APRES_COMMANDES = {
     "reparation": _ap_reparation,
     "suivi_document": _ap_suivi_document,
     "questionnaires": _ap_questionnaires,
+    "suite_recherche": _ap_suite_recherche,
     "pre_onboarding": _ap_pre_onboarding,
     "captures_profil": _ap_captures_profil,
     "edition_profil": _ap_edition_profil,
@@ -7366,6 +7681,7 @@ def _sonde_apres(session: dict, t: str, low: str):
     cache: dict = {}
     calculs = {
         "reparation": lambda: bool(_REPAIR_RE.match(low)),
+        "suite_recherche": lambda: rt.suite_recherche(t),
         "link_followup": lambda: _link_followup(low, session),
         "avis_multi": lambda: _offers_feedback_multi(t, session),
         "avis_offres": lambda: _offers_feedback_nl(low, session),
@@ -8081,7 +8397,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         # déclarée dans _PREONB_DIRECT comme utilisable sans profil, et que l'accueil promet
         # « tu n'as rien à m'envoyer pour commencer ». Quelqu'un qui demande « je cherche une
         # école de coiffure » reçoit maintenant sa réponse ; le CV n'affine que le ciblage.
-        if not profil.get("identite") and not domaine.strip():
+        if not _parcours_connu(profil) and not domaine.strip():
             msg = ("🎓 *Quelles écoles ?*\n\nDis-moi le domaine : `/ecoles coiffure`, "
                    "`/ecoles comptabilité`, `/ecoles mécanique`.\n"
                    "_Avec ton CV je cible en plus selon ton niveau, mais ce n'est pas obligatoire._")
@@ -8270,10 +8586,13 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         return msg, session
 
     if low.startswith("/canada"):
+        # `prefs` n'était défini nulle part sur ce chemin : la page répondait « je n'ai pas réussi »
+        # à tout le monde, à chaque fois. tests/test_conversations.py cherche ce défaut partout.
+        prefs = profil.get("preferences") or {}
         # Même correction que /ecoles : la commande est déclarée utilisable sans profil et le
         # refusait. On répond sur la procédure, qui ne dépend d'aucune donnée personnelle ;
         # le CV ne sert qu'à départager les volets d'immigration.
-        if not profil.get("identite") and not (t.split(maxsplit=1)[1:] or [""])[0].strip():
+        if not _parcours_connu(profil) and not (t.split(maxsplit=1)[1:] or [""])[0].strip():
             msg = ("🇨🇦 *Immigration au Canada*\n\nDis-moi ta situation en une ligne — métier, "
                    "diplôme, expérience — ou tape `/canada <ton métier>`.\n"
                    "_Les voies ne sont pas les mêmes selon le profil : je ne veux pas t'envoyer "
@@ -8383,7 +8702,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             msg = "💎 *CV sur 1 page* est un outil *Premium*.\n" + _upsell_line(session, "tool")
         else:
             profil = session.get("profil") or {}
-            if not profil.get("identite"):
+            if not _parcours_connu(profil):
                 msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
             else:
                 try:
@@ -8403,7 +8722,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             msg = "💎 *CV anonymisé* est un outil *Premium*.\n" + _upsell_line(session, "tool")
         else:
             profil = session.get("profil") or {}
-            if not profil.get("identite"):
+            if not _parcours_connu(profil):
                 msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
             else:
                 try:
@@ -8422,7 +8741,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
             and not low.startswith("/cvanonyme")):
         profil = session.get("profil") or {}
         arg = low.split(maxsplit=1)[1].strip() if len(low.split(maxsplit=1)) > 1 else ""
-        if not profil.get("identite"):
+        if not _parcours_connu(profil):
             msg = "📄 Je dois d'abord connaître ton profil. Envoie ton CV (PDF, Word ou image) ou tape /creercv."
         elif arg in ("ats", "sobre", "robot", "texte"):
             ok = await _deliver_cv(session, "ats")
@@ -8565,7 +8884,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         profil = session.get("profil", {}) or {}
         parts = t.split(maxsplit=1)
         cible = parts[1].strip() if len(parts) > 1 else ""
-        if not profil.get("identite"):
+        if not _parcours_connu(profil):
             msg = "📄 Pour comparer ton profil aux exigences, j'ai besoin de ton CV. Envoie-le en PDF, Word ou photo, ou tape /creercv."
         elif not cible:
             msg = "🎯 Précise la cible : */eligibilite <programme ou bourse>*\nEx : /eligibilite Bourse Eiffel master."
@@ -8690,6 +9009,15 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
     for k, alias in _MATCH_PROC:
         if low.startswith("/" + alias):
             _cmd_proc = k; break
+    if _cmd_proc == "visa":
+        # « Comment avoir le visa », dit par un chauffeur qui vise le Gabon, recevait la fiche du
+        # visa ÉTUDIANT pour la FRANCE (conversations rejouées le 24/12/2026).
+        _pv = (session.get("profil") or {}).get("preferences") or {}
+        _vise = so.destinations(t) or so.destinations(str(_pv.get("pays_cibles") or ""))
+        _but = str(_pv.get("objectif") or "")
+        _pour_travail = _is_travail(_but) or bool(re.search(r"\btravail", low))
+        if _vise and (_pour_travail or _vise[0] != "fr"):
+            return await process_text_message(session, "/procedure " + so.nom_pays(_vise[0]))
     if _cmd_proc:
         titre, query, consigne, cta = _FR_PROCS[_cmd_proc]
         profil = session.get("profil", {}) or {}
@@ -9364,7 +9692,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             if not forms:
                 msg = (f"Je n'ai rien trouvé de vérifiable pour « {_md_clean(domaine)[:40]} ».\n\n"
                        "Je préfère ne rien te proposer plutôt que d'inventer un cours qui n'existe pas. "
-                       "Précise le domaine (`/formations cybersécurité`), ou envoie-moi le lien du "
+                       "Dis-le autrement (« formation en gestion », « apprendre la soudure »), ou envoie-moi le lien du "
                        "catalogue qui t'intéresse et je lis la page.")
             else:
                 msg += "🌐 _Vérifie les infos sur les sites officiels._"
@@ -10114,6 +10442,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             if _cq:
                 _push(session, "user", t); _push(session, "assistant", _cq); session["derniere_activite"] = now
                 return _cq, session
+        await _laisse_souffler(session)
         _vg_ok, _vg_msg = _veille_gate(session)
         if not _vg_ok:
             _push(session, "user", t); _push(session, "assistant", _vg_msg); session["derniere_activite"] = now
@@ -10150,8 +10479,8 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
         # Pas de cible explicite mais une offre vient d'être analysée -> on candidate à CETTE offre.
         if not cible_desc and offer_ctx.get("titre"):
             cible_desc = offer_ctx["titre"]
-        if not profil.get("identite"):
-            msg = "📄 Je dois d'abord connaître ton profil. Fais /start puis envoie ton CV (PDF, Word ou image)."
+        if not _parcours_connu(profil):
+            msg = "📄 Pour écrire ta candidature, il me faut ton parcours : envoie ton CV (PDF, Word ou photo), ou tape /creercv."
         elif not cible_desc:
             msg = ("✍️ Indique la cible :\n/postuler <poste ou bourse>\n\n"
                    "Ex : /postuler Analyste SOC chez Orange\n"
@@ -10300,7 +10629,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
             if 0 <= idx < len(lo):
                 cible = (lo[idx].get("titre") or "").strip() or cible
         profil = session.get("profil", {}) or {}
-        if not profil.get("identite"):
+        if not _parcours_connu(profil):
             msg = "📄 Je dois d'abord connaître ton profil. Fais /start puis envoie ton CV (PDF, Word ou image)."
         elif not cible:
             exemple = ""
@@ -10380,7 +10709,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
         parts = t.split(maxsplit=1)
         cible_desc = parts[1].strip() if len(parts) > 1 else ""
         profil = session.get("profil", {}) or {}
-        if not profil.get("identite"):
+        if not _parcours_connu(profil):
             msg = "📄 Pour ça, j'ai besoin de ton CV. Envoie-le en PDF, Word ou photo, ou tape /creercv."
         elif not cible_desc:
             msg = ("🗂️ Indique la cible du dossier :\n/dossier <bourse ou programme>\n\n"
@@ -10512,6 +10841,7 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
         if _cq:
             _push(session, "user", t); _push(session, "assistant", _cq); session["derniere_activite"] = now
             return _cq, session
+        await _laisse_souffler(session)
         _vg_ok, _vg_msg = _veille_gate(session)
         if not session.get("onboarding_complete"):
             # Un nouveau qui a dit son métier n'a pas à « refaire /start », qui efface tout.
@@ -11578,7 +11908,7 @@ async def _deliver_cv(session: dict, style: str = "ats", template=None) -> bool:
     partiel), ou bien un modèle déjà fabriqué à la demande — un dictionnaire rendu par
     `_cv_depuis_description()`. Défaut : `_CV_TEMPLATE_DEFAULT`."""
     profil = session.get("profil") or {}
-    if not profil.get("identite"):
+    if not _parcours_connu(profil):
         return False
     nom = _slug((profil.get("identite") or {}).get("nom") or "candidat")
     comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("outils", []))[:14]
@@ -13269,20 +13599,6 @@ async def generate_documents(request: GenerateDocumentsRequest, _auth: bool = De
             "cv_pdf_base64": pdf_to_b64(cv_buf), "cv_filename": f"CV_{nom}.pdf",
             "lettre_pdf_base64": pdf_to_b64(lm_buf), "lettre_filename": f"LM_{nom}.pdf",
             "generated_at": datetime.now(timezone.utc).isoformat()}
-
-VISA_DB = {
-    "france":{"facilite":58,"delai":21,"refus_pct":30,"cout_usd":80,"type":"schengen"},
-    "allemagne":{"facilite":52,"delai":30,"refus_pct":36,"cout_usd":80,"type":"schengen"},
-    "luxembourg":{"facilite":50,"delai":30,"refus_pct":37,"cout_usd":80,"type":"schengen"},
-    "canada":{"facilite":50,"delai":60,"refus_pct":28,"cout_usd":150,"type":"canada_visa"},
-    "usa":{"facilite":38,"delai":120,"refus_pct":42,"cout_usd":185,"type":"j1_b1b2"},
-    "bresil":{"facilite":65,"delai":15,"refus_pct":15,"cout_usd":0,"type":"sans_visa_90j"},
-    "maroc":{"facilite":72,"delai":7,"refus_pct":10,"cout_usd":0,"type":"sans_visa_30j"},
-    "nigeria":{"facilite":90,"delai":3,"refus_pct":2,"cout_usd":0,"type":"cedeao"},
-    "georgie":{"facilite":88,"delai":0,"refus_pct":2,"cout_usd":0,"type":"sans_visa_365j"},
-    "turquie":{"facilite":70,"delai":3,"refus_pct":12,"cout_usd":35,"type":"evisa"},
-    "default":{"facilite":50,"delai":60,"refus_pct":30,"cout_usd":100,"type":"inconnu"}
-}
 
 # --- Préférences géographiques : distinguer les pays VISÉS des pays EXCLUS -----
 # Avant, « oublie la France » était pris à l'envers (le mot « france » était capté
@@ -16219,10 +16535,15 @@ def _mentionne_le_sujet(sujet: str, mots_cles, titre: str, contenu: str = "") ->
     dit « j'ai vérifié que ça te va », et ce n'était pas vrai.
 
     Volontairement LEXICAL, et c'est un choix assumé : on peut le mesurer ici, sans clé ni
-    modèle. Il rate un intitulé qui dit la même chose avec d'autres mots (« Ingénieur Cloud
-    & CI/CD » pour du devops) — et ce manque-là coûte une note en moins sur un bon résultat,
-    pas une fausse promesse sur un mauvais. L'asymétrie va dans le bon sens.
+    modèle. Un intitulé hors lexique (« Ingénieur Cloud & CI/CD » pour du devops) perd sa note :
+    mieux vaut une note en moins sur un bon résultat qu'une fausse promesse sur un mauvais.
+
+    Depuis la v4.74 il lit les deux langues, avec le lexique qui trie déjà le pool : « Logistics
+    Assistant » portait la mention « ne parle pas de logistique ».
     """
+    mots = pertinence.termes([sujet, *(mots_cles or [])])
+    if any(m.force(so.plie(titre), so.plie(contenu)) >= 0.45 for m in mots):
+        return True
     def _nu(x):
         return re.sub(r"[^a-z0-9]+", "", rt._plie(str(x or "")))
     # `_nu` retire déjà tout ce qui n'est pas alphanumérique : pas de séparateur à ajouter.
@@ -16308,7 +16629,9 @@ def _residence(profil: dict, user_id: str = "", channel: str = "") -> str:
     """
     ident = (profil or {}).get("identite") or {}
     ident = ident if isinstance(ident, dict) else {}
-    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel in ("whatsapp", "messenger") else ""
+    # L'identifiant Messenger est un numéro interne de Facebook, pas un téléphone : lu comme un
+    # indicatif, il plaçait la personne en Inde ou au Congo, et triait ses bourses là-dessus.
+    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel == "whatsapp" else ""
     if not vit:
         vit = (so.pays_dans(str(ident.get("localisation") or ""), phrase=False) or [""])[0]
     tel = str(ident.get("telephone") or "").strip()
@@ -16433,7 +16756,10 @@ def _attach_feedback(session, opps, hors_sujet: bool = False):
         return
     lo, kb = [], []
     for i, o in enumerate((opps or [])[:5]):
-        lo.append({"sig": _offer_signal(o), "titre": (o.get("titre") or "")[:40]})
+        lo.append({"sig": _offer_signal(o), "titre": (o.get("titre") or "")[:40],
+                   # « la 2e m'intéresse » : il faut pouvoir la retrouver, pas seulement la noter.
+                   "nom": (o.get("titre") or "")[:120], "org": (o.get("organisation") or "")[:60],
+                   "url": o.get("url") or o.get("portail_officiel") or ""})
         kb.append((f"👍 {i+1}", f"fb:u:{i}"))
         kb.append((f"👎 {i+1}", f"fb:d:{i}"))
     if lo:
@@ -16516,7 +16842,10 @@ notion notions connaissance connaissances niveau base bases peu bases rudiments
 avoir eu peut peux peuvent veut veux veulent souhaite souhaites cherche cherches cherchent
 chercher trouver trouve besoin aimerait aimerais voudrais voudrait doit dois
 quitte quitter part partir partent installe installer installant deplace demenage
-vient venir arrive arriver reste rester vit habite habiter
+vient venir arrive arriver reste rester vit habite habiter aller travailler travaille bosser vivre
+montre montrer envoie envoyer donne donner prends prendre dire dit dis vite rapidement urgent urgence asap
+recrute recruter ans age mois jour jours semaine chaque quand nouvelle nouvelles nouveau nouveaux autres rien
+looking for the and with from want need job please am
 est sont etre etait suis es sommes etes fait faire fais font
 actuellement maintenant aujourdhui bientot moment present deja encore toujours
 opportunite opportunites offre offres emploi emplois job jobs poste postes travail boulot
@@ -16544,7 +16873,7 @@ def _sujet_de_la_demande(texte: str) -> tuple:
     if not brut.strip():
         return "", []
     mots = []
-    for m in re.split(r"[^0-9A-Za-zÀ-ÿ+#'\-]+", brut):
+    for m in re.split(r"[^0-9A-Za-zÀ-ÿ+#'\-]+", so.retire_lieux(brut)):
         # Élision : « j'ai » -> « ai », « s'installer » -> « installer », « qu'il » -> « il ».
         # Sans ça, « J'ai » survivait en un seul mot, échappait à la liste d'encadrement, et
         # devenait le SUJET de la recherche. Constaté en mesurant, le 16/12/2026.
@@ -16562,6 +16891,12 @@ def _sujet_de_la_demande(texte: str) -> tuple:
             continue
         if plie_cmp not in [rt._plie(x).replace("'", "") for x in mots]:
             mots.append(m)
+    # L'expression entière d'abord : « sage femme » se cherchait « sage » et ramenait un logiciel de
+    # comptabilité, « public health » se cherchait « public » (conversations rejouées, 24/12/2026).
+    dits = [x.strip() for x in accueil.lire(brut).get("domaine", "").split(",") if x.strip()]
+    if dits:
+        deja = " ".join(rt._plie(d) for d in dits)
+        return dits[0], (dits + [m for m in mots if rt._plie(m) not in deja])[:6]
     if not mots:
         return "", []
     # Un métier reconnu passe devant : c'est le mot qui décrit le mieux ce qu'on cherche.
@@ -16689,6 +17024,7 @@ _TYPES_PAR_BESOIN = {
     "formation": ("formation",),
     "emploi": ("emploi", "stage", "ong", "both"),
     "bourse": ("bourse", "fellowship", "both"),
+    "financement": ("financement", "fellowship", "concours"),
 }
 
 
@@ -16897,13 +17233,16 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     cible = (cible or "").strip()
     # Cherche-t-on pour quelqu'un d'autre ? Ça change deux choses : ce qu'on DIT (« son CV »,
     # pas « ton CV ») et ce qu'on MESURE (le profil du demandeur n'est pas celui du candidat).
-    _tiers = _pour_un_tiers(cible)
+    # Avant l'inscription, « bourse informatique » vient souvent d'un « mon fils cherche… » dit plus haut.
+    _dits = ((session or {}).get("accueil") or {}).get("dits") or {}
+    _dits = _dits if _dits.get("tiers") and not (session or {}).get("onboarding_complete") else {}
+    _tiers = _pour_un_tiers(cible) or bool(_dits)
     terms = _profil_search_terms(profil, cible)
     domaine = terms["domaine"]; mots_list = terms["mots_list"]
     type_emploi = prefs.get("type_emploi") or ""
     # DANS QUEL PAYS ? Ce que la phrase nomme maintenant l'emporte sur le pays enregistré, et
     # « je quitte Lomé pour Cotonou » vise Cotonou. Avant le 23/12/2026, la phrase n'était
-    # comparée qu'aux DIX pays de VISA_DB : « emploi au Gabon » lançait la recherche au Bénin.
+    # comparée qu'à une liste de DIX pays : « emploi au Gabon » lançait la recherche au Bénin.
     _exclus_iso = {so.iso_du_nom(x) for x in pays_exclus} - {""}
     _dem_iso = [i for i in so.destinations(cible) if i not in _exclus_iso]
     vises = _dem_iso or [i for i in so.destinations(pays_eff) if i not in _exclus_iso]
@@ -16917,7 +17256,6 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     cible_lower = cible.lower()
     # Un pays EXCLU ne peut jamais être détecté comme cible (garde-fou anti-inversion).
     pays_detecte = " ".join(so.nom_pays(i) for i in vises[:3])
-    visa_info = next((v for i in vises for p, v in VISA_DB.items() if so.iso_du_nom(p) == i), VISA_DB["default"])
     # Champ élargi : proposer aussi des opportunités LOCALES (pas seulement à l'étranger)
     # Pays RÉEL de l'utilisateur : d'abord l'indicatif du numéro (WhatsApp/Messenger), sinon la nationalité.
     # Pour un tiers, le CV enregistré est celui du demandeur ; son numéro reste le meilleur indice.
@@ -16933,6 +17271,9 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # d'expérience ne doivent fermer une offre au candidat.
     candidat = _candidat({"preferences": {"nationalite": prefs.get("nationalite") or ""}} if _tiers else profil,
                          user_id, channel, "" if terms.get("_source") != "demande" else cible)
+    if _dits.get("vit"):                     # « on est au Togo » : l'indicatif du parent ne décide plus
+        local_iso, local_pays = _dits["vit"], so.nom_pays(_dits["vit"])
+        candidat = {**candidat, "iso": local_iso, "residence": local_iso}
     today = datetime.now(timezone.utc).date().isoformat()
     # ORDRE CORRIGÉ le 20/12/2026, et c'est la correction la plus discrète de la journée.
     # Cette chaîne était construite dans l'autre sens : résumé, formations, expériences,
@@ -16953,8 +17294,12 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # Type DEMANDÉ (prioritaire sur l'objectif de profil) : si l'utilisateur demande un emploi,
     # on ne lui sort pas des bourses/formations, et inversement.
     want_type = _requested_type(cible, objectif)
+    # « un financement » pour ouvrir un élevage rendait des postes de coordonnateur de projet.
+    _finance = not want_type and bool(re.search(r"\bfinancement\s+projet\b|\b(?:subvention|incubateur|accelerateur)", so.plie(cible)))
     # Périmètre/type pour les requêtes et l'activation des flux.
-    if want_type == "emploi":
+    if _finance:
+        type_mot = "financement"
+    elif want_type == "emploi":
         type_mot = "emploi"
     elif want_type == "bourse":
         type_mot = "bourse"
@@ -17252,13 +17597,13 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
     if not local_pays and not vises_large and not remote and not _tiers:
         footer = ("🌍 _Dis-moi dans quel pays tu vis et ta nationalité : je trierai ce qui est près de "
                   "toi et ce qui t'est vraiment ouvert._\n" + footer).rstrip("\n")
-    titre_aff = _md_clean(domaine)[:40]
+    # « livreur ou gardien » : la recherche couvre les deux, le titre n'en nommait qu'un.
+    _ensemble = accueil.lire(cible).get("domaine", "").split(", ")
+    titre_aff = _md_clean(" ou ".join(_ensemble) if len(_ensemble) > 1 and domaine in _ensemble else domaine)[:40]
     conf_emoji = {"haute": "🟢", "moyenne": "🟡", "faible": "🔴"}
     msg = f"🌍 *NexMove · {titre_aff}*\n━━━━━━━━━━━━━━━━━━\n"
     if n_alertes:
         msg += f"🔔 *{n_alertes} offre(s) correspondent à tes alertes !*\n"
-    if pays_detecte:
-        msg += f"🗺️ Visa {pays_detecte} : {visa_info['facilite']}/100, ~{visa_info['delai']}j\n\n"
     _n_listes = 0          # combien de SOMMAIRES parmi ce qu'on montre (voir plus bas)
     _n_hors = 0            # combien ne parlent PAS du sujet demandé
     for i, opp in enumerate(opps[:4], 1):
@@ -17274,7 +17619,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         # Un SOMMAIRE ne porte pas de note : on ne peut pas mesurer l'adéquation d'une page de
         # recherche à un profil. Et sa « date limite » est celle d'un élément pris au hasard
         # dans la liste — l'afficher serait inventer une échéance. Voir _est_page_de_liste.
-        _liste = _est_page_de_liste(opp.get("titre", ""), raw)
+        _liste = bool(opp.get("_portail")) or _est_page_de_liste(opp.get("titre", ""), raw)
         if _liste:
             _n_listes += 1
             emoji = "🗂️"
@@ -17365,7 +17710,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
                 "ce soit, vérifie sur le site officiel de l'organisme, et jamais sur un numéro "
                 "donné dans l'annonce._\n\n")
     msg += footer
-    return {"message": msg, "opportunites": opps, "visa_info": visa_info, "grounded": bool(grounded)}
+    return {"message": msg, "opportunites": opps, "grounded": bool(grounded)}
 
 @app.get("/l/{code}")
 async def short_link_redirect(code: str):

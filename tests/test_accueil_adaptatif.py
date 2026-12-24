@@ -136,7 +136,9 @@ def test_parcours_complet_sans_cv_et_sans_ia(_sans_ia_ni_recherche):
 def test_du_travail_sans_metier_on_demande_avant_de_chercher(_sans_ia_ni_recherche):
     reps, _ = _parle(_neuf(), "/start", "je cherche du travail")
     assert "domaine" in reps[1] and not _sans_ia_ni_recherche["recherches"]
-    reps, _ = _parle(_neuf(), "/start", "je cherche du travail", "peu importe", "peu importe")
+    # « peu importe » : on demande une fois ce que la personne sait déjà faire (v4.74), puis on cherche.
+    reps, _ = _parle(_neuf(), "/start", "je cherche du travail", "peu importe", "peu importe", "peu importe")
+    assert "déjà fait" in reps[2]
     assert len(_sans_ia_ni_recherche["recherches"]) == 1, "sans avis, on cherche quand même"
 
 

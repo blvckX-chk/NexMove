@@ -44,7 +44,7 @@ def plie(s) -> str:
 _TABLE_PAYS = """
 dz|Algérie|AF|213|Algeria|algérienne|
 ao|Angola|AF|244|Angola|angolaise|
-bj|Bénin|AF|229|Benin|béninoise|*cotonou;*porto-novo;*parakou;*abomey-calavi
+bj|Bénin|AF|229|Benin|béninoise|*cotonou;*porto-novo;*parakou;*abomey-calavi;*abomey;*calavi;*bohicon;*ouidah;*djougou;*natitingou;*lokossa;*kandi
 bw|Botswana|AF|267|Botswana|botswanaise|
 bf|Burkina Faso|AF|226|Burkina Faso|burkinabè|burkina;*ouagadougou;burkinabé;burkinabe
 bi|Burundi|AF|257|Burundi|burundaise|
@@ -110,7 +110,7 @@ dk|Danemark|EU|45|Denmark|danoise|
 es|Espagne|EU|34|Spain|espagnole|
 ee|Estonie|EU|372|Estonia|estonienne|
 fi|Finlande|EU|358|Finland|finlandaise|
-fr|France|EU|33|France|française|*paris
+fr|France|EU|33|France|française|*paris;*lille;*marseille;*toulouse;*bordeaux;*nantes;*rennes;*strasbourg;*montpellier;*grenoble
 gr|Grèce|EU|30|Greece|grecque|
 hu|Hongrie|EU|36|Hungary|hongroise|
 ie|Irlande|EU|353|Ireland|irlandaise|
@@ -320,6 +320,27 @@ def _regex_de(noms) -> re.Pattern:
 
 
 _RE_PAYS, _RE_LIEUX = _regex_de(_VERS_ISO), _regex_de(_LIEUX)
+
+
+# « Musique Afrique » : le continent dit où chercher, il n'est pas dans le métier.
+RE_ZONE = re.compile(r"\b(?:europe|afrique(?:\s+(?:de\s+l'ouest|centrale|de\s+l'est|du\s+nord|australe))?|asie|amerique(?:\s+(?:du\s+nord|latine))?|cedeao|uemoa)\b")
+
+
+def sans_lieux(texte: str, par: str = " ") -> str:
+    """`texte` en minuscules sans accents, chaque lieu remplacé (`par` répété, longueur gardée).
+    « menuiserie alu Côte d'Ivoire » se cherchait « menuiserie alu côte », et ramenait tout ce qui
+    portait « Côte d'Ivoire » dans son titre."""
+    p = _RE_LIEUX.sub(lambda m: m.group(0).replace(m.group(1), par * len(m.group(1))), plie(texte))
+    return p if "banque" in p else RE_ZONE.sub(lambda m: par * len(m.group(0)), p)
+
+
+def retire_lieux(texte: str) -> str:
+    """La phrase telle qu'écrite, moins ses lieux. Rendue intacte si les longueurs ne s'alignent pas."""
+    brut = re.sub(r"\s+", " ", str(texte or "")).strip()
+    masque = sans_lieux(brut, "|")
+    return "".join(" " if m == "|" else c for c, m in zip(brut, masque, strict=True)) if len(masque) == len(brut) else brut
+
+
 # Noms anglais qu'on accepte dans le lieu d'une offre, jamais dans la phrase de quelqu'un :
 # « Jordan » et « Chad » sont aussi des prénoms, « Georgia » un État américain.
 _AMBIGUS_DANS_UNE_PHRASE = {"jordan", "chad", "georgia"}
@@ -339,8 +360,16 @@ def pays_dans(texte: str, phrase: bool = True) -> list:
 
 # « quitte Lomé », « je vis à Cotonou », « vient du Togo » : un point de DÉPART, pas un but.
 _RE_DEPART = re.compile(
-    r"(?:quitt\w*|depuis|vi[st]|habit\w*|resid\w*|bas[ée]e?|suis|(?:vien[st]|venu\w*|originaire))"
-    r"\s+(?:actuellement\s+)?(?:a|au|aux|en|de|du|des|d'|la|le|l')?\s*(?:la\s+|l')?$")
+    r"(?:(?:quitt\w*|depuis|vi[st]|habit\w*|resid\w*|bas[ée]e?|suis|rest(?:e|ons)|(?:vien[st]|venu\w*|originaire)|"
+    r"(?:on|il|elle)\s+est|nous\s+sommes)"
+    r"\s+(?:actuellement\s+)?(?:a|au|aux|en|de|du|des|d'|la|le|l')?\s*(?:la\s+|l')?"
+    # « I am from Nigeria » cherchait des bourses AU Nigeria (conversations rejouées, 24/12/2026).
+    r"|\b(?:from|(?:live|living|based|am|are)\s+(?:currently\s+)?in)\s+(?:the\s+)?)$")
+# « oublie le Maroc », « pas la France », « plus aller au Canada » : nommé pour être écarté.
+_RE_ECARTE = re.compile(
+    r"\b(?:oublie[rsz]?|sauf|sans|hors|except\w*|a\s+part|pas|plus|not|except|forget)\s+"
+    r"(?:(?:aller|partir|travailler|etudier|vivre|m'installer|chercher)\s+)?"
+    r"(?:a|au|aux|en|de|du|des|d'|vers|pour|in|to)?\s*(?:la\s+|le\s+|les\s+|l'|the\s+)?$")
 
 
 def destinations(texte: str) -> list:
@@ -348,12 +377,19 @@ def destinations(texte: str) -> list:
     t = plie(texte)
     out = []
     for m in _RE_PAYS.finditer(t):
-        if m.group(1) in _AMBIGUS_DANS_UNE_PHRASE or _RE_DEPART.search(t[:m.start()]):
+        if m.group(1) in _AMBIGUS_DANS_UNE_PHRASE or _RE_DEPART.search(t[:m.start()]) \
+                or _RE_ECARTE.search(t[:m.start()]):
             continue
         iso = _VERS_ISO[m.group(1)]
         if iso not in out:
             out.append(iso)
     return out
+
+
+def ecartes(texte: str) -> list:
+    """Pays nommés pour être ÉCARTÉS : « non, oublie le Maroc »."""
+    t = plie(texte)
+    return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m in _RE_PAYS.finditer(t) if _RE_ECARTE.search(t[:m.start()])))
 
 
 def zone_visee(texte: str) -> set:

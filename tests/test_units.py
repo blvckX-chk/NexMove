@@ -1124,7 +1124,12 @@ def test_upsell_vip_pas_de_sollicitation():
     s = {"user_id": "v", "chat_id": "1", "premium_tier": "vip", "premium_until": futur}
     assert main._upsell_line(s, "tool") == ""
 
-def test_quota_exceeded_msg_contient_offre():
+def test_quota_exceeded_msg_contient_offre(monkeypatch):
+    # Pendant le lancement, la sortie est gratuite : vendre ici contredirait la vitrine.
+    monkeypatch.setattr(main, "_lancement_actif", lambda: True)
+    m = main._quota_exceeded_msg("les simulations")
+    assert "/testeur" in m and "Premium" not in m and "%" not in m
+    monkeypatch.setattr(main, "_lancement_actif", lambda: False)
     m = main._quota_exceeded_msg("les simulations")
     assert "Premium" in m and "/offres" in m
 
@@ -1464,7 +1469,7 @@ def test_audit_link_meme_sans_cv(monkeypatch):
     assert called["n"] == 1
     # pendant la création de CV guidée, on ne détourne pas vers l'audit
     called["n"] = 0
-    s2 = {"user_id": "ob2", "chat_id": "1", "historique": [], "etape": "ATTENTE_CV",
+    s2 = {"user_id": "ob2", "chat_id": "1", "historique": [], "etape": "CVBUILD",
           "cvbuild_step": 1, "profil": {}}
     _msg, s2 = _run(main.process_text_message(s2, "https://x.co/truc"))
     assert called["n"] == 0

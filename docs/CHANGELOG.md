@@ -2,6 +2,50 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.74 — Des conversations entières, du premier message au résultat
+
+**La méthode.** 44 personnes inventées (un maçon, une sage-femme, un père qui écrit pour son fils, un
+recruteur, quelqu'un qui écrit en anglais) ont parlé au bot, jusqu'à neuf messages chacune. Les
+erreurs ont été corrigées par famille, puis les 44 conversations rejouées.
+
+**Deux défauts graves, déjà en production :**
+
+| Défaut | Effet | Correction |
+|---|---|---|
+| `/canada` suivi d'un texte échouait à chaque fois | « études au Canada » finissait en erreur | corrigé ; un test cherche ce même défaut dans tout le code |
+| sur Messenger, l'identifiant Facebook était lu comme un numéro de téléphone | « Ton numéro indique : Inde », et des bourses triées pour ce pays | seul WhatsApp donne un numéro |
+
+**Ce que les gens écrivent, avant et après :**
+
+| La personne écrit | Avant | Maintenant |
+|---|---|---|
+| « arrête » | « merci de me le dire, qu'est-ce que tu attendais ? », et les rappels continuaient | les rappels s'arrêtent |
+| « j'ai arrêté l'école » | pris pour une panne du bot | l'oriente |
+| « c'est combien », après une question sur un centre de couture | « tout est gratuit », en parlant de NexMove | le conseiller répond sur le centre |
+| « ok montre », « la 2e m'intéresse », « préviens-moi » | réponse à côté, ou « dis-moi ton métier », déjà dit | la liste, l'offre choisie, l'alerte |
+| « je suis infirmier », puis « au Gabon » | « dis-moi ce que tu veux qu'on regarde » | les offres d'infirmier au Gabon |
+| « n'importe quoi » (cherche un travail vite) | des postes de développeur | demande ce qu'elle a déjà fait, puis cherche des métiers sans diplôme |
+| « je suis banquier, je veux passer à la data » | des offres de banquier | la data |
+| « je ne veux pas être médecin » | des offres de médecin | ce métier est écarté |
+| « titulaire d'un master, je cherche une bourse de doctorat » | des bourses de master | des bourses de doctorat |
+| « et le visa ? » | la fiche de la France pour tout le monde | demande le pays, une fois |
+| « nous recherchons un comptable pour notre ONG » | traité comme un candidat | le questionnaire du recruteur |
+| « pas de réponse des entreprises » | pris pour une panne du bot | le conseiller répond |
+
+- Dans les questionnaires (CV, offre à publier), une question posée au milieu reçoit une vraie réponse,
+  puis la question en cours est reposée. « 60000 par mois » ne devient plus le nom de l'entreprise.
+- Un questionnaire abandonné ne bloque plus la suite.
+- Une précision envoyée trop vite attend quelques secondes au lieu d'être refusée.
+- La même recherche n'est plus relancée quand rien n'a changé : elle consommait le quota du jour.
+- Retiré : les notes « Visa X : 50/100, ~60 jours ». Elles ne venaient d'aucune source.
+- Un portail officiel n'affiche plus « 0/100 ».
+
+**Limites.** Ces conversations tournent sans les modèles d'IA : elles vérifient l'aiguillage, les
+questions et ce qui est cherché, pas la qualité des textes rédigés ni le tri final des offres. Une
+précision (« plutôt à Lomé ») compte encore comme une des trois recherches gratuites du jour.
+
+**Tests** : `tests/test_conversations.py`. Dix défauts réintroduits un par un, dix attrapés. Suite complète : 2265 passed, 1 skipped.
+
 ## v4.73 — Un message reçu a toujours une réponse
 
 **Le défaut.** Le bot répond « bien reçu » à Telegram et à Meta, puis traite le message. S'il

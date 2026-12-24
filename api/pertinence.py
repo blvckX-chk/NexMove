@@ -60,12 +60,29 @@ couture;couturier*;couturiere*;tailor*;sewing;seamstress*;styliste*;stylisme;la 
 coiffure;coiffeu*;hairdress*;esthetique;esthetic*;beauty|artisan*
 agricult*;agricole*;farm*;agripreneur*|rural;food security;securite alimentaire;agro*
 agronom*;agrono*;agroecolog*|agricult*;agricole*;rural;food security;environnement
-elevage;eleveu*;livestock;animal production;avicult*;poultry;zootechn*|agricult*;veterinar*;rural
+elevage;eleveu*;livestock;animal production;avicult*;poultry;poulet*;poulailler;volaille*;porcherie;zootechn*|agricult*;veterinar*;rural
 veterinar*|elevage;livestock;animal health;sante animale
 peche*;pecheu*;pisciculture;aquacult*;fisher*|agricult*;maritime
 agroalimentaire*;transformation alimentaire;food processing;food technolog*|agricult*;food;qualite
 maraich*;horticult*;greenhouse*;jardin*|agricult*;farm*
 chauffeur*;conducteur*;driver*|transport*;logisti*;fleet
+livreur*;livreuse*;coursier*;coursiere*;delivery driver*;delivery rider*;courier*|chauffeur*;transport*;logisti*
+taxi moto*;zemidjan*;moto taxi*|chauffeur*;livreur*;transport*
+manutentionnaire*;agent de quai;warehouse worker*;dock worker*|magasin*;logisti*;warehouse*
+caissier*;caissiere*;cashier*|vente*;vendeu*;retail
+serveuse*;serveur de restaurant;barman;barmaid;waiter*;waitress*|restaura*;hotel*;catering
+nounou*;garde d'enfant*;baby sitter*;babysitter*;nanny;auxiliaire de vie|menage;petite enfance
+carreleur*;carrelage;etancheur*;staffeur*;vitrier*;ferrailleur*|construction;batiment
+teleconseiller*;teleoperateur*;call center;centre d'appel*;customer support|relation client;customer service
+transitaire*;declarant en douane;agent de transit;freight forward*;customs broker*|logisti*;transport*;import*
+banquier*;banquiere*|banque*;finance*;credit
+kinesitherapeute*;physiotherap*|sante;health
+dentiste*;dentaire;dentist*;dental|sante;health
+bibliothecaire*;archiviste*;documentaliste*;librarian*;archivist*|documentation
+enqueteur*;enquetrice*;enumerator*;agent de collecte*|collecte de donnees;survey*;sondage*
+sociologue*;sociolog*;anthropolog*|sciences sociales;social science*;recherche
+electronicien*;electronique|electric*;maintenance
+numerique;metiers du numerique|digital;informatique*;software;web;data
 logisti*;supply chain;approvisionnement*;chaine d'approvisionnement|transport*;procurement;achat*;warehouse*;magasin*
 achat*;acheteu*;procurement;purchasing;passation de marches|logisti*;supply
 magasinier*;magasiniere*;warehouse*;storekeeper*;gestion de stock*|logisti*;supply
@@ -93,7 +110,7 @@ cybersecurite;cyber securite;cybersecurity;cyber security;information security;s
 reseau*;network engineer*;network administrator*;telecom*|ict;informatique*;system*
 data;donnees;data analyst*;data scientist*;analyste de donnees;statisti*;information management|analyst*;ict;monitoring
 intelligence artificielle;ia;artificial intelligence;ai;machine learning|data;informatique*;digital
-projet*;chef de projet;cheffe de projet;gestion de projet*;project manager*;project officer*;project management;programme officer*|programme*;coordinat*
+projet*;chef de projet;cheffe de projet;gestion de projet*;gestion des projet*;project manager*;project officer*;project management;programme officer*|programme*;coordinat*
 suivi-evaluation;suivi evaluation;suivi et evaluation;monitoring and evaluation;m&e;meal|programme*;data;evaluation
 environnement*;environment*;climat*;climate|biodivers*;durable;sustainab*;energy;resilience
 eau;wash;assainissement;water;sanitation;hydraul*|environnement*;hygiene
@@ -153,9 +170,14 @@ mobilite programme candidature postuler entreprise secteur domaine
 _VIDES = frozenset("de des du la le les l d et en a au aux un une pour avec dans sur ou the of and for in".split())
 
 
+_AUTRE_SECURITE = re.compile(
+    r"\b(?:securite\s+(?:sociale|alimentaire|informatique|economique|juridique|sanitaire|routiere|des\s+(?:systemes|donnees))|"
+    r"(?:cyber|food|social|information|network|data|it|health|energy|nutrition\s+and)[\s-]*security)\b")
+
+
 class Terme:
     """Un mot-clé de la personne, prêt à être cherché dans des milliers d'offres."""
-    __slots__ = ("mot", "exact", "voisin", "partiel", "large", "noms")
+    __slots__ = ("mot", "exact", "voisin", "partiel", "large", "noms", "masque")
 
     def __init__(self, mot: str):
         self.mot = plie(mot)
@@ -166,6 +188,8 @@ class Terme:
         for i in entiers or [i for i, r in enumerate(_RECO) if r.search(self.mot)][:2]:
             exacts += _GROUPES[i][0]
             larges += _GROUPES[i][1]
+        # « sécurité sociale » et « Cyber Security Officer » étaient proposées à un gardien.
+        self.masque = _AUTRE_SECURITE if "securite" in exacts and not _AUTRE_SECURITE.search(self.mot) else None
         self.exact = _motif([self.mot])
         self.voisin = _motif(exacts) if exacts else None
         bouts = [w for w in re.split(r"[^a-z0-9+#]+", self.mot)
@@ -177,6 +201,8 @@ class Terme:
 
     def force(self, titre: str, resume: str) -> float:
         """0 à 1 : dans le titre plutôt que le résumé, le métier plutôt que son domaine."""
+        if self.masque is not None:
+            titre, resume = self.masque.sub(" ", titre), self.masque.sub(" ", resume)
         for motif, poids in ((self.exact, 1.0), (self.voisin, 0.9), (self.partiel, 0.55), (self.large, 0.35)):
             if motif is None:
                 continue

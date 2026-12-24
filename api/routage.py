@@ -79,8 +79,10 @@ class Etat:
             admin=bool(admin),
             etape=str(s.get("etape") or "WELCOME"),
             sim=bool(s.get("sim_mode")),
-            cvbuild=bool(s.get("cvbuild_step")),
-            recruit=bool(s.get("recruit_step")),
+            # L'étape, pas le numéro de question : à la première (0) le questionnaire passait pour
+            # fermé, et après un abandon à la troisième il passait pour ouvert, pour toujours.
+            cvbuild=s.get("etape") == "CVBUILD",
+            recruit=s.get("etape") == "RECRUIT",
             orient_test=bool(s.get("orient_test")),
             bug_mode=bool(s.get("bug_mode")),
             precision_retour=bool(s.get("attente_precision_retour")),
@@ -206,6 +208,10 @@ CHAINE_APRES: tuple[Etape, ...] = (
     # Questionnaires par étape (CVBUILD, RECRUIT, CV_RECU, PREFERENCES, CONFIRMATION). Ils
     # déclinent quand l'étape courante ne reconnaît pas le message, et la chaîne continue.
     Etape("questionnaires", lambda e: True),
+    # v4.74 : « montre », « d'autres offres », « la 2e m'intéresse », « préviens-moi » continuent ce
+    # qu'on vient de faire. Sans verbe ni métier, ces mots partaient tous au conseiller, qui n'a pas
+    # le droit de nommer une offre. Avant le pré-onboarding : la suite vaut avec ou sans profil.
+    Etape("suite_recherche", lambda e: _libre(e) and not e.sim, "suite_recherche"),
     Etape("pre_onboarding", lambda e: not e.onboarding_complete),
     # Effets de bord seuls (préférences de forme, urgence, humeur, contraintes). Après le
     # pré-onboarding : on ne profile pas quelqu'un dont on n'a pas encore le profil.
@@ -250,6 +256,63 @@ def aiguiller(etat: Etat, sonde: Callable[[str], Any], depuis: int = 0,
         if v:
             return Aiguillage(et.nom, i, v)
     return None
+
+
+# ── La suite d'une recherche (v4.74) ────────────────────────────────────────────────────────────
+_AMORCE = r"^(?:(?:ok|oui|bon|bien|d'accord|alors|et|stp|svp|vas[ -]y|allez|c(?:'est)?\s+bon|non)\s+)*"
+_NOM_OFFRE = r"(?:offres?|annonces?|postes?|resultats?|opportunites?|propositions?|liste|suite)"
+_FIN_VOIR = r"(?:\s+(?:stp|svp|alors|maintenant|d'abord|la[ -]bas|ici|pour\s+moi|en\s+ce\s+moment|disponibles?|recentes?))*$"
+_RE_VOIR = re.compile("|".join((
+    _AMORCE + r"(?:montrer?s?|affiche[rsz]?|envoie[sz]?|donne[sz]?|propose[sz]?|fais\s+voir|(?:je\s+veux\s+)?voir|cherche|lance|show|give|send)"
+    r"(?:[ -](?:moi|nous|me|les|en|ca|la\s+recherche|ce\s+que\s+tu\s+(?:as|proposes|trouves?)))*(?:\s+(?:toutes?\s+)?(?:les|des|la|mes|d'|quelques|encore\s+des|plus\s+d')?\s*"
+    r"(?:nouvelles\s+|autres\s+|bonnes\s+)?" + _NOM_OFFRE + ")?" + _FIN_VOIR,
+    _AMORCE + r"(?:les|mes|encore\s+des|plus\s+d'|d'|encore\s+d'|encore\s+)\s*(?:nouvelles\s+|autres\s+)?" + _NOM_OFFRE + _FIN_VOIR,
+    _AMORCE + r"(?:(?:do\s+you\s+have\s+)?(?:any|some|show\s+me|the)?\s*(?:other|more|new)\s+(?:jobs?|offers?|ones?|scholarships?|opportunities))$",
+    _AMORCE + r"(?:d'autres?|autre\s+chose|rien\s+d'autre|encore|vas[ -]y|la\s+suite|plus\s+recente?s?|show\s+me|more|next)" + _FIN_VOIR,
+    _AMORCE + r"(?:il\s+)?(?:y\s+a|tu\s+as|t'as|vous\s+avez)\s+(?:rien\s+d'autre|autre\s+chose|"
+    r"(?:des|d'autres|quoi\s+comme|quelles?|les)\s+(?:nouvelles\s+)?" + _NOM_OFFRE + ")" + _FIN_VOIR)))
+_RANGS = {"premier": 1, "premiere": 1, "1er": 1, "1ere": 1, "1re": 1, "deuxieme": 2, "second": 2, "seconde": 2, "2e": 2,
+          "2eme": 2, "2nde": 2, "troisieme": 3, "3e": 3, "3eme": 3, "quatrieme": 4, "4e": 4, "4eme": 4, "dernier": -1, "derniere": -1,
+          "first": 1, "third": 3, "last": -1}
+_RANG = r"(premiere?|1ere?|1re|1er|deuxieme|seconde?|2e(?:me)?|2nde|troisieme|3e(?:me)?|quatrieme|4e(?:me)?|derniere?|first|third|last|[1-5])"
+_RE_CHOIX = re.compile(
+    _AMORCE + r"(?:(?:je|on)\s+(?:prends?|veux|choisis|prefere|vise|opte\s+pour)\s+|"
+    r"(?:(?:je\s+)?(?:veux|voudrais|peux)\s+)?(?:postuler?|candidater?)\s+(?:a|pour|au)\s+|(?:parle|dis)[ -]moi\s+(?:plus\s+)?(?:de|sur)\s+)?"
+    r"(?:(?:la|le|l'|the|au|number|numero|no|n)\s*)?(?:(?:offre|annonce|poste|bourse|numero)\s+(?:la\s+|le\s+|numero\s+)?)?" + _RANG +
+    r"(?:\s+(?:one|job|offre|annonce|poste|bourse|stp|svp|(?:m'|me\s+)(?:interesse|plait|convient|va|tente)|est\s+\w+(?:\s+pour\s+moi)?|c'est\s+bien))*$")
+_RE_PIECE = re.compile(r"\b(?:lettre|cv|candidature|dossier)\b.{0,25}\bpour\s+(?:ca|cela|elle|celle|celui|cette|ce|l'offre|l'annonce|"
+                       r"(?:la|le)\s+" + _RANG + r")\b|\b(?:je\s+(?:veux|voudrais|peux)\s+)?(?:y\s+postuler|postuler\s+(?:a\s+(?:ca|cette)|la[ -]dessus))\b")
+_RE_ALERTES = re.compile(
+    r"\b(?:previen[st]?|preven(?:ez|ir)|alertez?|avertis\w*|notifiez?)[ -](?:moi|nous)\b(?!\s+sur\b)|"
+    r"\b(?:tiens|tenez)[ -]moi\s+(?:au\s+courant|informee?)\b|\b(?:ecris|informe|contacte)[ -]moi\s+(?:quand|si|des\s+que)\b|"
+    r"\b(?:envoie[sz]?|envoyer?|recevoir|donne[sz]?)\b.{0,45}\b(?:chaque|tous\s+les|toutes\s+les)\s+(?:jours?|matins?|soirs?|semaines?)\b")
+_RE_REPRENDS = re.compile(_AMORCE + r"(?:tu\s+peux\s+)?(?:reprends?|reprendre|reactive[rsz]?|continue[rsz]?)"
+                          r"(?:\s+(?:les|mes|a\s+m'envoyer\s+(?:les|des))\s+(?:rappels|alertes|offres|notifications|messages))?" + _FIN_VOIR)
+# « arrête » ne s'entendait que tapé « arrêter » : celui qui voulait la paix recevait « merci de me
+# le dire, qu'est-ce que tu attendais ? », et les messages continuaient.
+_RE_ARRET = re.compile(_AMORCE + r"(?:arrete[rsz]?|stoppe[rsz]?|stop)(?:\s+(?:ca|tout|maintenant|stp|svp|(?:de\s+)?(?:m'|me\s+)(?:ecrire|envoyer|contacter|deranger)\b.*|"
+                       r"(?:les|tes|ces|vos)\s+(?:messages|alertes|rappels|notifications|offres)))*$|" + _AMORCE + r"(?:ne\s+)?(?:m'|me\s+)(?:ecri[st]|ecrivez|envoie[sz]?|contacte[sz]?|derange[sz]?)\s+plus\b|"
+                       r"\bje\s+(?:ne\s+)?veux\s+plus\s+(?:recevoir|de\s+(?:messages|rappels|notifications|alertes))\b")
+_RE_ZERO = re.compile(_AMORCE + r"(?:on\s+|je\s+veux\s+)?(?:recommence[rsz]?(?:\s+(?:tout|a\s+zero|depuis\s+le\s+debut))?|"
+                      r"(?:reprend\w*|repart\w*|remet\w*\s+tout)\s+(?:a|de)\s+zero|annule[rsz]?\s+tout|oublie[rsz]?\s+tout|tout\s+recommencer|"
+                      r"nouvelle\s+recherche|start\s+over)" + _FIN_VOIR)
+
+
+def suite_recherche(texte: str):
+    """Un message court qui ne vaut que par ce qui précède : ("voir" | "choix" | "piece" |
+    "alertes" | "reprends" | "zero", rang), ou None. Le gestionnaire décline si rien ne précède."""
+    p = re.sub(r"\s+", " ", re.sub(r"[^\w\s'-]", " ", _plie(str(texte or "").replace("’", "'")))).strip()
+    if not p or len(p.split()) > 14:
+        return None
+    if m := _RE_CHOIX.match(p):
+        return "choix", _RANGS.get(m.group(1)) or int(m.group(1))
+    if m := _RE_PIECE.search(p):
+        dit = next((g for g in m.groups() if g), "")
+        return "piece", (_RANGS.get(dit) or int(dit)) if dit else 0
+    for genre, motif in (("stop", _RE_ARRET), ("zero", _RE_ZERO), ("reprends", _RE_REPRENDS), ("voir", _RE_VOIR)):
+        if motif.match(p):
+            return genre, 0
+    return ("alertes", 0) if _RE_ALERTES.search(p) else None
 
 
 # ── Détecteurs purs qui vivaient au milieu de la chaîne ─────────────────────────────────────────
@@ -463,7 +526,15 @@ _HORS_PRODUIT = (
     r"\b(march[ée]\s+du\s+travail|le\s+march[ée]|l'?[ée]conomie|le\s+pays|au\s+pays|"
     r"recherche\s+d'?emploi|mon\s+visa|le\s+visa|mon\s+dossier|ma\s+candidature|"
     r"le\s+concours|l'?ambassade|le\s+consulat|la\s+fac|l'?administration|les\s+d[ée]marches|"
-    r"mes\s+parents|ma\s+famille|le\s+bac|ma\s+licence|mon\s+master)\b"
+    r"mes\s+parents|ma\s+famille|le\s+bac|ma\s+licence|mon\s+master|"
+    # « j'ai arrêté l'école » : bien orthographié, c'était pris pour une panne, et la personne
+    # s'entendait demander une capture d'écran.
+    r"j'\s*(?:ai|avais)\s+(?:d[ée]j[àa]\s+|d[ûu]\s+|tout\s+)?arr[êe]t\w*|arr[êe]t\w*\s+(?:l'[ée]cole|(?:les|mes|ses)\s+(?:[ée]tudes|cours)|la\s+fac|le\s+(?:lyc[ée]e|coll[èe]ge))|"
+    # « pas de réponse des entreprises » : le silence est celui des recruteurs, pas le nôtre.
+    r"(?:r[ée]ponses?|retours?|rappel\w*)\s+(?:de\s+la\s+part\s+)?(?:des?|du|d'|de\s+l')\s*(?:les?\s+|la\s+|l')?"
+    r"(?:entreprise|recruteur|employeur|soci[ée]t|patron|rh|[ée]cole|universit|ambassade|consulat|jury|candidature)\w*|"
+    r"(?:entreprises?|recruteurs?|employeurs?|soci[ée]t[ée]s?|patrons?|[ée]coles?|universit[ée]s?)\s+(?:qui\s+)?(?:ne\s+|n'\s*)?"
+    r"(?:me\s+|m'\s*)?(?:r[ée]pond|rappel)\w*)\b"
 )
 
 # Compliment qui se passe de sujet nommé.
@@ -525,7 +596,7 @@ def retour_dit(texte: str) -> str:
     t = (texte or "").strip()
     if not t or len(t) > 300 or t.startswith("/"):
         return ""
-    if _RE_DEMANDE.search(t):
+    if _RE_DEMANDE.search(t) or (suite_recherche(t) or ("",))[0] == "stop":
         return ""
     cible = bool(_RE_CIBLE.search(t))
     hors = bool(_RE_HORS_PRODUIT.search(t))
