@@ -39,6 +39,7 @@ def db(tmp_path, monkeypatch):
         d.opp_store.add_candidature(uid, "Bourse X")
         d.opp_store.add_feedback(uid, "sig-1", 1)
         d.opp_store.add_contact(uid, "awa", "j'ai un souci", False)
+        d.boite.deposer(f"telegram:{hash(uid)}", "telegram", uid, uid, "x", {"de": uid}, "w", 60)
         d.opp_store.add_miss({"uid": uid, "canal": "telegram", "kind": "x", "etape": "ACTIF",
                               "text": "message incompris"})
         d.usage_store.bump(uid, "cv")

@@ -2,6 +2,41 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.73 — Un message reçu a toujours une réponse
+
+**Le défaut.** Le bot répond « bien reçu » à Telegram et à Meta, puis traite le message. S'il
+redémarre entre les deux, le message disparaît : personne ne le renvoie, rien ne le signale. Or
+chaque déploiement est un redémarrage. La v4.68 le notait comme une limite.
+
+**Mesuré** avec deux vrais workers et vingt messages en cours de traitement :
+
+| | avant | après |
+|---|---|---|
+| le serveur redémarre (déploiement) | 0 sur 20 traités | 20 sur 20 |
+| les deux workers sont tués net (plantage) | 0 sur 20 | 20 sur 20 |
+| traités en double, ou dans le désordre | sans objet | aucun |
+
+**Le correctif** : le message est écrit dans la base avant le « bien reçu », et vidé une fois traité.
+Après un déploiement, la reprise est immédiate ; après un plantage, elle prend jusqu'à une minute et
+demie. Un message qui échoue deux fois n'est plus rejoué, il a peut-être fait tomber le serveur : la
+personne est invitée à le renvoyer et l'administrateur est prévenu.
+
+**De la même famille : les silences.**
+
+| Défaut | Correction |
+|---|---|
+| une coupure d'une seconde vers Telegram, WhatsApp ou Messenger perdait la réponse | deux nouveaux essais, sauf si le message est peut-être déjà arrivé |
+| ReliefWeb a refusé l'accès du 20 au 24 décembre sans que rien ne le dise | une alerte Telegram à la panne, une au retour ; vaut aussi pour Tavily, Adzuna et les jetons WhatsApp et Messenger |
+| la sonde des sources ne couvrait pas ReliefWeb ni Adzuna | elle les teste quand leur clé est présente |
+| sur WhatsApp, une diffusion refusée était comptée comme envoyée | le résultat réel est compté |
+| 43 erreurs avalées sans trace, dont un abonnement payant à la date illisible, traité en gratuit | reprises une par une ; la règle `S110` de ruff interdit maintenant d'en ajouter |
+
+**Confidentialité** : la page dit que le message est mis de côté le temps d'y répondre.
+
+**Limite** : si la base elle-même est indisponible, le message est traité sans cette protection.
+
+**Tests** : `tests/test_boite_reception.py`. Onze défauts réintroduits un par un, onze attrapés. Suite complète : 2132 passed, 1 skipped.
+
 ## v4.72 — Un accueil différent pour chacun
 
 **La demande** du Propriétaire, le 24 décembre : « Je veux aussi que l'onboarding soit différent pour

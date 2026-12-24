@@ -75,10 +75,10 @@ class SessionManager:
         for (d,) in rows:
             try:
                 s = json.loads(d)
-                if s.get("onboarding_complete"):
-                    out.append(s)
-            except Exception:
-                pass
+            except ValueError:
+                continue
+            if s.get("onboarding_complete"):
+                out.append(s)
         return out
 
     def sources_stats(self) -> list:
@@ -90,7 +90,7 @@ class SessionManager:
         for (d,) in rows:
             try:
                 s = json.loads(d)
-            except Exception:
+            except ValueError:
                 continue
             src = s.get("source") or "(direct)"
             a = agg.setdefault(src, {"total": 0, "onboarded": 0, "paid": 0})
@@ -102,8 +102,8 @@ class SessionManager:
                 try:
                     if datetime.fromisoformat(exp) > datetime.now(timezone.utc):
                         a["paid"] += 1
-                except Exception:
-                    pass
+                except (TypeError, ValueError):
+                    continue
         return sorted(({"source": k, **v} for k, v in agg.items()), key=lambda x: -x["total"])
 
     def list_all(self) -> list:
@@ -115,8 +115,8 @@ class SessionManager:
         for (d,) in rows:
             try:
                 out.append(json.loads(d))
-            except Exception:
-                pass
+            except ValueError:
+                continue
         return out
 
     def create_default(self, user_id: str, chat_id: str, username: str) -> dict:
@@ -138,7 +138,7 @@ class OppStore:
         # fait perdre du temps à quelqu'un qui n'avait rien demandé.
         try:
             con.execute("ALTER TABLE offres ADD COLUMN deadline_iso TEXT DEFAULT ''")
-        except Exception:
+        except sqlite3.OperationalError:      # colonne déjà là
             pass
         con.execute("""CREATE TABLE IF NOT EXISTS candidatures (
             id TEXT PRIMARY KEY, user_id TEXT, cible TEXT, deadline TEXT,
@@ -149,7 +149,7 @@ class OppStore:
                     "ALTER TABLE candidatures ADD COLUMN updated_at TEXT DEFAULT ''"):
             try:
                 con.execute(ddl)
-            except Exception:
+            except sqlite3.OperationalError:      # colonne déjà là
                 pass
         con.execute("""CREATE TABLE IF NOT EXISTS sources_offres (
             id TEXT PRIMARY KEY, titre TEXT, url TEXT, resume TEXT, date TEXT, created_at TEXT)""")
@@ -171,7 +171,7 @@ class OppStore:
                     "ALTER TABLE sources_offres ADD COLUMN vu_le TEXT DEFAULT ''"):
             try:
                 con.execute(ddl)
-            except Exception:
+            except sqlite3.OperationalError:      # colonne déjà là
                 pass
         # Liens FUN-MOOC mal collés jusqu'au 24/12/2026. Du pool, on les retire : la collecte ramène
         # les cours encore ouverts, avec le bon lien. Chez les gens, on répare l'adresse.
@@ -1163,6 +1163,16 @@ class Cache:
         finally:
             con.close()
 
+    def cles(self, prefixe: str) -> list:
+        """Les clés vivantes qui commencent par `prefixe`."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return [k for (k,) in con.execute(
+                "SELECT k FROM cache WHERE substr(k, 1, ?)=? AND expires>? ORDER BY k",
+                (len(prefixe), prefixe, time.time()))]
+        finally:
+            con.close()
+
     def rendre(self, key) -> bool:
         """Libère `key`. Vrai pour celui qui l'a effectivement libérée, donc pour un seul worker."""
         con = sqlite3.connect(self._path, timeout=10)
@@ -1234,6 +1244,88 @@ class VerrouPartage:
     def purger(self) -> None:
         """Retire les verrous laissés par un worker tué. Appelé au démarrage."""
         self._ecrire("DELETE FROM verrous WHERE expire_a <= ?", (time.time(),))
+
+
+class BoiteReception:
+    """Messages reçus et pas encore traités. Ce qui y entre reçoit une réponse, même après un arrêt.
+
+    Le webhook répond « bien reçu » tout de suite, puis traite. Telegram et Meta considèrent alors
+    le message livré et ne le renvoient plus. Mesuré le 24/12/2026 sur deux vrais workers : vingt
+    messages en cours au moment d'un redémarrage, vingt perdus, sans réponse et sans trace. Or
+    chaque déploiement est un redémarrage.
+
+    Le message est donc écrit ICI avant la réponse. Son worker le tient par un bail court, qu'il
+    prolonge tant qu'il vit ; un bail expiré veut dire que le worker est mort, et un autre reprend.
+
+    Un message traité est vidé aussitôt : il ne reste que son numéro, sans contenu ni auteur, pour
+    reconnaître une seconde livraison du même message.
+    """
+
+    GARDE_NUMEROS_S = 24 * 3600
+
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE IF NOT EXISTS recus (cle TEXT PRIMARY KEY, canal TEXT, user_id TEXT, "
+                    "chat_id TEXT, nom TEXT, brut TEXT, recu_a REAL, essais INTEGER, porteur TEXT, "
+                    "tenu_jusqua REAL, fini INTEGER DEFAULT 0)")
+        con.execute("CREATE INDEX IF NOT EXISTS recus_attente ON recus(fini, tenu_jusqua)")
+        con.commit(); con.close()
+
+    def _ecrire(self, sql: str, params: tuple) -> list:
+        """Une instruction, une transaction. Rend les lignes de RETURNING, s'il y en a."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            lignes = con.execute(sql, params).fetchall()
+            con.commit()
+            return lignes
+        finally:
+            con.close()
+
+    def deposer(self, cle: str, canal: str, user_id: str, chat_id: str, nom: str, brut: dict,
+                porteur: str, ttl: float) -> bool:
+        """Écrit le message. Faux s'il est déjà connu : c'est une seconde livraison."""
+        maintenant = time.time()
+        return bool(self._ecrire(
+            "INSERT INTO recus(cle, canal, user_id, chat_id, nom, brut, recu_a, essais, porteur, "
+            "tenu_jusqua) VALUES(?,?,?,?,?,?,?,1,?,?) ON CONFLICT(cle) DO NOTHING RETURNING cle",
+            (cle, canal, str(user_id), str(chat_id), nom, json.dumps(brut),
+             maintenant, porteur, maintenant + ttl)))
+
+    def finir(self, cle: str) -> None:
+        self._ecrire("UPDATE recus SET fini=1, canal='', user_id='', chat_id='', nom='', brut='' "
+                     "WHERE cle=?", (cle,))
+
+    def prolonger(self, porteur: str, ttl: float) -> None:
+        self._ecrire("UPDATE recus SET tenu_jusqua=? WHERE porteur=? AND fini=0",
+                     (time.time() + ttl, porteur))
+
+    def relacher(self, porteur: str) -> None:
+        """À l'arrêt : ce qui n'est pas fini est tout de suite à prendre, sans attendre le bail."""
+        self._ecrire("UPDATE recus SET tenu_jusqua=0 WHERE porteur=? AND fini=0", (porteur,))
+
+    def reprendre(self, porteur: str, ttl: float) -> list:
+        """Prend TOUS les messages abandonnés, du plus ancien au plus récent.
+
+        Une seule instruction, donc un seul worker a le lot : partagé entre deux, les messages
+        d'une même personne pourraient être traités dans le désordre."""
+        maintenant = time.time()
+        lignes = self._ecrire(
+            "UPDATE recus SET porteur=?, tenu_jusqua=?, essais=essais+1 WHERE fini=0 AND tenu_jusqua<=? "
+            "RETURNING cle, canal, user_id, chat_id, nom, brut, recu_a, essais",
+            (porteur, maintenant + ttl, maintenant))
+        cles = ("cle", "canal", "user_id", "chat_id", "nom", "brut", "recu_a", "essais")
+        recus = [dict(zip(cles, ligne, strict=True)) for ligne in lignes]
+        for m in recus:
+            m["brut"] = json.loads(m["brut"])
+        return sorted(recus, key=lambda m: m["recu_a"])
+
+    def en_attente(self) -> int:
+        return self._ecrire("SELECT COUNT(*) FROM recus WHERE fini=0", ())[0][0]
+
+    def purger(self) -> None:
+        self._ecrire("DELETE FROM recus WHERE fini=1 AND recu_a<?", (time.time() - self.GARDE_NUMEROS_S,))
 
 
 class LinkStore:
@@ -1398,6 +1490,7 @@ credit_store = CreditStore()
 referral_store = ReferralStore()
 cache = Cache()
 verrous = VerrouPartage()
+boite = BoiteReception()
 link_store = LinkStore()
 recruiter_offer_store = RecruiterOfferStore()
 
@@ -1419,6 +1512,7 @@ _DELETE_BY_USER = [          # (table, colonne identifiant)
     ("feedback",          "user_id"),   # ses 👍/👎 sur les offres
     ("usage",             "user_id"),   # compteurs d'usage quotidiens
     ("contacts",          "user_id"),   # messages envoyés à l'équipe
+    ("recus",             "user_id"),   # messages reçus, pas encore traités
     ("misses",            "uid"),       # messages non compris, journalisés avec leur texte
     ("profiles",          "user_id"),   # profil PORTABLE (/moncode) — sinon le CV survivait
     ("profile_versions",  "user_id"),

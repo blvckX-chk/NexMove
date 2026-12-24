@@ -262,7 +262,7 @@ def test_les_compteurs_survivent_a_un_worker_froid():
     compréhension qui dépend du worker qui répond ne vaut rien. Les compteurs vivent
     donc en base, partagée par les deux.
     """
-    from db import opp_store
+    opp_store = main.opp_store      # celui de `main` : d'autres tests rechargent le module `db`
     opp_store.reset_counters(["routage_vu", "routage_sans_route", "routage_acquit"])
     main._ROUTAGE_VU.update({"vu": 0, "sans_route": 0, "acquit": 0})
     for _ in range(5):
@@ -279,7 +279,7 @@ def test_remise_a_zero_garde_le_journal():
     """`/misses reset` remet les compteurs à zéro mais garde les messages : c'est eux
     qui alimentent le jeu d'évaluation."""
     import asyncio
-    from db import opp_store
+    opp_store = main.opp_store      # celui de `main` : d'autres tests rechargent le module `db`
     main._ADMIN_IDS = {"99"}
     main._note_routage("vu")
     main._ROUTE_MISSES.append({"ts": "2026-11-25T09:00:00+00:00", "uid": "u", "canal": "telegram",

@@ -31,6 +31,7 @@ def base(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "session_manager", db.SessionManager(chemin))
     monkeypatch.setattr(main, "verrous", db.VerrouPartage(chemin))
     monkeypatch.setattr(main, "cache", db.Cache(chemin))
+    monkeypatch.setattr(main, "boite", db.BoiteReception(chemin))
     monkeypatch.setattr(main, "_user_locks", {})
     return chemin
 
@@ -81,7 +82,7 @@ def test_deux_workers_ne_perdent_plus_rien(base):
 
 def _reserve(depart, file):
     depart.wait(timeout=20)
-    file.put(sum(not main._already_seen(f"tg:{i}") for i in range(200)))
+    file.put(sum(main.boite.deposer(f"telegram:{i}", "telegram", "u1", "u1", "x", {}, "w", 60) for i in range(200)))
 
 
 def test_un_message_livre_deux_fois_nest_traite_quune_fois(base):

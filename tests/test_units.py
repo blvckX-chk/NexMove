@@ -4461,11 +4461,22 @@ def test_admin_refuse_sur_meta_sans_secret_v389(monkeypatch):
     monkeypatch.setattr(main, "META_APP_SECRET", "")
     assert main._is_admin(tg) is True                 # Telegram non concerné
 
-def test_dedup_evenements_v389():
-    k = "wa:wamid.TEST-" + str(id(object()))
-    assert main._already_seen(k) is False
-    assert main._already_seen(k) is True               # relivraison ignorée
-    assert main._already_seen("wa:None") is False      # pas d'id -> jamais bloqué
+def test_dedup_evenements_v389(monkeypatch):
+    traites = []
+
+    async def _traite(*a):
+        traites.append(a)
+    monkeypatch.setattr(main, "route_incoming", _traite)
+    ident = "wamid.TEST-" + str(id(object()))
+
+    async def _recoit(*idents):
+        for i in idents:
+            await main._recevoir("whatsapp", i, "u-dedup", "u-dedup", "x", {})
+        await main.fond.terminer(5)
+    _asyncio.run(_recoit(ident, ident))
+    assert len(traites) == 1                           # relivraison ignorée
+    _asyncio.run(_recoit(None, None))
+    assert len(traites) == 3                           # pas d'id -> jamais bloqué
 
 def test_incompris_persistants_v389():
     main._log_miss({"user_id": "u-persist", "channel": "telegram", "etape": "X"}, "texte persistant", "nlu_fallback")

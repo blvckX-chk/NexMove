@@ -102,7 +102,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.72"
+VERSION         = "4.73"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -368,8 +368,18 @@ async def _rate_limit_mw(request: Request, call_next):
 import httpx   # façade aussi : des tests remplacent main.httpx
 from http_client import http, shutdown_http
 
+# Docker coupe tout 10 s après avoir demandé l'arrêt. On garde de quoi rendre les messages en cours.
+_ARRET_ATTENTE_S = 6.0
+
+
 @app.on_event("shutdown")
-async def _shutdown_http():
+async def _arret_propre():
+    """Finit ce qui peut l'être ; le reste retourne dans la boîte, le serveur suivant le reprend."""
+    await fond.terminer(_ARRET_ATTENTE_S)
+    try:
+        boite.relacher(_PORTEUR)
+    except Exception as e:
+        logger.warning(f"[boite] messages non relâchés, repris à l'expiration du bail : {e}")
     await shutdown_http()
 
 class ChatRequest(BaseModel):
@@ -434,10 +444,12 @@ import routage as rt          # ordre de la chaîne d'aiguillage du texte libre 
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
 import employeurs as emp       # offres prises chez l'employeur, annonces transmises (module pur)
 import pertinence             # classement du pool pour une personne (module pur)
+import fond                   # tâches de fond gardées et attendues à l'arrêt
+import pannes                 # un service extérieur refuse l'accès : prévenir
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
-                link_store, recruiter_offer_store, verrous)
+                link_store, recruiter_offer_store, verrous, boite)
 from fastapi.responses import RedirectResponse, PlainTextResponse
 
 
@@ -1124,8 +1136,8 @@ def _user_tier(session: dict) -> str:
                 if tier == _TIER_TESTEUR:
                     return _TIER_TESTEUR
                 return tier if tier in _PREMIUM_TIERS else "premium"
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[premium] échéance illisible, compte traité en gratuit : {e}")
     return "free"
 
 
@@ -1182,7 +1194,7 @@ def _rejoindre_testeur(session: dict) -> tuple[bool, str]:
         try:
             if datetime.fromisoformat(exp).date() > date.fromisoformat(LANCEMENT_FIN):
                 return False, "deja_mieux"
-        except Exception:
+        except (TypeError, ValueError):
             pass
     if session.get("premium_tier") == _TIER_TESTEUR:
         return False, "deja_testeur"
@@ -1281,7 +1293,7 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
             try:
                 if not da or (now - datetime.fromisoformat(da)).days >= actif_jours:
                     continue
-            except Exception:
+            except (TypeError, ValueError):
                 continue
         key = (canal, str(chat_id))
         if key in seen:
@@ -1310,7 +1322,7 @@ def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
             try:
                 if not da or (now - datetime.fromisoformat(da)).days >= actif_jours:
                     continue
-            except Exception:
+            except (TypeError, ValueError):
                 continue
         key = (canal, str(chat_id))
         if key in seen:
@@ -1443,14 +1455,11 @@ def _log_miss(session: dict, text: str, kind: str) -> None:
         # qui est dans un dépôt public.
         "text": rt.masque((text or "").strip())[:200],
     }
-    try:
-        _ROUTE_MISSES.append(row)
-    except Exception:
-        pass
+    _ROUTE_MISSES.append(row)
     try:
         opp_store.add_miss(row)   # persistant : /retours ne repart plus à zéro à chaque redéploiement
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[incompris] non enregistré : {e}")
 
 def _etape_lisible(etape) -> str:
     """« inscrit » ou « sans profil » : le même message ne veut pas dire la même chose avant
@@ -1478,8 +1487,8 @@ def _misses_recent(n: int = 20) -> list:
         rows = opp_store.list_misses(n)
         if rows:
             return rows
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[incompris] journal illisible, on lit la mémoire : {e}")
     return list(_ROUTE_MISSES)[-n:][::-1]
 
 def _retours_report(limit: int = 60) -> str:
@@ -1548,8 +1557,8 @@ def _record_pack_stat(provider: str, relance: bool, filet_dur: bool) -> None:
     try:
         _PACK_STATS.append({"ts": datetime.now(timezone.utc).isoformat(),
                             "provider": provider or "?", "relance": bool(relance), "filet_dur": bool(filet_dur)})
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[pack] statistique non notée : {e}")
 
 def _qualite_report() -> str:
     """Résumé lisible : nb de livrables, taux de relance QC, taux de filet dur anti-cliché,
@@ -1601,7 +1610,7 @@ def _admin_stats() -> dict:
             try:
                 if (now - datetime.fromisoformat(da)).days < 7:
                     active_7d += 1
-            except Exception:
+            except (TypeError, ValueError):
                 pass
         ch = s.get("channel") or "?"
         by_channel[ch] = by_channel.get(ch, 0) + 1
@@ -1662,8 +1671,8 @@ def _apply_premium(session: dict, tier: str, days: int) -> str:
             cur = datetime.fromisoformat(exp)
             if cur > now:
                 base = cur          # prolongation
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[premium] échéance illisible, durée comptée depuis aujourd'hui : {e}")
     new_exp = (base + timedelta(days=int(days))).isoformat()
     session["premium_tier"] = tier
     session["premium_until"] = new_exp
@@ -1890,6 +1899,15 @@ def _extract_name_correction(t: str) -> str:
         return " ".join(w if w.isupper() else w.capitalize() for w in mots)
     return ""
 
+def _sauver_profil(session: dict) -> None:
+    """Met à jour la copie récupérable par /moi. La session, elle, est enregistrée à part : un échec
+    ici ne perd rien tout de suite, mais la personne récupérerait un jour un profil périmé."""
+    try:
+        profile_store.save(session.get("user_id"), session)
+    except Exception as e:
+        logger.warning(f"[profil] copie récupérable non mise à jour : {e}")
+
+
 def _apply_name_correction(session: dict, t: str) -> str:
     """Applique une correction de nom en langage libre au profil. Retourne le nom appliqué ou ""."""
     n = _extract_name_correction(t)
@@ -1897,10 +1915,7 @@ def _apply_name_correction(session: dict, t: str) -> str:
         return ""
     profil = session.setdefault("profil", {})
     profil.setdefault("identite", {})["nom"] = n
-    try:
-        profile_store.save(session.get("user_id"), session)
-    except Exception:
-        pass
+    _sauver_profil(session)
     return n
 
 _CREATE_CV_RE = re.compile(r"\b(cr[ée]{1,2}r|cr[ée]e|refaire|r[ée]diger|g[ée]n[ée]rer)\b", re.I)
@@ -4446,10 +4461,7 @@ def _try_profil_edit(session: dict, t: str):
         ident[key] = val
         profil["identite"] = ident
     session["profil"] = profil
-    try:
-        profile_store.save(session.get("user_id"), session)
-    except Exception:
-        pass
+    _sauver_profil(session)
     return f"✅ Mis à jour : *{champ}* → {_md_clean(val)}.\n_Tape /profil pour voir ton récap complet._"
 
 async def _nl_profile_edit(session: dict, t: str):
@@ -4497,10 +4509,7 @@ async def _nl_profile_edit(session: dict, t: str):
         return None
     profil["preferences"] = prefs
     session["profil"] = profil
-    try:
-        profile_store.save(session.get("user_id"), session)
-    except Exception:
-        pass
+    _sauver_profil(session)
     return "✅ C'est noté : " + " · ".join(changed) + "."
 
 # ── Accueil moins rigide : répondre AVANT de réclamer le CV ──
@@ -5388,8 +5397,8 @@ def _conversation_context(session: dict) -> str:
         cands = (opp_store.list_candidatures(session.get("user_id")) or [])[:3]
         if cands:
             lignes.append("- Candidatures suivies : " + ", ".join(f"{c[0]} ({c[2]})" for c in cands))
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[contexte] candidatures illisibles : {e}")
     miss = []
     if not prefs.get("objectif"):
         miss.append("objectif")
@@ -6042,8 +6051,8 @@ async def _ai_arnaque(session: dict, t: str, low: str, now: str, valeur):
     msg = ori.MESSAGE_ARNAQUE
     try:
         opp_store.bump_counter("alerte_arnaque")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[compteur] alerte_arnaque : {e}")
     _push(session, "user", t); _push(session, "assistant", msg)
     session["derniere_activite"] = now
     return msg, session
@@ -6053,8 +6062,8 @@ async def _ai_offre_collee(session: dict, t: str, low: str, now: str, valeur):
     msg = ori.message_offre(_constats)
     try:
         opp_store.bump_counter("alerte_offre")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[compteur] alerte_offre : {e}")
     _push(session, "user", t); _push(session, "assistant", msg)
     session["derniere_activite"] = now
     return msg, session
@@ -8784,8 +8793,8 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         try:
             opp_store.add_contact(session.get("user_id"), session.get("username", ""),
                                   "[AVIS] " + avis, True)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[avis] non enregistré : {e}")
         msg = ("🙏 *Merci beaucoup !* Ton retour est précieux et aide NexMove à s'améliorer.\n"
                "_Si tu es d'accord pour qu'on le partage (témoignage), réponds « ok » — sinon il reste privé._\n\n"
                "En attendant : /veille pour de nouvelles offres · /parrainage pour inviter un ami.")
@@ -9042,8 +9051,8 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         try:
             opp_store.add_broadcast(session.get("user_id"), f"offre #{oid} · {portee} · -{debite} crédit(s)",
                                     o.get("titre", ""), len(targets), sent, failed)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[valider] diffusion non journalisée : {e}")
         # Confirme au recruteur que son offre est diffusée.
         if o.get("recruiter_chat_id") and o.get("recruiter_channel"):
             try:
@@ -9052,8 +9061,8 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                 await deliver_text({"channel": o["recruiter_channel"], "chat_id": o["recruiter_chat_id"]},
                                    f"✅ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) a été validée et diffusée "
                                    f"à {sent} candidat(s). Merci d'utiliser NexMove !" + solde_txt)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"[valider] recruteur non prévenu : {e}")
         msg = (f"✅ Offre *#{oid}* validée et diffusée.\nPortée : {portee}\n"
                f"Envoyés : *{sent}* · Échecs : {failed} · Ciblés : {len(targets)}\n"
                + (f"🎟️ Crédits débités au recruteur : *{debite}* (solde : {_credit_balance(rec_sess) if rec_sess else 0})"
@@ -9077,8 +9086,8 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                     await deliver_text({"channel": o["recruiter_channel"], "chat_id": o["recruiter_chat_id"]},
                                        f"ℹ️ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) n'a pas pu être diffusée "
                                        "pour le moment. Contacte-nous pour en savoir plus.")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"[refuser] recruteur non prévenu : {e}")
             msg = f"❌ Offre *#{oid}* refusée (déposant notifié)."
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
@@ -10832,7 +10841,7 @@ def _parse_pages(spec: str, n: int) -> list:
             try:
                 a, b = part.split("-", 1)
                 a = int(a); b = int(b)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             for p in range(min(a, b), max(a, b) + 1):
                 if 1 <= p <= n:
@@ -10842,7 +10851,7 @@ def _parse_pages(spec: str, n: int) -> list:
                 p = int(part)
                 if 1 <= p <= n:
                     out.append(p - 1)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
     seen = set(); res = []
     for i in out:
@@ -11016,14 +11025,11 @@ def _draw_wm_footer(canvas, doc):
         w, _h = A4
         canvas.setFont("Helvetica-Oblique", 8)
         canvas.setFillColor(GRIS)
-        try:
-            canvas.setFillAlpha(0.95)
-        except Exception:
-            pass
+        canvas.setFillAlpha(0.95)
         canvas.drawCentredString(w / 2, 0.75 * cm,
                                  "— Généré gratuitement avec NexMove · passe en Premium pour retirer ce filigrane —")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[filigrane] pied de page : {e}")
     finally:
         canvas.restoreState()
 
@@ -11035,10 +11041,7 @@ def _draw_watermark(canvas, doc):
         w, h = A4
         canvas.setFont("Helvetica-Bold", 30)
         canvas.setFillColor(_WM_GREY)
-        try:
-            canvas.setFillAlpha(0.22)
-        except Exception:
-            pass
+        canvas.setFillAlpha(0.22)
         # Grille diagonale de « NexMove »
         canvas.translate(w / 2, h / 2)
         canvas.rotate(35)
@@ -11046,8 +11049,8 @@ def _draw_watermark(canvas, doc):
         for yy in range(-int(h), int(h), step):
             for xx in range(-int(w), int(w), 230):
                 canvas.drawCentredString(xx, yy, "NexMove")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[filigrane] fond : {e}")
     finally:
         canvas.restoreState()
     _draw_wm_footer(canvas, doc)
@@ -11508,8 +11511,8 @@ def _docx_watermark_footer(d):
         p = d.add_paragraph(); r = p.add_run(
             "— Généré gratuitement avec NexMove · passe en Premium pour un document sans filigrane —")
         r.italic = True; r.font.size = _DocxPt(8); r.font.color.rgb = _DocxRGB(*_GRIS_RGB)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[filigrane] docx : {e}")
 
 def build_cv_docx(profil: dict, titre: str, resume: str, competences: list,
                   watermark: bool = False) -> io.BytesIO:
@@ -11647,8 +11650,8 @@ def get_menu(session, key):
         try:
             for (cible, dl, st) in (opp_store.list_candidatures(session.get("user_id")) or [])[:2]:
                 opts.append((("🗂️ " + str(cible))[:20], "act:status"))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[menu] candidatures illisibles : {e}")
         opts.append(("⬅️ Retour", "m:root"))
         return ("🗂️ *Procédures & accompagnement*", opts)
     if key == "apply":
@@ -11713,10 +11716,10 @@ async def deliver_text(session, text, with_menu=False, options=None):
     if ch == "whatsapp":
         if options:
             return await wa_menu(to, text, options)
-        await wa_text(to, text)
+        ok = await wa_text(to, text)
         if with_menu:
-            await wa_menu(to, "👉 Que veux-tu faire ?", get_menu(session, "root")[1])
-        return True
+            ok = await wa_menu(to, "👉 Que veux-tu faire ?", get_menu(session, "root")[1]) and ok
+        return ok
     if ch == "messenger":
         if options:
             return await fb_menu(to, text, options)
@@ -11940,7 +11943,7 @@ def _tl_font(size: int):
                  "DejaVuSans-Bold.ttf"):
         try:
             return _PILFont.truetype(name, size)
-        except Exception:
+        except OSError:
             continue
     return _PILFont.load_default()
 
@@ -12048,8 +12051,8 @@ async def _process_general_screenshot(session, img_bytes, filename, caption):
         if len((txt or "").strip()) < 200:
             try:
                 txt = await extract_text_vision(img_bytes, mime) or txt
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"[image] texte non lu : {e}")
         return txt or ""
 
     try:
@@ -12694,7 +12697,7 @@ async def _verrou_utilisateur(user_id: str):
     try:
         jeton = await _prendre_verrou_partage(uid, fin)
         if jeton:
-            battement = asyncio.create_task(_garder_verrou(uid, jeton))
+            battement = fond.lancer(_garder_verrou(uid, jeton), "verrou")
         yield
     finally:
         if battement:
@@ -13147,8 +13150,8 @@ JSON: {{"titre_poste":"","resume_professionnel":"","competences_mises_en_avant":
         logger.info(f"[pack] rédigé par {prov} ({_llm.LAST_MODEL}) · cible={type_cible} · "
                     f"relance={bool(issues)} · filet_dur={_residu}")
         _record_pack_stat(prov, bool(issues), _residu)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[pack] trace non notée : {e}")
     return pack
 
 @app.post("/api/chat")
@@ -13496,6 +13499,8 @@ async def tavily_search(query: str, max_results: int = 7) -> list:
             "max_results": max_results,
             "include_answer": False,
         }, timeout=25.0)
+        pannes.noter("Tavily", r.status_code, "La recherche web est éteinte : seules les sources déjà "
+                                              "collectées répondent.")
         if r.status_code != 200:
             logger.error(f"Tavily {r.status_code}: {r.text[:200]}")
             return []
@@ -14005,8 +14010,8 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         opp_store.add(uid, {"titre": titre, "organisation": orga, "type": r.get("type", ""),
                             "url": page["url"], "deadline": dl, "score_composite": int(r.get("score_composite", 0) or 0),
                             "raison": raison})
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"[lien] offre non suivie : {e}")
     _push(session, "user", url); _push(session, "assistant", msg)
     session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
     return msg, session
@@ -15688,6 +15693,8 @@ async def _reliefweb(ressource: str, corps: dict) -> list:
         return []
     r = await http().post(f"https://api.reliefweb.int/v2/{ressource}", params={"appname": appname}, json=corps,
                           headers={"User-Agent": _BROWSER_UA}, timeout=20.0, follow_redirects=True)
+    pannes.noter("ReliefWeb", r.status_code, "Les offres et formations des ONG ne sont plus collectées. "
+                 "Vérifie `RELIEFWEB_APPNAME` dans le `.env`.")
     if r.status_code != 200:
         logger.warning(f"reliefweb {ressource}: HTTP {r.status_code}")
         return []
@@ -15794,6 +15801,7 @@ async def fetch_adzuna(query: str, country: str = "fr") -> list:
         r = await http().get(url, params={"app_id": ADZUNA_APP_ID, "app_key": ADZUNA_APP_KEY,
                                           "results_per_page": 20, "what": query, "content-type": "application/json"},
                              timeout=15.0, follow_redirects=True)
+        pannes.noter("Adzuna", r.status_code, "Ses offres d'emploi ne sont plus collectées.")
         if r.status_code != 200:
             logger.warning(f"adzuna {r.status_code}: {r.text[:120]}")
             return []
@@ -16791,7 +16799,7 @@ async def _qc_review_offers(profil_txt: str, domaine: str, opps: list, want_type
     for x in (r.get("ecarter") or []):
         try:
             drop.add(int(x))
-        except Exception:
+        except (TypeError, ValueError):
             continue
     kept = [o for i, o in enumerate(opps) if i not in drop]
     # Garde-fou : ne JAMAIS tout vider à cause de la relecture.
@@ -16851,10 +16859,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         await _send_typing(session)
     # Mémoire qui compose : on écarte aussi les offres DÉJÀ montrées lors des sessions précédentes.
     if session is not None:
-        try:
-            exclude_urls |= _mem_seen(session)
-        except Exception:
-            pass
+        exclude_urls |= _mem_seen(session)
     alertes = alertes or []
     prefs = profil.get("preferences", {}) or {}
     nationalite = prefs.get("nationalite") or "non précisée"
@@ -16867,11 +16872,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     # Stock + nouvelles exclusions, MAIS un lieu re-visé explicitement redevient éligible.
     pays_exclus = (_exc | {str(x).lower() for x in (prefs.get("pays_exclus") or [])}) - _inc
     if session is not None and pays_exclus != set(prefs.get("pays_exclus") or []):
-        try:
-            prefs["pays_exclus"] = sorted(pays_exclus)
-            profil["preferences"] = prefs
-        except Exception:
-            pass
+        prefs["pays_exclus"] = sorted(pays_exclus)
+        profil["preferences"] = prefs
     # Cible géographique EFFECTIVE, nettoyée des négations : on ne laisse jamais
     # la phrase d'exclusion (« oublie la France… ») servir de zone de recherche.
     if _inc:
@@ -17188,7 +17190,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
         if di:
             try:
                 return datetime.strptime(di, "%Y-%m-%d").date() >= _today_d
-            except Exception:
+            except (TypeError, ValueError):
                 pass
         # Pas d'ISO fiable : on inspecte le texte de la deadline (et le titre) pour une date
         # clairement passée. Conservateur — on n'écarte qu'en cas de date révolue certaine.
@@ -17540,7 +17542,7 @@ async def _banniere_decouvrir(pays: str, today: date) -> list:
             continue
         try:
             d_fin = date.fromisoformat(fin)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if ouv:
             try:
@@ -17809,7 +17811,7 @@ async def notify(_auth: bool = Depends(verify_api_key)):
     for (cid, uid, cible, diso, sent) in opp_store.all_candidatures():
         try:
             d = datetime.strptime(str(diso)[:10], "%Y-%m-%d").date()
-        except Exception:
+        except (TypeError, ValueError):
             continue
         days = (d - today).days
         if days < 0 or days > 14:
@@ -18113,7 +18115,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         try:
             if ns and datetime.fromisoformat(ns) > seuil:
                 continue
-        except Exception:
+        except (TypeError, ValueError):
             pass
         # …et pas indéfiniment. Une offre peut rester « en attente » des mois : sans plafond,
         # ce recruteur recevait la même invitation à acheter tous les deux jours, pour toujours.
@@ -18155,28 +18157,100 @@ async def set_session(user_id: str, session_data: dict, _auth: bool = Depends(ve
         session_manager.set(user_id, session_data)
     return {"ok": True}
 
-def _already_seen(key: str) -> bool:
-    """Déduplication des événements entrants (audit v3.89) : Meta et Telegram peuvent livrer
-    deux fois le même message (relivraison). Sans ça : double analyse de CV, double quota,
-    double réponse. Cache partagé entre workers, fenêtre 1 h."""
-    if not key or key.endswith(":") or key.endswith(":None"):
-        return False
-    k = "evt:" + key
-    try:
-        # Une seule instruction : `get` puis `set` laissait les deux workers se croire premiers.
-        if not cache.prendre(k, ttl=3600):
-            logger.info(f"[dedup] événement déjà traité : {key}")
-            return True
-    except Exception:
-        return False
-    return False
+# Un worker tient ses messages 60 s et prolonge toutes les 20 s. S'il meurt, un autre les reprend
+# dans la minute et demie. Plus court, un gros PDF qui occupe le worker passerait pour une mort.
+_BOITE_TTL = 60.0
+_PORTEUR = f"{os.getpid()}-{secrets.token_hex(6)}"
+# Un message repris deux fois a sans doute fait tomber le worker lui-même : insister l'abattrait encore.
+_REPRISE_ESSAIS = 2
+# Au-delà, « oui » ou « 2 » ne répond plus à rien : on demande de renvoyer plutôt que de deviner.
+_REPRISE_AGE_S = 2 * 3600
+_FENETRE_META_S = 23 * 3600     # Meta refuse un message libre plus de 24 h après le dernier reçu
+_REPRISE_PLACES = 2             # le worker qui reprend sert aussi les messages du moment
 
-async def _bg_route(channel, user_id, chat_id, username, update):
-    """Traite un message en arrière-plan (le webhook a déjà répondu 200 à Telegram → pas de timeout/retry)."""
+
+async def _recevoir(canal: str, ident, user_id: str, chat_id: str, nom: str, brut: dict) -> None:
+    """Met un message reçu à l'abri, puis le traite en arrière-plan.
+
+    Telegram et Meta livrent parfois deux fois le même message, et les deux copies peuvent tomber
+    chacune sur un worker : la seconde est reconnue à son numéro. Sans numéro, on traite toujours."""
+    cle = f"{canal}:{ident or 'sans-numero-' + secrets.token_hex(8)}"
     try:
-        await route_incoming(channel, user_id, chat_id, username, update)
+        if not boite.deposer(cle, canal, user_id, chat_id, nom, brut, _PORTEUR, _BOITE_TTL):
+            logger.info(f"[boite] déjà reçu : {cle}")
+            return
     except Exception as e:
-        logger.error(f"[webhook {channel}] traitement: {e}")
+        # Sans filet, mais traité : ne pas répondre serait pire.
+        logger.warning(f"[boite] indisponible, message traité sans filet : {e}")
+    fond.lancer(_traiter_recu(cle, canal, user_id, chat_id, nom, brut), f"message-{canal}")
+
+
+async def _traiter_recu(cle: str, canal: str, user_id: str, chat_id: str, nom: str, brut: dict) -> None:
+    """Traite un message, puis le marque fini. PAS dans un `finally` : un traitement coupé par
+    l'arrêt du serveur n'est pas fini, et c'est justement lui qu'il faut reprendre."""
+    try:
+        await route_incoming(canal, user_id, chat_id, nom, brut)
+    except Exception as e:
+        logger.error(f"[webhook {canal}] traitement: {e}")
+    await _marquer_fini(cle)
+
+
+async def _marquer_fini(cle: str) -> None:
+    for pause in (0.5, 2.0, 0.0):       # non marqué, il serait traité une seconde fois
+        try:
+            boite.finir(cle)
+            return
+        except Exception as e:
+            logger.warning(f"[boite] {cle} non marqué fini : {e}")
+            await asyncio.sleep(pause)
+
+
+async def _reprendre_messages() -> int:
+    """Reprend les messages laissés par un worker arrêté ou mort. Rend leur nombre."""
+    recus = boite.reprendre(_PORTEUR, _BOITE_TTL)
+    if not recus:
+        return 0
+    places = asyncio.Semaphore(_REPRISE_PLACES)
+    perdus = 0
+
+    async def _un(m: dict) -> None:
+        async with places:
+            await _traiter_recu(m["cle"], m["canal"], m["user_id"], m["chat_id"], m["nom"], m["brut"])
+    for m in recus:
+        if m["essais"] > _REPRISE_ESSAIS or time.time() - m["recu_a"] > _REPRISE_AGE_S:
+            perdus += 1
+            fond.lancer(_demander_de_renvoyer(m), "message-abandonne")
+        else:
+            fond.lancer(_un(m), "message-repris")
+    logger.warning(f"[boite] {len(recus) - perdus} message(s) repris, {perdus} à renvoyer")
+    if perdus:
+        fond.lancer(_alert_admin(f"⚠️ *{perdus} message(s) non traité(s)* malgré {_REPRISE_ESSAIS} essais. "
+                                 "La personne est invitée à renvoyer le sien. Regarde les journaux : "
+                                 "un message qui échoue deux fois fait peut-être tomber le serveur."), "alerte")
+    return len(recus)
+
+
+async def _demander_de_renvoyer(m: dict) -> None:
+    if time.time() - m["recu_a"] < _FENETRE_META_S:
+        await deliver_text({"channel": m["canal"], "chat_id": m["chat_id"]},
+                           "😕 Un incident de mon côté m'a empêché de traiter ton dernier message.\n\n"
+                           "Peux-tu me le renvoyer ?")
+    await _marquer_fini(m["cle"])
+
+
+async def _veiller_boite() -> None:
+    """Prolonge nos messages, reprend ceux des workers morts. Tourne tant que le worker vit."""
+    tour = 0
+    while True:
+        try:
+            boite.prolonger(_PORTEUR, _BOITE_TTL)
+            await _reprendre_messages()
+            if tour % 180 == 0:         # une fois par heure
+                boite.purger()
+        except Exception as e:
+            logger.warning(f"[boite] veille : {e}")
+        tour += 1
+        await asyncio.sleep(_BOITE_TTL / 3)
 
 
 @app.post("/webhook/telegram")
@@ -18190,8 +18264,6 @@ async def telegram_webhook(request: Request):
         update = await request.json()
     except Exception:
         return {"ok": True}
-    if _already_seen(f"tg:{update.get('update_id')}"):
-        return {"ok": True}
     cq = update.get("callback_query")
     src = (cq or {}).get("from", {}) if cq else ((update.get("message") or update.get("edited_message") or {}).get("from", {}) or {})
     chat = ((cq or {}).get("message", {}) or {}).get("chat", {}) if cq else ((update.get("message") or update.get("edited_message") or {}).get("chat", {}) or {})
@@ -18201,7 +18273,7 @@ async def telegram_webhook(request: Request):
     if not _valid_id(chat_id):
         return {"ok": True}
     # Réponse immédiate à Telegram, traitement en tâche de fond (évite les timeouts sur les appels LLM/CV).
-    asyncio.create_task(_bg_route("telegram", user_id, chat_id, username, update))
+    await _recevoir("telegram", update.get("update_id"), user_id, chat_id, username, update)
     return {"ok": True}
 
 
@@ -18235,9 +18307,9 @@ async def wa_webhook(request: Request):
                 names = {c.get("wa_id"): (c.get("profile", {}) or {}).get("name", "utilisateur") for c in val.get("contacts", [])}
                 for m in val.get("messages", []):
                     frm = m.get("from")
-                    if frm and not _already_seen(f"wa:{m.get('id')}"):
+                    if frm:
                         # Réponse immédiate à Meta, traitement en tâche de fond (évite timeouts/retries).
-                        asyncio.create_task(_bg_route("whatsapp", frm, frm, names.get(frm, "utilisateur"), m))
+                        await _recevoir("whatsapp", m.get("id"), frm, frm, names.get(frm, "utilisateur"), m)
     except Exception as e:
         logger.error(f"wa webhook: {e}")
     return {"ok": True}
@@ -18261,8 +18333,8 @@ async def fb_webhook(request: Request):
             for ev in entry.get("messaging", []):
                 psid = (ev.get("sender", {}) or {}).get("id")
                 _mid = (ev.get("message") or {}).get("mid") or (ev.get("postback") or {}).get("mid")
-                if psid and not _already_seen(f"fb:{_mid}"):
-                    asyncio.create_task(_bg_route("messenger", psid, psid, "utilisateur", ev))
+                if psid:
+                    await _recevoir("messenger", _mid, psid, psid, "utilisateur", ev)
     except Exception as e:
         logger.error(f"fb webhook: {e}")
     return {"ok": True}
@@ -18310,7 +18382,10 @@ async def _check_health() -> dict:
         problems.append(f"Fournisseur IA {nom} bloqué depuis {etat.get('depuis')} : "
                         f"{_MOTIF_FOURNISSEUR.get(etat.get('motif'), 'refus')} "
                         f"(HTTP {etat.get('code')}) → recharger les crédits ou remplacer la clé.")
+    refus = pannes.en_cours()
+    problems += [f"{nom} nous refuse l'accès → vérifier sa clé dans le .env." for nom in refus]
     return {"ok": not problems, "problems": problems, "webhook": webhook, "version": VERSION,
+            "acces_refuses": refus, "messages_en_attente": boite.en_attente(),
             "fournisseurs_bloques": bloques,
             "checked_at": datetime.now(timezone.utc).isoformat()}
 
@@ -18446,6 +18521,8 @@ async def _startup_alert():
     # un échec du ping de démarrage ne doit pas emporter la surveillance avec lui, et elle doit
     # être posée même sans admin Telegram, sinon un ADMIN_CHAT_ID ajouté plus tard ne recevrait rien.
     set_alerte_fournisseur(_alerte_fournisseur_bloque)
+    pannes.brancher(_alert_admin)
+    fond.lancer(_veiller_boite(), "boite", veille=True)
     try:
         verrous.purger()
         # Un redémarrage rouvre les épisodes : mieux vaut redire une panne que la taire.
