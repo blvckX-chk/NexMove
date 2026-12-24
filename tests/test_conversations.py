@@ -244,7 +244,7 @@ def test_le_silence_des_entreprises_nest_pas_une_panne():
 @pytest.mark.parametrize("phrase,oui", [
     ("nous recherchons un comptable pour notre ONG à Natitingou", True), ("je cherche un vendeur pour ma boutique", True),
     ("on cherche deux serveuses pour notre restaurant", True), ("je recrute un chauffeur", True),
-    ("je cherche un stage pour ma formation", False), ("on cherche un travail", False), ("nous cherchons un financement pour notre ferme", False),
+    ("je cherche un stage pour ma formation", False), ("on cherche un travail", False), ("nous cherchons un appartement pour notre famille", False), ("nous cherchons une infirmière", True), ("nous cherchons un financement pour notre ferme", False),
     ("je cherche un emploi de comptable dans une ONG", False), ("je cherche une bourse pour mon master", False)])
 def test_recruteur_ou_candidat(phrase, oui):
     assert main._is_recruiter_intent(phrase) is oui

@@ -3342,8 +3342,11 @@ def _cherche_quelquun(tl: str) -> bool:
     if not m or _PAS_UN_POSTE_RE.match(m.group(2)):
         return False
     structure = _MA_STRUCTURE_RE.search(tl)
+    # « un appartement pour notre famille » : sans une entreprise, une ONG ou une boutique, rien à pourvoir.
+    if structure and structure.group(0).split()[-1].lower() in ("notre", "nos", "mon", "ma", "mes", "nous"):
+        structure = None
     if m.group(1).lower() == "je":
-        return bool(structure and structure.group(0).split()[-1] not in ("mon", "ma", "mes"))
+        return bool(structure)
     return bool(structure or pertinence.sujet(m.group(2)) or re.match(r"(?:stagiaires?|agents?|employ[ée]e?s?|vendeu)", m.group(2)))
 
 
@@ -5049,7 +5052,6 @@ def _recruit_suivante(data: dict, step: int) -> int:
 
 async def _recruit_start(session: dict, dit: str = "") -> tuple[str, dict]:
     session["etape"] = "RECRUIT"
-    session["recruit_miss"] = 0
     poste = _recruit_poste(dit)
     session["recruit_data"] = {"titre": poste} if poste else {}
     session["recruit_step"] = _recruit_suivante(session["recruit_data"], 0)

@@ -44,7 +44,7 @@ erreurs ont été corrigées par famille, puis les 44 conversations rejouées.
 questions et ce qui est cherché, pas la qualité des textes rédigés ni le tri final des offres. Une
 précision (« plutôt à Lomé ») compte encore comme une des trois recherches gratuites du jour.
 
-**Tests** : `tests/test_conversations.py`. Dix défauts réintroduits un par un, dix attrapés. Suite complète : 2265 passed, 1 skipped.
+**Tests** : `tests/test_conversations.py`. Dix défauts réintroduits un par un, dix attrapés. Suite complète : 2267 passed, 1 skipped.
 
 ## v4.73 — Un message reçu a toujours une réponse
 
