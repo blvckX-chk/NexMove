@@ -161,11 +161,13 @@ def _sujet_libre(p: str) -> str:
 
 
 _FIN_CLAUSE = r"(?:(?!\s+(?:mais|je|j'|plutot)\b)[^,.;!?\n])*"
-_REFUS_METIER = re.compile(r"\b(?:(?:veux|voudrais|souhaite|aime|aimerais|suis)\s+(?:pas|plus|jamais)|(?:pas|plus|jamais)\s+(?:envie|question|interesse\w*))\b(?!\s+qu')" + _FIN_CLAUSE)
+_REFUS_METIER = re.compile(r"\b(?:(?:veux|voudrais|souhaite|aime|aimerais|suis)\s+(?:pas|plus|jamais)|(?:pas|plus|jamais)\s+(?:envie|question|interesse\w*)|"
+                           r"ai\s+(?:pas|jamais)\s+(?:fait|appris|etudie|travaille))\b(?!\s+qu')" + _FIN_CLAUSE)
 _VOULU_PAR_D_AUTRES = re.compile(r"\b(?:mes\s+parents|mon\s+(?:pere|oncle|mari|frere|tuteur)|ma\s+(?:mere|famille|tante|soeur|femme)|ils?|elles?|on)\s+"
                                  r"(?:(?:veu(?:t|lent)|voudrai(?:t|ent)|prefere\w*)\s+que\s+(?:je\b|j')|(?:me|m')\s*(?:pousse|demand|oblige|force|impose)\w*\s+(?:a|de|d')\b)" + _FIN_CLAUSE)
 # « je suis comptable, je veux passer à la data » : la cible vient APRÈS le mot du changement.
-_CHANGEMENT = re.compile(r"\b(?:changer|reconver\w+|reorient\w+|quitter|passer\s+(?:a|dans)|devenir|me\s+lancer)\b")
+_CHANGEMENT = re.compile(r"\b(?:changer|reconver\w+|reorient\w+|quitter|passer\s+(?:a|dans)|devenir|me\s+lancer|"
+                         r"mais\s+(?:maintenant\s+)?(?:je\s+(?:veux|voudrais|prefere|cherche)|j'aimerais))\b")
 
 
 def _sans_refus(texte: str, p: str) -> tuple:
@@ -297,7 +299,7 @@ def lire(texte: str, attend: str = "", lexique=frozenset()) -> dict:
     domaine = _domaine(texte, p)
     # « je suis banquier et je veux passer à la data » : deux métiers, de part et d'autre du mot du
     # changement. Le second est la cible. Un étudiant qui veut devenir avocat ne se reconvertit pas.
-    if situation in ("", "en_poste", "sans_emploi", "diplome") and (m := _CHANGEMENT.search(p)) and re.search(r"\bje\s+suis\b", p[:m.start()]):
+    if situation in ("", "en_poste", "sans_emploi", "diplome") and (m := _CHANGEMENT.search(p)) and re.search(r"\bje\s+(?:suis|travaille|bosse)\b", p[:m.start()]):
         avant, apres = pertinence.sujet(p[:m.start()]), _domaine(p[m.start():], p[m.start():])
         if avant and apres and plie(avant) != plie(apres):
             situation, domaine = "reconversion", apres

@@ -103,7 +103,8 @@ SUITES = {
     "choix": ["la 1ere m'interesse", "c bon je prends le 2", "la première", "l'offre 1", "la deuxième me plaît", "numéro 3", "the second one", "the first"],
     "piece": ["fais moi une lettre pour ça", "une lettre pour la 2", "je veux postuler à cette offre"],
     "alertes": ["préviens-moi", "envoie moi les nouvelles offres chaque jour", "préviens moi quand il y a une offre"],
-    "stop": ["arrête", "arrete de m'écrire", "ne m'écris plus", "je ne veux plus recevoir de messages", "stop les messages"],
+    "stop": ["arrête", "arrete de m'écrire", "ne m'écris plus", "je ne veux plus recevoir de messages", "stop les messages",
+             "tu peux arrêter les messages", "je veux plus recevoir vos messages", "je ne veux plus rien recevoir"],
     "reprends": ["reprends", "réactive les alertes"], "zero": ["recommence", "annule tout", "on repart de zéro"]}
 
 
@@ -115,7 +116,9 @@ def test_suite_dune_recherche(genre, phrase):
 @pytest.mark.parametrize("phrase", [
     "je cherche un stage en marketing", "la première fois que je postule", "je suis en première", "en 3eme", "donne moi des conseils",
     "1 oui, 2 non", "2 ans", "la suite de mes études", "je veux reprendre mes études", "autre chose que la médecine", "3e année",
-    "j'ai arrêté l'école", "j'ai arrêté en 3e", "je veux arrêter mes études", "oui", "non", "ok merci"])
+    "j'ai arrêté l'école", "j'ai arrêté en 3e", "je veux arrêter mes études", "je ne veux plus recevoir d'aide de mes parents",
+    "je veux plus d'offres", "je veux plus de messages comme ça", "je ne veux plus de ce travail",
+    "on m'a dit d'arrêter", "mon patron ne m'envoie plus en mission", "oui", "non", "ok merci"])
 def test_ce_qui_nest_pas_une_suite(phrase):
     assert rt.suite_recherche(phrase) is None
 
@@ -142,7 +145,8 @@ def test_les_alertes_ne_redemandent_pas_ce_qui_est_dit():
     ("il veut faire informatique", "informatique"), ("je suis comptable je veux passer à la data", "data"),
     ("je suis banquier et je veux passer à la data", "data"), ("je suis coiffeuse mais je veux changer de metier", ""),
     ("je veux me reconvertir dans la soudure", "soudure"), ("je veux devenir pilote", "pilote"), ("magasinier ou gardien", "magasinier, gardien"),
-    ("musique Afrique", "musique"), ("gestion des projets", "gestion des projets")])
+    ("je travaille dans une banque mais j'aimerais faire de la cuisine", "cuisine"), ("je n'ai jamais fait de comptabilité", ""), ("je suis enseignant mais je cherche dans l'humanitaire", "humanitaire"),
+    ("je suis comptable mais je veux travailler au Canada", "comptable"), ("musique Afrique", "musique"), ("gestion des projets", "gestion des projets")])
 def test_metier_vise(phrase, domaine):
     attend = "domaine" if len(phrase.split()) < 5 else ""
     # Avec le lexique de main.py, comme en production : il relisait la phrase entière, refus compris.
@@ -220,6 +224,8 @@ def test_un_pays_ecarte_nest_pas_vise():
 def test_le_prix_dun_centre_nest_pas_le_notre():
     reps, _ = _parle(_neuf("22961000000", "whatsapp"), "bonjour", "y a un centre de couture à Porto-Novo ?", "c'est combien")
     assert "gratuit jusqu" not in reps[2], "« tout est gratuit » laisserait croire la formation gratuite"
+    for avant in ("je suis en master de droit", "je cherche une bourse"):       # rien là-dedans ne se paie
+        assert not main._prix_du_sujet_en_cours({"historique": [{"role": "user", "content": avant}]}, "c'est payant ?"), avant
     reps, _ = _parle(_neuf("22961000000", "whatsapp"), "bonjour", "vous prenez combien")
     assert "gratuit" in reps[1].lower()
 
@@ -236,7 +242,7 @@ def test_le_silence_des_entreprises_nest_pas_une_panne():
     for t in ("j'ai pas de réponse des entreprises", "les recruteurs ne me répondent pas", "aucun retour des employeurs",
               "j'ai arrêté l'école en 3e", "j'ai arrêté en 3eme", "ma sœur a arrêté ses études"):
         assert rt.retour_dit(t) == "", t
-    for t in ("je n'ai aucune réponse du bot", "le bot s'est arrêté"):
+    for t in ("je n'ai aucune réponse du bot", "le bot s'est arrêté", "tu réponds pas"):
         assert rt.retour_dit(t) == "négatif", t
 
 
@@ -244,7 +250,10 @@ def test_le_silence_des_entreprises_nest_pas_une_panne():
 @pytest.mark.parametrize("phrase,oui", [
     ("nous recherchons un comptable pour notre ONG à Natitingou", True), ("je cherche un vendeur pour ma boutique", True),
     ("on cherche deux serveuses pour notre restaurant", True), ("je recrute un chauffeur", True),
-    ("je cherche un stage pour ma formation", False), ("on cherche un travail", False), ("nous cherchons un appartement pour notre famille", False), ("nous cherchons une infirmière", True), ("nous cherchons un financement pour notre ferme", False),
+    ("je cherche un stage pour ma formation", False), ("on cherche un travail", False), ("nous cherchons un appartement pour notre famille", False), ("nous cherchons une infirmière", True),
+    ("je recherche une nounou pour ma crèche", True), ("notre école cherche un professeur d'anglais", True), ("notre association cherche un financement", False),
+    ("je cherche quelqu'un pour garder ma boutique", True), ("on cherche un médecin pour ma mère", False), ("nous cherchons un avocat", False),
+    ("nous cherchons un avocat pour notre cabinet", True), ("nous cherchons un financement pour notre ferme", False),
     ("je cherche un emploi de comptable dans une ONG", False), ("je cherche une bourse pour mon master", False)])
 def test_recruteur_ou_candidat(phrase, oui):
     assert main._is_recruiter_intent(phrase) is oui

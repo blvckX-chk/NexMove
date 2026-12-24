@@ -2324,7 +2324,11 @@ _AUTRE_PRIX_RE = re.compile(
     r"\b(?:compte\s+bloqu|visa|billet|passeport|loyer|logement|chambre|scolarit|tcf|delf|ielts|toefl|salaire|concours|"
     r"inscription|universit|[ée]cole|master|licence|bourse|formation|certificat|caution|assurance|dossier|campus|"
     r"proc[ée]dure|traducti|l[ée]galisa|contrat|poste)")
-_CHOSE_PAYANTE_RE = re.compile(_AUTRE_PRIX_RE.pattern[:-1] + r"|centre|atelier|cours\b|appren|certif|mooc|dipl[ôo]me)")
+# Ce dont on demande le prix juste après en avoir parlé. « Bourse », « master » ou « poste » n'y sont
+# pas : ils sont dans presque toutes les conversations et ne se paient pas à la demande.
+_CHOSE_PAYANTE_RE = re.compile(
+    r"\b(?:compte\s+bloqu|visa|billet|passeport|loyer|logement|chambre|scolarit|tcf|delf|ielts|toefl|concours|inscription|"
+    r"universit|[ée]cole|formation|caution|assurance|proc[ée]dure|traducti|l[ée]galisa|centre|atelier|cours\b|appren|certif|mooc)")
 _NOTRE_PRIX_RE = re.compile(r"\b(?:vous|tu|vos|ton|votre|nexmove|abonnement|premium|service|bot|appli\w*|cv|lettre)\b")
 
 
@@ -3328,16 +3332,29 @@ _RECRUIT_INTENT_RE = re.compile(
 _CHERCHE_QUELQUN_RE = re.compile(
     r"\b(je|nous|on)\s+(?:re)?cherch(?:e|ons)\s+(?:actuellement\s+|urgemment\s+)?(?:un|une|des|deux|trois|quatre|\d+)\s+"
     r"([^.,;!?]{3,60})", re.I)
-_MA_STRUCTURE_RE = re.compile(
-    r"\b(?:pour|dans|chez)\s+(?:notre|nos|mon|ma|mes|nous)\b(?:\s+(?:\w+\s+)?(?:entreprise|ong|soci[ée]t[ée]|association|structure|cabinet|"
-    r"[ée]cole|clinique|h[ôo]tel|restaurant|maquis|boutique|magasin|agence|[ée]quipe|atelier|chantier|bureau|projet|garage|salon|"
-    r"ferme|pharmacie|start-?up|maison))?", re.I)
+_STRUCTURE = (r"(?:entreprise|ong|soci[ée]t[ée]|association|structure|cabinet|"
+              r"[ée]cole|clinique|h[ôo]tel|restaurant|maquis|boutique|magasin|agence|[ée]quipe|atelier|chantier|bureau|projet|garage|salon|"
+              r"ferme|pharmacie|start-?up|maison|cr[èe]che|coop[ée]rative|laboratoire|imprimerie|boulangerie|[ée]glise|centre|usine|h[ôo]pital)")
+_MA_STRUCTURE_RE = re.compile(r"\b(?:pour|dans|chez)\s+(?:notre|nos|mon|ma|mes|nous)\b(?:\s+(?:\w+\s+)?" + _STRUCTURE + r"\b)?", re.I)
+# « Notre école cherche un professeur d'anglais » : c'est la structure qui cherche.
+_STRUCTURE_CHERCHE_RE = re.compile(r"\b(?:notre|mon|ma)\s+(?:\w+\s+)?" + _STRUCTURE + r"\s+(?:re)?cherche\s+(?:un|une|des|deux|trois|\d+)\s+(.+)", re.I)
 _PAS_UN_POSTE_RE = re.compile(
     r"^(?:\w+\s+)?(?:emplois?|travail|boulot|jobs?|postes?|stages?|bourses?|formations?|logements?|financements?|[ée]coles?|"
     r"universit[ée]s?|cours|opportunit[ée]s?|offres?|aide|partenaires?|visa|contrats?|alternances?|concours)\b", re.I)
 
 
+# On consulte un médecin ou un avocat, on ne les recrute que pour une structure. Et « pour ma mère »
+# demande un service, pas un salarié.
+_UN_SERVICE_RE = re.compile(
+    r"^(?:bons?\s+|bonnes?\s+)?(?:m[ée]decin|avocat|notaire|dentiste|tuteur|encadreur|directeur\s+de|r[ée]p[ée]titeur|traducteur|p[èe]diatre|psycholog)|"
+    r"\bpour\s+(?:ma|mon|mes|notre|nos)\s+(?:m[èe]re|p[èe]re|fils|filles?|enfants?|fr[èe]res?|s(?:œ|oe)urs?|famille|mari|femme|parents?|b[ée]b[ée])\b", re.I)
+
+
 def _cherche_quelquun(tl: str) -> bool:
+    if re.search(r"\bcherch(?:e|ons)\s+quelqu'?un\s+pour\b", tl) and re.search(r"\b(?:ma|mon|notre)\s+" + _STRUCTURE + r"\b", tl):
+        return True                          # « quelqu'un pour garder ma boutique »
+    if (m := _STRUCTURE_CHERCHE_RE.search(tl)) and not _PAS_UN_POSTE_RE.match(m.group(1)):
+        return True
     m = _CHERCHE_QUELQUN_RE.search(tl)
     if not m or _PAS_UN_POSTE_RE.match(m.group(2)):
         return False
@@ -3347,6 +3364,8 @@ def _cherche_quelquun(tl: str) -> bool:
         structure = None
     if m.group(1).lower() == "je":
         return bool(structure)
+    if not structure and _UN_SERVICE_RE.search(m.group(2)):
+        return False
     return bool(structure or pertinence.sujet(m.group(2)) or re.match(r"(?:stagiaires?|agents?|employ[ée]e?s?|vendeu)", m.group(2)))
 
 

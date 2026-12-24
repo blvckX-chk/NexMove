@@ -290,9 +290,12 @@ _RE_REPRENDS = re.compile(_AMORCE + r"(?:tu\s+peux\s+)?(?:reprends?|reprendre|re
                           r"(?:\s+(?:les|mes|a\s+m'envoyer\s+(?:les|des))\s+(?:rappels|alertes|offres|notifications|messages))?" + _FIN_VOIR)
 # « arrête » ne s'entendait que tapé « arrêter » : celui qui voulait la paix recevait « merci de me
 # le dire, qu'est-ce que tu attendais ? », et les messages continuaient.
-_RE_ARRET = re.compile(_AMORCE + r"(?:arrete[rsz]?|stoppe[rsz]?|stop)(?:\s+(?:ca|tout|maintenant|stp|svp|(?:de\s+)?(?:m'|me\s+)(?:ecrire|envoyer|contacter|deranger)\b.*|"
+_RE_ARRET = re.compile(_AMORCE + r"(?:(?:tu\s+peux|vous\s+pouvez|peux[ -]tu|il\s+faut)\s+)?(?:arrete[rsz]?|stoppe[rsz]?|stop)(?:\s+(?:ca|tout|maintenant|stp|svp|(?:de\s+)?(?:m'|me\s+)(?:ecrire|envoyer|contacter|deranger)\b.*|"
                        r"(?:les|tes|ces|vos)\s+(?:messages|alertes|rappels|notifications|offres)))*$|" + _AMORCE + r"(?:ne\s+)?(?:m'|me\s+)(?:ecri[st]|ecrivez|envoie[sz]?|contacte[sz]?|derange[sz]?)\s+plus\b|"
-                       r"\bje\s+(?:ne\s+)?veux\s+plus\s+(?:recevoir|de\s+(?:messages|rappels|notifications|alertes))\b")
+                       # Sans « ne », « je veux plus d'offres » en demande DAVANTAGE. Il faut « ne », « recevoir » ou « tes ».
+                       r"\bje\s+(?:ne\s+veux\s+plus\s+(?:de\s+|d')?|veux\s+plus\s+(?=recevoir|(?:de\s+)?(?:tes|vos)\b)(?:de\s+)?)"
+                       r"(?:(?:rien\s+)?recevoir\s+)?(?:(?:de|des|vos|tes|les|ces|d')\s*)?(?:messages|rappels|notifications|alertes|offres|sms)\b|"
+                       r"\bje\s+(?:ne\s+)?veux\s+plus\s+(?:en\s+|rien\s+)?recevoir$")
 _RE_ZERO = re.compile(_AMORCE + r"(?:on\s+|je\s+veux\s+)?(?:recommence[rsz]?(?:\s+(?:tout|a\s+zero|depuis\s+le\s+debut))?|"
                       r"(?:reprend\w*|repart\w*|remet\w*\s+tout)\s+(?:a|de)\s+zero|annule[rsz]?\s+tout|oublie[rsz]?\s+tout|tout\s+recommencer|"
                       r"nouvelle\s+recherche|start\s+over)" + _FIN_VOIR)
@@ -451,7 +454,7 @@ _CIBLES = (
 # Panne : l'état cassé. Les variantes avec « pas » sont écrites telles quelles, parce que la
 # négation française s'insère au milieu du verbe (« ne passe pas », « ne s'ouvre pas »).
 _PANNES = (
-    r"(ne\s+|n'\s*)?((s'?)?(ouvre|affiche|lance)|marche|fonctionne|passe|r[ée]pond|d[ée]marre|"
+    r"(ne\s+|n'\s*)?((s'?)?(ouvre|affiche|lance)|marche|fonctionne|passe|r[ée]ponds?|d[ée]marre|"
     r"charge|sort|donne|vient|arrive|va|lit|lis|voit|prend|accepte|re[çc]oit|trouve|"
     r"r[ée]agit|bouge|sert|servent)\s+(rien|pas)|"
     r"n'?(est|a)\s+pas\s+(pass[ée]|march[ée]|fonctionn[ée]|ouvert|arriv[ée]|envoy[ée]|re[çc]u|lu|"
