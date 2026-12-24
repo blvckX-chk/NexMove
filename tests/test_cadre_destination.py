@@ -17,6 +17,7 @@ Coursera : le modèle suivait la consigne, la consigne était fausse.
 Aucun test ici ne touche au réseau ni au modèle.
 """
 import os
+import inspect
 import pathlib
 import sys
 
@@ -79,8 +80,7 @@ def test_aucune_ville_par_defaut_nest_imposee():
 def test_logement_ne_force_plus_les_dispositifs_francais():
     """CROUS, résidence universitaire et garant Visale n'existent qu'en France, et seulement
     pour les étudiants. Ils ne doivent être nommés que si les DEUX conditions tiennent."""
-    debut = SRC.index('if low.startswith("/logement")')
-    bloc = SRC[debut:SRC.index('if low.startswith("/entretien")', debut)]
+    bloc = inspect.getsource(main._cmd_logement)
     assert "_fr_etudiant" in bloc, bloc[:300]
     assert 'or "France"' not in bloc           # plus de ville par défaut
     # Chaque mention des dispositifs français est sur une ligne CONDITIONNELLE : soit elle
@@ -93,8 +93,7 @@ def test_logement_ne_force_plus_les_dispositifs_francais():
 
 
 def test_budget_ne_demande_plus_des_euros_par_defaut():
-    debut = SRC.index('if low.startswith("/budget")')
-    bloc = SRC[debut:debut + 1800]
+    bloc = inspect.getsource(main._cmd_budget)
     assert "_cadre_destination" in bloc
     assert "en euros · et l'ordre de grandeur en FCFA" not in bloc
     assert 'or "France"' not in bloc

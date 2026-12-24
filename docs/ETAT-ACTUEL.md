@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.76** · 24 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.77** · 24 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,15 +39,15 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 13 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
-| Taille | ~24 700 lignes au total, dont **~18 450 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 14 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
+| Taille | ~26 200 lignes au total, dont **~19 200 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
 | Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. L'ordre dépend de la tâche. CV, lettres, projets : **Tchavi d'abord**, puis OpenRouter, puis les gratuits. Images : Tchavi, puis Gemini. Conseil et conversation : Gemini d'abord (`SMART_LEAD_PROVIDER`), puis Cerebras → Groq → OpenRouter → Tchavi. Petites tâches : Cerebras → Groq → Gemini → OpenRouter → Tchavi. Un compte gratuit n'utilise ni Tchavi ni OpenRouter ; un testeur, si |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **2343**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Tests | **2381**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 64, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -467,6 +467,13 @@ guidés — un questionnaire en cours ne retient jamais quelqu'un dans l'une de 
 Les frais légitimes (Campus France, TLS/VFS/Capago, scolarité, loyer, caution) ne déclenchent
 rien : crier au loup les rendrait suspects.
 
+## Les commandes
+Un message qui commence par « / » est cherché dans **`api/commandes.py`** : une table, un mot, une
+commande, et une seule règle, **le mot le plus long gagne**. `main.py` a une fonction par commande
+(`_cmd_<nom>`), listées dans `_COMMANDES`. Ajouter une commande, c'est ces trois lignes ;
+`tests/test_commandes.py` vérifie qu'elles vont ensemble, et que le bot ne propose jamais une
+commande qui n'existe pas.
+
 ## Chaîne d'aiguillage du texte libre
 Avant les commandes, un message libre traverse une chaîne de 22 étapes : détresse, arnaque,
 annonce collée, lien, parcours guidés, retours, faits produit, questions en attente, codes,
@@ -575,7 +582,7 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~18 450 lignes : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~19 200 lignes : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne

@@ -2,6 +2,40 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.77 — Une commande, une fonction
+
+`process_text_message` faisait 3 022 lignes : 95 blocs « si le message commence par … » à la suite.
+Elle en fait 82. Chaque commande a sa fonction (`_cmd_<nom>`), et `api/commandes.py` dit quel mot
+appelle laquelle.
+
+**Pourquoi c'était un vrai problème.** Le premier bloc qui reconnaissait le début gagnait. Une commande
+courte avalait les plus longues, et chaque cas demandait une exception écrite à la main : cinq
+corrigées en v4.72, une sixième trouvée aujourd'hui. Maintenant, le mot le plus long gagne.
+
+| on écrit | avant | maintenant |
+|---|---|---|
+| `/parcours-sup` | le suivi Campus France | Parcoursup |
+| `/école droit` | « cette commande n'existe pas » | les écoles |
+| `/cvcondens` | « cette commande n'existe pas » | le CV sur une page |
+
+**Rien d'autre ne change, et c'est vérifié** :
+
+- les blocs ont été déplacés par un outil, pas recopiés à la main, puis comparés un à un à l'original :
+  90 corps, 0 différent (neuf ont une ligne ajoutée en tête, pour lire ce que la grande fonction leur
+  préparait) ;
+- 23 266 façons d'écrire une commande, avec et sans droits d'administration : seuls les trois mots du
+  tableau changent. Ce contrôle a rattrapé « /orientepro », perdu en écrivant la table ;
+- 2 556 commandes et 44 conversations rejouées sur l'ancien et le nouveau code, réponses et mémoire
+  comparées : 24 différences, toutes sur `/parcours-sup` et `/cvcondens`.
+
+**Nouveau garde-fou** : un test lit tous les textes du bot et refuse une commande proposée qui
+n'existe pas. Aujourd'hui, elles existent toutes.
+
+**Limite.** Les fonctions restent dans `main.py`, qui ne maigrit pas : elles s'appuient sur des
+centaines de noms de ce fichier. Les plus longues sont maintenant `run_osint` et `process_cv`.
+
+**Tests** : `tests/test_commandes.py`, `tests/jeu_commandes.json`. Suite complète : 2380 passed, 1 skipped.
+
 ## v4.76 — Bibliothèques à jour, et deux CV photographiés à la fois
 
 **Le défaut trouvé en vérifiant.** Deux CV photographiés envoyés en même temps se bloquaient l'un

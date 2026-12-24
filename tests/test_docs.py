@@ -151,13 +151,14 @@ def test_les_commandes_admin_importantes_sont_documentees():
     documentation. Une page de référence qui ne mentionne pas ce qui existe est pire qu'absente :
     on la croit complète.
     """
-    code = (API / "main.py").read_text(encoding="utf-8")
+    # Les mots des commandes sont dans commandes.py depuis la v4.77. Lu dans main.py seul, ce test
+    # ne trouvait plus aucune commande et passait sans rien vérifier.
+    code = (API / "commandes.py").read_text(encoding="utf-8")
     etat = ETAT.read_text(encoding="utf-8")
     readme = (RACINE / "README.md").read_text(encoding="utf-8")
     manquantes = []
     for cmd in ("/admin", "/rapport", "/mission", "/misses", "/stats", "/codes", "/gencodes", "/ia"):
-        if f'"{cmd}' not in code and f"({cmd}" not in code:
-            continue                       # la commande n'existe pas (encore) : rien à documenter
+        assert f'"{cmd}' in code, f"{cmd} n'existe plus : retire-la de ce test et de la doc"
         if cmd not in etat and cmd not in readme:
             manquantes.append(cmd)
     assert not manquantes, (

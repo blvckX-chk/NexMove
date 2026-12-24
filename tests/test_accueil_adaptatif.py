@@ -267,46 +267,13 @@ def test_les_procedures_repondent_sans_cv(cmd, monkeypatch):
 
 def test_aucune_commande_nen_masque_une_plus_longue():
     """Famille : « /parcours » avalait « /parcoursup », « /compresser » « /compresserimage »,
-    « /contact » « /contacts_log », « /candidature » « /candidatures ». On lit l'ORDRE réel des
-    tests dans process_text_message : une commande plus longue, traitée plus bas, doit être
-    exclue par la plus courte qui la précède."""
-    import ast
-    import inspect
-    import textwrap
-    arbre = ast.parse(textwrap.dedent(inspect.getsource(main.process_text_message))).body[0]
-
-    def commandes(noeud, nie=False):
-        """(commande, exclue ?) pour chaque low.startswith("/…") d'une condition."""
-        if isinstance(noeud, ast.UnaryOp) and isinstance(noeud.op, ast.Not):
-            nie = not nie
-        if isinstance(noeud, ast.Call) and getattr(noeud.func, "attr", "") == "startswith":
-            for c in ast.walk(noeud.args[0]):
-                if isinstance(c, ast.Constant) and str(c.value).startswith("/") and len(c.value) > 2:
-                    yield c.value, nie
-        for f in ast.iter_child_nodes(noeud):
-            yield from commandes(f, nie)
-
-    vues, masquees = [], []
-    for bloc in arbre.body:
-        if isinstance(bloc, ast.Assign) and getattr(bloc.targets[0], "id", "") == "_FR_PROCS":
-            # Ces commandes-là sont lues dans une table, pas dans un « if » : sans cette ligne, le
-            # test laissait repasser « /parcoursup », le défaut même qui l'a fait écrire.
-            rend, ici = True, [("/" + k.value, False) for k in bloc.value.keys]
-            assert ("/parcoursup", False) in ici
-        elif isinstance(bloc, ast.If):
-            # Un bloc qui ne rend rien laisse passer la suite : il ne masque personne.
-            rend = any(isinstance(n, ast.Return) for n in ast.walk(bloc))
-            ici = list(commandes(bloc.test))
-        else:
-            continue
-        for cmd, nie in ici:
-            if not nie:
-                masquees += [(cmd, court) for court, exclues in vues
-                             if cmd != court and cmd.startswith(court) and not cmd.startswith(tuple(exclues) or ("\0",))]
-        if rend:
-            exclues = [c for c, nie in ici if nie]
-            vues += [(c, exclues) for c, nie in ici if not nie]
-    assert not masquees, masquees
+    « /contact » « /contacts_log », « /candidature » « /candidatures ». Depuis la v4.77 le mot le
+    plus long gagne (api/commandes.py) : chaque mot écrit dans la table doit mener à SA commande."""
+    import commandes
+    volees = [(mot, nom, commandes.trouver(mot.strip())) for nom, mots in commandes.COMMANDES.items()
+              for mot in mots if commandes.trouver(mot.strip()) != nom]
+    assert not volees, volees
+    assert commandes.trouver("/parcours-sup") == commandes.trouver("/parcoursup") == "parcoursup"
 
 
 def test_les_commandes_demasquees_repondent():
