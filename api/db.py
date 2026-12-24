@@ -1140,6 +1140,34 @@ class Cache:
                     (key, json.dumps(value, ensure_ascii=False), time.time() + ttl))
         con.commit(); con.close()
 
+    def prendre(self, key, ttl: int) -> bool:
+        """Réserve `key` et dit si c'est NOUS qui l'avons eue. Vrai pour un seul worker.
+
+        `get` puis `set` sont deux instructions : deux workers qui démarrent ensemble lisent
+        tous deux « absent » avant que l'un écrive, et tous deux agissent. Le 23/12/2026,
+        l'admin a reçu deux fois « NexMove en ligne ». Ici, une seule instruction : c'est
+        SQLite qui départage, pas l'ordre d'arrivée."""
+        maintenant = time.time()
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            cur = con.execute("INSERT INTO cache(k,v,expires) VALUES(?,'1',?) ON CONFLICT(k) DO UPDATE "
+                              "SET v='1', expires=excluded.expires WHERE cache.expires<=?",
+                              (key, maintenant + ttl, maintenant))
+            con.commit()
+            return cur.rowcount == 1
+        finally:
+            con.close()
+
+    def rendre(self, key) -> bool:
+        """Libère `key`. Vrai pour celui qui l'a effectivement libérée, donc pour un seul worker."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            cur = con.execute("DELETE FROM cache WHERE k=?", (key,))
+            con.commit()
+            return cur.rowcount == 1
+        finally:
+            con.close()
+
 
 class LinkStore:
     """Raccourcisseur de liens maison : un code court -> URL cible, avec comptage de clics.
