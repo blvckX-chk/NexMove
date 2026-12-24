@@ -2,6 +2,51 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.72 — Un accueil différent pour chacun
+
+**La demande** du Propriétaire, le 24 décembre : « Je veux aussi que l'onboarding soit différent pour
+chacun, les nouveaux, et tout adaptatif. »
+
+**Avant**, tout le monde recevait le même message, puis « envoie ton CV », puis les mêmes trois
+questions. **Maintenant**, le bot lit la première phrase et choisit la suite :
+
+| La personne écrit | Le bot répond |
+|---|---|
+| « je suis en terminale D » | l'oriente ; ni CV, ni offres, ni alertes |
+| « je suis étudiante en licence de droit » | un stage, une bourse pour continuer, ou y voir clair ? |
+| « je suis couturière à Parakou » | un emploi, une formation, ou un financement ? |
+| « j'ai 10 ans d'expérience en logistique » | un meilleur poste, changer de métier, ou un autre pays ? |
+| « je veux partir au Canada » | pour étudier ou pour travailler ? |
+| « c'est pour ma sœur » | des questions sur elle, rien dans le profil de celui qui écrit |
+
+- Trois questions au plus, une à la fois, jamais une chose déjà dite. Puis il cherche.
+- Le premier message change selon le bouton cliqué sur le site et l'indicatif WhatsApp.
+- « Je t'écris quand une nouvelle offre correspond ? » vient après un premier résultat. « Oui » suffit,
+  sans CV. « Non » est respecté.
+- Un CV envoyé plus tard ne remplace pas ce que la personne a dit.
+- Les questions du CV guidé parlent d'atelier à un artisan, d'école à un élève.
+- La fin d'inscription propose trois gestes choisis pour la personne, plus la même liste pour tous.
+
+**Défauts anciens trouvés en rejouant onze arrivées** :
+
+| Défaut | Correction |
+|---|---|
+| « j'ai » était lu « AI » : une phrase à la première personne ramenait des offres d'intelligence artificielle | l'apostrophe est prise en compte |
+| `/parcoursup`, `/compresserimage`, `/contacts_log`, `/candidatures` et `/candidature entretien …` ne répondaient jamais : une commande plus courte les interceptait | corrigés, et un test compare désormais toutes les commandes entre elles |
+| « j'aime la biologie » recevait « merci, ça fait plaisir » | un compliment doit viser le bot |
+| « des bourses au Canada » ouvrait la fiche immigration | c'est une recherche de bourses |
+| neuf messages renvoyaient un nouveau vers `/start`, qui efface tout ce qu'il vient de dire | ils demandent la chose qui manque |
+| `/procedure`, `/monmaster` et les autres procédures réclamaient un CV | elles répondent sans |
+
+**Confidentialité** : la page dit maintenant que la situation est retenue dès l'accueil. Le nom du
+compte n'est pas utilisé dans l'accueil, il partirait au modèle avec l'historique.
+
+**Limite** : la lecture se fait par règles, sans IA, donc une tournure inattendue peut passer à côté. Le
+bot répond alors « C'est noté : … » avec ce qu'il a compris, pour qu'une erreur se voie. Mesuré sur des
+arrivées simulées, pas encore sur de vraies personnes.
+
+**Tests** : `tests/test_accueil_adaptatif.py`. Suite complète : 1936 passed, 1 skipped.
+
 ## v4.71 — Un appel clos n'est plus proposé
 
 **Le défaut**, vu sur une capture du Propriétaire le 24 décembre : `/formations cybersécurité` a

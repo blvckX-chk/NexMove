@@ -122,7 +122,7 @@ def detect_situation(text: str) -> dict:
         out["niveau"] = "bachelier"
     m = re.search(r"\b(en|je\s+suis\s+en)\s+(l[123]|m[12]|licence\s*[123]?|master\s*[12]?|bts\s*[12]?|dut|doctorat|1ere\s+annee|2e\s+annee|3e\s+annee)\b", low)
     if m or re.search(r"\b(etudiant|etudiante)\b", low):
-        out["niveau"] = "étudiant" + (f" ({m.group(2).upper()})" if m else "")
+        out["niveau"] = "étudiant" + (f" ({m.group(2).strip().upper()})" if m else "")
     if re.search(r"\bj'?ai\s+(abandonne|arrete|quitte)\s+(en\s+\w+|l'?ecole|les\s+etudes|la\s+fac|l'?universite)", low):
         out["niveau"] = "études interrompues"
     if re.search(r"\b(diplome|diplomee)\b[^.?!]{0,30}\b(sans\s+emploi|au\s+chomage|je\s+cherche)|\bfraichement\s+diplome", low):

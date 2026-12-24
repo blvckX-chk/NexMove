@@ -125,7 +125,9 @@ def _motif(noms) -> re.Pattern:
     """Plusieurs termes en un motif. La borne de gauche est factorisée : essayée une fois par
     lettre et non une fois par terme, elle divise le temps de recherche par trois."""
     # Tout début de terme est une lettre ou un chiffre : le dire d'abord évite d'essayer le reste.
-    return re.compile(r"(?<![a-z0-9])(?=[a-z0-9])(?:" + "|".join(map(_regex_terme, noms)) + ")")
+    # « j'ai » n'est pas un intérêt pour l'intelligence artificielle (AI) : relevé le 24/12/2026,
+    # toute phrase à la première personne ramenait des offres d'IA.
+    return re.compile(r"(?<![a-z0-9])(?<!\bj')(?=[a-z0-9])(?:" + "|".join(map(_regex_terme, noms)) + ")")
 
 
 _GROUPES = []
@@ -198,6 +200,26 @@ def termes(mots) -> list:
         vus.add(p)
         out.append(Terme(m))
     return out[:8]
+
+
+# Reconnus comme métiers dans un titre d'annonce, ces mots sont trop courants dans une phrase :
+# « j'ai un projet », « mes données », « quel genre de travail », « financer mes études ».
+_PAS_UN_SUJET = frozenset(("projet projets genre genres urgence urgences femme femmes donnees financer "
+                           "finances financement financements economies achat achats climat qualite eau "
+                           "froid art recherche ai").split())
+
+
+def sujet(texte: str) -> str:
+    """Le métier ou le domaine nommé dans une phrase, avec les mots de la personne. "" sinon."""
+    p = plie(texte)
+    trouves = [m for r in _RECO for m in r.finditer(p)
+               if m.group(0) not in _PAS_UN_SUJET and m.group(0) not in _GENERIQUES]
+    if not trouves:
+        return ""
+    # Le plus précis (« agent de sécurité » plutôt que « sécurité »), et à égalité le premier dit.
+    m = max(trouves, key=lambda x: (len(x.group(0).split()), -x.start()))
+    brut = re.sub(r"\s+", " ", str(texte)).strip()
+    return (brut[m.start():m.end()] if len(brut) == len(p) else m.group(0)).lower()
 
 
 # ── Langue d'une annonce, lue sur son titre ─────────────────────────────────────────────────

@@ -1714,7 +1714,10 @@ def test_preonboarding_route_direct(monkeypatch):
     s = {"user_id": "pf", "chat_id": "1", "historique": [], "onboarding_complete": False,
          "etape": "ATTENTE_CV", "profil": {}}
     msg, s = _run(main.process_text_message(s, "je veux postuler à campus france comment je fais"))
-    assert "Campus France" in msg and "Envoie ton CV" in msg   # réponse utile + nudge CV
+    # Réponse utile, puis la question qui manque pour cette personne (v4.72). « Envoie ton CV »
+    # était dit à tous ; la France et les études sont déjà dans sa phrase, reste le domaine.
+    assert "Campus France" in msg and "étudier quoi" in msg
+    assert msg.count("étudier quoi") == 1 and s["accueil"]["dits"]["pays"] == ["fr"]
 
 # ── Anti-hallucination : repli sur portails réels (v2.71) ──
 def test_run_osint_fallback_portails_reels(monkeypatch):
