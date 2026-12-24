@@ -2,6 +2,42 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.76 — Bibliothèques à jour, et deux CV photographiés à la fois
+
+**Le défaut trouvé en vérifiant.** Deux CV photographiés envoyés en même temps se bloquaient l'un
+l'autre : encore bloqués après trois minutes, un cœur occupé pour rien, et personne n'avait de réponse.
+Tesseract ouvre un fil de calcul par cœur, et deux lectures simultanées se gênent. Rien ne limitait
+leur durée. Mesuré sur une page de CV, machine à quatre cœurs :
+
+| | avant | après |
+|---|---|---|
+| un CV seul | 0,5 s | 0,5 s |
+| deux CV ensemble | bloqués, arrêtés à la main après 3 min | 0,5 s pour les deux |
+
+Une lecture qui dépasse 25 s par page est arrêtée. Ce défaut est en production depuis que le bot lit
+les photos ; on ne sait pas combien de personnes l'ont rencontré.
+
+**Les mises à jour.** Les sept proposées par dependabot (PR #242) : fastapi 0.168.3, uvicorn 0.58.0, httpx 0.29.0,
+pydantic 2.14.4, python-multipart 0.0.36, PyMuPDF 2.3, reportlab 5.1.3.
+
+**Vérifié avant de les prendre**, dans deux environnements Python 3.11 (celui de la production), l'un
+avec les anciennes versions et l'autre avec les nouvelles :
+
+- la suite complète passe dans les deux ;
+- 14 pages de CV, de lettres et de PDF fusionnés, découpés ou compressés : identiques au pixel près ;
+- un CV photographié : le même texte lu, à la lettre près ;
+- le serveur démarre avec ses deux workers, répond, et s'arrête proprement ;
+- aucune faille connue de plus. Celle de Pillow (CVE-2026-137940) n'a toujours pas de correctif publié,
+  et NexMove n'appelle pas la fonction touchée.
+
+**Ce que la PR #242 ne faisait pas** : notre code appelait trois fonctions que ces bibliothèques
+annoncent comme bientôt supprimées (`fitz`, `@validator`, `@app.on_event`). Une mise à jour de routine
+aurait un jour empêché le serveur de démarrer. Elles sont remplacées, et un test signale les prochaines.
+
+**Limite.** Le blocage est mesuré sur la machine de développement, pas sur le serveur.
+
+**Tests** : `tests/test_dependances.py`, `tests/test_ocr.py`. Suite complète : 2342 passed, 1 skipped.
+
 ## v4.75 — Une formation réservée à d'autres ne sort plus
 
 **Le défaut.** Le filtre de nationalité ne servait que dans la recherche d'offres : `/formations` et

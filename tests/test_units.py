@@ -131,8 +131,8 @@ def test_rss_regex_page_html_renvoie_vide():
 
 # ------------------ PDF : merge / split / images->PDF / compress ------------------
 def _mkpdf(text: str, pages: int) -> bytes:
-    import fitz
-    d = fitz.open()
+    import pymupdf
+    d = pymupdf.open()
     for _ in range(pages):
         p = d.new_page()
         p.insert_text((72, 72), text)
@@ -144,8 +144,8 @@ def test_merge_pdfs(tmp_path):
     a = tmp_path / "a.pdf"; a.write_bytes(_mkpdf("A", 2))
     b = tmp_path / "b.pdf"; b.write_bytes(_mkpdf("B", 3))
     out = main.merge_pdfs([str(a), str(b)])
-    import fitz
-    doc = fitz.open("pdf", out)
+    import pymupdf
+    doc = pymupdf.open("pdf", out)
     try:
         assert doc.page_count == 5
     finally:
@@ -154,8 +154,8 @@ def test_merge_pdfs(tmp_path):
 def test_split_pdf_ranges():
     src = _mkpdf("C", 6)
     out = main.split_pdf(src, "1-2,5")
-    import fitz
-    doc = fitz.open("pdf", out)
+    import pymupdf
+    doc = pymupdf.open("pdf", out)
     try:
         assert doc.page_count == 3
     finally:
@@ -1149,7 +1149,7 @@ def test_compress_image_reduit():
     assert isinstance(data, (bytes, bytearray)) and len(data) <= len(raw) and isinstance(kb, int)
 
 def test_pdf_to_images_zip():
-    import fitz as _f
+    import pymupdf as _f
     d = _f.open(); d.new_page(); d.new_page(); raw = d.tobytes(); d.close()
     z = main.pdf_to_images_zip(raw)
     assert z[:2] == b"PK" and len(z) > 50
@@ -3346,22 +3346,22 @@ def test_recruit_flow_depot(monkeypatch):
 
 # ------------------ Filigrane ATS non polluant + crédits diffusion (v2.95) ------------------
 def test_filigrane_ats_ne_pollue_pas_extraction():
-    import fitz
+    import pymupdf
     p = {"identite": {"nom": "Ornella Dakia", "email": "o@x.com"},
          "formation": [{"diplome": "Licence", "etablissement": "UAC"}],
          "experience": [], "competences": {"techniques": ["Python"]}}
     b = main.build_cv_pdf(p, "CV", "resume", ["Python"], style="ats", watermark=True).getvalue()
-    txt = fitz.open(stream=b, filetype="pdf")[0].get_text()
+    txt = pymupdf.open(stream=b, filetype="pdf")[0].get_text()
     # 1 seule mention (le pied de page), pas la grille diagonale de 15 occurrences.
     assert txt.count("NexMove") == 1
     assert "Ornella Dakia" in txt and "Python" in txt
 
 def test_filigrane_graphique_garde_la_grille():
-    import fitz
+    import pymupdf
     p = {"identite": {"nom": "Ornella", "email": "o@x.com"}, "formation": [], "experience": [],
          "competences": {"techniques": ["Python"]}}
     b = main.build_cv_pdf(p, "CV", "r", ["Python"], style="graphic", watermark=True).getvalue()
-    txt = fitz.open(stream=b, filetype="pdf")[0].get_text()
+    txt = pymupdf.open(stream=b, filetype="pdf")[0].get_text()
     assert txt.count("NexMove") > 5   # grille diagonale présente pour l'œil humain
 
 def test_diffusion_cost_bareme():

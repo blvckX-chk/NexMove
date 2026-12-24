@@ -22,7 +22,7 @@ from typing import Optional
 from collections import deque
 from contextlib import asynccontextmanager
 
-import fitz
+import pymupdf
 try:
     from PIL import Image as _PILImg, ImageDraw as _PILDraw, ImageFont as _PILFont
     _PIL_OK = True
@@ -31,7 +31,7 @@ except Exception:
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Security, Depends, Request, Response, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security.api_key import APIKeyHeader
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
@@ -81,6 +81,11 @@ TRAD_MAX_CARACTERES = 3000   # au-delà, la coupe est ANNONCÉE (voir /traduire)
 OCR_LANG        = os.getenv("OCR_LANG", "fra+eng")   # packs tesseract requis: tesseract-ocr-fra tesseract-ocr-eng
 OCR_MAX_PAGES   = int(os.getenv("OCR_MAX_PAGES", "8"))
 OCR_ZOOM        = float(os.getenv("OCR_ZOOM", "2.5")) # facteur de rendu (≈216 dpi) pour une meilleure reconnaissance
+OCR_DELAI_S     = float(os.getenv("OCR_DELAI_S", "25"))
+# Tesseract ouvre un fil par cœur, et deux lectures simultanées se bloquent l'une l'autre. Mesuré le
+# 24/12/2026 : deux CV photographiés envoyés ensemble, encore bloqués après trois minutes. À un fil
+# chacun, une demi-seconde pour les deux, et une page seule n'est pas plus lente.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 def _ocr_available() -> bool:
     """Vrai si pytesseract est importé ET le binaire tesseract est présent."""
@@ -102,7 +107,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.75"
+VERSION         = "4.76"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -322,7 +327,17 @@ def _env_bool(name: str, default: bool = False) -> bool:
 # Sécurité : la doc interactive (/docs, /redoc, /openapi.json) expose toute la surface d'API.
 # On la DÉSACTIVE par défaut ; mets EXPOSE_DOCS=1 en dev pour la réactiver.
 _EXPOSE_DOCS = _env_bool("EXPOSE_DOCS", False)
-app = FastAPI(title="NexMove API", version=VERSION,
+@asynccontextmanager
+async def _vie_du_worker(_app):
+    """Ce que chaque worker fait en s'ouvrant, puis en se fermant."""
+    await _startup_alert()
+    try:
+        yield
+    finally:
+        await _arret_propre()
+
+
+app = FastAPI(title="NexMove API", version=VERSION, lifespan=_vie_du_worker,
               docs_url="/docs" if _EXPOSE_DOCS else None,
               redoc_url="/redoc" if _EXPOSE_DOCS else None,
               openapi_url="/openapi.json" if _EXPOSE_DOCS else None)
@@ -372,7 +387,6 @@ from http_client import http, shutdown_http
 _ARRET_ATTENTE_S = 6.0
 
 
-@app.on_event("shutdown")
 async def _arret_propre():
     """Finit ce qui peut l'être ; le reste retourne dans la boîte, le serveur suivant le reprend."""
     await fond.terminer(_ARRET_ATTENTE_S)
@@ -393,7 +407,8 @@ class ChatRequest(BaseModel):
     callback_id: str = Field(default="", max_length=100)
     message_id: str = Field(default="", max_length=40)
 
-    @validator('user_id', 'chat_id')
+    @field_validator("user_id", "chat_id")
+    @classmethod
     def sanitize_ids(cls, v):
         return str(v).strip()[:50]
 
@@ -11104,23 +11119,28 @@ def session_to_sheets_row(session: dict) -> dict:
         "derniere_activite": session.get("derniere_activite", datetime.now(timezone.utc).isoformat())
     }
 
+def _lire_image(img) -> str:
+    """Le texte d'une image. Le délai tue une lecture bloquée : sans lui, la personne n'avait jamais
+    de réponse, et le serveur gardait un cœur occupé pour rien."""
+    return (pytesseract.image_to_string(img, lang=OCR_LANG, timeout=OCR_DELAI_S) or "").strip()
+
+
 def _ocr_pdf(pdf_bytes: bytes) -> str:
     """OCR de secours pour PDF scannés/images : rend chaque page en image puis tesseract."""
     if not _ocr_available():
         return ""
     parts = []
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-        mat = fitz.Matrix(OCR_ZOOM, OCR_ZOOM)
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        mat = pymupdf.Matrix(OCR_ZOOM, OCR_ZOOM)
         for i, page in enumerate(doc):
             if i >= OCR_MAX_PAGES:
                 break
             try:
                 pix = page.get_pixmap(matrix=mat, alpha=False)
                 img = Image.open(io.BytesIO(pix.tobytes("png")))
-                txt = pytesseract.image_to_string(img, lang=OCR_LANG)
-                if txt and txt.strip():
-                    parts.append(txt.strip())
+                if txt := _lire_image(img):
+                    parts.append(txt)
             except Exception as pe:
                 logger.warning(f"[ocr] page {i} échouée: {pe}")
         doc.close()
@@ -11134,7 +11154,7 @@ def _ocr_pdf(pdf_bytes: bytes) -> str:
 
 def extract_text_pdf(pdf_bytes: bytes) -> str:
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         text = "\n".join(p.get_text("text") for p in doc if p.get_text("text").strip())
         doc.close()
         text = text.strip()
@@ -11173,8 +11193,7 @@ def extract_text_image(img_bytes: bytes) -> str:
         img = Image.open(io.BytesIO(img_bytes))
         if img.mode != "RGB":
             img = img.convert("RGB")
-        txt = pytesseract.image_to_string(img, lang=OCR_LANG)
-        return (txt or "").strip()
+        return _lire_image(img)
     except Exception as e:
         logger.warning(f"[img-ocr] {e}")
         return ""
@@ -11214,31 +11233,31 @@ def _parse_pages(spec: str, n: int) -> list:
     return res
 
 def merge_pdfs(paths: list) -> bytes:
-    out = fitz.open()
+    out = pymupdf.open()
     for p in paths:
         try:
-            src = fitz.open(p); out.insert_pdf(src); src.close()
+            src = pymupdf.open(p); out.insert_pdf(src); src.close()
         except Exception as e:
             logger.warning(f"[merge] {p}: {e}")
     data = out.tobytes(garbage=4, deflate=True); out.close()
     return data
 
 def images_to_pdf(paths: list) -> bytes:
-    out = fitz.open()
+    out = pymupdf.open()
     for p in paths:
         try:
-            im = fitz.open(p)
+            im = pymupdf.open(p)
             pdfbytes = im.convert_to_pdf(); im.close()
-            src = fitz.open("pdf", pdfbytes); out.insert_pdf(src); src.close()
+            src = pymupdf.open("pdf", pdfbytes); out.insert_pdf(src); src.close()
         except Exception as e:
             logger.warning(f"[img2pdf] {p}: {e}")
     data = out.tobytes(garbage=4, deflate=True); out.close()
     return data
 
 def split_pdf(pdf_bytes: bytes, spec: str) -> bytes:
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     idx = _parse_pages(spec, doc.page_count)
-    out = fitz.open()
+    out = pymupdf.open()
     for i in idx:
         out.insert_pdf(doc, from_page=i, to_page=i)
     data = out.tobytes(garbage=4, deflate=True); out.close(); doc.close()
@@ -11270,7 +11289,7 @@ def compress_pdf(pdf_bytes: bytes, target_kb: int = 2000) -> tuple:
     """Compresse un PDF sous ~target_kb. 1) reconstruction lossless (nettoyage/deflate).
     2) si toujours trop lourd et Pillow dispo, rendu des pages en JPEG à DPI décroissant.
     Renvoie (bytes, taille_ko_finale)."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
         best = doc.tobytes(garbage=4, deflate=True, clean=True, deflate_images=True, deflate_fonts=True)
     except Exception:
@@ -11281,7 +11300,7 @@ def compress_pdf(pdf_bytes: bytes, target_kb: int = 2000) -> tuple:
         return best, len(best) // 1024
     for dpi, q in ((150, 75), (120, 70), (96, 65), (72, 55)):
         try:
-            nd = fitz.open()
+            nd = pymupdf.open()
             for page in doc:
                 pix = page.get_pixmap(dpi=dpi, alpha=False)
                 img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
@@ -11323,7 +11342,7 @@ def compress_image(data: bytes, target_kb: int = 300) -> tuple:
 def pdf_to_images_zip(pdf_bytes: bytes, dpi: int = 150, max_pages: int = 30) -> bytes:
     """Rend chaque page d'un PDF en PNG et renvoie un ZIP (1 PNG par page)."""
     import zipfile
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     buf = io.BytesIO()
     try:
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -18911,7 +18930,6 @@ async def selfcheck(alert: int = 1, _auth: bool = Depends(verify_api_key)):
     return res
 
 
-@app.on_event("startup")
 async def _startup_alert():
     """Prévient l'admin quand l'API (re)démarre · utile pour repérer les redémarrages/coupures."""
     # Branche l'alerte « fournisseur IA bloqué » (crédits épuisés, clé révoquée) AVANT le try :
