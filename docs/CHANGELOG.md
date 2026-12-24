@@ -2,6 +2,35 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.70 — `/formations` répond vite, avec des cours ouverts et des liens qui marchent
+
+**Le défaut cherché.** `/formations` relisait en direct les 21 sources de formation, l'une après
+l'autre, pendant que la personne attendait : 13,4 s mesurées. Puis la coupe à 14 lignes n'en
+gardait que la première. La commande puise maintenant dans les annonces déjà collectées, triées pour
+le métier demandé : 5 à 16 ms mesurées. Six places vont au web, huit à la collecte.
+
+**Trois défauts trouvés en chemin, plus graves :**
+
+| Défaut | Depuis | Correction |
+|---|---|---|
+| Les liens FUN-MOOC étaient morts : `www.fun-mooc.frfr/cours/…`, une barre perdue au collage | 13/12 | adresse assemblée par `urljoin` ; les liens déjà gardés ou envoyés sont réparés au redémarrage |
+| 309 cours FUN-MOOC sur 574 étaient fermés, et proposés quand même | 13/12 | on lit l'état que FUN-MOOC publie |
+| 50 cours demandés par page, 40 lus | 18/12 | la page entière est lue |
+
+**Le métier est isolé** avant de chercher : « gratuite en hacking » cherche « hacking », « soudure à
+Cotonou » cherche « soudure ». Le résumé dit le coût, la durée et l'organisme quand la source les donne.
+
+**La sonde ne pouvait pas le voir** : elle comptait les annonces sans regarder où elles mènent. Elle
+vérifie maintenant que le site visé par chaque lien existe.
+
+**Le catalogue** passe à 180 sources, dont 171 actives : cinq pages FUN-MOOC ne contenaient plus que
+des cours fermés.
+
+**Limite** : peu de métiers manuels dans la collecte. Pour la soudure ou la pâtisserie, la réponse
+vient encore surtout de la recherche web.
+
+**Tests** : `tests/test_formations_du_pool.py`. Suite complète : 1821 passed, 1 skipped.
+
 ## v4.69 — Les sources, mesurées depuis le serveur de production
 
 **La première mesure depuis le serveur**, lancée par le Propriétaire le 24 décembre : 172 sources

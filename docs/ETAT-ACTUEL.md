@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.69** · 24 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.70** · 24 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -40,15 +40,15 @@ API      api-nexmove.blvckunlimited.space
 | | |
 |---|---|
 | Modules Python | 10 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises) |
-| Taille | ~23 400 lignes au total, dont **~17 900 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Taille | ~23 750 lignes au total, dont **~18 100 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 21 tables |
 | Fournisseurs IA | Cerebras → Groq → Gemini → OpenRouter → Tchavi, **en cascade** : si l'un tombe, le suivant prend le relais |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **1809**, exécutés en ~75 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 61, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **1822**, exécutés en ~75 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 63, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -81,10 +81,10 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**185 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **176 actives** et 9 derrière une
+**180 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **171 actives** et 9 derrière une
 variable d'environnement. Par type, **sources actives** : **111 emplois**, 27 bourses,
-21 formations, 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 1 stage.
-Par portée : 5 locales, 126 mixtes, 45 purement
+16 formations (dont 7 pages d'une même plateforme, FUN-MOOC), 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 1 stage.
+Par portée : 5 locales, 121 mixtes, 45 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API, et ReliefWeb (emplois et formations) avec l'appname du serveur. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est

@@ -102,7 +102,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.69"
+VERSION         = "4.70"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -9011,20 +9011,13 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
                 f"formation {domaine} {prefs.get('objectif','')} "
                 + ("en ligne certification" if re.search(r"\ben\s+ligne\b|\bmooc\b|\bdistance\b", domaine.lower())
                    else "centre école certificat Bénin Afrique de l'Ouest francophone"), 6)
-            # Depuis le 13/12/2026, la recherche web n'est plus la SEULE source. Le catalogue
-            # déclare ses propres sources de formation (Educarriere Côte d'Ivoire,
-            # FUN-MOOC…). Les ignorer revenait à les déclarer pour rien.
-            _cat = []
-            try:
-                for _src in SOURCE_CATALOG:
-                    if _src.get("type") != "formation" or not _source_active(_src):
-                        continue
-                    _items = await lire_source(_src)
-                    _cat += [{"title": i.get("titre", ""), "url": i.get("url", ""),
-                              "content": i.get("resume", "")} for i in _items[:8]]
-            except Exception as e:
-                logger.warning(f"[formations] catalogue : {e}")
-            grounded = (grounded or []) + _cat
+            # Les formations du catalogue viennent du POOL, triées pour ce métier. On relisait ici
+            # les 21 sources en direct, l'une après l'autre (13 s le 24/12/2026), pour n'en garder
+            # que la première : la coupe à 14 jetait toutes les autres.
+            grounded = (grounded or [])[:6] + await asyncio.to_thread(
+                _feed_candidates, _sujets_formation(domaine), "formation", None, limit=8,
+                candidat=_candidat(profil, session.get("user_id") or "", session.get("channel") or ""),
+                langues=_langues_du_profil(profil))
             sources = "\n".join(
                 f"- {s.get('title','')} | {s.get('url','')} | {(s.get('content','') or '')[:180]}"
                 for s in grounded[:14]) if grounded else "(pas de résultat web)"
@@ -13682,6 +13675,13 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
 TYPES_DE_SOURCE = ("emploi", "stage", "bourse", "fellowship", "formation",
                    "ong", "financement", "benevolat")
 
+# FUN-MOOC dit lui-même si l'on peut encore s'inscrire (`state.priority`) : 0 à 3 = ouvert ou à
+# venir, 4 à 7 = inscriptions closes ou cours archivé. Mesuré le 24/12/2026 : 309 cours sur 574
+# étaient fermés, et on les proposait.
+_FUN_MOOC = {"kind": "json", "chemin": "objects", "limite": 50, "admis": {"state.priority": (0, 1, 2, 3)},
+             "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction",
+                        "faits": ("offer", "duration", "organization_highlighted")}}
+
 SOURCE_CATALOG = [
     {"url": "https://www.scholars4dev.com/feed/",              "type": "bourse",     "scope": "intl"},
     # CINQUIÈME SOURCE ÉCARTÉE le 18/12/2026, et la plus coûteuse : trois mesures, trois
@@ -13893,8 +13893,7 @@ SOURCE_CATALOG = [
     # français : « Les fondamentaux de la prévention des risques au travail » vaut mieux,
     # pour ce public, que dix cours de machine learning. Aucun robots.txt (404).
     {"url": "https://www.fun-mooc.fr/api/v1.0/courses/?limit=50", "type": "formation", "scope": "both",
-     "kind": "json", "chemin": "objects",
-     "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}},
+     **_FUN_MOOC},
     # ══ ÉLARGISSEMENT DU 18/12/2026 ═══════════════════════════════════════════════════════
     # Demande du Propriétaire : « complète au moins 50 sources fonctionnelles dans chaque
     # domaine ». Ce qui suit est ce que la MESURE a validé, pas ce qu'on espérait trouver.
@@ -14048,18 +14047,14 @@ SOURCE_CATALOG = [
     # catalogue. Elle est déjà sous surveillance pour sa fraîcheur (4 récents sur 10 le 19/12).
     {"url": "https://ngojobsinafrica.com/feed/",                "type": "ong", "scope": "both"},
     {"url": "https://ngojobsite.com/feed/",                     "type": "ong", "scope": "intl"},
-    # ── 8) FUN-MOOC · le catalogue entier, et non ses cinquante premiers cours ────────────
-    # L'API déclare 574 cours ; une seule page en servait cinquante. Le lecteur JSON s'arrête
-    # à 40 éléments par source, donc demander limit=500 ne servirait à rien : c'est la
-    # PAGINATION qui ouvre le catalogue. Onze pages de plus, soit ~420 formations
-    # francophones gratuites au lieu de 39 — et c'est le domaine le plus pauvre du catalogue,
-    # celui qui concerne la couturière et le soudeur autant que le développeur.
-    # Ce ne sont pas onze sources : c'est UNE plateforme lue en entier. Le décompte par
-    # domaine, dans docs/ETAT-ACTUEL.md, le dit ainsi et ne gonfle pas le chiffre.
+    # ── 8) FUN-MOOC · tous les cours ouverts, et non les cinquante premiers ───────────────
+    # C'est la PAGINATION qui ouvre le catalogue, 50 cours par page. L'API range les cours ouverts
+    # d'abord, les fermés ensuite : mesuré le 24/12/2026, 265 ouverts sur 574, tous avant le 300e.
+    # Sept pages les couvrent, avec une de marge ; les cinq suivantes ne servaient que des cours
+    # fermés. C'est UNE plateforme, pas sept : docs/ETAT-ACTUEL.md le dit.
     *[{"url": f"https://www.fun-mooc.fr/api/v1.0/courses/?limit=50&offset={_o}",
-       "type": "formation", "scope": "both", "kind": "json", "chemin": "objects",
-       "champs": {"titre": "title", "url": "absolute_url", "resume": "introduction"}}
-      for _o in range(50, 600, 50)],
+       "type": "formation", "scope": "both", **_FUN_MOOC}
+      for _o in range(50, 350, 50)],
     # ── 9) LE PLAN DU SITE : une troisième porte, trouvée le 18/12/2026 ───────────────────
     # jobivoire.ci avait été refusé DEUX FOIS (v4.16, puis le 11/12) : « zéro lien d'offre
     # extrait, quel que soit le motif essayé ». C'était vrai de sa page de liste. En
@@ -15012,8 +15007,14 @@ def _json_champ(obj, chemin: str):
     return cur
 
 
+# Le coût, tel que FUN-MOOC et ReliefWeb l'écrivent. Dit en français, il sert à la fois au modèle
+# et à la personne qui a demandé du gratuit.
+_COUTS = {"free": "gratuit", "paid": "payant", "fee-based": "payant"}
+
+
 async def fetch_json_listing(url: str, chemin: str, champs: dict,
-                             base_liens: str = "", titre_min: int = 15) -> list:
+                             base_liens: str = "", titre_min: int = 15,
+                             admis: dict | None = None, limite: int = 40) -> list:
     """Lit un catalogue exposé en JSON (API publique) et le ramène au format commun.
 
     Ajouté le 13/12/2026 pour FUN-MOOC, qui construit sa page en JavaScript mais publie
@@ -15028,6 +15029,8 @@ async def fetch_json_listing(url: str, chemin: str, champs: dict,
     `titre_min` : longueur minimale du titre. 15 par défaut, parce qu'un catalogue de
         formations sert des libellés longs et que les titres courts y sont du bruit. Une
         source d'EMPLOIS officielle n'a pas ce bruit : « COMPTABLE » est un vrai poste.
+    `admis` : {clé_de_la_source: valeurs acceptées}, pour écarter ce que la source dit clos.
+    `champs["faits"]` : clés dont la valeur ouvre le résumé (coût, durée, organisme).
     """
     try:
         r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0,
@@ -15044,23 +15047,22 @@ async def fetch_json_listing(url: str, chemin: str, champs: dict,
     brut = data.get(chemin) if isinstance(data, dict) else data
     if not isinstance(brut, list):
         return []
-    if base_liens:
-        base = base_liens.rstrip("/")
-    else:
-        m = re.match(r"https?://[^/]+", url)
-        base = m.group(0) if m else ""
     out, vus = [], set()
-    for o in brut[:40]:
-        if not isinstance(o, dict):
+    for o in brut[:limite]:
+        if not isinstance(o, dict) or any(_json_champ(o, c) not in v for c, v in (admis or {}).items()):
             continue
         titre = _texte_de_flux(_json_champ(o, champs.get("titre", "title")))
         lien = str(_json_champ(o, champs.get("url", "url")) or "").strip()
         if lien and not lien.startswith("http"):
-            lien = base + ("" if lien.startswith("/") else "/") + lien.lstrip("/")
+            # `urljoin`, pas un collage : le précédent perdait la barre du début et donnait
+            # « www.fun-mooc.frfr/cours/… », un lien mort, du 13 au 24/12/2026.
+            lien = urljoin(base_liens or url, "/" + lien.lstrip("/"))
         if len(titre) < titre_min or not lien or lien in vus:
             continue
         vus.add(lien)
         resume = _texte_de_flux(_json_champ(o, champs.get("resume", "introduction")))
+        faits = [_COUTS.get(str(f), str(f)) for c in champs.get("faits", ()) if (f := _json_champ(o, c))]
+        resume = " · ".join([*faits, resume] if resume else faits)
         out.append({"titre": titre[:160], "url": lien,
                     "resume": resume[:300].strip(), "date": ""})
     return out
@@ -15111,7 +15113,8 @@ async def lire_source(s: dict) -> list:
     if kind == "json":
         return await fetch_json_listing(url, s.get("chemin", "objects"), s.get("champs", {}),
                                         base_liens=s.get("base_liens", ""),
-                                        titre_min=int(s.get("titre_min", 15)))
+                                        titre_min=int(s.get("titre_min", 15)),
+                                        admis=s.get("admis"), limite=int(s.get("limite", 40)))
     try:
         brut = await _corps(url)
         if not brut:
@@ -15357,7 +15360,7 @@ async def fetch_reliefweb_formations() -> list:
                 return ", ".join(x.get("name", "") for x in (_f.get(champ) or [])[:n])
             dates = f.get("date") or {}
             cloture = (dates.get("registration") or "")[:10]
-            cout = {"free": "gratuite", "fee-based": "payante"}.get(str(f.get("cost") or "").lower(), "")
+            cout = _COUTS.get(str(f.get("cost") or "").lower(), "")
             organisme = _noms("source", 1)
             bouts = [cout, _noms("format", 2), _noms("country", 2), cloture and f"inscription jusqu'au {cloture}"]
             out.append({"titre": f"{titre} · {organisme}" if organisme else titre, "url": url,
@@ -16321,9 +16324,33 @@ def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
 # (subvention de PROJET) et « benevolat » n'en sont pas, et ne sont pas non plus des bourses
 # d'ÉTUDES : quelqu'un qui demandait un emploi recevait des appels à projets.
 _TYPES_PAR_BESOIN = {
+    "formation": ("formation",),
     "emploi": ("emploi", "stage", "ong", "both"),
     "bourse": ("bourse", "fellowship", "both"),
 }
+
+
+_FORME_FORMATION = re.compile(
+    r"\b(?:gratuit\w*|payant\w*|sans\s+payer|pas\s+ch[eè]re?s?|free|en\s+ligne|online|[aà]\s+distance|moocs?|"
+    r"certifi\w+|formations?|cours|apprendre|courtes?|rapides?)\b", re.I)
+
+
+def _sujets_formation(domaine: str) -> list:
+    """Le métier seul, sans la forme du cours ni le lieu : « gratuite en hacking » donne « hacking »,
+    « soudure à Cotonou » donne « soudure ».
+
+    Gardé, « gratuite » ramènerait tout résumé qui dit « gratuit ». Gardé, « Cotonou » faisait
+    passer la demande pour un lieu, et le pool rendait n'importe quoi. Rien d'utile : liste vide.
+    """
+    out = []
+    for b in re.split(r"[,;/·\n]+", domaine or ""):
+        b = re.sub(r"\s+", " ", _FORME_FORMATION.sub(" ", b)).strip()
+        tete, *suite = re.split(r"\s+(?=(?:à|a|au|aux|en|dans)\s)", b)
+        b = " ".join([tete, *(x for x in suite if not so.pays_dans(x))])
+        b = re.sub(r"^(?:(?:en|de|du|des|la|le|les|à|au|sur|pour)\s+|[ld]['’])+", "", b, flags=re.I).strip()
+        if pertinence.termes([b]):
+            out.append(b)
+    return out
 
 
 def _feed_candidates(kws: list, type_mot: str, prefer_scope, **profil) -> list:

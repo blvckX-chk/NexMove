@@ -266,7 +266,7 @@ def test_les_formations_passent_par_lapi_avec_lappname(espion):
     assert espion.appels[0]["url"] == "https://api.reliefweb.int/v2/training"
     assert espion.appels[0]["params"]["appname"] == APPNAME_FACTICE
     assert f["type"] == "formation" and f["deadline_iso"] == "2027-01-31"
-    assert f["resume"].startswith("gratuite") and "31" in f["resume"]
+    assert f["resume"].startswith("gratuit ") and "31" in f["resume"]
 
 
 def test_un_cours_a_plusieurs_dates_nest_garde_quune_fois(espion):
