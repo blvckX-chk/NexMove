@@ -17,6 +17,9 @@ USAGE
     python scripts/sonde-sources.py --json       # pour un cron ou un tableau de bord
     python scripts/sonde-sources.py --tout       # inclut les sources derrière une variable
 
+SUR LE SERVEUR, dans le conteneur : les dépendances Python y sont, pas forcément sur l'hôte.
+    docker exec -i -e PYTHONPATH=/app forge-nex-api sh -c 'cat >/tmp/s.py; python /tmp/s.py' <scripts/sonde-sources.py
+
 AJOUTÉ LE 19/12/2026 — L'ÉTAT « GELÉE »
 Une source peut mourir sans jamais cesser de répondre. Mesure du 19/12 : mladiinfo.eu sert
 du 2026 dans son flux général et du 2019-2025 dans toutes ses rubriques. Elle répond 200,
@@ -85,10 +88,20 @@ async def _sonde(source: dict) -> dict:
             "secondes": round(time.time() - debut, 1), "detail": detail}
 
 
+# Toutes les sources d'un coup, sur le petit serveur de production, fausserait la mesure : des
+# délais dépassés par notre faute se liraient « source en panne », et le bot ralentirait.
+PARALLELES = 12
+
+
 async def _tout(inclure_inactives: bool) -> list:
     sources = [s for s in main.SOURCE_CATALOG
                if inclure_inactives or main._source_active(s)]
-    return list(await asyncio.gather(*[_sonde(s) for s in sources]))
+    places = asyncio.Semaphore(PARALLELES)
+
+    async def _a_son_tour(source: dict) -> dict:
+        async with places:
+            return await _sonde(source)
+    return list(await asyncio.gather(*[_a_son_tour(s) for s in sources]))
 
 
 def main_cli() -> int:

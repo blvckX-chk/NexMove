@@ -1169,6 +1169,68 @@ class Cache:
             con.close()
 
 
+class VerrouPartage:
+    """Verrou par utilisateur PARTAGÉ entre les deux workers uvicorn.
+
+    Un `asyncio.Lock` ne vaut que dans son processus, et il y en a deux. Deux messages rapprochés
+    d'une même personne, tombés chacun sur un worker, n'étaient donc pas mis en file. La session
+    est écrite en un seul bloc JSON : la seconde écriture effaçait ce que la première avait fait.
+
+    Le verrou expire vite et son porteur le prolonge (`prolonger`) tant qu'il travaille. Un
+    worker tué par un redéploiement libère donc la personne en moins d'une minute, sans qu'un
+    traitement long perde son verrou en route.
+
+    La clé est hachée et la ligne disparaît dès que le verrou est rendu : la table ne garde
+    pas de liste de qui a écrit.
+    """
+
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE IF NOT EXISTS verrous (cle TEXT PRIMARY KEY, "
+                    "proprietaire TEXT, expire_a REAL)")
+        con.commit(); con.close()
+
+    @staticmethod
+    def _cle(uid: str) -> str:
+        return hashlib.sha256(str(uid or "").encode("utf-8")).hexdigest()[:24]
+
+    def _ecrire(self, sql: str, params: tuple) -> bool:
+        """Une instruction, une transaction. Vrai si elle a touché une ligne."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            n = con.execute(sql, params).rowcount
+            con.commit()
+            return n > 0
+        finally:
+            con.close()
+
+    def essayer(self, uid: str, ttl: float) -> str:
+        """Prend le verrou sans attendre. Rend un jeton, ou "" s'il est tenu par un autre."""
+        jeton, maintenant = secrets.token_hex(8), time.time()
+        pris = self._ecrire(
+            "INSERT INTO verrous(cle, proprietaire, expire_a) VALUES(?,?,?) "
+            "ON CONFLICT(cle) DO UPDATE SET proprietaire=excluded.proprietaire, "
+            "expire_a=excluded.expire_a WHERE verrous.expire_a <= ?",
+            (self._cle(uid), jeton, maintenant + ttl, maintenant))
+        return jeton if pris else ""
+
+    def prolonger(self, uid: str, jeton: str, ttl: float) -> bool:
+        """Repousse l'expiration. Faux si le verrou est passé à un autre."""
+        return self._ecrire("UPDATE verrous SET expire_a=? WHERE cle=? AND proprietaire=?",
+                            (time.time() + ttl, self._cle(uid), jeton))
+
+    def rendre(self, uid: str, jeton: str) -> bool:
+        """Rend le verrou, seulement si c'est encore le nôtre."""
+        return self._ecrire("DELETE FROM verrous WHERE cle=? AND proprietaire=?",
+                            (self._cle(uid), jeton))
+
+    def purger(self) -> None:
+        """Retire les verrous laissés par un worker tué. Appelé au démarrage."""
+        self._ecrire("DELETE FROM verrous WHERE expire_a <= ?", (time.time(),))
+
+
 class LinkStore:
     """Raccourcisseur de liens maison : un code court -> URL cible, avec comptage de clics.
     Sert à n'afficher QU'UN lien propre par offre et à pouvoir mesurer/mettre à jour ensuite."""
@@ -1327,6 +1389,7 @@ premium_store = PremiumStore()
 credit_store = CreditStore()
 referral_store = ReferralStore()
 cache = Cache()
+verrous = VerrouPartage()
 link_store = LinkStore()
 recruiter_offer_store = RecruiterOfferStore()
 

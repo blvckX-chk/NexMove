@@ -137,8 +137,19 @@ def test_chaque_relance_du_bot_passe_par_le_plafond(fonction, cles):
         f"{fonction} envoie des rappels sans passer par _relance_cap : rien ne les arrête")
     assert cle_date in src and cle_compteur in src, (
         f"{fonction} doit borner sur ({cle_date}, {cle_compteur})")
-    assert f'"{cle_compteur}"] = ' in src or f"'{cle_compteur}'] = " in src, (
+    enregistre = re.search(rf'_noter_relance\(\s*x,\s*"{cle_date}",\s*"{cle_compteur}"', src)
+    assert enregistre, (
         f"{fonction} ne réenregistre pas {cle_compteur} : le compteur resterait à 0 pour toujours")
+
+
+def test_noter_une_relance_fait_avancer_le_compteur_jusquau_plafond():
+    """Les trois relances écrivent par `_noter_relance` : c'est elle qui doit compter."""
+    s = {"derniere_activite": (datetime.now(timezone.utc) - timedelta(hours=100)).isoformat()}
+    for attendu in range(1, main.RELANCES_MAX_SANS_REPONSE + 1):
+        assert main._relance_cap(s, "relance_sent", "relances_sans_reponse")[0]
+        main._noter_relance(s, "relance_sent", "relances_sans_reponse", datetime.now(timezone.utc))
+        assert s["relances_sans_reponse"] == attendu
+    assert not main._relance_cap(s, "relance_sent", "relances_sans_reponse")[0]
 
 
 # ── 4 · Aucune relance ne promet ce qu'on n'a pas vérifié ────────────────────────────────────

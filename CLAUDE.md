@@ -175,7 +175,8 @@ l'argent disponible ne sert à personne ici.
   débats d'architecture : un modèle d'embeddings local n'y tient pas à côté de PyMuPDF,
   Pillow et tesseract.
 - Tout état en mémoire est **par worker** : il y en a deux. Un compteur en mémoire ne voit que
-  la moitié du trafic. *Incident v4.12.*
+  la moitié du trafic. *Incident v4.12.* Un `asyncio.Lock` aussi : pour écrire la session d'une
+  personne, passer par `_verrou_utilisateur` ou `_maj_session` (v4.68).
 - **Sur le VPS, deux dossiers, un seul `.env`.** `~/infra/nexmove-src` est le clone git (le
   code, rien d'autre). `~/infra/forge-nex-api` est le dossier de déploiement : **le `.env` de
   production est `~/infra/forge-nex-api/.env`**, avec `data/`. `deploy.sh` copie le code de
