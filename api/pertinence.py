@@ -89,7 +89,7 @@ formateur*;formatrice*;trainer*;capacity building|education*;training
 informatique*;informaticien*;information technolog*;ict;tic;it officer*;it support;computer*|software;systeme*;system*;digital;numerique
 developpeu*;developer*;software;programmeu*;programmation;full stack;frontend;backend|informatique*;ict;digital;web
 devops;sysadmin;administrateur systeme*;system administrator*;cloud;linux|ict;informatique*;reseau*;network*;infrastructure
-cybersecurite;cyber securite;cybersecurity;cyber security;information security;soc;pentest*;securite informatique|ict;informatique*;information technolog*;reseau*
+cybersecurite;cyber securite;cybersecurity;cyber security;information security;soc;pentest*;hacking;hacker*;piratage;securite informatique|ict;informatique*;information technolog*;reseau*
 reseau*;network engineer*;network administrator*;telecom*|ict;informatique*;system*
 data;donnees;data analyst*;data scientist*;analyste de donnees;statisti*;information management|analyst*;ict;monitoring
 intelligence artificielle;ia;artificial intelligence;ai;machine learning|data;informatique*;digital

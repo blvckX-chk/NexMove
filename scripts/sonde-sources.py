@@ -39,14 +39,30 @@ import asyncio
 import json
 import os
 import pathlib
+import socket
 import sys
 import time
+from urllib.parse import urlparse
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "sonde")
 
 import main   # le chemin sys.path doit être posé avant cet import (E402 n'est pas activé, voir ruff.toml)
+
+
+async def _hotes_inconnus(items: list) -> list:
+    """Les sites visés par les liens de cette source et qui n'existent pas dans l'annuaire du web.
+    Une simple question de nom : aucune page n'est demandée à personne."""
+    async def _absent(hote: str) -> bool:
+        try:
+            await asyncio.get_running_loop().getaddrinfo(hote, 443)
+            return False
+        except socket.gaierror as e:
+            return e.errno == socket.EAI_NONAME      # une panne passagère du DNS n'est pas une absence
+    hotes = sorted({urlparse(str(i.get("url") or "")).hostname or "(lien sans adresse)" for i in items})
+    absents = await asyncio.gather(*[_absent(h) for h in hotes])
+    return [h for h, a in zip(hotes, absents, strict=True) if a]
 
 
 async def _sonde(source: dict) -> dict:
@@ -66,6 +82,9 @@ async def _sonde(source: dict) -> dict:
             etat = "gelee"
             detail = (f"{recents}/{datables} de moins de {main.FLUX_FRAICHEUR_JOURS} jours "
                       f"· années {annees} — sert des offres EXPIRÉES")
+        elif items and (morts := await _hotes_inconnus(items)):
+            # Du 13 au 24/12/2026, FUN-MOOC comptait « OK » avec des liens en « fun-mooc.frfr ».
+            etat, detail = "erreur", f"liens vers une adresse qui n'existe pas : {', '.join(morts)[:80]}"
         elif items:
             etat = "ok"
         else:
@@ -73,12 +92,16 @@ async def _sonde(source: dict) -> dict:
             # un 404 comme un flux vide et rendent [] dans les deux cas. Sans cette seconde
             # requête, un flux dont le chemin a disparu se lit « rien de neuf aujourd'hui »
             # — ce qui est faux, et le reste pendant des mois. On redemande donc le statut.
-            etat, detail = "vide", "répond 200, rien à offrir aujourd'hui"
+            etat, detail = "vide", "répond 200, rien à offrir aujourd'hui (deux lectures)"
             try:
                 r = await main.http().get(url, headers={"User-Agent": main._BROWSER_UA},
                                           timeout=20.0, follow_redirects=True)
                 if r.status_code != 200:
                     etat, detail = "erreur", f"HTTP {r.status_code} — le flux ne répond plus"
+                elif n := len(await main.lire_source(source)):
+                    # arabjobs.com sert sa liste une fois sur deux, novojob.com dépasse parfois le
+                    # délai : une seule lecture les disait vides.
+                    etat, detail = "ok", "(au second essai)"
             except Exception as e:
                 etat, detail = "erreur", f"{type(e).__name__}: {e}"[:110]
     except Exception as e:                     # une source qui tombe ne doit pas tout arrêter

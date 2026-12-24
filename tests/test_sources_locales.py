@@ -1158,3 +1158,38 @@ def test_aucun_hote_ne_depasse_six_requetes_par_cycle():
     trop = {h: n for h, n in trop.items() if not any(
         g in h for g in ("jobicy.com", "weworkremotely.com", "fun-mooc.fr"))}
     assert not trop, f"hôtes au-dessus du plafond de 6 requêtes par cycle : {trop}"
+
+
+# ── Mesurées depuis le SERVEUR de production, le 24/12/2026 (v4.69) ──────────────────────────
+
+class _Lent:
+    """Un site qui dépasse le délai `pannes` fois, puis répond."""
+
+    def __init__(self, pannes, statut=200):
+        self.pannes, self.statut, self.appels = pannes, statut, 0
+
+    async def get(self, url, **kw):
+        self.appels += 1
+        if self.appels <= self.pannes:
+            raise main.httpx.ReadTimeout("")
+        corps = "<rss><channel><item><title>Mécanicien tourneur</title><link>https://x.test/1</link></item></channel></rss>"
+        return main.httpx.Response(self.statut, text=corps, request=main.httpx.Request("GET", url))
+
+
+@pytest.mark.parametrize("pannes,statut,offres,appels", [
+    (0, 200, 1, 1),
+    (1, 200, 1, 2),      # Novojob Côte d'Ivoire : lent, puis répond
+    (9, 200, 0, 2),      # un seul second essai, pas davantage
+    (0, 403, 0, 1),      # un refus est une réponse : on n'insiste pas
+])
+def test_un_delai_depasse_a_droit_a_un_second_essai(monkeypatch, pannes, statut, offres, appels):
+    site = _Lent(pannes, statut)
+    monkeypatch.setattr(main, "http", lambda: site)
+    assert len(_run(main.fetch_rss("https://x.test/feed"))) == offres
+    assert site.appels == appels
+
+
+def test_les_sources_qui_refusent_le_serveur_ne_reviennent_pas():
+    """Elles répondent depuis une machine de développement : on les rajouterait de bonne foi."""
+    for s in main.SOURCE_CATALOG:
+        assert "fundsforngos.org" not in s["url"] and "reliefweb.int/training" not in s["url"], s["url"]

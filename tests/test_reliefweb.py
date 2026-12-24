@@ -248,3 +248,42 @@ def test_le_flux_rss_mondial_reste_desactive_par_defaut(monkeypatch):
     assert rss, "le flux RSS doit rester déclaré au catalogue"
     assert rss[0].get("active_env") == "ENABLE_RELIEFWEB"
     assert main._source_active(rss[0]) is False
+
+
+# ── 6. Les formations, par la même API (v4.69) ──────────────────────────────────────────────
+# Leur flux RSS refuse le serveur de production : HTTP 202 et une page de contrôle, le 24/12/2026.
+
+def _formation(titre="WASH en urgence", **extra):
+    return {"fields": {"title": titre, "url_alias": f"https://reliefweb.int/training/{id(extra)}",
+                       "source": [{"name": "Une ONG"}], "format": [{"name": "Online"}], "cost": "free",
+                       "date": {"created": "2026-12-20T00:00:00+00:00",
+                                "registration": "2027-01-31T00:00:00+00:00"}, **extra}}
+
+
+def test_les_formations_passent_par_lapi_avec_lappname(espion):
+    espion._reponse = _Reponse(payload={"data": [_formation()]})
+    [f] = asyncio.run(main.fetch_reliefweb_formations())
+    assert espion.appels[0]["url"] == "https://api.reliefweb.int/v2/training"
+    assert espion.appels[0]["params"]["appname"] == APPNAME_FACTICE
+    assert f["type"] == "formation" and f["deadline_iso"] == "2027-01-31"
+    assert f["resume"].startswith("gratuit ") and "31" in f["resume"]
+
+
+def test_un_cours_a_plusieurs_dates_nest_garde_quune_fois(espion):
+    espion._reponse = _Reponse(payload={"data": [_formation("Refresher Course") for _ in range(6)]})
+    assert len(asyncio.run(main.fetch_reliefweb_formations())) == 1
+
+
+def test_les_formations_ne_levent_jamais_et_nappellent_pas_sans_appname(espion, monkeypatch):
+    espion._reponse = _Reponse(status=403)
+    assert asyncio.run(main.fetch_reliefweb_formations()) == []
+    espion._reponse = _Reponse(payload={"data": [{"fields": {"title": "Sans adresse"}}, {}]})
+    assert asyncio.run(main.fetch_reliefweb_formations()) == []
+    espion.appels.clear()
+    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", " ")
+    assert asyncio.run(main.fetch_reliefweb_formations()) == [] and espion.appels == []
+
+
+def test_les_formations_sont_branchees_a_lingestion():
+    import inspect
+    assert "fetch_reliefweb_formations" in inspect.getsource(main.ingest_structured)

@@ -2,6 +2,67 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.70 — `/formations` répond vite, avec des cours ouverts et des liens qui marchent
+
+**Le défaut cherché.** `/formations` relisait en direct les 21 sources de formation, l'une après
+l'autre, pendant que la personne attendait : 13,4 s mesurées. Puis la coupe à 14 lignes n'en
+gardait que la première. La commande puise maintenant dans les annonces déjà collectées, triées pour
+le métier demandé : 5 à 16 ms mesurées. Six places vont au web, huit à la collecte.
+
+**Trois défauts trouvés en chemin, plus graves :**
+
+| Défaut | Depuis | Correction |
+|---|---|---|
+| Les liens FUN-MOOC étaient morts : `www.fun-mooc.frfr/cours/…`, une barre perdue au collage | 13/12 | adresse assemblée par `urljoin` ; les liens déjà gardés ou envoyés sont réparés au redémarrage |
+| 309 cours FUN-MOOC sur 574 étaient fermés, et proposés quand même | 13/12 | on lit l'état que FUN-MOOC publie |
+| 50 cours demandés par page, 40 lus | 18/12 | la page entière est lue |
+
+**Le métier est isolé** avant de chercher : « gratuite en hacking » cherche « hacking », « soudure à
+Cotonou » cherche « soudure ». Le résumé dit le coût, la durée et l'organisme quand la source les donne.
+
+**La sonde ne pouvait pas le voir** : elle comptait les annonces sans regarder où elles mènent. Elle
+vérifie maintenant que le site visé par chaque lien existe.
+
+**Le catalogue** passe à 180 sources, dont 171 actives : cinq pages FUN-MOOC ne contenaient plus que
+des cours fermés.
+
+**Limite** : peu de métiers manuels dans la collecte. Pour la soudure ou la pâtisserie, la réponse
+vient encore surtout de la recherche web.
+
+**Tests** : `tests/test_formations_du_pool.py`. Suite complète : 1821 passed, 1 skipped.
+
+## v4.69 — Les sources, mesurées depuis le serveur de production
+
+**La première mesure depuis le serveur**, lancée par le Propriétaire le 24 décembre : 172 sources
+sur 178 servent des éléments récents, aucune n'est gelée. Les six autres, une par une :
+
+| Source | Cause | Décision |
+|---|---|---|
+| fundsforngos (2 flux) | refuse le serveur, HTTP 403 | retirée |
+| ReliefWeb, formations | page de contrôle, HTTP 202 | lue par leur API, avec l'appname déjà approuvé |
+| Novojob Côte d'Ivoire | délai de 15 s dépassé, puis réponse en moins de 2 s | second essai |
+| Novojob Bénin | délai dépassé ; vide quand il répond | gardée |
+| arabjobs.com | sert sa liste une fois sur deux | gardée |
+
+Les trois retirées répondaient depuis la machine de développement (fundsforcompanies et ReliefWeb
+au moins) : seule la mesure depuis le serveur pouvait le dire.
+
+**Ajoutée** : `terravivagrants.org`, des appels à projets pour les pays en développement
+(agriculture, énergie, climat). Le catalogue passe à 185 sources, dont 176 actives.
+
+**Un second essai** quand une connexion n'aboutit pas, pour les flux et les pages de liste. Un seul,
+et jamais après un refus. Le journal nomme maintenant l'erreur : un délai dépassé s'écrivait vide.
+
+**Écarté** : la rubrique « grants » d'Opportunities for Youth, bonne mais septième requête par cycle
+sur ce site. Il a répondu 403 à la machine de développement après des lectures répétées : le plafond
+de six par site sert à éviter ça.
+
+**Tests** : `tests/test_reliefweb.py`, `tests/test_sources_locales.py`. Suite complète : 1808
+passed, 1 skipped.
+
+**Non vérifié** : `terravivagrants.org` et l'API des formations ReliefWeb depuis le serveur.
+L'appname n'existe que là-bas ; le lecteur suit leur documentation, testé sur des réponses simulées.
+
 ## v4.68 — Deux messages rapprochés ne s'écrasent plus
 
 **Le défaut.** Le verrou par personne était un `asyncio.Lock`, donc propre à un processus, et

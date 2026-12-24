@@ -173,6 +173,11 @@ class OppStore:
                 con.execute(ddl)
             except Exception:
                 pass
+        # Liens FUN-MOOC mal collés jusqu'au 24/12/2026. Du pool, on les retire : la collecte ramène
+        # les cours encore ouverts, avec le bon lien. Chez les gens, on répare l'adresse.
+        con.execute("DELETE FROM sources_offres WHERE url LIKE 'https://www.fun-mooc.frfr/%'")
+        con.execute("UPDATE offres SET url=replace(url,'fun-mooc.frfr/','fun-mooc.fr/fr/') "
+                    "WHERE url LIKE 'https://www.fun-mooc.frfr/%'")
         con.commit(); con.close()
 
     # ── L'échéance se calcule à UN SEUL endroit : ici ───────────────────────────────────
@@ -1241,6 +1246,9 @@ class LinkStore:
         con = sqlite3.connect(self._path)
         con.execute("""CREATE TABLE IF NOT EXISTS links (
             code TEXT PRIMARY KEY, url TEXT UNIQUE, clicks INTEGER DEFAULT 0, created_at TEXT)""")
+        # Les liens courts déjà envoyés rouvrent le bon cours (voir OppStore, 24/12/2026).
+        con.execute("UPDATE OR IGNORE links SET url=replace(url,'fun-mooc.frfr/','fun-mooc.fr/fr/') "
+                    "WHERE url LIKE 'https://www.fun-mooc.frfr/%'")
         con.commit(); con.close()
 
     def _gen_code(self, n: int = 6) -> str:
