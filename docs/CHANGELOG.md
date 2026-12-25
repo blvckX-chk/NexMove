@@ -2,6 +2,38 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.84 — Les modèles d'IA retirés, et plus aucune réponse vide
+
+**Le défaut**, trouvé le 25/12/2026 en vérifiant la configuration sur les pages des fournisseurs :
+
+| modèle du bot | ce qu'il servait | état | remplaçant |
+|---|---|---|---|
+| `gemini-2.5-flash` | conversation, CV en photo, captures | retiré le 1er décembre, Google répond avec un autre | `gemini-3.5-flash-lite` |
+| `gemini-2.5-pro` | affiches, questions sur une image | retiré le 1er décembre, Google répond avec un autre | `gemini-3.8-flash` |
+| `llama3.1-8b`, `gemma-4-31b` (Cerebras) | petites tâches | plus au catalogue | `gpt-oss-120b` |
+| `text-embedding-004`, `embedding-001` | secours pour les notes de ressemblance | arrêtés | aucun : le premier modèle tient jusqu'au 14/05/2028 |
+
+- **Le `.env` du serveur n'a pas à changer.** Un nom retiré qui y reste est remplacé à la lecture, et `/ia` dit
+  quelle ligne corriger.
+- **Le prochain retrait se verra** : « modèle inconnu » déclenche une alerte qui le nomme. Les autres modèles du
+  même fournisseur continuent de servir.
+- **Plus de réponse vide.** Ces modèles réfléchissent avant de répondre, et leur réflexion se compte dans la
+  longueur demandée. Une classification à 60 jetons pouvait revenir vide. Il y a maintenant une marge, une
+  réflexion courte pour les réponses courtes, et une réponse vide passe au fournisseur suivant.
+- **Un long message vocal n'est plus coupé** : 500 jetons couvraient à peine deux minutes de parole, 2 000 en
+  couvrent environ neuf (estimation). Voix, affiches, captures et CV en photo ont tous un deuxième modèle.
+- **Une offre que Google n'a pas pu noter est gardée.** Quand il saturait, sa note valait zéro et l'offre était
+  écartée comme « trop éloignée du profil ».
+- **Le petit modèle de Gemini sert enfin aux petites tâches** : le grand recevait tout, pendant que le journal
+  écrivait le nom du petit.
+- La clé Gemini voyage dans un en-tête : dans l'adresse, une erreur réseau pouvait la recopier.
+- Les vecteurs gardés en base pèsent 28 Ko au lieu de 68.
+
+**Vérifié** : 35 tests nouveaux, 28 défauts réintroduits, 28 attrapés, 852 commandes rejouées sans une différence.
+
+**Pas vérifié** : aucun appel réel à ces modèles, faute de clé dans l'atelier. Les réglages suivent la
+documentation lue ce jour. À regarder après le déploiement : `/ia`, puis un message vocal et une photo.
+
 ## v4.83 — Des journaux sans personne dedans, une configuration complète
 
 **Le défaut**, trouvé par l'audit du 25/12/2026 : les journaux du serveur gardaient le début des messages et des

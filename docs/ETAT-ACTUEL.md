@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.83** · 25 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.84** · 25 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **2640**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Tests | **2675**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 75, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -65,6 +65,7 @@ API      api-nexmove.blvckunlimited.space
 | Envoyer les vœux | Rien à lancer : le matin d'une fête (Noël, Nouvel An), le bot montre à l'administrateur son propre message, ce qui change pour les autres, le nombre de destinataires et un bouton. Rien ne part sans ce clic. `/voeux` montre la même chose à la demande, ou les prochains vœux. WhatsApp d'abord, pour qui a écrit depuis moins de 24 h (règle de Meta), puis Telegram ; comptes actifs depuis 30 jours, une fois par personne. `/voeux` plus tard reprend ceux qui ont écrit entre-temps. Chacun reçoit le sien : son prénom s'il est sûr, ce qu'il cherche, jamais sa religion supposée. Ajouter une fête : `api/voeux.py` |
 | Écrire à quelqu'un qui n'a pas écrit depuis 24 h (WhatsApp, Messenger) | Rien à faire : offres, rappels, annonces et `/repondre` attendent, puis partent quand la personne réécrit (v4.81). `/api/notify` dit combien attendent : `attendent_leur_retour`. Tout nouvel envoi automatique passe par `_pousser` ou `_faire_savoir` ; un test le vérifie. |
 | Compter les réponses WhatsApp | `/stats` : réponses remises dans le mois, sur les 1 000 que Meta offre (v4.80). Alerte à 800, puis quand le quota est épuisé. Le chiffre qui fait foi est chez Meta : Business Suite, Plus d'options, Gestionnaire WhatsApp, Statistiques |
+| Savoir si un modèle d'IA a été retiré | `/ia` nomme la ligne du `.env` à corriger, et une alerte part dès qu'un fournisseur répond « modèle inconnu » (v4.84). La table des modèles retirés et de leur remplaçant est `_RETIRES` dans `api/llm.py`. Tests : `tests/test_modeles_ia.py` |
 | Vérifier que les journaux ne montrent personne | `python3 -m pytest tests/test_journaux_et_config.py -q` (v4.83). Le code n'y écrit ni message, ni nom, ni nom de fichier (le test lit tous les appels), et `api/journal.py` masque les numéros, e-mails et jetons cités par une erreur. Le même fichier vérifie que `api/.env.example` contient chaque variable lue, avec la bonne valeur par défaut |
 | Vérifier que /stop est respecté partout | `python3 -m pytest tests/test_voeux.py -q` (v4.78). Un envoi automatique demande `_accepte_messages(session)`, une offre poussée `_accepte_offres(session)`. Le test lit le code : une fonction qui parcourt les comptes et écrit sans le demander le fait échouer |
 | Vérifier qu'aucune relance ne tourne en boucle | `python3 -m pytest tests/test_relances_bornees.py -q` (v4.61) — les **trois** relances du bot (`relances`, `rappel_testeurs`, `nudge`) doivent passer par `_relance_cap`. Chacune avait une fenêtre anti-doublon et **aucun plafond** : une fenêtre espace les rappels, elle ne les arrête pas, et un compte silencieux six mois en recevait une soixantaine. Le test est paramétré sur les trois, donc une quatrième relance ajoutée sans plafond le fera échouer. Il refuse aussi toute formule qui **affirme avoir trouvé des opportunités** pour quelqu'un sans avoir cherché — docstrings exclues de la lecture, sinon le commentaire qui interdit la tournure se fait signaler à la place du défaut. |

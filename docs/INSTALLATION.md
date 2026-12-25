@@ -111,15 +111,13 @@ TELEGRAM_TOKEN=123456:AA...
 # --- Grounding web ---
 TAVILY_API_KEY=tvly-...
 
-GENERIC_TIMEZONE=Africa/Porto-Novo
-
 # --- Emplois (optionnel) ---
 ADZUNA_APP_ID=
 ADZUNA_APP_KEY=
 ADZUNA_COUNTRY=fr,ca,be
 
 # --- Embeddings / veille (valeurs par défaut OK) ---
-EMBED_MODELS=gemini-embedding-001,text-embedding-004,embedding-001
+EMBED_MODELS=gemini-embedding-001
 COLLECT_OSINT_PER_USER=0
 ```
 > ⚠️ **TELEGRAM_TOKEN doit être le token ACTUEL** (après toute révocation), sinon l'envoi des PDF échoue.

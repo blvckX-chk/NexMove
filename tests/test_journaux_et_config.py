@@ -171,7 +171,7 @@ def _lues():
     out = {}
     for f in API.glob("*.py"):
         for x in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
-            if isinstance(x, ast.Call) and ast.unparse(x.func) in ("os.getenv", "os.environ.get", "_env_bool") \
+            if isinstance(x, ast.Call) and ast.unparse(x.func) in ("os.getenv", "os.environ.get", "_env_bool", "_modele") \
                     and isinstance(x.args[0], ast.Constant):
                 d = x.args[1] if len(x.args) > 1 else None
                 out.setdefault(x.args[0].value, d.value if isinstance(d, ast.Constant) else None)

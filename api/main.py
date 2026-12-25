@@ -100,7 +100,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.83"
+VERSION         = "4.84"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -8439,6 +8439,8 @@ async def _cmd_ia(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
                 lignes.append(f"  _{_md_clean(f['dernier_echec'])[:70]}_")
         lignes.append("\n_Compteurs remis à zéro à chaque redémarrage._")
         msg = "\n".join(lignes)
+    for variable, (ecrit, utilise) in _llm.REMPLACES.items():
+        msg += f"\n\n⚠️ À corriger dans le .env : `{variable}={ecrit}` est retiré. J'utilise `{utilise}`."
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -18029,7 +18031,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
             # (un `gather` sur la même liste). Un décalage collerait la note d'une offre sur
             # une autre, et le classement serait faux sans que rien ne le signale.
             for s, sim in zip(grounded, sims, strict=True):
-                s["_sim"] = sim
+                s["_sim"] = 0.5 if sim is None else sim      # note inconnue : ni en tête, ni écartée
             grounded = sorted(grounded, key=lambda s: s.get("_sim", 0.0), reverse=True)
         # Fenêtre de sélection élargie selon le tier (plus de requêtes -> plus de candidats à trier).
         grounded = _fenetre(grounded, min(14, 6 + _TIER_QUERIES.get(tier, 2) * 2))
@@ -18706,8 +18708,8 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                               f"domaine: {prefs.get('mots_cles','')} | pays: {prefs.get('pays_cibles','')} | compétences: {comps}")
                 sims = await semantic_scores(profil_txt, srcs, lambda x: f"{x.get('titre','')} {(x.get('resume') or '')[:300]}") if srcs else None
                 for i, src in enumerate(srcs):
-                    if sims:
-                        sim = sims[i]
+                    sim = sims[i] if sims else None
+                    if sim is not None:
                         if sim < 0.5:   # trop éloigné du profil → on n'inonde pas l'utilisateur
                             continue
                         score = int(round(45 + sim * 55))
@@ -19423,6 +19425,7 @@ _MOTIF_FOURNISSEUR = {
     "credits_epuises": "crédits épuisés",
     "cle_refusee": "clé refusée (révoquée, expirée ou mal copiée)",
     "acces_refuse": "accès refusé (quota de plan, ou modèle retiré de l'offre)",
+    "modele_retire": "ce modèle n'existe plus chez le fournisseur, ou son nom est mal écrit dans le .env",
 }
 
 
@@ -19440,7 +19443,7 @@ async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: st
     et le seul témoin était une ligne de log. Le service ne tombe pas, il se dégrade : c'est
     précisément le genre de panne qu'on ne voit pas sans alerte.
     """
-    premium = nom.split("-")[0] in ("tchavi", "openrouter")
+    premium = nom.startswith(("tchavi", "openrouter"))
     # `llm.py` compte les épisodes dans SA mémoire, or il y a deux workers : sans ce passage par
     # la base, chacun annoncerait la même panne, puis le même rétablissement.
     if motif == "retabli":
