@@ -37,7 +37,7 @@
   "08": {
     "k": "Les limites, dites franchement",
     "t": "Ce qu'il ne|*fera pas*.",
-    "b": "Personne ne peut te garantir un visa ou une admission. Qui te le promet te ment.¶Il ne postule pas à ta place : il prépare ton dossier, tu l'envoies.¶Il ne remplace ni Campus France, ni une ambassade, ni une université.¶Tes données restent dans l'Union européenne et `/supprimer` efface tout, tout de suite.¶Il se trompe encore. C'est pour ça qu'il est en test, et qu'on te demande de le dire."
+    "b": "Personne ne peut te garantir un visa ou une admission. Qui te le promet te ment.¶Il ne postule pas à ta place : il prépare ton dossier, tu l'envoies.¶Il ne remplace ni Campus France, ni une ambassade, ni une université.¶Tes données sont stockées dans l'Union européenne et `/supprimer` efface tout.¶Il se trompe encore. C'est pour ça qu'il est en test, et qu'on te demande de le dire."
   },
   "09": {
     "k": "Un retour, mode d'emploi",

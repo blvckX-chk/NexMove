@@ -2,6 +2,13 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## Vitrine et affiche 08 (25/12/2026) — Dire exactement où sont les données
+
+Le site et une affiche disaient « Tes données restent dans l'Union européenne ». C'est vrai du stockage, pas du
+traitement : le texte des demandes part chez des fournisseurs d'IA aux États-Unis, et la page confidentialité
+l'écrit. Les deux disent maintenant « sont stockées », et le site renvoie à cette page. Un test refuse l'ancienne
+formule dans les pages publiques, les affiches et le README.
+
 ## v4.80 — Combien de réponses WhatsApp ce mois-ci, et l'alerte avant la limite
 
 **La demande** (Propriétaire, 25/12/2026) : savoir combien de messages le bot envoie sur WhatsApp. Meta en offre
