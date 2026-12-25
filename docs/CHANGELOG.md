@@ -2,7 +2,39 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
-## v4.79 — Trois bibliothèques à jour, et un test qui ne ment plus
+## v4.79 — Les vœux arrivent aussi sur WhatsApp, et d'abord là
+
+**La demande** (Propriétaire, 25/12/2026) : beaucoup utilisent WhatsApp plus que Telegram, or la v4.78 n'envoyait
+les vœux que sur Telegram. Ils partent maintenant sur WhatsApp d'abord, puis sur Telegram.
+
+**La limite vient de Meta** : un message libre n'est permis que dans les 24 h après le dernier message reçu.
+Le bot s'arrête à 23 h, et le revérifie au moment d'écrire à chacun. L'aperçu dit combien de personnes sont
+joignables sur chaque canal, et combien ne le sont pas. `/voeux` plus tard dans la journée reprend celles
+qui auront écrit entre-temps. Messenger, soumis à la même règle, n'est pas servi : ce n'était pas demandé.
+
+**Le prénom, sur WhatsApp, vient de WhatsApp.** Le demander à Telegram aurait donné un numéro de téléphone à
+un tiers, qui aurait pu répondre par le prénom d'un inconnu. Le nom affiché mêle prénom et nom : si rien
+ne dit lequel est le prénom, le vœu n'en porte pas.
+
+**L'heure du dernier message reçu est notée** (`dernier_recu`), boutons compris. La dernière activité, seule
+connue jusqu'ici, ignorait une partie des boutons. Elle sert encore pour les comptes d'avant.
+
+**Un refus de Meta se voit.** Meta répond « reçu », puis peut refuser le message et ne l'annonce que par le
+webhook, que le bot ne lisait pas. Depuis le 1er octobre 2026, un numéro a 1 000 messages de service gratuits par
+mois ; au-delà, sans moyen de paiement, Meta ne remet plus rien. Le bot serait devenu muet sans que
+personne ne le sache. Chaque refus est maintenant journalisé, et un problème de paiement alerte
+l'administrateur, une fois. `docs/GUIDE-WHATSAPP.md` donnait encore l'ancienne règle : corrigé.
+
+**Trouvé en chemin.** Le message « Parrainage réussi » partait toujours par Telegram : un parrain inscrit sur
+WhatsApp recevait ses jours Premium sans l'apprendre. Il part maintenant par son canal.
+
+**Vérifié** : le vrai serveur avec ses deux workers, de vrais webhooks et un faux Meta ; deux clics, un seul vœu
+par personne, WhatsApp en premier, aucun numéro envoyé à Telegram. Quinze défauts réintroduits, quinze
+attrapés. 852 commandes rejouées sur la v4.78 et la v4.79 : seul le numéro de version change.
+
+**Limites.** « Reçus » veut dire acceptés par Meta : un refus arrivé après coup est dans les journaux, pas dans
+le bilan. Le code que Meta renvoie quand le quota gratuit est épuisé n'est pas documenté ; on suppose celui
+des problèmes de paiement (131042).
 
 **Les mises à jour.** Proposées par dependabot (PR #253) : starlette 1.11.2, fastapi 0.168.4,
 python-multipart 0.0.37. Le comportement du bot ne change pas.
@@ -20,7 +52,8 @@ machine de CI suffit à l'expirer, reproduit ici. En production il vit 45 s et s
 test avance maintenant une horloge simulée, avec les vraies durées. Il attrape toujours un verrou qu'on
 ne prolonge pas, ou qu'on prolonge trop tard.
 
-**Tests** : `tests/test_verrou_partage.py`. Suite complète : 2 479 réussis, 1 ignoré.
+**Tests** : `tests/test_voeux.py`, `tests/test_verrou_partage.py`. Suite complète : 2 493 réussis, 1 ignoré, sous
+Python 3.11 avec les nouvelles versions.
 
 ## v4.78 — Des vœux à chacun le sien, et un /stop qui arrête vraiment tout
 

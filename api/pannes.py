@@ -17,7 +17,8 @@ logger = logging.getLogger("forge-nex")
 
 # 432 et 433 : Tavily, limite de l'offre ou plafond de dépense atteint.
 REFUS = {401: "clé refusée (révoquée, expirée ou mal copiée)", 402: "crédits épuisés",
-         403: "accès refusé", 432: "limite de l'offre atteinte", 433: "plafond de dépense atteint"}
+         403: "accès refusé", 432: "limite de l'offre atteinte", 433: "plafond de dépense atteint",
+         131042: "problème de moyen de paiement chez Meta"}
 
 _PREFIXE = "_acces_refuse:"
 _EPISODE_S = 7 * 86400          # au bout d'une semaine, une panne toujours là se redit
@@ -48,7 +49,7 @@ def noter(service: str, code: int, consequence: str = "") -> None:
             _DERNIERE_VERIF.pop(service, None)
             if db.cache.prendre(_PREFIXE + service, ttl=_EPISODE_S):
                 logger.error(f"[acces] {service} refuse l'accès : HTTP {code}")
-                _dire(f"🔑 *{service} nous refuse l'accès*\nHTTP {code} : {REFUS[code]}."
+                _dire(f"🔑 *{service} nous refuse l'accès*\n{'HTTP' if code < 600 else 'Code'} {code} : {REFUS[code]}."
                       + (f"\n\n{consequence}" if consequence else "")
                       + "\n\n_Une seule alerte par panne. Le retour sera signalé._")
         elif code == 200 and time.monotonic() - _DERNIERE_VERIF.get(service, -_VERIF_OK_S) >= _VERIF_OK_S:

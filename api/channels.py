@@ -280,6 +280,24 @@ async def wa_send(payload: dict) -> bool:
         return False
 
 
+_WA_PAIEMENT = 131042
+
+
+def wa_statut(st: dict) -> None:
+    """Meta répond 200, puis peut refuser le message : il ne l'annonce qu'ici, par le webhook. Depuis
+    le 1er octobre 2026, sans moyen de paiement, il ne remet plus rien au-delà de 1 000 messages par
+    mois. Sans cette lecture, le bot serait muet sur WhatsApp et rien ne le dirait."""
+    if st.get("status") == "delivered":
+        pannes.noter("WhatsApp (paiement)", 200)
+    if st.get("status") != "failed":
+        return
+    for e in st.get("errors") or [{}]:
+        logger.error(f"wa non remis {e.get('code')}: {e.get('title')}")
+        if e.get("code") == _WA_PAIEMENT:
+            pannes.noter("WhatsApp (paiement)", _WA_PAIEMENT, "Meta ne remet plus nos réponses sur WhatsApp : "
+                         "vérifie le moyen de paiement dans le Billing Hub de Meta.")
+
+
 async def wa_text(to, text: str) -> bool:
     ok = True
     for part in split_message(text, 4000):   # découpe au lieu de tronquer

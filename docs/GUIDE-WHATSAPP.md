@@ -170,10 +170,16 @@ Quand tu es prêt à ouvrir à tout le monde :
 
 ## Coûts
 
-- **Conversations initiées par l'utilisateur** (les 24 h qui suivent son 1er message) : **gratuites** en
-  quantité illimitée sur le tier gratuit Meta.
-- **Notifications proactives** (>24 h) : payantes via templates, ~0,01–0,05 € par message selon le pays.
-  1 000 premières conversations d'entreprise/mois **gratuites** (tier Meta 2024+).
+Règles en vigueur depuis le **1er octobre 2026**, lues sur la page de Meta le 25/12/2026 :
+
+- **Réponses du bot** (messages libres, dans les 24 h après le dernier message de la personne) : **1 000 gratuites
+  par mois et par numéro**, comptées par message remis. Une réponse coupée en trois compte trois fois. Le compteur
+  repart à zéro chaque mois.
+- **Au-delà, sans moyen de paiement enregistré, Meta ne remet plus les messages** : le bot devient muet sur
+  WhatsApp jusqu'au mois suivant. Le moyen de paiement s'ajoute dans le Billing Hub de Meta. Le bot
+  alerte l'administrateur si Meta signale un problème de paiement (v4.79).
+- **Après 24 h sans message de la personne** : seulement un modèle approuvé par Meta. Un modèle marketing
+  est payant, au tarif du pays.
 - Pour tes tests : **0 €** tant que tu restes sur le numéro de test avec ta whitelist.
 
 Voir : https://developers.facebook.com/docs/whatsapp/pricing

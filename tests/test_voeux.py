@@ -49,6 +49,7 @@ def monde(monkeypatch):
     monkeypatch.setattr(main.asyncio, "sleep", lambda s: vrai_dormir(0))
     monkeypatch.setattr(main, "datetime", _Horloge)
     monkeypatch.setattr(main, "send_message", _envoi)
+    monkeypatch.setattr(main, "wa_text", _envoi)
     monkeypatch.setattr(main, "tg_prenom", _prenom)
     monkeypatch.setattr(main, "TELEGRAM_TOKEN", "x")
     monkeypatch.setattr(main, "_ADMIN_IDS", {ADMIN})
@@ -146,7 +147,7 @@ def test_un_redemarrage_en_plein_envoi_ne_double_rien(monde, monkeypatch):
     monkeypatch.setattr(main, "_souhaiter", _coupe)
     v = voeux.du_jour(NOEL)
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(main._envoyer_voeux(v, main._destinataires_voeux(v), {"user_id": ADMIN, "chat_id": ADMIN}))
+        asyncio.run(main._envoyer_voeux(v, main._destinataires_voeux(v)[0], {"user_id": ADMIN, "chat_id": ADMIN}))
     monkeypatch.setattr(main, "_souhaiter", vrai)
     asyncio.run(main._proposer_voeux())
     assert "Destinataires : *2*" in _recu(monde, ADMIN)[-1]
@@ -372,6 +373,108 @@ def test_la_recherche_ne_porte_plus_sur_annee(_sans_ia_ni_recherche):  # noqa: F
 def test_un_inconnu_qui_souhaite_noel_est_accueilli():
     msg, _ = asyncio.run(main.process_text_message(_neuf("77"), "Joyeux Noël"))
     assert "NexMove" in msg and not msg.startswith("Merci beaucoup")
+
+
+# ── WhatsApp d'abord (demande du Propriétaire, 25/12/2026) ────────────────────────────────────
+def _wa(uid, heures, **plus):
+    """Quelqu'un sur WhatsApp, dont le dernier message reçu date de `heures`."""
+    return _membre(uid, channel="whatsapp", dernier_recu=(NOEL - timedelta(hours=heures)).isoformat(), **plus)
+
+
+def test_whatsapp_recoit_dans_les_24_heures_et_en_premier(monde):
+    monde.ajoute(_membre("1"), _wa("22900000001", 2), _wa("22900000002", 22.9), _wa("22900000003", 23.1), _wa("22900000004", 200))
+    msg, _ = _commande("/voeux")
+    assert "Destinataires : *3* (WhatsApp 2 · Telegram 1)" in msg and "Non joignables sur WhatsApp : 2." in msg
+    _commande("/voeux envoyer")
+    assert [c for c, _, _ in monde.envois] == ["22900000001", "22900000002", "1", ADMIN]
+    assert "Reçus : *3*, dont 0 avec le prénom · Non remis : 0\nWhatsApp 2 · Telegram 1" in _recu(monde, ADMIN)[0]
+    _commande("/voeux envoyer")
+    assert len(_recu(monde, "22900000001")) == 1
+
+
+def test_qui_ecrit_plus_tard_dans_la_journee_est_repris(monde):
+    monde.ajoute(_wa("22900000001", 60))
+    msg, s = _commande("/voeux envoyer")
+    assert "plus personne" in msg and "Non joignables sur WhatsApp : 1." in msg and not s.get("_kb_options")
+    monde.sessions["22900000001"]["dernier_recu"] = NOEL.isoformat()
+    _commande("/voeux envoyer")
+    assert len(_recu(monde, "22900000001")) == 1
+
+
+def test_une_fenetre_fermee_pendant_lenvoi_est_respectee(monde):
+    monde.ajoute(_wa("22900000001", 60))
+    assert asyncio.run(main._souhaiter(_wa("22900000001", 2), voeux.du_jour(NOEL))) is None and not monde.envois
+
+
+@pytest.mark.parametrize("champs,ouverte", [
+    ({"derniere_activite": 5}, True), ({"derniere_activite": 30}, False), ({"created_at": 5}, True), ({}, False),
+    # L'heure du message reçu passe avant l'activité : c'est elle que Meta compte.
+    ({"dernier_recu": 30, "derniere_activite": 1}, False), ({"dernier_recu": 1, "derniere_activite": 30}, True)])
+def test_la_fenetre_se_lit_aussi_sur_un_compte_davant(monde, champs, ouverte):
+    s = {"channel": "whatsapp", **{c: (NOEL - timedelta(hours=h)).isoformat() for c, h in champs.items()}}
+    assert main._fenetre_ouverte(s) is ouverte
+    assert main._fenetre_ouverte({**s, "channel": "telegram"})
+
+
+def test_un_numero_whatsapp_ne_part_jamais_chez_telegram(monde):
+    """Telegram pourrait répondre par le prénom d'un inconnu. Le nom affiché vient de WhatsApp."""
+    monde.comptes = {"22900000001": "Inconnu", "22900000002": "Inconnu", "22900000003": "Inconnu"}
+    monde.ajoute(_wa("22900000001", 1, username="Awa"), _wa("22900000002", 1, username="Awa Tchibozo"),
+                 _wa("22900000003", 1, username="utilisateur", profil=_profil(nom="Awa TCHIBOZO")))
+    _commande("/voeux envoyer")
+    un, deux, trois = (_recu(monde, f"2290000000{n}")[0] for n in "123")
+    assert un.startswith("🎄 *Awa, joyeux Noël*") and trois.startswith("🎄 *Awa, joyeux Noël*")
+    assert deux.startswith("🎄 *Joyeux Noël*"), "rien ne dit lequel des deux est le prénom"
+
+
+@pytest.mark.parametrize("brut", [{"type": "text", "text": {"body": "/version"}},
+                                  {"type": "interactive", "interactive": {"button_reply": {"id": "act:aide"}}}])
+def test_un_message_ou_un_bouton_ouvre_la_fenetre(monde, brut):
+    monde.ajoute(_wa("22900000001", 60))
+    asyncio.run(main.route_incoming("whatsapp", "22900000001", "22900000001", "Awa", brut))
+    assert main._fenetre_ouverte(monde.sessions["22900000001"])
+
+
+def test_un_refus_annonce_apres_coup_par_meta_alerte_une_fois(monkeypatch):
+    """Meta répond 200, puis « failed » par le webhook. Sans moyen de paiement, WhatsApp se tait."""
+    import json
+    dits = []
+
+    class _Requete:
+        headers: dict = {}
+
+        def __init__(self, *statuts):
+            self.corps = json.dumps({"entry": [{"changes": [{"value": {"statuses": list(statuts)}}]}]}).encode()
+
+        async def body(self):
+            return self.corps
+    monkeypatch.setattr(main, "_meta_signature_ok", lambda *_: True)
+    monkeypatch.setattr(main.pannes, "_dire", dits.append)
+    main.cache.rendre(main.pannes._PREFIXE + "WhatsApp (paiement)")
+    main.pannes._DERNIERE_VERIF.pop("WhatsApp (paiement)", None)
+    refus = {"status": "failed", "errors": [{"code": 131042, "title": "x"}]}
+    trop_tard = {"status": "failed", "errors": [{"code": 131047, "title": "x"}]}
+    for statuts in ([trop_tard], [{"status": "failed"}], [{"status": "sent"}]):
+        assert asyncio.run(main.wa_webhook(_Requete(*statuts))) == {"ok": True}
+    assert not dits, "un refus propre à une personne n'est pas une panne"
+    asyncio.run(main.wa_webhook(_Requete(refus, refus)))
+    assert len(dits) == 1 and "Billing Hub" in dits[0] and "Code 131042" in dits[0]
+    asyncio.run(main.wa_webhook(_Requete({"status": "delivered"})))
+    assert len(dits) == 2 and "répond de nouveau" in dits[1]
+
+
+def test_un_parrain_sur_whatsapp_apprend_sa_recompense(monde, monkeypatch):
+    monde.ajoute(_wa("22900000001", 1))
+    par_ici = []
+
+    async def _wa_envoi(to, texte):
+        par_ici.append(to)
+        return True
+    monkeypatch.setattr(main, "wa_text", _wa_envoi)
+    monkeypatch.setattr(main.referral_store, "mark_completed", lambda uid: "22900000001")
+    monkeypatch.setattr(main.referral_store, "count_completed", lambda uid: main.REFERRAL_GOAL)
+    asyncio.run(main._activer_profil({"user_id": "5", "chat_id": "5", "profil": {}, "historique": []}))
+    assert par_ici == ["22900000001"] and not monde.envois
 
 
 # ── /stop : la famille ───────────────────────────────────────────────────────────────────────
