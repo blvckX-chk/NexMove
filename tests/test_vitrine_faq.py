@@ -10,6 +10,7 @@ schéma que le test d'orientation, qui a la même garantie pour la même raison.
 """
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -122,3 +123,12 @@ def test_la_vitrine_annonce_ce_que_le_produit_sait_vraiment_faire():
     src = PAGE.read_text(encoding="utf-8").lower()
     for mot in ("déjà closes", "réservées à une autre nationalité", "ce nombre augmente"):
         assert mot in src, mot
+
+
+def test_on_ne_dit_pas_que_les_donnees_restent_en_europe():
+    """Elles y sont STOCKÉES. Le texte des demandes part chez des fournisseurs d'IA américains : la page
+    confidentialité le dit, donc la vitrine et les affiches ne peuvent pas dire l'inverse (25/12/2026)."""
+    sources = [*RACINE.glob("web/*.html"), RACINE / "brand/tools/textes.json", RACINE / "README.md"]
+    fautifs = [p.name for p in sources
+               if re.search(r"données\s+(?:restent|ne quittent)", p.read_text(encoding="utf-8"), re.I)]
+    assert len(sources) > 5 and not fautifs, fautifs
