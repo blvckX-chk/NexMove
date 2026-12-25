@@ -1650,7 +1650,8 @@ def test_conversation_context(monkeypatch):
                     "preferences": {"objectif": "etudier", "pays_cibles": "France"},
                     "competences": {"techniques": ["Python"]}}}
     ctx = main._conversation_context(s)
-    assert "Awa" in ctx and "analysé" in ctx and "France" in ctx and "Bourse X" in ctx
+    assert "Awa" not in ctx and "Nom : déjà enregistré" in ctx, "le site promet que le nom ne part pas avec une question"
+    assert "analysé" in ctx and "France" in ctx and "Bourse X" in ctx
     assert "Python" in ctx
     # un profil vide signale ce qui manque
     monkeypatch.setattr(main.opp_store, "list_candidatures", lambda uid: [])

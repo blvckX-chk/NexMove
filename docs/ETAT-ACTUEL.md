@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.85** · 25 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.86** · 25 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,7 +39,7 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 18 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
+| Modules Python | 19 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
 | Taille | ~27 000 lignes au total, dont **~19 600 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 25 tables |
 | Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. L'ordre dépend de la tâche. CV, lettres, projets : **Tchavi d'abord**, puis OpenRouter, puis les gratuits. Images : Tchavi, puis Gemini. Conseil et conversation : Gemini d'abord (`SMART_LEAD_PROVIDER`), puis Cerebras → Groq → OpenRouter → Tchavi. Petites tâches : Cerebras → Groq → Gemini → OpenRouter → Tchavi. Un compte gratuit n'utilise ni Tchavi ni OpenRouter ; un testeur, si |
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **2680**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Tests | **2712**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 75, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -605,8 +605,9 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
   chaque fournisseur figure au tableau, et le lieu de stockage est renseigné — serveur loué
   chez Contabo, **dans l'Union européenne** (relevé sur le panneau Contabo le 26/11/2026).
   Le stockage est européen, le traitement par les modèles est américain. **Corrigé le 25/12/2026** : cette
-  page disait que ces modèles ne reçoivent jamais l'identité de la personne. C'est faux pour un CV, qui part
-  en entier au fournisseur qui l'analyse, nom et coordonnées compris. **Le site porte la même phrase fausse** : à corriger avant la prochaine fusion.
+  page et le site disaient que ces modèles ne reçoivent jamais l'identité de la personne. C'était faux pour un
+  CV. Depuis la v4.86, l'e-mail et le téléphone sont retirés du texte d'un CV avant l'envoi ; le nom part avec le
+  CV et avec les documents rédigés à ce nom, et le site le dit. Une photo de CV part telle quelle.
 - **À vérifier par le Propriétaire : la clé Gemini est-elle rattachée à une facturation ?** Sur l'offre
   gratuite, Google peut lire et réutiliser ce qu'on lui envoie, et demande de ne pas y mettre de données
   personnelles (conditions de l'API Gemini, « Unpaid Services », lues le 25/12/2026). Un CV en est une.

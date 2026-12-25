@@ -42,6 +42,7 @@ from documents import (
     compress_image, compress_pdf, extract_text_docx, extract_text_image, extract_text_pdf,
     images_to_pdf, merge_pdfs, pdf_to_b64, pdf_to_images_zip, split_pdf)
 import journal
+from coordonnees import CONSIGNE as COORDONNEES_CONSIGNE, Masque
 
 logger = journal.installer()
 
@@ -62,7 +63,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.85"
+VERSION         = "4.86"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -2090,10 +2091,13 @@ async def _answer_doc_followup(session: dict, t: str) -> str:
               "conseils concrets, du plus important au moins important, chacun illustré par un exemple tiré du "
               "document (« avant → après »). Réponds DIRECTEMENT : pas de menu, pas de liste d'options, ne lance "
               "aucun questionnaire, ne redemande pas le document. Aère : une idée par ligne.")
-    user = (f"DOCUMENT ({d.get('kind', 'document')}) — texte lu :\n{d.get('text') or '(non transcrit)'}\n\n"
+    # Le CV seulement : dans une annonce, l'adresse du recruteur est ce qui trahit une arnaque.
+    masque = Masque()
+    lu = masque.cacher(d.get("text")) if d.get("kind") == "cv" else d.get("text")
+    user = (f"DOCUMENT ({d.get('kind', 'document')}) — texte lu :\n{lu or '(non transcrit)'}\n\n"
             f"TON ANALYSE PRÉCÉDENTE :\n{d.get('summary') or '(aucune)'}\n\n"
             f"DIALOGUE RÉCENT :\n{_recent_dialogue(session, 4)}\n\nNOUVEAU MESSAGE : {t}")
-    rep = await _gen_text(system, user, max_tokens=900, temperature=0.35, tier="smart")
+    rep = masque.rendre(await _gen_text(system, user, max_tokens=900, temperature=0.35, tier="smart"))
     return rep or ("Je n'arrive pas à générer le retour pour l'instant. Renvoie le document et je reprends "
                    "l'analyse tout de suite.")
 
@@ -5028,9 +5032,10 @@ async def _cvbuild_finish(session: dict) -> tuple[str, dict]:
                   '"experience":[{"poste":"","organisation":"","type":"","duree":"","missions":[]}],'
                   '"competences":{"techniques":[],"outils":[],"soft_skills":[]},'
                   '"bilan":{"forces":["..."],"axes":["..."],"pistes":["..."]},"niveau_global":"junior|mid|senior","resume_profil":""}')
-        profil = await build_profile_consensus(
-            system, f"Infos utilisateur :\n{raw}\n\nSchéma JSON attendu : {schema}",
-            source_text=raw, temperature=0.2, max_tokens=1500)
+        masque = Masque()
+        profil = masque.completer(masque.rendre(await build_profile_consensus(
+            system, f"Infos utilisateur :\n{masque.cacher(raw)}{COORDONNEES_CONSIGNE}\n\nSchéma JSON attendu : {schema}",
+            source_text=raw, temperature=0.2, max_tokens=1500)))
     except Exception as e:
         logger.error(f"[cvbuild] structuration: {e}")
     if not isinstance(profil, dict) or not (profil.get("identite") or {}).get("nom"):
@@ -5516,9 +5521,9 @@ def _conversation_context(session: dict) -> str:
     comp = profil.get("competences", {}) or {}
     skills = [s for s in (comp.get("techniques", []) + comp.get("outils", [])) if isinstance(s, str)][:6]
     lignes = []
-    nom = (ident.get("nom") or "").strip()
-    if nom and nom not in ("—", "-"):
-        lignes.append(f"- Prénom/nom : {nom}")
+    if (ident.get("nom") or "").strip() not in ("", "—", "-"):
+        # Le nom ne part pas : le site s'y engage, et il ne change rien au conseil.
+        lignes.append("- Nom : déjà enregistré (il ne t'est pas montré, ne le redemande pas)")
     lignes.append(f"- CV : {'analysé' if session.get('cv_parsed') else 'pas encore envoyé'}")
     if prefs.get("objectif"):
         lignes.append(f"- Objectif : {prefs['objectif']}")
@@ -10935,19 +10940,20 @@ async def _cmd_comment_postuler(session: dict, t: str, low: str, now: str) -> Op
         else:
             ident = profil.get("identite", {}) or {}
             forces = ", ".join((profil.get("bilan", {}) or {}).get("forces", [])[:3])
+            masque = Masque()
+            _joindre = f"email={ident.get('email', '')}, tel : {ident.get('telephone', '')}"
             system = ("Tu es " + CONSEILLER_PERSONA + " Tu expliques TRÈS concrètement comment postuler à une "
                       "offre précise et tu rédiges un e-mail de candidature prêt à copier-coller, personnalisé "
                       "avec le profil (sans crochets à remplir sauf si vraiment indispensable). Réponds en JSON uniquement.")
             prompt = (f"Offre visée: {cible}\n"
-                      f"Profil: nom={ident.get('nom','')}, email={ident.get('email','')}, "
-                      f"tel={ident.get('telephone','')}, localisation={ident.get('localisation','')}, "
+                      f"Profil: nom={ident.get('nom','')}, {masque.cacher(_joindre)}, localisation={ident.get('localisation','')}, "
                       f"points_forts={forces}, resume={profil.get('resume_profil','')}\n\n"
                       'JSON: {"mode":"email|formulaire|plateforme","destinataire":"adresse e-mail si plausible/connue sinon vide",'
                       '"objet":"objet de l\'e-mail","message":"corps de l\'e-mail, 6-10 lignes, personnalisé, prêt à envoyer",'
                       '"champs":["champs d\'un formulaire à préparer"],"pieces":["CV adapté","lettre de motivation"],'
                       '"etapes":["étape 1","étape 2","étape 3"],"conseil":"un conseil clé"}')
             try:
-                r = await call_groq(system, prompt, temperature=0.3, max_tokens=900)
+                r = masque.rendre(await call_groq(system, prompt, temperature=0.3, max_tokens=900))
                 if used_credit:
                     pass
                 else:
@@ -12327,9 +12333,10 @@ async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
               "(ex. « CV Moderne », « Français Simple Moderne », « Bleu », « Resume Template »), ni un intitulé "
               "de poste, ni un nom de fichier. Si le vrai nom n'est pas clair, laisse identite.nom vide. "
               "Réponds en JSON uniquement.")
+    masque = Masque()
     prompt = f"""Analyse ce document:
 {{"est_cv":true,"raison_rejet":"","identite":{{"nom":"","email":"","telephone":"","localisation":"","linkedin":"","github":"","langues":[]}},"formation":[{{"diplome":"","domaine":"","etablissement":"","ville":"","pays":"","annee":""}}],"competences":{{"techniques":[],"securite":[],"outils":[],"frameworks":[],"soft_skills":[]}},"experience":[{{"poste":"","organisation":"","type":"","duree":"","date_debut":"","date_fin":"","localisation":"","missions":[]}}],"projets":[{{"nom":"","description":"","technologies":[],"url":""}}],"certifications":[],"preferences":{{"types_opportunite":["emploi","bourse","fellowship"],"niveau":"professionnel","langues_opportunite":["fr","en"],"delai_min_jours":14,"mots_cles":[],"geographie":[]}},"bilan":{{"forces":["..."],"axes":["..."],"pistes":["..."]}},"niveau_global":"junior|mid|senior","resume_profil":""}}
-Document: {cv_text[:6000]}"""
+Document: {masque.cacher(cv_text[:6000])}{COORDONNEES_CONSIGNE}"""
     if profil_from_vision:
         profil = profil_from_vision   # analyse vision directe (image) : pas de deuxième appel LLM
     else:
@@ -12343,8 +12350,8 @@ Document: {cv_text[:6000]}"""
         else:
             try:
                 # Consensus multi-modèles pour la DÉFINITION du profil (panel+juge payant / vote gratuit).
-                profil = await build_profile_consensus(system, prompt, source_text=cv_text[:6000],
-                                                       temperature=0.1, max_tokens=3500)
+                profil = masque.completer(masque.rendre(await build_profile_consensus(
+                    system, prompt, source_text=cv_text[:6000], temperature=0.1, max_tokens=3500)))
             except Exception as e:
                 # 20/12/2026 — un testeur a reçu ce message, et l'a publié en capture. Deux défauts,
                 # pas un :
@@ -12359,8 +12366,8 @@ Document: {cv_text[:6000]}"""
                 logger.warning(f"[cv] analyse LLM échouée, second essai dans {CV_ANALYSE_RETRY_PAUSE_S} s : {e}")
                 try:
                     await asyncio.sleep(CV_ANALYSE_RETRY_PAUSE_S)
-                    profil = await build_profile_consensus(system, prompt, source_text=cv_text[:6000],
-                                                           temperature=0.1, max_tokens=3500)
+                    profil = masque.completer(masque.rendre(await build_profile_consensus(
+                        system, prompt, source_text=cv_text[:6000], temperature=0.1, max_tokens=3500)))
                     logger.info("[cv] analyse LLM réussie au second essai")
                 except Exception as e2:
                     logger.error(f"[cv] analyse LLM échouée deux fois: {e2}")
@@ -12379,7 +12386,8 @@ Document: {cv_text[:6000]}"""
             if profil_from_vision:
                 retry = await analyze_cv_image_vision(pdf_bytes, mime, max_tokens=6000)
             else:
-                retry = await call_groq(system, prompt, temperature=0.1, max_tokens=6000)
+                retry = masque.completer(masque.rendre(
+                    await call_groq(system, prompt, temperature=0.1, max_tokens=6000)))
             if isinstance(retry, dict) and retry and not _profil_looks_truncated(retry):
                 profil = retry
         except Exception as e:
@@ -13274,10 +13282,11 @@ async def parse_cv(file: UploadFile = File(...), user_id: str = Form("unknown"),
     if not cv_text.strip():
         raise HTTPException(422, "PDF vide ou scanné sans OCR.")
     system = "Tu es expert en analyse de CV. JSON uniquement."
+    masque = Masque()
     prompt = f"""Analyse ce CV:
 {{"identite":{{"nom":"","email":"","telephone":"","localisation":"","linkedin":"","langues":[]}},"formation":[{{"diplome":"","domaine":"","etablissement":"","annee":""}}],"competences":{{"techniques":[],"securite":[],"outils":[],"soft_skills":[]}},"experience":[{{"poste":"","organisation":"","duree":"","missions":[]}}],"certifications":[],"preferences":{{"types_opportunite":["emploi","bourse"],"niveau":"professionnel","langues_opportunite":["fr","en"],"delai_min_jours":14,"mots_cles":[],"geographie":[]}},"niveau_global":"junior|mid|senior","resume_profil":""}}
-CV: {cv_text[:6000]}"""
-    profil = await call_groq(system, prompt, temperature=0.1, max_tokens=3500)
+CV: {masque.cacher(cv_text[:6000])}{COORDONNEES_CONSIGNE}"""
+    profil = masque.completer(masque.rendre(await call_groq(system, prompt, temperature=0.1, max_tokens=3500)))
     return {"success": True, "user_id": user_id, "profil": profil, "parsed_at": datetime.now(timezone.utc).isoformat()}
 
 @app.post("/api/generate-documents")

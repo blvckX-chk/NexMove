@@ -2,6 +2,28 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.86 — L'e-mail et le téléphone d'un CV ne partent plus aux modèles d'IA
+
+**Le site promettait ce que le code ne faisait pas.** La politique de confidentialité et la page « Comment ça
+marche » disaient que les modèles d'IA ne reçoivent « jamais ton identité » et que rien ne part avec « ton nom ».
+Un CV partait en entier, avec le nom, l'adresse e-mail et le téléphone, chez trois fournisseurs à la fois. Le nom
+accompagnait aussi chaque question posée au conseiller.
+
+- **Les coordonnées restent chez nous** (`api/coordonnees.py`). Avant l'envoi, chaque adresse et chaque numéro d'un
+  CV est remplacé par un repère ; il est remis dans la réponse. Cela vaut pour la lecture du CV, les questions
+  posées ensuite sur ce CV, le CV construit question par question et `/commentpostuler`.
+- **Un champ que le modèle laisse vide est rempli** avec l'adresse ou le numéro lus dans le CV, sauf ceux qui
+  suivent le mot « Références » : ce sont ceux de quelqu'un d'autre.
+- **Le nom ne part plus avec chaque question.** Le conseiller sait seulement qu'il est enregistré. Il ne peut donc
+  plus appeler la personne par son nom dans une réponse libre.
+- **Le site dit ce qui part** : le nom, avec un CV ou un document rédigé à ce nom ; une photo et un message vocal,
+  tels quels. La transcription des messages vocaux par Google manquait au tableau, elle y est.
+
+Ce qui n'est pas couvert : une photo de CV, un numéro écrit d'une façon inhabituelle, ce que la personne tape
+elle-même dans un message, l'adresse postale et les liens. Dans une annonce, l'adresse du recruteur reste
+visible : c'est elle qui trahit une arnaque. L'effet sur la qualité de lecture d'un CV n'a pas été mesuré avec de
+vrais modèles, faute de clé dans l'environnement de travail.
+
 ## v4.85 — Les documents sortent de `main.py`
 
 Premier bloc du découpage annoncé par l'audit. Lire un CV ou une photo, écrire les CV et les lettres, assembler,
