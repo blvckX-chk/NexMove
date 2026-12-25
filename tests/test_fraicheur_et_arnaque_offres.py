@@ -11,6 +11,7 @@ from datetime import date
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import dates
 import main
 
 AUJ = date(2026, 12, 14)
@@ -49,29 +50,29 @@ OUVERTES = [
 
 
 def test_les_offres_expirees_sont_reconnues():
-    rates = [c for c in PASSEES if not main._deadline_is_past(c, AUJ)]
+    rates = [c for c in PASSEES if not dates._deadline_is_past(c, AUJ)]
     assert not rates, rates
 
 
 def test_aucune_offre_encore_ouverte_nest_ecartee():
     """L'erreur chère est ici : écarter une offre valable la fait disparaître sans bruit,
     et personne ne le saura jamais."""
-    jetees = [c for c in OUVERTES if main._deadline_is_past(c, AUJ)]
+    jetees = [c for c in OUVERTES if dates._deadline_is_past(c, AUJ)]
     assert not jetees, jetees
 
 
 def test_le_point_des_abreviations_ne_casse_plus_la_lecture():
     """« 17 nov. 2026 » et « 17 nov 2026 » doivent se lire pareil : seul un point les
     sépare, et c'est lui qui laissait passer les offres périmées de matchworks."""
-    assert main._deadline_is_past("17 nov. 2026", AUJ)
-    assert main._deadline_is_past("17 nov 2026", AUJ)
+    assert dates._deadline_is_past("17 nov. 2026", AUJ)
+    assert dates._deadline_is_past("17 nov 2026", AUJ)
 
 
 def test_la_forme_anglaise_met_le_jour_apres_le_mois():
     """« November 17, 2026 » n'était pas lue du tout — la forme française attend le jour
     AVANT le mois."""
-    assert main._deadline_is_past("November 17, 2026", AUJ)
-    assert not main._deadline_is_past("November 17, 2027", AUJ)
+    assert dates._deadline_is_past("November 17, 2026", AUJ)
+    assert not dates._deadline_is_past("November 17, 2027", AUJ)
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -162,51 +163,50 @@ def test_plusieurs_echeances_une_offre_nest_close_que_si_toutes_sont_passees():
     échéances sur trois étaient encore ouvertes."""
     t = ("Deadlines depends on the categories, 27 November 2026, 5 January 2027, "
          "12 January 2027.")
-    assert main._lit_dates_limite(t) == [date(2026, 11, 27), date(2027, 1, 5), date(2027, 1, 12)]
-    assert not main._deadline_is_past(t, AUJ)
+    assert dates._lit_dates_limite(t) == [date(2026, 11, 27), date(2027, 1, 5), date(2027, 1, 12)]
+    assert not dates._deadline_is_past(t, AUJ)
     # Et pour le compte à rebours, c'est la PROCHAINE encore attrapable qui compte.
-    assert main._deadline_days_left(t, AUJ) == (date(2027, 1, 5) - AUJ).days
+    assert dates._deadline_days_left(t, AUJ) == (date(2027, 1, 5) - AUJ).days
 
 
 def test_toutes_les_echeances_passees_ferme_bien_loffre():
     t = "Deadline: Stage one: June 26, 2026; Stage Two - August 17, 2026"
-    assert main._deadline_is_past(t, AUJ)
-    assert main._deadline_days_left(t, AUJ) is None
+    assert dates._deadline_is_past(t, AUJ)
+    assert dates._deadline_days_left(t, AUJ) is None
 
 
 def test_la_fin_de_mois_est_celle_du_calendrier_pas_le_28():
     """« 31 décembre » ramené au 28 déclarerait l'offre close trois jours trop tôt."""
-    assert main._lit_dates_limite("Date limite : 31 décembre 2026") == [date(2026, 12, 31)]
-    assert main._lit_dates_limite("Deadline: 30 April 2027") == [date(2027, 4, 30)]
+    assert dates._lit_dates_limite("Date limite : 31 décembre 2026") == [date(2026, 12, 31)]
+    assert dates._lit_dates_limite("Deadline: 30 April 2027") == [date(2027, 4, 30)]
     # Un 30 février n'existe pas : on prend le dernier jour réel, on ne lève pas.
-    assert main._lit_dates_limite("Date limite : 30 février 2027") == [date(2027, 2, 28)]
+    assert dates._lit_dates_limite("Date limite : 30 février 2027") == [date(2027, 2, 28)]
     # Sans jour, le mois court jusqu'à son dernier jour : on laisse sa chance à l'offre.
-    assert main._lit_dates_limite("Clôture en janvier 2027") == [date(2027, 1, 31)]
+    assert dates._lit_dates_limite("Clôture en janvier 2027") == [date(2027, 1, 31)]
 
 
 def test_un_poste_ouvert_a_tous_nempeche_plus_de_voir_la_date():
     """« ouvert » servait de veto absolu : une offre périmée qui disait « poste ouvert à
     tous » passait pour vivante. Le mot ne compte plus que si AUCUNE date n'a été lue."""
-    assert main._deadline_is_past("Poste ouvert à tous. Date limite : 15 mai 2026", AUJ)
+    assert dates._deadline_is_past("Poste ouvert à tous. Date limite : 15 mai 2026", AUJ)
     # Sans date, le doute profite toujours à l'offre.
-    assert not main._deadline_is_past("Poste ouvert à tous.", AUJ)
+    assert not dates._deadline_is_past("Poste ouvert à tous.", AUJ)
 
 
 def test_rolling_a_le_dernier_mot_meme_avec_une_date_dans_le_texte():
     """« rolling admissions » veut dire qu'il n'y a pas d'échéance : aucune date citée
     ailleurs dans la page n'en devient une."""
     t = "Rolling admissions. Programme launched in March 2024."
-    assert main._lit_dates_limite(t) == []
-    assert not main._deadline_is_past(t, AUJ)
+    assert dates._lit_dates_limite(t) == []
+    assert not dates._deadline_is_past(t, AUJ)
 
 
 def test_les_deux_fonctions_lisent_la_meme_chose():
     """Le garde-fou qui compte : l'analyse des dates était écrite DEUX FOIS, et j'ai corrigé
     deux trous dans une copie seulement. Le bot savait alors qu'une offre était périmée mais
     ne savait plus compter les jours d'une offre ouverte. Un seul lecteur, désormais."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    deb = src.index("def _deadline_is_past(")
-    fin = src.index("def _rank_urgent(")
-    corps = src[deb:fin]
+    src = (RACINE / "api" / "dates.py").read_text(encoding="utf-8")
+    corps = src[src.index("def _deadline_is_past("):]
+    assert "def _deadline_days_left(" in corps
     assert corps.count("_lit_dates_limite(") == 2, "les deux fonctions passent par le lecteur unique"
     assert "_FR_MONTHS.get(" not in corps, "aucune des deux ne réanalyse les dates elle-même"

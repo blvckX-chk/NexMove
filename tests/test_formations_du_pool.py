@@ -14,6 +14,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import db
+import catalogue
+import collecte
 import main
 
 
@@ -44,7 +46,7 @@ def _demande(monkeypatch, texte):
         raise AssertionError(f"lecture en direct de {source['url']} pendant que la personne attend")
     monkeypatch.setattr(main, "tavily_search", _web)
     monkeypatch.setattr(main, "call_groq", _modele)
-    monkeypatch.setattr(main, "lire_source", _interdit)
+    monkeypatch.setattr(collecte, "lire_source", _interdit)
     s = {"user_id": "u1", "chat_id": "1", "channel": "telegram", "etape": "ACTIF",
          "onboarding_complete": True, "historique": [], "profil": {"preferences": {}}}
     msg, _ = asyncio.run(main.process_text_message(s, texte))
@@ -94,9 +96,9 @@ def _lire_fun(monkeypatch, objets):
     class _Client:
         async def get(self, u, **k):
             return _Rep()
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    src = next(s for s in main.SOURCE_CATALOG if "fun-mooc.fr" in s["url"])
-    return asyncio.run(main.lire_source(src))
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    src = next(s for s in catalogue.SOURCE_CATALOG if "fun-mooc.fr" in s["url"])
+    return asyncio.run(collecte.lire_source(src))
 
 
 def _fun(n, etat=0, **plus):

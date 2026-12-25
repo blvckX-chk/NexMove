@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.86** · 25 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.87** · 25 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,15 +39,15 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 19 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
-| Taille | ~27 000 lignes au total, dont **~19 600 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 22 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `collecte.py` (lire une source, quel que soit son format), `catalogue.py` (les sources, et la raison de chaque refus), `dates.py` (lire une date limite), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
+| Taille | ~27 000 lignes au total, dont **~16 600 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 25 tables |
 | Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. L'ordre dépend de la tâche. CV, lettres, projets : **Tchavi d'abord**, puis OpenRouter, puis les gratuits. Images : Tchavi, puis Gemini. Conseil et conversation : Gemini d'abord (`SMART_LEAD_PROVIDER`), puis Cerebras → Groq → OpenRouter → Tchavi. Petites tâches : Cerebras → Groq → Gemini → OpenRouter → Tchavi. Un compte gratuit n'utilise ni Tchavi ni OpenRouter ; un testeur, si |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **2712**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
+| Tests | **2728**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 75, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -90,7 +90,7 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**180 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **171 actives** et 9 derrière une
+**180 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **171 actives** et 9 derrière une
 variable d'environnement. Par type, **sources actives** : **111 emplois**, 27 bourses,
 16 formations (dont 7 pages d'une même plateforme, FUN-MOOC), 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 1 stage.
 Par portée : 5 locales, 121 mixtes, 45 purement
@@ -363,7 +363,7 @@ chemin — un non, pas un obstacle. `api.coursera.org` : l'API répond parfaitem
 `robots.txt` l'interdit aussi. `anpe.bj` (503), `emploibenin.com` (403), `fr.indeed.com`
 (conditions d'utilisation).
 Tous restent atteignables par la recherche web. La liste complète des refus, chacun avec sa
-raison relevée, est dans `api/main.py`, juste après `SOURCE_CATALOG`.
+raison relevée, est dans `api/catalogue.py`, juste après `SOURCE_CATALOG`.
 
 À ne pas confondre : **`emploisbenin.bj` est VIVANT et déclaré** depuis le 11/12/2026. Le refus
 de novembre portait sur `emploibenin.com`, un autre site.
@@ -589,7 +589,7 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~18 700 lignes (19 600 avant la v4.85) : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~16 600 lignes (19 600 avant la v4.85) : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne

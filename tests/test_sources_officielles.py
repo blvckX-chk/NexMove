@@ -12,6 +12,9 @@ from datetime import date
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import catalogue
+import collecte
+import dates
 import main
 import sources_officielles as so
 
@@ -154,10 +157,10 @@ def test_campusbourses_ecarte_les_programmes_clos():
 
 
 def test_chaque_source_a_un_lecteur_et_les_officielles_se_nomment():
-    lecteurs = {"rss", "html", "json", "onu", "sitemap", "campusbourses", "oracle", *main._LECTEURS_SIMPLES}
-    officielles = [s for s in main.SOURCE_CATALOG if s.get("officiel")]
+    lecteurs = {"rss", "html", "json", "onu", "sitemap", "campusbourses", "oracle", *collecte._LECTEURS_SIMPLES}
+    officielles = [s for s in catalogue.SOURCE_CATALOG if s.get("officiel")]
     assert len(officielles) >= 33
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         assert (s.get("kind") or "rss") in lecteurs, s["url"]
     for s in officielles:
         assert s.get("organisme"), s["url"]
@@ -167,23 +170,23 @@ def test_chaque_source_a_un_lecteur_et_les_officielles_se_nomment():
 def test_une_source_officielle_en_panne_narrete_pas_la_collecte(monkeypatch):
     async def casse(url, delai=30.0):
         return "<html>maintenance</html>"
-    monkeypatch.setattr(main, "_corps", casse)
+    monkeypatch.setattr(collecte, "_corps", casse)
     for kind in ("onu", "sitemap", "campusbourses", "oracle"):
         s = {"url": "https://exemple.test/x", "kind": kind, "motif": r"/job/([^/]+)/\d+", "site": "CX_1"}
-        assert asyncio.run(main.lire_source(s)) == [], kind
+        assert asyncio.run(collecte.lire_source(s)) == [], kind
 
 
 def test_les_sondes_lisent_comme_la_production():
     """Six copies du choix de lecteur, dont une oubliait `base_liens` : elle lisait l'ANIP autrement."""
     for nom in ("sonde-sources", "sonde-candidats", "sonde-eligibilite"):
         texte = (RACINE / "scripts" / f"{nom}.py").read_text(encoding="utf-8")
-        assert "main.lire_source" in texte and "main.fetch_json_listing" not in texte, nom
+        assert "collecte.lire_source" in texte and "collecte.fetch_json_listing" not in texte, nom
 
 
 # ── Échéance lue dans l'article entier ────────────────────────────────────────────────────
 
 def test_echeance_du_corps_une_seule_date_ou_rien():
-    f = main._echeance_du_corps
+    f = dates._echeance_du_corps
     assert f("Bourse 2027", "Long texte. Date limite : vendredi 8 janvier 2027 à minuit.") == "2027-01-08"
     assert f("Bourse", "Date limite : 8 janvier 2027. Clôture : 12 février 2027.") == ""
     assert f("Top 10 Scholarships", "Deadline: 8 January 2027") == ""

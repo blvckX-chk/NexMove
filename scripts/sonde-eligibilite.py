@@ -32,25 +32,27 @@ sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("TELEGRAM_TOKEN", "sonde")
 os.environ.setdefault("OPENROUTER_API_KEY", "sonde")
 
+import catalogue
+import collecte
 import main   # le chemin sys.path doit être posé avant cet import (E402 n'est pas activé)
 
 
 async def _lire(s: dict) -> list:
     """Lit une source avec SON lecteur. Une erreur n'arrête pas la sonde : on compte ce qu'on a."""
     try:
-        return await main.lire_source(s)
+        return await collecte.lire_source(s)
     except Exception as e:
         print(f"   (illisible : {s['url']} — {e})", file=sys.stderr)
         return []
 
 
 async def run(pays: str, limite: int, graine: int, types: str = "") -> int:
-    srcs = [s for s in main.SOURCE_CATALOG if main._source_active(s)]
+    srcs = [s for s in catalogue.SOURCE_CATALOG if catalogue._source_active(s)]
     if types:
         voulus = {t.strip() for t in types.split(",") if t.strip()}
-        inconnus = voulus - set(main.TYPES_DE_SOURCE)
+        inconnus = voulus - set(catalogue.TYPES_DE_SOURCE)
         if inconnus:
-            print(f"type(s) inconnu(s) : {sorted(inconnus)} — connus : {main.TYPES_DE_SOURCE}")
+            print(f"type(s) inconnu(s) : {sorted(inconnus)} — connus : {catalogue.TYPES_DE_SOURCE}")
             return 2
         srcs = [s for s in srcs if s.get("type") in voulus]
     if limite and limite < len(srcs):

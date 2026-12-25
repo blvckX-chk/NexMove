@@ -2,6 +2,22 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.87 — La collecte des offres sort de `main.py`
+
+Trois modules de plus, et `main.py` passe de 18 700 à 16 600 lignes (19 600 avant la v4.85).
+
+- **`collecte.py`** lit une source, quel que soit son format, et rend des annonces. Il n'écrit rien en base et ne
+  lit aucun profil : qui collecter d'abord et où ranger restent dans `main.py`.
+- **`catalogue.py`** contient les sources et la raison de chaque refus. Ajouter une source, c'est ajouter une ligne.
+- **`dates.py`** lit les dates limites et dit si une annonce est close.
+
+**Rien ne change pour les personnes.** Vérifié en enregistrant une fois les réponses de 189 lectures de sources,
+puis en les faisant relire par l'ancien code et par le nouveau : 6 378 offres, toutes identiques. 852 commandes
+rejouées sans une différence. ReliefWeb et Adzuna demandent une clé absente de l'environnement de travail : leurs
+lecteurs sont vérifiés par les tests, pas par cette comparaison.
+
+Un test nomme désormais, pour chaque module sorti, les autres modules qu'il a le droit d'importer.
+
 ## v4.86 — L'e-mail et le téléphone d'un CV ne partent plus aux modèles d'IA
 
 **Le site promettait ce que le code ne faisait pas.** La politique de confidentialité et la page « Comment ça

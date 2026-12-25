@@ -10,6 +10,9 @@ os.environ.setdefault("GEMINI_API_KEY", "")
 os.environ.setdefault("GROQ_API_KEY", "")
 
 import documents
+import catalogue
+import collecte
+import dates
 main = importlib.import_module("main")
 
 
@@ -122,12 +125,12 @@ def test_rss_regex_extrait_items_avec_ampersand_nu():
             "<item><title>Bourse R&D & Innovation</title><link>https://x/1</link></item>"
             "<item><title><![CDATA[PhD in AI]]></title><link>https://x/2</link></item>"
             "</channel></rss>")
-    items = main._rss_regex(feed)
+    items = collecte._rss_regex(feed)
     assert len(items) == 2
     assert items[0]["url"] == "https://x/1"
 
 def test_rss_regex_page_html_renvoie_vide():
-    assert main._rss_regex("<html><body>blocked</body></html>") == []
+    assert collecte._rss_regex("<html><body>blocked</body></html>") == []
 
 
 # ------------------ PDF : merge / split / images->PDF / compress ------------------
@@ -381,17 +384,17 @@ def test_guide_screenshot_vide_garde_fou(monkeypatch):
 
 # ------------------ Catalogue de sources + sélection adaptative (D2) ------------------
 def test_catalog_integrite():
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         assert s["scope"] in ("local", "intl", "both")
-        assert s["type"] in main.TYPES_DE_SOURCE
+        assert s["type"] in catalogue.TYPES_DE_SOURCE
         assert s["url"].startswith("http")
 
 def test_source_active_flag(monkeypatch):
     monkeypatch.delenv("ENABLE_RELIEFWEB", raising=False)
-    assert main._source_active({"url": "x"}) is True                     # pas de flag -> actif
-    assert main._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is False
+    assert catalogue._source_active({"url": "x"}) is True                     # pas de flag -> actif
+    assert catalogue._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is False
     monkeypatch.setenv("ENABLE_RELIEFWEB", "1")
-    assert main._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is True
+    assert catalogue._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is True
 
 def test_sources_for_profile_local_exclut_intl():
     urls = main._sources_for_profile({"objectif": "travailler", "pays_cibles": "Bénin"})
@@ -949,14 +952,14 @@ class _FakeClient:
         return _FakeResp(self._status, self._data)
 
 def _patch_http(monkeypatch, data, status=200):
-    monkeypatch.setattr(main, "http", lambda: _FakeClient(data, status))
+    monkeypatch.setattr(collecte, "http", lambda: _FakeClient(data, status))
 
 def test_fetch_remoteok_parse(monkeypatch):
     data = [{"legal": "notice, pas une offre"},
             {"position": "Dev Python", "company": "Acme", "url": "https://x/1",
              "description": "<p>Great job</p>", "tags": ["python"], "date": "2026-10-01"}]
     _patch_http(monkeypatch, data)
-    out = _run(main.fetch_remoteok())
+    out = _run(collecte.fetch_remoteok())
     assert len(out) == 1
     assert out[0]["url"] == "https://x/1" and out[0]["type"] == "emploi" and out[0]["scope"] == "both"
     assert "Dev Python" in out[0]["titre"] and "<" not in out[0]["resume"]
@@ -965,25 +968,25 @@ def test_fetch_remotive_parse(monkeypatch):
     data = {"jobs": [{"title": "Data Analyst", "company_name": "Beta", "url": "https://y/2",
                       "description": "<b>Nice</b>", "publication_date": "2026-09-30"}]}
     _patch_http(monkeypatch, data)
-    out = _run(main.fetch_remotive())
+    out = _run(collecte.fetch_remotive())
     assert len(out) == 1 and out[0]["url"] == "https://y/2" and "Data Analyst" in out[0]["titre"]
 
 def test_fetch_jobicy_parse(monkeypatch):
     data = {"jobs": [{"jobTitle": "Product Manager", "companyName": "Gamma", "url": "https://z/3",
                       "jobExcerpt": "Lead the roadmap", "pubDate": "2026-09-29"}]}
     _patch_http(monkeypatch, data)
-    out = _run(main.fetch_jobicy())
+    out = _run(collecte.fetch_jobicy())
     assert len(out) == 1 and out[0]["url"] == "https://z/3" and "Product Manager" in out[0]["titre"]
 
 def test_fetch_remote_http_error_renvoie_vide(monkeypatch):
     _patch_http(monkeypatch, None, status=500)
-    assert _run(main.fetch_remoteok()) == []
-    assert _run(main.fetch_remotive()) == []
-    assert _run(main.fetch_jobicy()) == []
+    assert _run(collecte.fetch_remoteok()) == []
+    assert _run(collecte.fetch_remotive()) == []
+    assert _run(collecte.fetch_jobicy()) == []
 
 def test_adzuna_countries_elargi():
     # Le plafond est désormais 8 pays (au lieu de 4).
-    assert len(main.ADZUNA_COUNTRIES) >= 3 and len(main.ADZUNA_COUNTRIES) <= 8
+    assert len(collecte.ADZUNA_COUNTRIES) >= 3 and len(collecte.ADZUNA_COUNTRIES) <= 8
 
 # ------------------ A3 : flux bourses/mobilité ------------------
 def test_feeds_bourses_mobilite_presents():
@@ -998,8 +1001,8 @@ def test_feeds_bourses_mobilite_presents():
     plus qu'il est interrogé — il vérifie qu'il ne l'est PLUS, et qu'il reste déclaré avec sa
     raison. C'est devenu la règle de la famille : une source morte sort des requêtes sans
     sortir du dépôt, pour qu'on sache pourquoi, et pour qu'un seul réglage la rallume."""
-    feeds = " ".join(main.SOURCE_FEEDS)
-    declarees = " ".join(s["url"] for s in main.SOURCE_CATALOG)
+    feeds = " ".join(catalogue.SOURCE_FEEDS)
+    declarees = " ".join(s["url"] for s in catalogue.SOURCE_CATALOG)
     assert "opportunitiescircle.com" in feeds                  # celle-ci répond toujours
     for morte in ("scholarship-positions.com", "scholarshipsads.com", "armacad.info",
                   "oxfordscholarships.com", "afterschoolafrica.com", "opportunitydesk.org/feed/"):
@@ -2454,11 +2457,11 @@ def test_coherence_continue_sur_edition_objectif():
 def test_deadline_days_left():
     from datetime import date
     today = date(2026, 10, 30)
-    assert main._deadline_days_left("avant le 10/11/2026", today) == 11
-    assert main._deadline_days_left("2026-11-05", today) == 6
-    assert main._deadline_days_left("15/01/2024", today) is None       # passée
-    assert main._deadline_days_left("rolling admissions", today) is None
-    assert main._deadline_days_left("offre dev web", today) is None     # pas de date
+    assert dates._deadline_days_left("avant le 10/11/2026", today) == 11
+    assert dates._deadline_days_left("2026-11-05", today) == 6
+    assert dates._deadline_days_left("15/01/2024", today) is None       # passée
+    assert dates._deadline_days_left("rolling admissions", today) is None
+    assert dates._deadline_days_left("offre dev web", today) is None     # pas de date
 
 def test_rank_urgent_fait_remonter_deadline_proche():
     from datetime import date, timedelta
@@ -3245,28 +3248,28 @@ from datetime import date as _date
 _TODAY = _date(2026, 10, 19)
 
 def test_deadline_past_iso():
-    assert main._deadline_is_past("2024-01-15", _TODAY) is True
+    assert dates._deadline_is_past("2024-01-15", _TODAY) is True
 
 def test_deadline_future_iso():
-    assert main._deadline_is_past("2027-06-30", _TODAY) is False
+    assert dates._deadline_is_past("2027-06-30", _TODAY) is False
 
 def test_deadline_past_francais():
-    assert main._deadline_is_past("Date limite : 15 janvier 2024", _TODAY) is True
+    assert dates._deadline_is_past("Date limite : 15 janvier 2024", _TODAY) is True
 
 def test_deadline_future_francais():
-    assert main._deadline_is_past("candidatures jusqu'au 10 décembre 2026", _TODAY) is False
+    assert dates._deadline_is_past("candidatures jusqu'au 10 décembre 2026", _TODAY) is False
 
 def test_deadline_annee_seule_passee():
-    assert main._deadline_is_past("Bourse 2023", _TODAY) is True
+    assert dates._deadline_is_past("Bourse 2023", _TODAY) is True
 
 def test_deadline_vide_garde_offre():
-    assert main._deadline_is_past("", _TODAY) is False
+    assert dates._deadline_is_past("", _TODAY) is False
 
 def test_deadline_rolling_jamais_passee():
-    assert main._deadline_is_past("rolling admission 2022", _TODAY) is False
+    assert dates._deadline_is_past("rolling admission 2022", _TODAY) is False
 
 def test_deadline_jjmmaaaa_passee():
-    assert main._deadline_is_past("avant le 01/02/2025", _TODAY) is True
+    assert dates._deadline_is_past("avant le 01/02/2025", _TODAY) is True
 
 
 # ------------------ Filigrane comptes gratuits + suivi des codes (v2.93) ------------------
@@ -3477,11 +3480,11 @@ def test_deadline_multi_annees_garde_edition_courante():
     from datetime import date as _d
     today = _d(2026, 10, 20)
     # Un intervalle qui inclut l'année courante/future est GARDÉ (année max >= année courante).
-    assert main._deadline_is_past("Programme 2026-2027", today) is False
-    assert main._deadline_is_past("Campagne 2025-2026", today) is False    # 2026 présent -> gardé
+    assert dates._deadline_is_past("Programme 2026-2027", today) is False
+    assert dates._deadline_is_past("Campagne 2025-2026", today) is False    # 2026 présent -> gardé
     # Tout révolu -> écarté.
-    assert main._deadline_is_past("Programme 2023-2024", today) is True
-    assert main._deadline_is_past("Bourse 2023", today) is True
+    assert dates._deadline_is_past("Programme 2023-2024", today) is True
+    assert dates._deadline_is_past("Bourse 2023", today) is True
 
 def test_wants_post_offer_confiance_moyenne_refusee(monkeypatch):
     async def _fake(session, t):

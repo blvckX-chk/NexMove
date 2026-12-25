@@ -168,9 +168,9 @@ l'argent disponible ne sert à personne ici.
 
 ## 6. Repères techniques
 
-- `api/` : 6 modules. `main.py` est un monolithe de ~12 000 lignes, **assumé** — extraction
-  progressive vers des modules purs (modèle : `orientation.py`), au fil des zones touchées.
-  Pas de réécriture globale sans déclencheur mesuré.
+- `api/` : la liste des modules et la taille de `main.py` sont dans `docs/ETAT-ACTUEL.md`. `main.py` est un
+  monolithe **assumé** — extraction progressive vers des modules purs (modèles : `orientation.py`,
+  `documents.py`, `collecte.py`), au fil des zones touchées. Pas de réécriture globale sans déclencheur mesuré.
 - **VPS : 2 Go de RAM, 1–2 vCPU, 2 workers uvicorn.** Cette contrainte tranche beaucoup de
   débats d'architecture : un modèle d'embeddings local n'y tient pas à côté de PyMuPDF,
   Pillow et tesseract.

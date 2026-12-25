@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test")
 
 import employeurs as emp
+import catalogue
+import collecte
 import main
 import pertinence
 import sources_officielles as so
@@ -24,7 +26,7 @@ def test_les_employeurs_sont_uniques_et_leur_logiciel_est_lu():
     cles = [(e["logiciel"], e["id"]) for e in emp.EMPLOYEURS]
     assert len(cles) == len(set(cles)) >= 70
     for e in emp.EMPLOYEURS:
-        assert e["logiciel"] in emp.API and e["type"] in main.TYPES_DE_SOURCE, e
+        assert e["logiciel"] in emp.API and e["type"] in catalogue.TYPES_DE_SOURCE, e
     assert not any("smartrecruiters" in u or "linkedin" in u for u in emp.API.values())
 
 
@@ -76,9 +78,9 @@ def test_un_employeur_en_panne_narrete_pas_les_autres(monkeypatch):
         return '{"jobs": [{"title": "Comptable", "absolute_url": "%s/1", "location": {"name": "Lagos"}}]}' % url
     async def sans_attente(_):
         return None
-    monkeypatch.setattr(main, "_corps", corps)
+    monkeypatch.setattr(collecte, "_corps", corps)
     monkeypatch.setattr(main.asyncio, "sleep", sans_attente)
-    out = asyncio.run(main.fetch_employeurs())
+    out = asyncio.run(collecte.fetch_employeurs())
     assert len(out) >= 20 and not any(o["organisme"] == "Moniepoint" for o in out)
 
 
@@ -125,16 +127,16 @@ def test_la_carte_ne_colle_plus_au_titre(monkeypatch):
     class C:
         async def get(self, *a, **k):
             return R()
-    monkeypatch.setattr(main, "http", C)
-    (o,) = asyncio.run(main.fetch_html_listing("https://x.test/l", r"/jobs/[a-z0-9-]+-\d{4,}/$",
+    monkeypatch.setattr(collecte, "http", C)
+    (o,) = asyncio.run(collecte.fetch_html_listing("https://x.test/l", r"/jobs/[a-z0-9-]+-\d{4,}/$",
                                                titre_adresse=r"/jobs/([a-z0-9-]+)-\d{4,}/$"))
     assert o["titre"] == "Chef de service paie" and "Alger" in o["resume"] and "color" not in o["resume"]
-    (o,) = asyncio.run(main.fetch_html_listing("https://x.test/a/l", r"fiche\.aspx$", garde_requete=True))
+    (o,) = asyncio.run(collecte.fetch_html_listing("https://x.test/a/l", r"fiche\.aspx$", garde_requete=True))
     assert o["url"] == "https://x.test/a/fiche.aspx?id=7&l=fr"
 
 
 def test_chaque_continent_a_des_sources_privees_ou_publiques():
-    pays = {s["pays"] for s in main.SOURCE_CATALOG if s.get("pays")}
+    pays = {s["pays"] for s in catalogue.SOURCE_CATALOG if s.get("pays")}
     assert {"ng", "ke", "za", "ug", "cd", "sn", "mg", "zw", "dz", "gb", "se", "ca"} <= pays
     lieux = {emp._VILLES.get(v) for v in emp._VILLES}
     for continent in ("AF", "EU", "AM", "AS", "OC"):
@@ -262,7 +264,7 @@ def test_un_lien_linkedin_est_explique_sans_rien_telecharger_ni_debiter(monkeypa
     def interdit(*a, **k):
         raise AssertionError("ni quota ni téléchargement pour un lien qu'on sait fermé")
     monkeypatch.setattr(main, "_quota_or_credit", interdit)
-    monkeypatch.setattr(main, "http", interdit)
+    monkeypatch.setattr(collecte, "http", interdit)
     s = {"user_id": "u", "historique": [], "profil": {}}
     msg, _ = asyncio.run(main.audit_opportunity_link(s, "https://www.linkedin.com/jobs/view/4012345678"))
     assert "LinkedIn" in msg and "texte" in msg

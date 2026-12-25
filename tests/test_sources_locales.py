@@ -25,6 +25,10 @@ import pytest
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import httpx
+
+import catalogue
+import collecte
 import main
 
 
@@ -65,31 +69,31 @@ def _page(monkeypatch):
     class _Client:
         async def get(self, url, **k):
             return _Rep(_PAGE)
-    monkeypatch.setattr(main, "http", lambda: _Client())
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
 
 
 def test_les_offres_sont_extraites_de_la_liste(_page):
-    items = _run(main.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF))
+    items = _run(collecte.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF))
     assert len(items) == 2, [i["titre"] for i in items]
     assert any("50 bourses" in i["titre"] for i in items)
     assert any("Goodwork" in i["titre"] for i in items)
 
 
 def test_les_url_sont_absolues(_page):
-    for it in _run(main.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF)):
+    for it in _run(collecte.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF)):
         assert it["url"].startswith("https://jobsbenin.org/offres/"), it["url"]
 
 
 def test_categories_et_pagination_sont_ecartees(_page):
     """Un lien de catégorie n'est pas une offre : il n'a pas de titre d'offre."""
-    urls = [i["url"] for i in _run(main.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF))]
+    urls = [i["url"] for i in _run(collecte.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF))]
     assert not any("categorie" in u for u in urls)
     assert not any("page=" in u for u in urls)
     assert not any(u.rstrip("/").endswith("/offres") for u in urls)
 
 
 def test_un_doublon_nest_compte_quune_fois(_page):
-    items = _run(main.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF))
+    items = _run(collecte.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF))
     assert len({i["url"] for i in items}) == len(items)
 
 
@@ -97,21 +101,21 @@ def test_une_page_en_erreur_ne_casse_rien(monkeypatch):
     class _Client:
         async def get(self, url, **k):
             return _Rep("", 503)
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    assert _run(main.fetch_html_listing("https://exemple.org/offres/", _MOTIF)) == []
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    assert _run(collecte.fetch_html_listing("https://exemple.org/offres/", _MOTIF)) == []
 
 
 def test_un_reseau_qui_tombe_ne_casse_rien(monkeypatch):
     class _Client:
         async def get(self, url, **k):
             raise OSError("réseau indisponible")
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    assert _run(main.fetch_html_listing("https://exemple.org/offres/", _MOTIF)) == []
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    assert _run(collecte.fetch_html_listing("https://exemple.org/offres/", _MOTIF)) == []
 
 
 def test_l_item_a_la_forme_attendue_par_le_stockage(_page):
     """Même forme que fetch_rss, sinon `opp_store.add_source` casse."""
-    for it in _run(main.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF)):
+    for it in _run(collecte.fetch_html_listing("https://jobsbenin.org/offres/", _MOTIF)):
         assert set(it) == {"titre", "url", "resume", "date"}
 
 
@@ -119,7 +123,7 @@ def test_l_item_a_la_forme_attendue_par_le_stockage(_page):
 
 def test_le_catalogue_contient_des_sources_locales():
     """Sans source locale, un jeune de Cotonou ne reçoit que des bourses pour l'Europe."""
-    locales = [s for s in main.SOURCE_CATALOG if s.get("scope") == "local"]
+    locales = [s for s in catalogue.SOURCE_CATALOG if s.get("scope") == "local"]
     assert locales, "aucune source locale : c'est l'angle mort corrigé en v4.16"
     assert any("jobsbenin" in s["url"] for s in locales)
     assert any("novojob.com/benin" in s["url"] for s in locales)
@@ -127,15 +131,15 @@ def test_le_catalogue_contient_des_sources_locales():
 
 def test_toute_source_html_declare_son_motif():
     """Sans motif, `ingest_feeds` lèverait une KeyError en production."""
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         if s.get("kind") == "html":
             assert s.get("motif"), f"{s['url']} : source html sans motif"
 
 
 def test_le_catalogue_est_bien_forme():
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         assert s["url"].startswith("https://"), s
-        assert s["type"] in main.TYPES_DE_SOURCE, s
+        assert s["type"] in catalogue.TYPES_DE_SOURCE, s
         assert s["scope"] in ("local", "intl", "both"), s
 
 
@@ -163,7 +167,7 @@ def test_les_sites_en_javascript_ne_sont_pas_declares():
 
     jobbenin.com, lui, a été revérifié le même jour et le refus TIENT : son accueil ne sert
     que des href="/void(0);" et sa page /offres ne contient aucun lien d'offre."""
-    urls = " ".join(s["url"] for s in main.SOURCE_CATALOG)
+    urls = " ".join(s["url"] for s in catalogue.SOURCE_CATALOG)
     assert "jobbenin.com" not in urls, (
         "jobbenin.com rend ses offres en JavaScript : aucun lecteur côté serveur ne les voit")
 
@@ -192,31 +196,31 @@ def _page_ya(monkeypatch):
     class _Client:
         async def get(self, url, **k):
             return _Rep(_PAGE_YA)
-    monkeypatch.setattr(main, "http", lambda: _Client())
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
 
 
 def test_yaemploi_extrait_les_offres(_page_ya):
     """Le lecteur du code doit vraiment en tirer des offres : c'est la condition d'ajout."""
-    items = _run(main.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA))
+    items = _run(collecte.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA))
     assert len(items) == 3, items
 
 
 def test_yaemploi_ecarte_navigation_doublons_et_titres_courts(_page_ya):
-    urls = [i["url"] for i in _run(main.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA))]
+    urls = [i["url"] for i in _run(collecte.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA))]
     assert len(urls) == len(set(urls))                       # pas de doublon
     assert all("/offre/" in u for u in urls)                 # ni /tarifs ni /generateur-de-cv
     assert not any(u.endswith("/offre/12/x") for u in urls)  # titre trop court
 
 
 def test_yaemploi_urls_absolues(_page_ya):
-    for it in _run(main.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA)):
+    for it in _run(collecte.fetch_html_listing("https://www.yaemploi-ici.com/offre", _MOTIF_YA)):
         assert it["url"].startswith("https://www.yaemploi-ici.com/offre/"), it["url"]
 
 
 def test_yaemploi_declaree_regionale_et_pas_locale():
     """scope 'both' et non 'local' : à Cotonou, une offre à Bamako n'est pas locale, et la
     faire remonter comme telle fausserait le bonus de périmètre de search_sources."""
-    ya = [s for s in main.SOURCE_CATALOG if "yaemploi" in s["url"]]
+    ya = [s for s in catalogue.SOURCE_CATALOG if "yaemploi" in s["url"]]
     assert len(ya) == 1, ya
     assert ya[0]["scope"] == "both"
     assert ya[0]["type"] == "emploi"
@@ -225,7 +229,7 @@ def test_yaemploi_declaree_regionale_et_pas_locale():
 
 def test_les_sources_locales_beninoises_restent_locales():
     """Garde-fou : l'ajout régional ne doit pas diluer le périmètre local du Bénin."""
-    locales = [s for s in main.SOURCE_CATALOG if s.get("scope") == "local"]
+    locales = [s for s in catalogue.SOURCE_CATALOG if s.get("scope") == "local"]
     assert any("jobsbenin" in s["url"] for s in locales)
     assert any("novojob" in s["url"] for s in locales)
 
@@ -238,7 +242,7 @@ def test_les_sources_locales_beninoises_restent_locales():
 
 def _motif(fragment):
     """Le motif réellement déclaré dans le catalogue, pas une copie qui pourrait diverger."""
-    src = [s for s in main.SOURCE_CATALOG if fragment in s["url"]]
+    src = [s for s in catalogue.SOURCE_CATALOG if fragment in s["url"]]
     assert len(src) == 1, f"{fragment}: {src}"
     return src[0], src[0]["motif"]
 
@@ -247,8 +251,8 @@ def _lire(url, motif, page, monkeypatch):
     class _Client:
         async def get(self, u, **k):
             return _Rep(page)
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    return _run(main.fetch_html_listing(url, motif))
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    return _run(collecte.fetch_html_listing(url, motif))
 
 
 # ── 1. gouv.bj : recrutements publics MÉLANGÉS à des avis de marché ─────────────────────
@@ -392,21 +396,21 @@ def test_matchworks_structure_lisible_mais_source_inactive(monkeypatch):
 
 def test_matchworks_absente_du_catalogue_actif_sans_sa_variable(monkeypatch):
     monkeypatch.delenv("ENABLE_MATCHWORKS", raising=False)
-    actives = [s["url"] for s in main.SOURCE_CATALOG
+    actives = [s["url"] for s in catalogue.SOURCE_CATALOG
                if not s.get("active_env") or os.getenv(s["active_env"])]
     assert not any("matchworks" in u for u in actives)
 
 
 def test_matchworks_presente_quand_la_variable_est_posee(monkeypatch):
     monkeypatch.setenv("ENABLE_MATCHWORKS", "1")
-    actives = [s["url"] for s in main.SOURCE_CATALOG
+    actives = [s["url"] for s in catalogue.SOURCE_CATALOG
                if not s.get("active_env") or os.getenv(s["active_env"])]
     assert any("matchworks" in u for u in actives)
 
 
 # ── 5. Novojob Côte d'Ivoire : le flux par pays, là où celui du Bénin reste vide ─────────
 def test_novojob_deux_flux_pays_distincts():
-    nj = {s["url"]: s for s in main.SOURCE_CATALOG if "novojob" in s["url"]}
+    nj = {s["url"]: s for s in catalogue.SOURCE_CATALOG if "novojob" in s["url"]}
     assert len(nj) == 2, nj
     benin = next(s for u, s in nj.items() if "/benin/" in u)
     civ = next(s for u, s in nj.items() if "cote-d-ivoire" in u)
@@ -426,7 +430,7 @@ def test_les_sites_refuses_restent_hors_du_catalogue():
     même jour en navigateur sans tête, la page se rend entièrement et ne contient aucune
     offre, dans aucune catégorie. `setondji.org` reste ici aussi, mais la raison a changé :
     ses offres existent (186 dans son sitemap), et son robots.txt interdit ce chemin."""
-    urls = " ".join(s["url"] for s in main.SOURCE_CATALOG)
+    urls = " ".join(s["url"] for s in catalogue.SOURCE_CATALOG)
     for refuse in ("jobbenin.com", "anpe.bj", "emploibenin.com",
                    "indeed.com", "jooble.org", "devex.com", "setondji.org",
                    "careers.au.int", "ecowas.int", "gdiz-benin.com", "optioncarriere.bj",
@@ -442,7 +446,7 @@ def test_tout_motif_html_exige_une_marque_doffre_individuelle():
     """La leçon du deuxième sondage, transformée en garde-fou : tout motif de lecture HTML
     doit ancrer sa fin (\\$) pour ne pas happer les sous-pages, et exiger autre chose qu'un
     mot — un identifiant, une empreinte, un préfixe — sinon il ramène des rubriques."""
-    htmls = [s for s in main.SOURCE_CATALOG if s.get("kind") == "html"]
+    htmls = [s for s in catalogue.SOURCE_CATALOG if s.get("kind") == "html"]
     assert len(htmls) >= 6, len(htmls)
     for s in htmls:
         m = s["motif"]
@@ -469,8 +473,8 @@ def test_chaque_source_declare_un_type_et_un_scope_connus():
     sur une source ajoutée, pas à figer la nomenclature."""
     # « formation » ajouté le 13/12/2026 : le catalogue n'avait AUCUNE source de ce type,
     # et tout ce que /formations renvoyait venait de la recherche web.
-    types = set(main.TYPES_DE_SOURCE)
-    for s in main.SOURCE_CATALOG:
+    types = set(catalogue.TYPES_DE_SOURCE)
+    for s in catalogue.SOURCE_CATALOG:
         assert s["type"] in types, s
         assert s["scope"] in {"local", "intl", "both"}, s
 
@@ -492,8 +496,8 @@ def test_chaque_type_est_porte_par_une_source_ou_assume_vide():
     Même famille que la v4.57 (« un champ demandé doit servir ») : une valeur de nomenclature que
     rien ne porte doit porter sa raison, ou disparaître. Ce test oblige à écrire l'un ou l'autre.
     """
-    portes = {s["type"] for s in main.SOURCE_CATALOG if main._source_active(s)}
-    orphelins = [t for t in main.TYPES_DE_SOURCE
+    portes = {s["type"] for s in catalogue.SOURCE_CATALOG if catalogue._source_active(s)}
+    orphelins = [t for t in catalogue.TYPES_DE_SOURCE
                  if t not in portes and t not in TYPES_SANS_SOURCE_ASSUMES]
     assert not orphelins, (
         f"Ces types sont dans TYPES_DE_SOURCE sans qu'aucune source active les porte : "
@@ -518,7 +522,7 @@ def test_chaque_type_est_porte_par_une_source_ou_assume_vide():
 # ══════════════════════════════════════════════════════════════════════════════════════════
 
 def _formations():
-    return [s for s in main.SOURCE_CATALOG if s.get("type") == "formation"]
+    return [s for s in catalogue.SOURCE_CATALOG if s.get("type") == "formation"]
 
 
 def test_le_catalogue_declare_des_sources_de_formation():
@@ -556,8 +560,8 @@ def test_educarriere_lit_de_vraies_fiches(monkeypatch):
     class _Client:
         async def get(self, u, **k):
             return _Rep(_PAGE_EDUC)
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    items = _run(main.fetch_html_listing(src["url"], src["motif"]))
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    items = _run(collecte.fetch_html_listing(src["url"], src["motif"]))
     assert len(items) == 2, items                       # doublon écarté
     assert all(i["titre"] for i in items)
     assert not any(u["url"].endswith("/formations") for u in items)   # pas la rubrique
@@ -569,8 +573,8 @@ def test_educarriere_ecarte_les_fiches_au_titre_trop_court(monkeypatch):
     class _Client:
         async def get(self, u, **k):
             return _Rep(_PAGE_EDUC)
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    urls = [i["url"] for i in _run(main.fetch_html_listing(src["url"], src["motif"]))]
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    urls = [i["url"] for i in _run(collecte.fetch_html_listing(src["url"], src["motif"]))]
     assert not any("formation-1-x" in u for u in urls)   # « Voir » : 4 caractères
 
 
@@ -597,8 +601,8 @@ def test_le_lecteur_json_ramene_les_cours_au_format_commun(monkeypatch):
     class _Client:
         async def get(self, u, **k):
             return _RepJson(data)
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    items = _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"]))
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    items = _run(collecte.fetch_json_listing(src["url"], src["chemin"], src["champs"]))
     assert len(items) == 2, items
     assert all(i["url"].startswith("https://") for i in items)   # URL relative complétée
     assert "<p>" not in items[0]["resume"]                       # HTML retiré du résumé
@@ -610,7 +614,7 @@ def test_le_lecteur_json_est_borne_en_taille(monkeypatch):
 
     class _Gros:
         status_code = 200
-        content = b"x" * (main._FLUX_MAX_OCTETS + 1)
+        content = b"x" * (collecte._FLUX_MAX_OCTETS + 1)
 
         def json(self):
             raise AssertionError("le corps n'aurait pas dû être lu")
@@ -618,8 +622,8 @@ def test_le_lecteur_json_est_borne_en_taille(monkeypatch):
     class _Client:
         async def get(self, u, **k):
             return _Gros()
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    assert _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"])) == []
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    assert _run(collecte.fetch_json_listing(src["url"], src["chemin"], src["champs"])) == []
 
 
 def test_linvite_des_formations_ne_pousse_plus_vers_les_mooc_de_code():
@@ -648,7 +652,7 @@ def test_la_recherche_web_ne_dit_plus_en_ligne_par_defaut():
 # relevée ce jour-là, réduite à quatre articles.
 
 def _anip():
-    return next(s for s in main.SOURCE_CATALOG if "anip" in s["url"])
+    return next(s for s in catalogue.SOURCE_CATALOG if "anip" in s["url"])
 
 
 _ANIP_DATA = {
@@ -679,8 +683,8 @@ def _lire_anip(monkeypatch, data=None):
     class _Client:
         async def get(self, u, **k):
             return _RepJson(data if data is not None else _ANIP_DATA)
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    return _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"],
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    return _run(collecte.fetch_json_listing(src["url"], src["chemin"], src["champs"],
                                         base_liens=src.get("base_liens", ""),
                                         titre_min=int(src.get("titre_min", 15))))
 
@@ -724,15 +728,15 @@ def test_anip_sans_api_aucune_invention(monkeypatch):
     class _Client:
         async def get(self, u, **k):
             return _RepJson({}, code=503)
-    monkeypatch.setattr(main, "http", lambda: _Client())
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
     src = _anip()
-    assert _run(main.fetch_json_listing(src["url"], src["chemin"], src["champs"])) == []
+    assert _run(collecte.fetch_json_listing(src["url"], src["chemin"], src["champs"])) == []
 
 
 # ── La famille : le texte venu d'une source extérieure ───────────────────────────────────
 
 def test_le_texte_de_flux_decode_les_entites_et_normalise():
-    f = main._texte_de_flux
+    f = collecte._texte_de_flux
     assert f("<p>Date&nbsp;limite&nbsp;: 27&nbsp;d\u00e9cembre</p>") == "Date limite : 27 décembre"
     assert f("Bac&nbsp;+&nbsp;3 &amp; plus") == "Bac + 3 & plus"
     assert f("A &lt;b&gt;gras&lt;/b&gt;") == "A <b>gras</b>"       # entités rendues, pas interprétées
@@ -747,7 +751,7 @@ def test_aucun_lecteur_ne_laisse_passer_une_entite(monkeypatch, lecteur):
         flux = ("<rss><channel><item><title>Chef&nbsp;de&nbsp;projet</title>"
                 "<link>https://x.test/1</link>"
                 "<description>Bac&nbsp;+&nbsp;5</description></item></channel></rss>")
-        items = main._rss_regex(flux)
+        items = collecte._rss_regex(flux)
     elif lecteur == "html":
         page = ('<a href="/offres/chef-de-projet-numerique-senior-a-cotonou">'
                 'Chef&nbsp;de&nbsp;projet&nbsp;num\u00e9rique senior</a>')
@@ -755,8 +759,8 @@ def test_aucun_lecteur_ne_laisse_passer_une_entite(monkeypatch, lecteur):
         class _Client:
             async def get(self, u, **k):
                 return _Rep(page)
-        monkeypatch.setattr(main, "http", lambda: _Client())
-        items = _run(main.fetch_html_listing("https://x.test/offres",
+        monkeypatch.setattr(collecte, "http", lambda: _Client())
+        items = _run(collecte.fetch_html_listing("https://x.test/offres",
                                              r"/offres/[a-z0-9][a-z0-9-]{12,}$"))
     else:
         items = _lire_anip(monkeypatch)
@@ -768,12 +772,12 @@ def test_aucun_lecteur_ne_laisse_passer_une_entite(monkeypatch, lecteur):
 def test_un_chemin_pointe_descend_dans_lobjet():
     """`media.0`, `type.name`, et une clé simple comme avant."""
     o = {"name": "X", "media": ["a.pdf", "b.pdf"], "type": {"name": "Recrutement"}}
-    assert main._json_champ(o, "name") == "X"
-    assert main._json_champ(o, "media.0") == "a.pdf"
-    assert main._json_champ(o, "type.name") == "Recrutement"
-    assert main._json_champ(o, "media.9") is None          # index hors liste
-    assert main._json_champ(o, "absent.x") is None         # chemin inexistant
-    assert main._json_champ(None, "name") is None
+    assert collecte._json_champ(o, "name") == "X"
+    assert collecte._json_champ(o, "media.0") == "a.pdf"
+    assert collecte._json_champ(o, "type.name") == "Recrutement"
+    assert collecte._json_champ(o, "media.9") is None          # index hors liste
+    assert collecte._json_champ(o, "absent.x") is None         # chemin inexistant
+    assert collecte._json_champ(None, "name") is None
 
 
 # ── LA FAMILLE ATOM, corrigée le 18/12/2026 ──────────────────────────────────────────────
@@ -824,8 +828,8 @@ def _lire_flux(monkeypatch, corps):
     class _Client:
         async def get(self, u, **k):
             return _RepXml(corps)
-    monkeypatch.setattr(main, "http", lambda: _Client())
-    return _run(main.fetch_rss("https://x.test/feed"))
+    monkeypatch.setattr(collecte, "http", lambda: _Client())
+    return _run(collecte.fetch_rss("https://x.test/feed"))
 
 
 @pytest.mark.parametrize("format_", ["atom", "rss"])
@@ -854,18 +858,18 @@ def test_le_lien_atom_prefere_alternate_aux_commentaires():
     candidat sur le fil de commentaires de l'annonce au lieu de l'annonce."""
     import xml.etree.ElementTree as ET
     racine = ET.fromstring(_ATOM)
-    entrees = main._entrees_de_flux(racine)
+    entrees = collecte._entrees_de_flux(racine)
     assert len(entrees) == 2
-    assert main._lien_de_flux(entrees[0]) == "https://x.test/bourse-master-dakar"
-    assert main._lien_de_flux(entrees[1]) == "https://x.test/stage-reseaux"
+    assert collecte._lien_de_flux(entrees[0]) == "https://x.test/bourse-master-dakar"
+    assert collecte._lien_de_flux(entrees[1]) == "https://x.test/stage-reseaux"
 
 
 def test_le_parseur_tolerant_lit_aussi_atom():
     """Le secours regex sert quand le XML est mal formé. Il était, lui aussi, aveugle à Atom."""
-    items = main._rss_regex(_ATOM)
+    items = collecte._rss_regex(_ATOM)
     assert len(items) == 2, items
     assert items[0]["url"] == "https://x.test/bourse-master-dakar"
-    assert main._rss_regex(_RSS)[0]["url"] == "https://x.test/bourse-master-dakar"
+    assert collecte._rss_regex(_RSS)[0]["url"] == "https://x.test/bourse-master-dakar"
 
 
 def test_un_xml_valide_sans_entree_retombe_sur_le_parseur_tolerant(monkeypatch):
@@ -883,8 +887,8 @@ def test_la_garde_de_taille_laisse_passer_le_plus_gros_flux_mesure():
     « Sales and Marketing » de We Work Remotely, 5,17 Mo, trente offres réelles. Mesuré le
     18/12/2026. La garde protège l'analyse XML, pas le téléchargement : httpx a déjà chargé
     le corps quand elle s'exécute."""
-    assert main._FLUX_MAX_OCTETS >= 6 * 1024 * 1024
-    assert main._FLUX_MAX_OCTETS <= 16 * 1024 * 1024       # une garde qui ne garde rien ne sert pas
+    assert collecte._FLUX_MAX_OCTETS >= 6 * 1024 * 1024
+    assert collecte._FLUX_MAX_OCTETS <= 16 * 1024 * 1024       # une garde qui ne garde rien ne sert pas
 
 
 # ── L'ÉLARGISSEMENT DU 18/12/2026 : ce que le catalogue doit respecter ────────────────────
@@ -892,7 +896,7 @@ def test_la_garde_de_taille_laisse_passer_le_plus_gros_flux_mesure():
 def test_aucune_source_nest_declaree_deux_fois():
     """102 entrées écrites à la main et par compréhension : le doublon est l'erreur naturelle.
     Une source déclarée deux fois, c'est une requête payée deux fois à chaque cycle."""
-    urls = [s["url"] for s in main.SOURCE_CATALOG]
+    urls = [s["url"] for s in catalogue.SOURCE_CATALOG]
     doublons = {u for u in urls if urls.count(u) > 1}
     assert not doublons, f"sources déclarées deux fois : {sorted(doublons)}"
     # RENFORCÉ le 19/12/2026. Comparer les URL au caractère près laissait passer un doublon
@@ -912,7 +916,7 @@ def test_chaque_source_desactivee_dit_pourquoi_dans_le_code():
     """Une source derrière une variable d'environnement sans explication redevient un
     mystère au bout de deux semaines. Cinq sources ont été écartées le 18/12 ; chacune porte
     sa mesure en commentaire, et le nom de sa variable doit rappeler le site."""
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         env = s.get("active_env")
         if not env:
             continue
@@ -922,7 +926,7 @@ def test_chaque_source_desactivee_dit_pourquoi_dans_le_code():
 
 def test_toute_source_json_declare_de_quoi_etre_lue():
     """`kind: "json"` sans `chemin` ni `champs` se lit zéro élément, en silence."""
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         if s.get("kind") != "json":
             continue
         assert "champs" in s and s["champs"].get("titre"), s["url"]
@@ -944,11 +948,11 @@ def test_le_catalogue_couvre_ses_domaines_et_lemploi_passe_cinquante():
 
     Et on n'ajoute pas de plancher à 0 pour un domaine vide : un domaine du vocabulaire
     (« stage ») n'a pas à être peuplé pour que le vocabulaire soit juste."""
-    actives = [s for s in main.SOURCE_CATALOG if main._source_active(s)]
+    actives = [s for s in catalogue.SOURCE_CATALOG if catalogue._source_active(s)]
     par_type = {}
     for s in actives:
         par_type[s["type"]] = par_type.get(s["type"], 0) + 1
-    assert set(par_type) <= set(main.TYPES_DE_SOURCE), par_type
+    assert set(par_type) <= set(catalogue.TYPES_DE_SOURCE), par_type
     assert par_type["emploi"] >= 50, par_type
     for domaine in ("bourse", "formation"):
         assert par_type[domaine] >= 10, par_type
@@ -965,48 +969,48 @@ def test_le_catalogue_couvre_ses_domaines_et_lemploi_passe_cinquante():
 def test_une_date_de_flux_se_lit_en_rfc822_et_en_iso():
     """RSS date en RFC 822, Atom en ISO 8601. Un seul des deux formats lu, c'est la moitié du
     catalogue déclarée « sans date » — donc jamais jugée sur sa fraîcheur."""
-    rfc = main.date_de_flux("Tue, 16 Dec 2026 08:30:00 +0000")
-    iso = main.date_de_flux("2026-12-16T08:30:00Z")
+    rfc = collecte.date_de_flux("Tue, 16 Dec 2026 08:30:00 +0000")
+    iso = collecte.date_de_flux("2026-12-16T08:30:00Z")
     assert rfc is not None and iso is not None
     assert rfc.year == iso.year == 2026 and rfc.month == iso.month == 12
     assert rfc.tzinfo is not None and iso.tzinfo is not None   # jamais de datetime naïf
-    assert main.date_de_flux("") is None
-    assert main.date_de_flux("la semaine prochaine") is None
+    assert collecte.date_de_flux("") is None
+    assert collecte.date_de_flux("la semaine prochaine") is None
 
 
 def test_un_flux_dont_les_offres_sont_closes_est_declare_gele():
     """Le cas mladiinfo, réduit à sa mesure : de vrais titres, de vraies dates, toutes vieilles."""
     vieux = [{"titre": "Emerging Voices Journalism Fellowship 2024",
               "date": "Mon, 15 Apr 2024 09:00:00 +0000"}] * 10
-    assert main.flux_gele(vieux)
-    datables, recents, annees = main.fraicheur_de_flux(vieux)
+    assert collecte.flux_gele(vieux)
+    datables, recents, annees = collecte.fraicheur_de_flux(vieux)
     assert (datables, recents, annees) == (10, 0, [2024])
 
 
 def test_un_flux_a_jour_nest_pas_declare_gele():
     frais = [{"titre": "Bourse 2027", "date": _dt.datetime.now(
         _dt.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")}] * 10
-    assert not main.flux_gele(frais)
+    assert not collecte.flux_gele(frais)
 
 
 def test_la_fenetre_de_fraicheur_est_glissante_et_non_calendaire():
     """Au 2 janvier, un flux sain ne contient que du mois précédent. Une règle « année en
     cours » le déclarerait gelé à tort et désactiverait des sources vivantes chaque 1er janvier.
     La fenêtre doit donc dépasser l'année : 400 jours couvrent le pire cas."""
-    assert main.FLUX_FRAICHEUR_JOURS > 366
+    assert collecte.FLUX_FRAICHEUR_JOURS > 366
     hier = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=20)
     veille = [{"titre": "Appel de décembre",
                "date": hier.strftime("%a, %d %b %Y %H:%M:%S +0000")}] * 10
-    assert not main.flux_gele(veille)
+    assert not collecte.flux_gele(veille)
 
 
 def test_un_flux_sans_aucune_date_nest_pas_condamne():
     """On ne déclare pas morte une source sur une mesure qu'on n'a pas pu faire. Plusieurs
     lecteurs HTML ne rendent aucune date : ils doivent rester jugés sur les autres critères."""
     sans_date = [{"titre": "Offre sans date", "date": ""}] * 10
-    assert not main.flux_gele(sans_date)
-    assert main.fraicheur_de_flux(sans_date) == (0, 0, [])
-    assert not main.flux_gele([])
+    assert not collecte.flux_gele(sans_date)
+    assert collecte.fraicheur_de_flux(sans_date) == (0, 0, [])
+    assert not collecte.flux_gele([])
 
 
 def test_les_deux_sondes_partagent_la_mesure_de_fraicheur():
@@ -1014,8 +1018,8 @@ def test_les_deux_sondes_partagent_la_mesure_de_fraicheur():
     Elles doivent lire celle de main, et la sonde du catalogue doit savoir dire « gelée »."""
     cand = (RACINE / "scripts" / "sonde-candidats.py").read_text(encoding="utf-8")
     srcs = (RACINE / "scripts" / "sonde-sources.py").read_text(encoding="utf-8")
-    assert "main.FLUX_FRAICHEUR_JOURS" in cand and "main.fraicheur_de_flux" in cand
-    assert "main.flux_gele" in srcs
+    assert "collecte.FLUX_FRAICHEUR_JOURS" in cand and "collecte.fraicheur_de_flux" in cand
+    assert "collecte.flux_gele" in srcs
     for texte in (cand, srcs):
         assert "gelee" in texte
 
@@ -1024,7 +1028,7 @@ def test_les_rubriques_gelees_mesurees_restent_hors_du_catalogue():
     """Elles passent robots.txt, le statut et la lecture des titres. Seule la date les écarte.
     Leur présence au catalogue ferait postuler dans le vide ; la mesure du 19/12 est écrite
     dans le code, et ce test interdit qu'on les rajoute par inadvertance."""
-    feeds = " ".join(main.SOURCE_FEEDS)
+    feeds = " ".join(catalogue.SOURCE_FEEDS)
     for gelee in ("mladiinfo.eu/category/",
                   "scholars4dev.com/germany-scholarships",
                   "scholars4dev.com/training-scholarships",
@@ -1043,7 +1047,7 @@ def test_aucune_source_ne_sert_les_offres_expirees_dun_site():
     de date lisible — donc `flux_gele()` ne la condamnerait même pas. Rien d'autre que ce test
     ne l'arrête. On refuse le mot, pas seulement l'adresse : un autre site le nommera autrement,
     mais celui qui le nomme ainsi sera arrêté."""
-    for url in main.SOURCE_FEEDS:
+    for url in catalogue.SOURCE_FEEDS:
         bas = url.lower()
         assert "expire" not in bas, f"{url} pointe une rubrique d'offres EXPIRÉES"
 
@@ -1054,7 +1058,7 @@ def test_les_places_libres_refusees_le_19_12_restent_libres():
     Chacune est refusée pour une raison qui ne se mesure pas automatiquement — un type faux,
     un site qui recrute pour lui-même, une rubrique à trois éléments dont une offre de 2023.
     Ce test porte la décision, le code en porte le motif détaillé."""
-    feeds = " ".join(main.SOURCE_FEEDS)
+    feeds = " ".join(catalogue.SOURCE_FEEDS)
     for refus, pourquoi in (
         ("scholars4dev.com/non-degree-scholarships", "sert des BOURSES, pas des formations"),
         ("scholars4dev.com/fellowship/", "3 éléments, dont une offre de 2023 et un article de liste"),
@@ -1098,7 +1102,7 @@ def test_la_nomenclature_des_types_vit_en_un_seul_endroit():
     Une faute de frappe sur une source passait donc dans un fichier et pas dans l'autre, et
     ajouter un type obligeait à retrouver chaque copie. Posé le 19/12/2026 en séparant « ong ».
     On vérifie qu'aucun fichier ne réintroduit sa propre copie de la liste."""
-    assert "financement" in main.TYPES_DE_SOURCE and "benevolat" in main.TYPES_DE_SOURCE
+    assert "financement" in catalogue.TYPES_DE_SOURCE and "benevolat" in catalogue.TYPES_DE_SOURCE
     racine = pathlib.Path(__file__).resolve().parent.parent
     # La chaîne cherchée est ASSEMBLÉE ici, et non écrite en clair : sa première version était
     # écrite en clair et ce test échouait sur lui-même — son propre code contenait la copie
@@ -1112,7 +1116,7 @@ def test_la_nomenclature_des_types_vit_en_un_seul_endroit():
         texte = (racine / rel).read_text(encoding="utf-8")
         for copie in copies:
             assert copie not in texte, (
-                f"{rel} recopie la nomenclature : lis `main.TYPES_DE_SOURCE` à la place")
+                f"{rel} recopie la nomenclature : lis `catalogue.TYPES_DE_SOURCE` à la place")
 
 
 def test_une_rubrique_sans_flux_est_lue_en_html_avec_son_motif():
@@ -1123,7 +1127,7 @@ def test_une_rubrique_sans_flux_est_lue_en_html_avec_son_motif():
     offres (« Exchange Programs » fait 17 caractères et passerait le seuil de titre du lecteur).
     Le seuil est le garde-fou : ce test interdit qu'on l'abaisse sans le voir."""
     vues = 0
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         if "opportunitiescircle.com" not in s["url"]:
             continue
         if s["url"].endswith("/feed/"):
@@ -1149,7 +1153,7 @@ def test_aucun_hote_ne_depasse_six_requetes_par_cycle():
     hôtes. Le test passait au vert pendant que la charge réelle sur ce site était de SEPT.
     Un garde-fou qui se laisse contourner par un « www. » ne garde rien."""
     par_hote = {}
-    for url in main.SOURCE_FEEDS:
+    for url in catalogue.SOURCE_FEEDS:
         hote = urlparse(url).netloc.lower().removeprefix("www.")
         par_hote[hote] = par_hote.get(hote, 0) + 1
     trop = {h: n for h, n in par_hote.items() if n > 6}
@@ -1171,9 +1175,9 @@ class _Lent:
     async def get(self, url, **kw):
         self.appels += 1
         if self.appels <= self.pannes:
-            raise main.httpx.ReadTimeout("")
+            raise httpx.ReadTimeout("")
         corps = "<rss><channel><item><title>Mécanicien tourneur</title><link>https://x.test/1</link></item></channel></rss>"
-        return main.httpx.Response(self.statut, text=corps, request=main.httpx.Request("GET", url))
+        return httpx.Response(self.statut, text=corps, request=httpx.Request("GET", url))
 
 
 @pytest.mark.parametrize("pannes,statut,offres,appels", [
@@ -1184,12 +1188,12 @@ class _Lent:
 ])
 def test_un_delai_depasse_a_droit_a_un_second_essai(monkeypatch, pannes, statut, offres, appels):
     site = _Lent(pannes, statut)
-    monkeypatch.setattr(main, "http", lambda: site)
-    assert len(_run(main.fetch_rss("https://x.test/feed"))) == offres
+    monkeypatch.setattr(collecte, "http", lambda: site)
+    assert len(_run(collecte.fetch_rss("https://x.test/feed"))) == offres
     assert site.appels == appels
 
 
 def test_les_sources_qui_refusent_le_serveur_ne_reviennent_pas():
     """Elles répondent depuis une machine de développement : on les rajouterait de bonne foi."""
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         assert "fundsforngos.org" not in s["url"] and "reliefweb.int/training" not in s["url"], s["url"]
