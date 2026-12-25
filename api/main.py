@@ -108,7 +108,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.78"
+VERSION         = "4.79"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -449,7 +449,7 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
     _mime_for, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
-    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
+    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_statut,
     fb_text, fb_menu, fb_document, tg_get_file,
 )
 
@@ -7199,7 +7199,8 @@ async def _activer_profil(session: dict) -> None:
                     courante=session)
                 if ps:
                     if _valid_id(ps.get("chat_id")):
-                        await send_message(str(ps.get("chat_id")),
+                        # Par SON canal : un parrain inscrit sur WhatsApp n'a jamais reçu ce message (v4.79).
+                        await deliver_text(ps,
                             f"🎉 *Parrainage réussi !* Tu as {cnt} filleuls → *{REFERRAL_REWARD_DAYS} jours Premium* offerts. Tape /monabo.")
     except Exception as e:
         logger.error(f"referral reward: {e}")
@@ -9546,11 +9547,43 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
     return msg, session
 
 
-def _destinataires_voeux(v: voeux.Voeu) -> list:
-    """Les sessions à qui écrire. Telegram seulement : ailleurs, écrire à quelqu'un qui n'a pas parlé
-    dans les 24 h demande un modèle approuvé et payant. Le statut WhatsApp couvre les autres."""
+_CANAUX_VOEUX = {"whatsapp": "WhatsApp", "telegram": "Telegram"}     # dans l'ordre d'envoi
+
+
+def _canal(s: dict) -> str:
+    return (s.get("channel") or "telegram").lower()
+
+
+def _fenetre_ouverte(s: dict) -> bool:
+    """Peut-on lui écrire de nous-mêmes maintenant ? Telegram, toujours. Meta refuse un message libre
+    plus de 24 h après le dernier reçu : au-delà, il faut un modèle approuvé, et payant."""
+    if _canal(s) == "telegram":
+        return True
+    # `dernier_recu` date de la v4.79 ; avant, la dernière activité est ce qu'on a de plus proche.
+    vu = s.get("dernier_recu") or s.get("derniere_activite") or s.get("created_at") or ""
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(vu)).total_seconds() < _FENETRE_META_S
+    except (TypeError, ValueError):
+        return False
+
+
+def _destinataires_voeux(v: voeux.Voeu) -> tuple[list, int]:
+    """Les sessions à qui écrire, et combien de personnes sur WhatsApp ne peuvent pas l'être. WhatsApp
+    d'abord : beaucoup n'utilisent que lui, et là une fenêtre peut se fermer pendant l'envoi."""
     pas_encore = {str(s.get("user_id")): s for s in session_manager.list_all() if s.get("dernier_voeu") != v.id}
-    return [pas_encore[u] for g in _broadcast_targets({"canal": "telegram"}) if (u := str(g["user_id"])) in pas_encore]
+    tous = [pas_encore[u] for c in _CANAUX_VOEUX for g in _broadcast_targets({"canal": c})
+            if (u := str(g["user_id"])) in pas_encore]
+    cibles = [s for s in tous if _fenetre_ouverte(s)]
+    return cibles, len(tous) - len(cibles)
+
+
+def _par_canal(cibles: list) -> str:
+    """« WhatsApp 12 · Telegram 30 »"""
+    return " · ".join(f"{nom} {n}" for c, nom in _CANAUX_VOEUX.items() if (n := sum(_canal(s) == c for s in cibles)))
+
+
+def _hors_fenetre(nb: int) -> str:
+    return f"Non joignables sur WhatsApp : {nb}. Au-delà de 24 h sans message reçu, Meta interdit d'écrire."
 
 
 def _faits_pour_ecrire(s: dict) -> dict:
@@ -9566,10 +9599,15 @@ def _faits_pour_ecrire(s: dict) -> dict:
 
 async def _son_prenom(s: dict) -> str:
     nom_du_cv = ((s.get("profil") or {}).get("identite") or {}).get("nom") or ""
-    return voeux.prenom(await tg_prenom(s.get("chat_id")), nom_du_cv)
+    if _canal(s) == "telegram":
+        return voeux.prenom(await tg_prenom(s.get("chat_id")), nom_du_cv)
+    # Ailleurs, `chat_id` est un numéro de téléphone : Telegram n'a pas à le recevoir, et pourrait y
+    # répondre par le prénom d'un inconnu. Le nom affiché arrive avec chaque message, en un seul
+    # champ, prénom et nom mêlés : il se lit donc comme celui d'un CV.
+    return voeux.prenom("", s.get("username") or "") or voeux.prenom("", nom_du_cv)
 
 
-async def _apercu_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> tuple[str, list]:
+async def _apercu_voeux(v: voeux.Voeu, cibles: list, trop_tard: int, admin: dict) -> tuple[str, list]:
     """Ce que l'administrateur lit avant de décider, et le bouton qui décide. Les messages diffèrent :
     il voit le sien en entier, puis ce qui change, avec un exemple réel mais sans nommer personne."""
     exemples: dict = {}
@@ -9583,14 +9621,15 @@ async def _apercu_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> tuple[str, 
     return (f"📬 *Vœux · {v.nom}* · les messages sont prêts\n━━━━━━━━━━━━━━━━━━\n\n{le_votre}\n\n━━━━━━━━━━━━━━━━━━\n"
             "Ci-dessus, le vôtre. *Chacun reçoit le sien* : son prénom s'il est sûr, et ce qu'il cherche.\n"
             f"{change}\n\n"
-            f"Destinataires : *{nb}* sur Telegram (actifs 30 j, sans les /stop, chacun une seule fois).\n"
-            "Rien n'est encore parti.",
+            f"Destinataires : *{nb}* ({_par_canal(cibles)}). Actifs 30 j, sans les /stop, chacun une seule fois.\n"
+            + (_hors_fenetre(trop_tard) + " `/voeux` plus tard reprend ceux qui auront écrit.\n" if trop_tard else "")
+            + "Rien n'est encore parti.",
             [(f"✅ Envoyer à {nb}", f"onb:/voeux envoyer {v.id}")])
 
 
 async def _souhaiter(cible: dict, v: voeux.Voeu) -> Optional[str]:
-    """Le vœu d'une personne : « nomme » s'il porte son prénom, « recu » sinon, « rate » si Telegram
-    refuse, None si elle l'a déjà ou vient de taper /stop.
+    """Le vœu d'une personne : « nomme » s'il porte son prénom, « recu » sinon, « rate » si le canal
+    refuse, None si elle l'a déjà, vient de taper /stop, ou si sa fenêtre WhatsApp s'est fermée.
 
     On note AVANT d'envoyer : un arrêt entre les deux prive une personne d'un vœu, l'inverse le
     lui enverrait deux fois. Un envoi refusé efface la note, pour qu'on puisse réessayer."""
@@ -9598,7 +9637,7 @@ async def _souhaiter(cible: dict, v: voeux.Voeu) -> Optional[str]:
     ecrit = []
 
     def _noter(x):
-        if _accepte_messages(x) and x.get("dernier_voeu") != v.id:
+        if _accepte_messages(x) and _fenetre_ouverte(x) and x.get("dernier_voeu") != v.id:
             x["dernier_voeu"] = v.id; x["voeu_recu"] = datetime.now(timezone.utc).isoformat()
             ecrit.append(v.texte(prenom, _faits_pour_ecrire(x)))      # le profil du moment, pas celui de la liste
             _push(x, "assistant", ecrit[0])     # le conseiller doit savoir à quoi « merci » répond
@@ -9619,7 +9658,7 @@ async def _souhaiter(cible: dict, v: voeux.Voeu) -> Optional[str]:
 
 async def _envoyer_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> None:
     """En arrière-plan : à cent personnes et plus, la commande ne répondrait qu'à la fin."""
-    bilan = {"nomme": 0, "recu": 0, "rate": 0}
+    bilan, servis = {"nomme": 0, "recu": 0, "rate": 0}, []
     try:
         for s in cibles:
             try:
@@ -9629,21 +9668,23 @@ async def _envoyer_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> None:
                 r = "rate"
             if r:
                 bilan[r] += 1
+            if r in ("nomme", "recu"):
+                servis.append(s)
             await asyncio.sleep(0.05)
     except asyncio.CancelledError:
         cache.rendre(f"_voeux_proposes:{v.id}")      # redémarrage en plein envoi : reproposer le reste
         raise
     finally:
         cache.rendre(f"_voeux_envoi:{v.id}")
-        recus, rates = bilan["nomme"] + bilan["recu"], bilan["rate"]
+        recus, rates = len(servis), bilan["rate"]
         logger.info(f"[voeux] {v.id} {bilan} cibles={len(cibles)}")
         try:
-            opp_store.add_broadcast(admin.get("user_id"), f"vœux {v.id} · telegram · actifs 30 j · personnalisés",
+            opp_store.add_broadcast(admin.get("user_id"), f"vœux {v.id} · {_par_canal(servis)} · actifs 30 j · personnalisés",
                                     v.texte(), len(cibles), recus, rates)
         except Exception as e:
             logger.warning(f"[voeux] non journalisés : {e}")
     await deliver_text(admin, f"✅ *Vœux · {v.nom}* · envoi terminé.\nReçus : *{recus}*, dont {bilan['nomme']} avec le prénom"
-                       f" · Non remis : {rates}"
+                       f" · Non remis : {rates}" + (f"\n{_par_canal(servis)}" if servis else "")
                        + ("\n_Un envoi non remis vient souvent d'un bot bloqué. `/voeux` pour réessayer._" if rates else ""))
 
 
@@ -9660,11 +9701,13 @@ async def _cmd_voeux(session: dict, t: str, low: str, now: str) -> Optional[tupl
                "Le matin même, le bot montre le message et le nombre de destinataires. Rien ne part sans accord.\n"
                f"━━━━━━━━━━━━━━━━━━\n\n{p.texte(await _son_prenom(session), _faits_pour_ecrire(session))}")
     else:
-        cibles = _destinataires_voeux(v)
+        cibles, trop_tard = _destinataires_voeux(v)
         if not cibles:
             msg = f"✅ *Vœux · {v.nom}* : plus personne à qui écrire. Toutes les personnes joignables les ont reçus."
+            if trop_tard:
+                msg += "\n" + _hors_fenetre(trop_tard)
         elif mots not in (["envoyer"], ["envoyer", v.id]):      # un vieux bouton n'envoie pas les vœux du jour
-            msg, session["_kb_options"] = await _apercu_voeux(v, cibles, session)
+            msg, session["_kb_options"] = await _apercu_voeux(v, cibles, trop_tard, session)
         elif not cache.prendre(f"_voeux_envoi:{v.id}", ttl=max(600, 3 * len(cibles))):
             msg = "⏳ Les vœux sont déjà en train de partir. Le bilan arrive ici à la fin."
         else:
@@ -9682,12 +9725,12 @@ async def _proposer_voeux() -> None:
     v = voeux.du_jour(maintenant)
     if not (v and voeux.bonne_heure(maintenant) and TELEGRAM_TOKEN and _ADMIN_IDS):
         return
-    cibles = _destinataires_voeux(v)
+    cibles, trop_tard = _destinataires_voeux(v)
     if not cibles or not cache.prendre(f"_voeux_proposes:{v.id}", ttl=2 * 86400):
         return
     vu = False
     for aid in filter(_valid_id, sorted(_ADMIN_IDS)):
-        texte, boutons = await _apercu_voeux(v, cibles, session_manager.get(aid) or {"user_id": aid, "chat_id": aid})
+        texte, boutons = await _apercu_voeux(v, cibles, trop_tard, session_manager.get(aid) or {"user_id": aid, "chat_id": aid})
         vu = await send_message(aid, texte, _tg_keyboard(boutons)) or vu
     if not vu:
         cache.rendre(f"_voeux_proposes:{v.id}")
@@ -13529,6 +13572,8 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
     session = session_manager.get(user_id) or session_manager.create_default(user_id, chat_id, username)
     session["channel"] = channel
     session["chat_id"] = chat_id
+    # L'heure du message REÇU, bouton compris : c'est elle que Meta compte, pas la dernière activité.
+    session["dernier_recu"] = datetime.now(timezone.utc).isoformat()
     if username and username != "utilisateur":
         session["username"] = username
     # Gating modèles par TIER posé au point d'entrée UNIQUE du routeur : couvre vocal, CV, image,
@@ -19123,6 +19168,8 @@ async def wa_webhook(request: Request):
                     if frm:
                         # Réponse immédiate à Meta, traitement en tâche de fond (évite timeouts/retries).
                         await _recevoir("whatsapp", m.get("id"), frm, frm, names.get(frm, "utilisateur"), m)
+                for st in val.get("statuses", []):
+                    wa_statut(st)
     except Exception as e:
         logger.error(f"wa webhook: {e}")
     return {"ok": True}

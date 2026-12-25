@@ -120,14 +120,36 @@ def test_un_worker_mort_libere_la_personne(base):
 
 def test_un_traitement_long_garde_son_verrou(base, monkeypatch):
     """Sans prolongation, un traitement plus long que la durée de vie laisserait entrer le
-    message suivant."""
-    monkeypatch.setattr(main, "_VERROU_TTL", 0.3)
+    message suivant.
+
+    Horloge simulée, avec les vraies durées. En temps réel, il fallait raccourcir la vie du verrou à
+    0,3 s : une pause de la machine de CI suffisait à l'expirer, et `main` a rougi le 25/12/2026
+    sans que rien ne soit cassé."""
+    import db
+    heure, dormir = [1_000_000.0], asyncio.sleep
+
+    class _Horloge:
+        time = staticmethod(lambda: heure[0])
+
+        def __getattr__(self, nom):
+            return getattr(time, nom)
+
+    async def _dort(duree, *_):
+        fin = heure[0] + duree
+        while heure[0] < fin:
+            await dormir(0)
 
     async def _scenario():
         async with main._verrou_utilisateur("u1"):
-            await asyncio.sleep(0.8)
-            return main.verrous.essayer("u1", ttl=1)
-    assert asyncio.run(_scenario()) == ""
+            for _ in range(40):                       # 200 s de traitement, plus de quatre vies
+                heure[0] += 5
+                for _ in range(3):
+                    await dormir(0)
+                assert main.verrous.essayer("u1", ttl=1) == "", f"entré après {heure[0] - 1_000_000:.0f} s"
+        assert main.verrous.essayer("u1", ttl=1), "rendu à la fin"
+    monkeypatch.setattr(db, "time", _Horloge())
+    monkeypatch.setattr(main.asyncio, "sleep", _dort)
+    asyncio.run(asyncio.wait_for(_scenario(), 30))
 
 
 def test_le_verrou_est_rendu_meme_apres_une_erreur(base):
