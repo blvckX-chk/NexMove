@@ -2,6 +2,45 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.80 — Combien de réponses WhatsApp ce mois-ci, et l'alerte avant la limite
+
+**La demande** (Propriétaire, 25/12/2026) : savoir combien de messages le bot envoie sur WhatsApp. Meta en offre
+1 000 par mois et par numéro ; au-delà il facture, ou ne remet plus rien s'il n'y a pas de moyen de paiement.
+
+**Dans `/stats`** : le nombre de réponses remises dans le mois, sur 1 000, et depuis quand on compte.
+**Deux alertes par mois** à l'administrateur : à 800 réponses, puis quand le quota est épuisé.
+
+Le compte vient des accusés de Meta, pas de nos envois, parce que Meta ne facture que ce qui est remis :
+
+- un message compte une fois, même si Meta renvoie le même accusé, ce qu'il peut faire pendant 7 jours ;
+- « lu » vaut « remis » : quand la conversation est ouverte, Meta n'envoie que « lu » ;
+- les messages venus d'une publicité ne comptent pas, ils sont hors quota ;
+- si Meta indique qu'il facture, le quota est déclaré épuisé, même si notre compte dit moins.
+
+L'identifiant d'un message WhatsApp contient le numéro de la personne. Le bot n'en garde qu'une empreinte,
+8 jours. Les entrées expirées du cache, qui restaient pour toujours, sont retirées chaque heure.
+
+**Vu sur une capture de `/stats` en production :**
+
+| | avant | maintenant |
+|---|---|---|
+| « emploi », « Travailler », « travailler » | trois lignes | une seule, « emploi » |
+| un compte sans canal enregistré | « ? » | Telegram, comme partout ailleurs dans le bot |
+| un domaine long | coupé au milieu d'un mot | coupé entre deux mots |
+
+**La même famille, dans `/diffuser`** : `objectif:emploi` cherchait le mot « emploi » et oubliait les personnes
+enregistrées comme « travailler ». Il les trouve maintenant, et l'aperçu montre toujours le nombre avant l'envoi.
+
+**Vérifié** : le vrai serveur avec ses deux workers, 1 200 accusés mélangés et en double pour 300 messages : 300
+comptés. Dix-huit défauts réintroduits, dix-huit attrapés. 852 commandes rejouées sur la v4.79 et la
+v4.80 : seul le numéro de version change.
+
+**Limites.** Le compte commence au premier accusé reçu après le déploiement : pour décembre 2026, seul Meta a le
+chiffre complet. Le mois est celui de Cotonou ; Meta suit le fuseau du compte, donc quelques heures peuvent
+différer au changement de mois.
+
+**Tests** : `tests/test_compteur_whatsapp.py`. Suite complète : 2 514 réussis, 1 ignoré.
+
 ## v4.79 — Les vœux arrivent aussi sur WhatsApp, et d'abord là
 
 **La demande** (Propriétaire, 25/12/2026) : beaucoup utilisent WhatsApp plus que Telegram, or la v4.78 n'envoyait

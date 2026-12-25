@@ -5,13 +5,16 @@ Extrait de main.py (PR-C du refactor). Comportement STRICTEMENT identique :
 - mêmes quick replies Messenger
 """
 from __future__ import annotations
-import os, json, logging, asyncio
+import os, json, logging, asyncio, hashlib, time
+from datetime import datetime
 from typing import Optional
 
 import httpx
 
+import db
 import pannes
 from http_client import http
+from voeux import COTONOU
 
 logger = logging.getLogger("forge-nex")
 
@@ -281,14 +284,64 @@ async def wa_send(payload: dict) -> bool:
 
 
 _WA_PAIEMENT = 131042
+WA_GRATUITS = 1000              # réponses remises, par mois et par numéro (Meta, depuis le 1er octobre 2026)
+_WA_BIENTOT = 800
+_WA_GARDE_S = 8 * 86400         # Meta peut renvoyer le même accusé pendant 7 jours
+_WA_REMIS = ("delivered", "read")       # conversation ouverte : Meta n'envoie que « lu »
+
+
+def _wa_neuf(st: dict) -> bool:
+    """Vrai la première fois qu'on voit ce message. Son identifiant contient le numéro de la personne :
+    on n'en garde qu'une empreinte."""
+    return db.cache.prendre("_wa_vu:" + hashlib.sha256(str(st["id"]).encode()).hexdigest()[:24], ttl=_WA_GARDE_S)
+
+
+def _wa_compter(st: dict) -> None:
+    """Compte les réponses remises dans le mois, et prévient avant la fin du quota gratuit. Ne lève
+    jamais : un compteur ne doit pas empêcher de traiter un message."""
+    prix = st.get("pricing") or {}
+    if not st.get("id") or prix.get("category", "service") != "service":
+        return
+    try:
+        if prix.get("type") == "free_entry_point":
+            _wa_neuf(st)        # venu d'une publicité, hors quota : déjà vu, donc jamais compté
+            return
+        quand = datetime.fromtimestamp(int(st.get("timestamp") or time.time()), COTONOU)
+        mois, n = f"{quand:%Y-%m}", 0
+        if st.get("status") in _WA_REMIS and _wa_neuf(st):
+            db.opp_store.poser_compteur("wa_depuis", int(quand.timestamp()))
+            db.opp_store.bump_counter("wa:" + mois)
+            n = db.opp_store.get_counters().get("wa:" + mois, 0)
+        # Meta facture : le quota est fini, même si notre compte a commencé en cours de mois.
+        if (prix.get("billable") is True or n >= WA_GRATUITS) and db.cache.prendre("_wa_epuise:" + mois, ttl=40 * 86400):
+            pannes.dire("💬 *WhatsApp : le quota gratuit du mois est épuisé*\nMeta facture maintenant chaque réponse. "
+                        "Sans moyen de paiement, il ne la remet plus.\n\n" + _WA_OU_PAYER)
+        elif n >= _WA_BIENTOT and db.cache.prendre("_wa_bientot:" + mois, ttl=40 * 86400):
+            pannes.dire(f"💬 *WhatsApp : {n} réponses remises ce mois-ci*\nMeta en offre {WA_GRATUITS}. Au-delà, chaque "
+                        "réponse est facturée ; sans moyen de paiement, elle n'est plus remise.\n\n" + _WA_OU_PAYER)
+    except Exception as e:
+        logger.warning(f"[wa] accusé non compté : {e}")
+
+
+_WA_OU_PAYER = ("À vérifier dans Meta Business Suite : Paramètres, Facturation et paiements, Comptes de messagerie.")
+
+
+def wa_usage() -> dict:
+    """Où en est le quota du mois. `depuis` : début du compte, None si Meta n'a encore rien annoncé."""
+    c, mois = db.opp_store.get_counters(), f"{datetime.now(COTONOU):%Y-%m}"
+    depuis = c.get("wa_depuis")
+    return {"mois": mois, "remis": c.get("wa:" + mois, 0), "gratuits": WA_GRATUITS,
+            "epuise": bool(db.cache.get("_wa_epuise:" + mois)),
+            "depuis": datetime.fromtimestamp(depuis, COTONOU).isoformat() if depuis else None}
 
 
 def wa_statut(st: dict) -> None:
     """Meta répond 200, puis peut refuser le message : il ne l'annonce qu'ici, par le webhook. Depuis
     le 1er octobre 2026, sans moyen de paiement, il ne remet plus rien au-delà de 1 000 messages par
     mois. Sans cette lecture, le bot serait muet sur WhatsApp et rien ne le dirait."""
-    if st.get("status") == "delivered":
+    if st.get("status") in _WA_REMIS:
         pannes.noter("WhatsApp (paiement)", 200)
+    _wa_compter(st)
     if st.get("status") != "failed":
         return
     for e in st.get("errors") or [{}]:
