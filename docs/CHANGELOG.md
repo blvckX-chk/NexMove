@@ -2,6 +2,45 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.81 — Sur WhatsApp, rien ne se perd quand Meta interdit d'écrire
+
+**Le défaut**, trouvé par l'audit du 25/12/2026 et reproduit : plus de 24 h après le dernier message d'une personne,
+Meta accepte notre envoi, puis ne le remet pas. Le bot voyait « 200 » et notait l'offre comme envoyée. Elle était
+perdue, sans trace. Les deux tiers des comptes sont sur WhatsApp.
+
+**Une seule porte pour tous les envois automatiques.** Si la personne n'est pas joignable, rien ne part et rien n'est
+noté comme fait. Quand elle réécrit, elle reçoit sa réponse, puis un seul message avec ce qui l'attendait. Une fois,
+jamais au milieu d'un questionnaire, et sans les offres si elle a demandé le silence.
+
+| | avant | maintenant |
+|---|---|---|
+| offres du jour, rappels de date limite | notés envoyés, jamais reçus | attendent son retour |
+| `/repondre`, `/refuser`, parrainage | « ✅ envoyée », ou perdu | « gardée », puis remis au retour |
+| `/valider` | le recruteur payait pour les personnes injoignables | il paie ce qui part ; les autres reçoivent l'annonce au retour, sans supplément |
+| `/valider`, solde annoncé | celui d'avant le débit | celui d'après |
+| `/valider`, tout le monde refuse | offre validée et débitée | elle reste dans la file, rien n'est débité |
+| `/diffuser` et le panel web | tout le monde compté « envoyé » | l'aperçu et le bilan disent combien ne sont pas joignables |
+| paiement refusé par Meta | les offres du jour se perdaient aussi | elles attendent |
+| plus de 50 inscrits | les offres du jour s'arrêtaient au cinquantième | tout le monde est servi (la collecte s'arrêtait à 100) |
+
+Une annonce gardée disparaît à sa date limite, ou après 30 jours. Une offre sans date connue n'est plus servie
+au-delà de 30 jours : on ne sait plus si elle est ouverte.
+
+**Trois changements de Meta, pris avant qu'ils ne gênent :**
+
+- une personne peut cacher son numéro WhatsApp. Le bot aurait ignoré ses messages ; il la reconnaît à l'identifiant
+  que Meta donne à la place, et retrouve son profil s'il a déjà vu les deux ensemble ;
+- la version de l'API passe de v21, arrêtée le 21 janvier 2027, à v25. Elle est écrite une fois au lieu de six ;
+- si Meta classe NexMove parmi les services d'IA, que ses conditions interdisent au Bénin, l'administrateur est prévenu.
+
+**Vérifié** : 44 tests nouveaux, dont un qui refuse tout envoi automatique hors de la porte. 28 défauts réintroduits,
+28 attrapés. Sur un vrai serveur à deux workers, avec un faux Meta : 60 personnes absentes reviennent ensemble avec
+deux messages chacune ; chacune reçoit ses offres une fois, et aucune ne reçoit celles d'une autre. 852 commandes
+rejouées contre la v4.80 : seul le numéro de version change.
+
+**Ce qui n'est pas prouvé** : les messages avec un identifiant à la place du numéro sont testés d'après la
+documentation de Meta, pas avec un vrai compte.
+
 ## Vitrine et affiche 08 (25/12/2026) — Dire exactement où sont les données
 
 Le site et une affiche disaient « Tes données restent dans l'Union européenne ». C'est vrai du stockage, pas du

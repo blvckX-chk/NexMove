@@ -261,8 +261,9 @@
         headers: { "X-Forge-Nex-Key": key, "Content-Type":"application/json" }, body: JSON.stringify(p) });
       if(!r.ok){ res.textContent = "Erreur "+r.status+"."; return; }
       var d = await r.json();
-      if(d.preview){ res.textContent = "Aperçu : "+d.cibles+" destinataire(s) — "+JSON.stringify(d.par_canal); }
-      else { res.textContent = "✅ Envoyés : "+d.envoyes+" / "+d.cibles+" ("+d.echecs+" échecs)"; loadContacts(); }
+      var hors = d.hors_fenetre ? " · "+d.hors_fenetre+" non joignable(s) : Meta interdit d'écrire après 24 h sans message reçu" : "";
+      if(d.preview){ res.textContent = "Aperçu : "+d.cibles+" destinataire(s) — "+JSON.stringify(d.par_canal)+hors; }
+      else { res.textContent = "✅ Envoyés : "+d.envoyes+" / "+d.cibles+" ("+d.echecs+" échecs)"+hors; loadContacts(); }
     }catch(e){ res.textContent = "Impossible de joindre l'API."; }
   }
   document.getElementById("bc-preview").addEventListener("click", function(){ bcCall(false); });

@@ -5,8 +5,8 @@ Extrait de main.py (PR-C du refactor). Comportement STRICTEMENT identique :
 - mêmes quick replies Messenger
 """
 from __future__ import annotations
-import os, json, logging, asyncio, hashlib, time
-from datetime import datetime
+import os, json, logging, asyncio, hashlib, re, time
+from datetime import date, datetime
 from typing import Optional
 
 import httpx
@@ -17,6 +17,11 @@ from http_client import http
 from voeux import COTONOU
 
 logger = logging.getLogger("forge-nex")
+
+# La version de l'API de Meta s'écrit ici et nulle part ailleurs. Jusqu'à la v4.80, elle était répétée à
+# six endroits, dont un resté en v19 après sa fin. Dates : journal des versions de Meta, lu le 25/12/2026.
+GRAPH = "https://graph.facebook.com/v25.0"
+GRAPH_FIN = date(2028, 7, 29)
 
 
 # ── Lecture du token Telegram (env ou fichier de repli) ──
@@ -268,11 +273,39 @@ def _tg_keyboard(options: list) -> dict:
 
 
 # ──────────────────────── WhatsApp Cloud API ────────────────────────
+# Depuis 2026, qui choisit un nom d'utilisateur WhatsApp peut cacher son numéro. Meta donne à la place
+# un identifiant propre à notre entreprise : le code du pays, un point, puis des lettres et chiffres.
+_WA_IDENT = re.compile(r"[A-Z]{2}\.[A-Za-z0-9.]{1,140}")
+
+
+def _wa_vers(adresse) -> dict:
+    a = str(adresse)
+    return {"recipient": a} if _WA_IDENT.fullmatch(a) else {"to": a}
+
+
+def wa_expediteur(m: dict, contacts: list) -> tuple[str, str, str]:
+    """(compte, adresse de réponse, nom affiché) d'un message reçu. Compte vide si rien ne dit qui écrit.
+
+    Meta cesse de donner le numéro d'une personne qui l'a caché et qui n'a pas écrit depuis 30 jours. On
+    relie donc l'identifiant au compte dès qu'on voit les deux : son profil la retrouve ce jour-là."""
+    numero, ident = str(m.get("from") or ""), str(m.get("from_user_id") or "")
+    c = next((c for c in contacts if (numero and c.get("wa_id") == numero)
+              or (ident and c.get("user_id") == ident)), {})
+    ident = ident or str(c.get("user_id") or "")
+    compte = numero or ident
+    if ident:
+        try:
+            compte = db.comptes_wa.relier(ident, compte)
+        except Exception as e:
+            logger.warning(f"[wa] identifiant non relié : {e}")
+    return compte, numero or compte, (c.get("profile") or {}).get("name") or "utilisateur"
+
+
 async def wa_send(payload: dict) -> bool:
     if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
         return False
     try:
-        r = await _poster(f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_ID}/messages",
+        r = await _poster(f"{GRAPH}/{WHATSAPP_PHONE_ID}/messages",
                           headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}, json=payload, timeout=25.0)
         _suivre_canal("WhatsApp", r)
         if r.status_code != 200:
@@ -283,6 +316,7 @@ async def wa_send(payload: dict) -> bool:
         return False
 
 
+WA_PAIEMENT = "WhatsApp (paiement)"     # nom de la panne : tant qu'elle dure, Meta ne remet rien
 _WA_PAIEMENT = 131042
 WA_GRATUITS = 1000              # réponses remises, par mois et par numéro (Meta, depuis le 1er octobre 2026)
 _WA_BIENTOT = 800
@@ -300,9 +334,11 @@ def _wa_compter(st: dict) -> None:
     """Compte les réponses remises dans le mois, et prévient avant la fin du quota gratuit. Ne lève
     jamais : un compteur ne doit pas empêcher de traiter un message."""
     prix = st.get("pricing") or {}
-    if not st.get("id") or prix.get("category", "service") != "service":
-        return
     try:
+        if prix.get("category") == "general_purpose_ai" and db.cache.prendre("_wa_service_ia", ttl=30 * 86400):
+            pannes.dire(_WA_SERVICE_IA)
+        if not st.get("id") or prix.get("category", "service") != "service":
+            return
         if prix.get("type") == "free_entry_point":
             _wa_neuf(st)        # venu d'une publicité, hors quota : déjà vu, donc jamais compté
             return
@@ -323,6 +359,11 @@ def _wa_compter(st: dict) -> None:
         logger.warning(f"[wa] accusé non compté : {e}")
 
 
+# Conditions de WhatsApp Business, article 4.7, et liste des pays au 15/12/2026, lues le 25/12/2026.
+_WA_SERVICE_IA = ("🚨 *Meta classe NexMove parmi les services d'IA*\nSes conditions (article 4.7) n'autorisent ces "
+                  "services que dans certains pays, et le Bénin n'est pas dans la liste. WhatsApp peut être coupé.\n\n"
+                  "À faire : réponds à Meta que NexMove est un service d'orientation, et rappelle à tes "
+                  "utilisateurs que le bot existe aussi sur Telegram.")
 _WA_OU_PAYER = ("À vérifier dans Meta Business Suite : Paramètres, Facturation et paiements, Comptes de messagerie.")
 
 
@@ -340,21 +381,21 @@ def wa_statut(st: dict) -> None:
     le 1er octobre 2026, sans moyen de paiement, il ne remet plus rien au-delà de 1 000 messages par
     mois. Sans cette lecture, le bot serait muet sur WhatsApp et rien ne le dirait."""
     if st.get("status") in _WA_REMIS:
-        pannes.noter("WhatsApp (paiement)", 200)
+        pannes.noter(WA_PAIEMENT, 200)
     _wa_compter(st)
     if st.get("status") != "failed":
         return
     for e in st.get("errors") or [{}]:
         logger.error(f"wa non remis {e.get('code')}: {e.get('title')}")
         if e.get("code") == _WA_PAIEMENT:
-            pannes.noter("WhatsApp (paiement)", _WA_PAIEMENT, "Meta ne remet plus nos réponses sur WhatsApp : "
+            pannes.noter(WA_PAIEMENT, _WA_PAIEMENT, "Meta ne remet plus nos réponses sur WhatsApp : "
                          "vérifie le moyen de paiement dans le Billing Hub de Meta.")
 
 
 async def wa_text(to, text: str) -> bool:
     ok = True
     for part in split_message(text, 4000):   # découpe au lieu de tronquer
-        ok = await wa_send({"messaging_product": "whatsapp", "to": str(to), "type": "text",
+        ok = await wa_send({"messaging_product": "whatsapp", **_wa_vers(to), "type": "text",
                             "text": {"body": part, "preview_url": True}}) and ok
     return ok
 
@@ -373,7 +414,7 @@ async def wa_menu(to, title: str, options: list) -> bool:
         inter = {"type": "list", "body": {"text": title},
                  "action": {"button": "Choisir", "sections": [{"title": "Options",
                             "rows": [{"id": a[:200], "title": l} for (l, a) in opts]}]}}
-    return await wa_send({"messaging_product": "whatsapp", "to": str(to), "type": "interactive", "interactive": inter})
+    return await wa_send({"messaging_product": "whatsapp", **_wa_vers(to), "type": "interactive", "interactive": inter})
 
 
 async def wa_document(to, filename, data, caption: str = "") -> bool:
@@ -381,7 +422,7 @@ async def wa_document(to, filename, data, caption: str = "") -> bool:
         return False
     try:
         _mt = _mime_for(filename)
-        up = await _poster(f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_ID}/media",
+        up = await _poster(f"{GRAPH}/{WHATSAPP_PHONE_ID}/media",
                            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
                            data={"messaging_product": "whatsapp", "type": _mt},
                            files={"file": (filename, _octets(data), _mt)}, timeout=45.0)
@@ -389,7 +430,7 @@ async def wa_document(to, filename, data, caption: str = "") -> bool:
             logger.error(f"wa media {up.status_code}: {up.text[:200]}")
             return False
         mid = up.json().get("id")
-        return await wa_send({"messaging_product": "whatsapp", "to": str(to), "type": "document",
+        return await wa_send({"messaging_product": "whatsapp", **_wa_vers(to), "type": "document",
                               "document": {"id": mid, "filename": filename, "caption": (caption or "")[:900]}})
     except Exception as e:
         logger.error(f"wa doc: {e}")
@@ -401,7 +442,7 @@ async def wa_get_media(media_id) -> Optional[bytes]:
         return None
     try:
         cli = http()
-        meta = await cli.get(f"https://graph.facebook.com/v21.0/{media_id}",
+        meta = await cli.get(f"{GRAPH}/{media_id}",
                              headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}, timeout=30.0)
         url = meta.json().get("url")
         if not url:
@@ -418,7 +459,7 @@ async def fb_send(payload: dict) -> bool:
     if not MESSENGER_TOKEN:
         return False
     try:
-        r = await _poster("https://graph.facebook.com/v21.0/me/messages",
+        r = await _poster(f"{GRAPH}/me/messages",
                           params={"access_token": MESSENGER_TOKEN}, json=payload, timeout=25.0)
         _suivre_canal("Messenger", r)
         if r.status_code != 200:
@@ -453,7 +494,7 @@ async def fb_document(to, filename, data, caption: str = "") -> bool:
     try:
         if caption:
             await fb_text(to, caption)
-        r = await _poster("https://graph.facebook.com/v21.0/me/messages", params={"access_token": MESSENGER_TOKEN},
+        r = await _poster(f"{GRAPH}/me/messages", params={"access_token": MESSENGER_TOKEN},
                           data={"recipient": json.dumps({"id": str(to)}),
                                 "message": json.dumps({"attachment": {"type": "file", "payload": {"is_reusable": False}}})},
                           files={"filedata": (filename, _octets(data), _mime_for(filename))}, timeout=45.0)

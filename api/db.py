@@ -369,12 +369,14 @@ class OppStore:
     def pending(self, user_id, min_score: int = 60) -> list:
         con = sqlite3.connect(self._path, timeout=10)
         # Jamais de notification sur une offre close : on pousse, la personne n'a rien demandé.
-        _auj = datetime.now(timezone.utc).date().isoformat()
+        _auj = datetime.now(timezone.utc)
+        # Depuis la v4.81, une offre attend parfois des semaines que la personne revienne sur WhatsApp.
+        # Sans date limite connue, au-delà de 30 jours, on ne sait plus si elle est ouverte.
         rows = con.execute("""SELECT id,titre,organisation,type,url,financement,deadline,score,raison
                               FROM offres WHERE user_id=? AND notified=0 AND score>=?
-                                AND (deadline_iso IS NULL OR deadline_iso='' OR deadline_iso>=?)
+                                AND (deadline_iso>=? OR ((deadline_iso IS NULL OR deadline_iso='') AND created_at>=?))
                               ORDER BY score DESC""",
-                           (str(user_id), min_score, _auj)).fetchall()
+                           (str(user_id), min_score, _auj.date().isoformat(), (_auj - timedelta(days=30)).isoformat())).fetchall()
         con.close()
         return rows
 
@@ -1199,6 +1201,28 @@ class Cache:
             con.close()
 
 
+class ComptesWhatsApp:
+    """Relie l'identifiant que WhatsApp donne à une personne au compte qu'elle a déjà chez nous."""
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("CREATE TABLE IF NOT EXISTS comptes_wa (ident TEXT PRIMARY KEY, user_id TEXT NOT NULL)")
+        con.commit(); con.close()
+
+    def relier(self, ident: str, compte: str) -> str:
+        """Rend le compte de cet identifiant. Le premier relié gagne : il porte le profil."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            lu = con.execute("SELECT user_id FROM comptes_wa WHERE ident=?", (ident,)).fetchone()
+            if not lu:
+                con.execute("INSERT INTO comptes_wa(ident,user_id) VALUES(?,?) ON CONFLICT(ident) DO NOTHING", (ident, compte))
+                con.commit()
+                lu = con.execute("SELECT user_id FROM comptes_wa WHERE ident=?", (ident,)).fetchone()
+            return lu[0]
+        finally:
+            con.close()
+
+
 class VerrouPartage:
     """Verrou par utilisateur PARTAGÉ entre les deux workers uvicorn.
 
@@ -1504,6 +1528,7 @@ premium_store = PremiumStore()
 credit_store = CreditStore()
 referral_store = ReferralStore()
 cache = Cache()
+comptes_wa = ComptesWhatsApp()
 verrous = VerrouPartage()
 boite = BoiteReception()
 link_store = LinkStore()
@@ -1527,6 +1552,7 @@ _DELETE_BY_USER = [          # (table, colonne identifiant)
     ("feedback",          "user_id"),   # ses 👍/👎 sur les offres
     ("usage",             "user_id"),   # compteurs d'usage quotidiens
     ("contacts",          "user_id"),   # messages envoyés à l'équipe
+    ("comptes_wa",        "user_id"),   # son identifiant WhatsApp
     ("recus",             "user_id"),   # messages reçus, pas encore traités
     ("misses",            "uid"),       # messages non compris, journalisés avec leur texte
     ("profiles",          "user_id"),   # profil PORTABLE (/moncode) — sinon le CV survivait

@@ -108,7 +108,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.80"
+VERSION         = "4.81"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -449,8 +449,8 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
     _mime_for, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
-    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_statut, wa_usage,
-    fb_text, fb_menu, fb_document, tg_get_file,
+    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_expediteur, wa_statut, wa_usage,
+    fb_text, fb_menu, fb_document, tg_get_file, GRAPH, GRAPH_FIN, WA_PAIEMENT,
 )
 
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
@@ -548,6 +548,81 @@ def _accepte_messages(s: dict) -> bool:
 def _accepte_offres(s: dict) -> bool:
     """Une offre poussée est une notification d'opportunité : « /rappels off » l'arrête aussi."""
     return _accepte_messages(s) and _get_notif(s)["enabled"]
+
+def _canal(s: dict) -> str:
+    return (s.get("channel") or "telegram").lower()
+
+
+_FENETRE_META_S = 23 * 3600     # Meta refuse un message libre plus de 24 h après le dernier reçu
+
+
+def _fenetre_ouverte(s: dict) -> bool:
+    """Peut-on lui écrire de nous-mêmes maintenant ? Telegram, toujours. Meta refuse un message libre
+    plus de 24 h après le dernier reçu : au-delà, il faut un modèle approuvé, et payant."""
+    if _canal(s) == "telegram":
+        return True
+    if _canal(s) == "whatsapp" and pannes.en_panne(WA_PAIEMENT):
+        return False                    # Meta accepte l'envoi, puis ne le remet pas
+    # `dernier_recu` date de la v4.79 ; avant, la dernière activité est ce qu'on a de plus proche.
+    vu = s.get("dernier_recu") or s.get("derniere_activite") or s.get("created_at") or ""
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(vu)).total_seconds() < _FENETRE_META_S
+    except (TypeError, ValueError):
+        return False
+
+
+async def _pousser(s: dict, texte: str) -> bool:
+    """Écrire de nous-mêmes à quelqu'un : la SEULE porte des envois automatiques. False : pas reçu.
+
+    Hors de la fenêtre de 24 h, Meta répond « 200 », puis ne remet pas le message. Jusqu'à la v4.80, le
+    bot notait donc l'offre ou le rappel comme envoyés, et la personne ne les voyait jamais."""
+    return _fenetre_ouverte(s) and await deliver_text(s, texte)
+
+
+_GARDES_MAX, _GARDE_JOURS = 10, 30
+
+
+async def _garder(user_id, texte: str, fin: str = "", offre: bool = False, courante: Optional[dict] = None) -> bool:
+    """Mettre un message de côté : `_au_retour` le remettra dès que la personne réécrit. `fin` : la date
+    (AAAA-MM-JJ) après laquelle il ne sert plus. Refusé quand trop de messages attendent déjà."""
+    pris = []
+
+    def _poser(x):
+        deja = x.get("a_remettre") or []
+        if len(deja) < _GARDES_MAX:
+            x["a_remettre"] = [*deja, {"texte": texte, "fin": fin, "offre": offre}]
+            pris.append(1)
+    return bool(await _maj_session(user_id, _poser, courante=courante) and pris)
+
+
+async def _faire_savoir(user_id, texte: str, courante: Optional[dict] = None) -> str:
+    """Un message personnel, que la personne attend : « envoye », « garde » jusqu'à ce qu'elle réécrive
+    (WhatsApp et Messenger, après 24 h), ou « rate » si son canal refuse ou si le compte n'existe plus."""
+    s = courante if courante and str(courante.get("user_id")) == str(user_id) else session_manager.get(user_id)
+    if not s or not _valid_id(s.get("chat_id")):
+        return "rate"
+    if _fenetre_ouverte(s):
+        return "envoye" if await deliver_text(s, texte) else "rate"
+    return "garde" if await _garder(user_id, texte, courante=courante) else "rate"
+
+
+async def _envoyer_a_tous(cibles: list, texte: str) -> tuple[int, int]:
+    """Une diffusion à des destinataires joignables : (acceptés, refusés). Le rythme évite les limites de débit."""
+    partis = 0
+    for g in cibles:
+        try:
+            partis += bool(await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, texte))
+        except Exception as e:
+            logger.warning(f"[diffusion] envoi : {e}")
+        await asyncio.sleep(0.05)
+    return partis, len(cibles) - partis
+
+
+def _joignables(cibles: list) -> tuple[list, int]:
+    """Les destinataires qu'on peut joindre maintenant, et le nombre des autres."""
+    oui = [g for g in cibles if g["joignable"]]
+    return oui, len(cibles) - len(oui)
+
 
 # Persona partagée : conseiller d'orientation & mobilité internationale senior.
 # Règle anti-hallucination GÉNÉRALE · s'applique à TOUTES les conversations (pas seulement les offres).
@@ -1342,7 +1417,7 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
             continue
         seen.add(key)
         out.append({"user_id": s.get("user_id"), "chat_id": str(chat_id),
-                    "channel": canal, "username": s.get("username", "")})
+                    "channel": canal, "username": s.get("username", ""), "joignable": _fenetre_ouverte(s)})
     return out
 
 def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
@@ -1371,7 +1446,7 @@ def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
             continue
         seen.add(key)
         out.append({"user_id": s.get("user_id"), "chat_id": str(chat_id),
-                    "channel": canal, "username": s.get("username", "")})
+                    "channel": canal, "username": s.get("username", ""), "joignable": _fenetre_ouverte(s)})
     return out
 
 def _parse_broadcast_args(arg: str) -> tuple[dict, str, bool, bool]:
@@ -1837,10 +1912,7 @@ def _feedback_nudge(session: dict) -> str:
     un avis/témoignage. Rare et non intrusif : jamais pendant un flux guidé ni une attente."""
     if not session.get("onboarding_complete"):
         return ""
-    if session.get("etape") in ("PREFERENCES", "PREF_TYPE_EMPLOI", "CONFIRMATION", "CVBUILD", "RECRUIT"):
-        return ""
-    if any(session.get(f) for f in ("reconv_pending", "clarify_pending", "objectif_clarify_pending",
-                                    "awaiting_domain", "awaiting_delete_confirm", "bug_mode")):
+    if _occupe(session):
         return ""
     n = int(session.get("_interactions", 0))
     asked = int(session.get("_fb_asked", 0))
@@ -7202,8 +7274,8 @@ async def _activer_profil(session: dict) -> None:
                 if ps:
                     if _valid_id(ps.get("chat_id")):
                         # Par SON canal : un parrain inscrit sur WhatsApp n'a jamais reçu ce message (v4.79).
-                        await deliver_text(ps,
-                            f"🎉 *Parrainage réussi !* Tu as {cnt} filleuls → *{REFERRAL_REWARD_DAYS} jours Premium* offerts. Tape /monabo.")
+                        await _faire_savoir(parrain,
+                            f"🎉 *Parrainage réussi !* Tu as {cnt} filleuls → *{REFERRAL_REWARD_DAYS} jours Premium* offerts. Tape /monabo.", courante=session)
     except Exception as e:
         logger.error(f"referral reward: {e}")
 
@@ -9298,17 +9370,17 @@ async def _cmd_repondre(session: dict, t: str, low: str, now: str) -> Optional[t
         msg = f"❌ Utilisateur `{_md_clean(cible_uid)}` introuvable (ou sans canal). Vérifie l'ID dans /contacts_log."
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-    envoi_ok = False
+    suite = "rate"
     try:
-        envoi_ok = await deliver_text(
-            {"channel": dest.get("channel", "telegram"), "chat_id": dest.get("chat_id")},
-            f"💬 *Message de l'équipe NexMove*\n\n{reponse}")
+        suite = await _faire_savoir(cible_uid, f"💬 *Message de l'équipe NexMove*\n\n{reponse}", courante=session)
     except Exception as e:
         logger.warning(f"[repondre] {e}")
-    msg = (f"✅ Réponse envoyée à @{_md_clean(str(dest.get('username') or 'x'))} (`{_md_clean(cible_uid)}`)."
-           if envoi_ok else
-           f"⚠️ Échec de l'envoi à `{_md_clean(cible_uid)}` (canal {dest.get('channel','?')} · "
-           "l'utilisateur a peut-être bloqué le bot, ou fenêtre WhatsApp 24 h dépassée).")
+    qui = f"@{_md_clean(str(dest.get('username') or 'x'))} (`{_md_clean(cible_uid)}`)"
+    msg = {"envoye": f"✅ Réponse envoyée à {qui}.",
+           "garde": (f"🕓 Réponse gardée pour {qui}. {_pourquoi_hors_fenetre(dest)}\n"
+                     "Elle partira toute seule dès que cette personne réécrira."),
+           "rate": (f"⚠️ Échec de l'envoi à {qui}, canal {dest.get('channel', '?')}. "
+                    "La personne a peut-être bloqué le bot, ou trop de messages l'attendent déjà.")}[suite]
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -9382,7 +9454,8 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
     targets = _recruit_targets(tous=tous, actif_jours=0 if inclure_dormants else 30)
-    cost = _diffusion_cost(len(targets), tous, offre=o)
+    joignables, hors = _joignables(targets)
+    cost = _diffusion_cost(len(joignables), tous, offre=o)      # le recruteur ne paie que les personnes joignables
     _gratuit_appr = cost == 0 and _offre_apprentissage(o)
     # Solde de crédits du RECRUTEUR (son portefeuille), chargé depuis sa session.
     rec_sess = session_manager.get(o.get("recruiter_id")) if o.get("recruiter_id") else None
@@ -9397,7 +9470,8 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
     if not do_send:
         msg = (f"📣 *Aperçu diffusion · offre #{oid}*\n"
                f"{_md_clean(o.get('titre',''))} · {_md_clean(o.get('entreprise',''))}\n"
-               f"Portée : {portee}\nDestinataires : *{len(targets)}*\n"
+               f"Portée : {portee}\nDestinataires : *{len(joignables)}*\n"
+               + (_non_joignables(targets) + " Ces personnes recevront l'offre quand elles réécriront, sans supplément.\n" if hors else "")
                + ("Coût : *gratuit* 🎓 _(apprentissage / métier manuel)_"
                   if _gratuit_appr else
                   f"Coût : *{cost}* crédit(s) · solde recruteur : *{rec_bal}*"
@@ -9417,26 +9491,26 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
     annonce = ("📢 *Nouvelle offre d'emploi*\n━━━━━━━━━━━━━━━━━━\n"
                + _format_recruiter_offer(o, for_admin=False)
                + "\n\n_Diffusé via NexMove · vérifie les détails auprès du recruteur · /stop pour ne plus en recevoir._")
-    sent = 0; failed = 0
-    for g in targets:
-        try:
-            ok_s = await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, annonce)
-            sent += 1 if ok_s else 0
-            failed += 0 if ok_s else 1
-        except Exception as e:
-            failed += 1
-            logger.warning(f"[valider] envoi {g.get('chat_id')}: {e}")
-        await asyncio.sleep(0.05)
-    # Débit des crédits du recruteur (après diffusion, sauf offert).
+    sent, failed = await _envoyer_a_tous(joignables, annonce)
+    fin = (_echeance_de_loffre(f"date limite {o.get('deadline') or ''}")
+           or (datetime.now(timezone.utc) + timedelta(days=_GARDE_JOURS)).date().isoformat())
+    gardes = sum([await _garder(g["user_id"], annonce, fin=fin, offre=True, courante=session)
+                  for g in targets if not g["joignable"]])
+    if not (sent or gardes):
+        msg = (f"⛔ L'offre *#{oid}* n'est partie chez personne : {len(targets)} destinataire(s), {failed} refus.\n"
+               "Elle reste dans la file et aucun crédit n'est débité.")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    # Débit après diffusion, sur ce qui est réellement parti (sauf offert).
     debite = 0
-    if not force and rec_sess:
-        debite = cost
+    if not force and rec_sess and sent:
+        debite = min(cost, _diffusion_cost(sent, tous, offre=o))
 
         # Le solde lu avant la diffusion a pu changer pendant : on débite le solde du moment.
-        def _debiter(x, _cout=cost):
+        def _debiter(x, _cout=debite):
             x["credits"] = max(0, _credit_balance(x) - _cout)
         try:
-            await _maj_session(o.get("recruiter_id"), _debiter, courante=session)
+            rec_sess = await _maj_session(o.get("recruiter_id"), _debiter, courante=session) or rec_sess
         except Exception as e:
             logger.warning(f"[valider] débit crédits: {e}")
     recruiter_offer_store.set_status(oid, "validee", by=session.get("user_id"), broadcast_count=sent)
@@ -9446,17 +9520,17 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
     except Exception as e:
         logger.warning(f"[valider] diffusion non journalisée : {e}")
     # Confirme au recruteur que son offre est diffusée.
-    if o.get("recruiter_chat_id") and o.get("recruiter_channel"):
-        try:
-            solde_txt = (f"\n🎟️ {debite} crédit(s) débité(s) · solde : {_credit_balance(rec_sess)}."
-                         if debite and rec_sess else "")
-            await deliver_text({"channel": o["recruiter_channel"], "chat_id": o["recruiter_chat_id"]},
-                               f"✅ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) a été validée et diffusée "
-                               f"à {sent} candidat(s). Merci d'utiliser NexMove !" + solde_txt)
-        except Exception as e:
-            logger.warning(f"[valider] recruteur non prévenu : {e}")
+    plus_tard = f" Elle arrivera à {gardes} autre(s) dès qu'ils réécriront au bot." if gardes else ""
+    solde_txt = f"\n🎟️ {debite} crédit(s) débité(s) · solde : {_credit_balance(rec_sess)}." if debite and rec_sess else ""
+    try:
+        await _faire_savoir(o.get("recruiter_id"),
+                            f"✅ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) a été validée et diffusée "
+                            f"à {sent} candidat(s).{plus_tard} Merci d'utiliser NexMove !" + solde_txt, courante=session)
+    except Exception as e:
+        logger.warning(f"[valider] recruteur non prévenu : {e}")
     msg = (f"✅ Offre *#{oid}* validée et diffusée.\nPortée : {portee}\n"
            f"Envoyés : *{sent}* · Échecs : {failed} · Ciblés : {len(targets)}\n"
+           + (f"🕓 Gardée pour {gardes} personne(s), jusqu'à ce qu'elles réécrivent.\n" if gardes else "")
            + (f"🎟️ Crédits débités au recruteur : *{debite}* (solde : {_credit_balance(rec_sess) if rec_sess else 0})"
               if debite else "🎁 Diffusion offerte (aucun crédit débité)."))
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -9474,14 +9548,16 @@ async def _cmd_refuser(session: dict, t: str, low: str, now: str) -> Optional[tu
         msg = "❓ Offre introuvable. `/annonces` pour voir la file."
     else:
         recruiter_offer_store.set_status(oid, "refusee", by=session.get("user_id"))
-        if o.get("recruiter_chat_id") and o.get("recruiter_channel"):
-            try:
-                await deliver_text({"channel": o["recruiter_channel"], "chat_id": o["recruiter_chat_id"]},
-                                   f"ℹ️ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) n'a pas pu être diffusée "
-                                   "pour le moment. Contacte-nous pour en savoir plus.")
-            except Exception as e:
-                logger.warning(f"[refuser] recruteur non prévenu : {e}")
-        msg = f"❌ Offre *#{oid}* refusée (déposant notifié)."
+        suite = "rate"
+        try:
+            suite = await _faire_savoir(o.get("recruiter_id"),
+                                        f"ℹ️ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) n'a pas pu être diffusée "
+                                        "pour le moment. Contacte-nous pour en savoir plus.", courante=session)
+        except Exception as e:
+            logger.warning(f"[refuser] recruteur non prévenu : {e}")
+        prevenu = {"envoye": "déposant notifié", "garde": "le déposant le saura dès qu'il réécrira",
+                   "rate": "⚠️ déposant non prévenu, son canal refuse le message"}[suite]
+        msg = f"❌ Offre *#{oid}* refusée ({prevenu})."
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -9505,42 +9581,32 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
                "2) Envoi réel : ajoute le mot `envoyer` :\n"
                "`/diffuser pays:canada envoyer Nouvelle session d'info…`\n\n"
                "📜 Historique : `/diffuser_log`\n"
-               "⚠️ WhatsApp : l'envoi libre ne marche que dans la fenêtre de 24 h après le dernier message du contact ; "
-               "hors fenêtre il faut un modèle approuvé. Telegram n'a pas cette limite (c'est pourquoi on cible les actifs par défaut).")
+               "⚠️ WhatsApp et Messenger : on ne peut écrire que dans les 24 h après le dernier message de la personne. "
+               "L'aperçu dit combien sont joignables. Telegram n'a pas cette limite.")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
     targets = _broadcast_targets(filters, actif_jours=0 if inclure_dormants else 30)
+    joignables, hors = _joignables(targets)
     par_canal = {}
-    for g in targets:
+    for g in joignables:
         par_canal[g["channel"]] = par_canal.get(g["channel"], 0) + 1
     resume_canal = ", ".join(f"{k}: {v}" for k, v in par_canal.items()) or "aucun"
     flt_txt = ", ".join(f"{k}={v}" for k, v in filters.items()) or "aucun"
     portee = ("tous (dormants inclus)" if inclure_dormants else "actifs 30 j") + ", sans les /stop"
     if not do_send:
         apercu = []
-        for g in targets[:5]:
+        for g in joignables[:5]:
             apercu.append(f"• @{_md_clean(str(g.get('username') or 'x'))} ({g['channel']})")
         msg = (f"📣 *Aperçu de diffusion*\n"
                f"Filtres : {flt_txt} · Portée : {portee}\n"
-               f"Destinataires : *{len(targets)}* ({resume_canal})\n"
+               f"Destinataires : *{len(joignables)}* ({resume_canal})\n"
+               + (_non_joignables(targets) + "\n" if hors else "")
                + ("\n".join(apercu) + "\n" if apercu else "")
                + f"\n📝 Message :\n{_md_clean(message_bc)}\n\n"
                f"Pour envoyer réellement, relance avec le mot *envoyer*.")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-    # Envoi réel, paced pour éviter les limites de débit.
-    sent = 0; failed = 0
-    for g in targets:
-        try:
-            ok_s = await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, message_bc)
-            if ok_s:
-                sent += 1
-            else:
-                failed += 1
-        except Exception as e:
-            failed += 1
-            logger.warning(f"[diffuser] envoi {g.get('chat_id')}: {e}")
-        await asyncio.sleep(0.05)
+    sent, failed = await _envoyer_a_tous(joignables, message_bc)
     logger.info(f"[diffuser] admin={session.get('user_id')} filtres={filters} portée={portee} envoyés={sent} échecs={failed}")
     try:
         opp_store.add_broadcast(session.get("user_id"), f"{flt_txt} · {portee}", message_bc, len(targets), sent, failed)
@@ -9548,29 +9614,13 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
         logger.warning(f"[diffuser] log: {e}")
     msg = (f"✅ Diffusion terminée.\n"
            f"Filtres : {flt_txt} · Portée : {portee}\n"
-           f"Envoyés : *{sent}* · Échecs : {failed} · Total ciblé : {len(targets)}")
+           f"Envoyés : *{sent}* · Échecs : {failed} · Total ciblé : {len(targets)}"
+           + ("\n" + _non_joignables(targets) if hors else ""))
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
 
 _CANAUX_VOEUX = {"whatsapp": "WhatsApp", "telegram": "Telegram"}     # dans l'ordre d'envoi
-
-
-def _canal(s: dict) -> str:
-    return (s.get("channel") or "telegram").lower()
-
-
-def _fenetre_ouverte(s: dict) -> bool:
-    """Peut-on lui écrire de nous-mêmes maintenant ? Telegram, toujours. Meta refuse un message libre
-    plus de 24 h après le dernier reçu : au-delà, il faut un modèle approuvé, et payant."""
-    if _canal(s) == "telegram":
-        return True
-    # `dernier_recu` date de la v4.79 ; avant, la dernière activité est ce qu'on a de plus proche.
-    vu = s.get("dernier_recu") or s.get("derniere_activite") or s.get("created_at") or ""
-    try:
-        return (datetime.now(timezone.utc) - datetime.fromisoformat(vu)).total_seconds() < _FENETRE_META_S
-    except (TypeError, ValueError):
-        return False
 
 
 def _destinataires_voeux(v: voeux.Voeu) -> tuple[list, int]:
@@ -9588,8 +9638,22 @@ def _par_canal(cibles: list) -> str:
     return " · ".join(f"{nom} {n}" for c, nom in _CANAUX_VOEUX.items() if (n := sum(_canal(s) == c for s in cibles)))
 
 
-def _hors_fenetre(nb: int) -> str:
-    return f"Non joignables sur WhatsApp : {nb}. Au-delà de 24 h sans message reçu, Meta interdit d'écrire."
+def _pourquoi_hors_fenetre(s: Optional[dict] = None) -> str:
+    if pannes.en_panne(WA_PAIEMENT) and (s is None or _canal(s) == "whatsapp"):
+        return "Meta ne remet plus rien sur WhatsApp tant que le paiement n'est pas réglé."
+    return "Au-delà de 24 h sans message reçu, Meta interdit d'écrire."
+
+
+def _hors_fenetre(nb: int, ou: str = "WhatsApp") -> str:
+    return f"Non joignables sur {ou} : {nb}. {_pourquoi_hors_fenetre()}"
+
+
+def _non_joignables(cibles: list) -> str:
+    """La même phrase, avec les canaux réellement concernés. "" quand tout le monde est joignable."""
+    non = [g for g in cibles if not g["joignable"]]
+    ou = " et ".join(nom for cle, nom in (("whatsapp", "WhatsApp"), ("messenger", "Messenger"))
+                     if any(g["channel"] == cle for g in non))
+    return _hors_fenetre(len(non), ou) if non else ""
 
 
 def _faits_pour_ecrire(s: dict) -> dict:
@@ -9656,7 +9720,7 @@ async def _souhaiter(cible: dict, v: voeux.Voeu) -> Optional[str]:
     s = await _maj_session(uid, _noter)
     if not (s and ecrit):
         return None
-    if await deliver_text(s, ecrit[0]):
+    if await _pousser(s, ecrit[0]):
         return "nomme" if prenom else "recu"
     await _maj_session(uid, _oublier)
     return "rate"
@@ -12590,7 +12654,7 @@ async def _send_typing(session) -> None:
             await http().post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendChatAction",
                               json={"chat_id": to, "action": "typing"}, timeout=5.0)
         elif ch == "messenger" and MESSENGER_TOKEN:
-            await http().post("https://graph.facebook.com/v19.0/me/messages",
+            await http().post(f"{GRAPH}/me/messages",
                               params={"access_token": MESSENGER_TOKEN},
                               json={"recipient": {"id": to}, "sender_action": "typing_on"}, timeout=5.0)
         # WhatsApp Cloud API : pas d'indicateur de frappe simple -> no-op.
@@ -13569,10 +13633,55 @@ async def _maj_session(user_id, applique, courante: Optional[dict] = None) -> Op
         return fraiche
 
 
+_ETAPES_GUIDEES = ("PREFERENCES", "PREF_TYPE_EMPLOI", "CONFIRMATION", "CVBUILD", "RECRUIT")
+
+
+def _occupe(s: dict) -> bool:
+    """La personne répond à nos questions : rien d'autre ne doit s'intercaler."""
+    e = rt.Etat.depuis_session(s, "", False)
+    return e.etape in _ETAPES_GUIDEES or any((
+        e.sim, e.orient_test, e.bug_mode, e.precision_retour, e.suppression, e.correction_docs, e.reconversion,
+        e.objectif_clarif, e.clarif, e.domaine))
+
+
+async def _au_retour(user_id, recu: str) -> None:
+    """La personne vient d'écrire : elle reçoit, en un seul message, ce que Meta nous interdisait de lui
+    envoyer. Appelée sous son verrou, après sa réponse. Au milieu d'un questionnaire, tout attend la fin."""
+    s = session_manager.get(user_id)
+    if not s:
+        return                                            # elle vient de supprimer son compte
+    if str(s.get("dernier_recu") or "") < recu:           # un autocollant rouvre la fenêtre lui aussi
+        s["dernier_recu"] = recu
+        session_manager.set(user_id, s)
+    if not (s.get("a_remettre") or s.get("retour_du")) or _occupe(s) or not _fenetre_ouverte(s):
+        return
+    jour = datetime.now(timezone.utc).date()
+    textes = [g["texte"] for g in s.get("a_remettre") or []
+              if (not g["fin"] or g["fin"] >= jour.isoformat()) and (not g["offre"] or _accepte_offres(s))]
+    rappels, offres, ids = [], "", []
+    if s.get("retour_du"):
+        rappels = [r for r in _rappels_dus(jour, user_id)] if _accepte_messages(s) else []
+        offres, ids = _digest(s, jour) if _accepte_offres(s) else ("", [])
+    textes += [r[3] for r in rappels] + ([offres] if offres else [])
+    if textes and not await deliver_text(s, "📬 *Pendant ton absence*\n\n" + "\n\n━━━━━━━━━━━━━━━━━━\n\n".join(textes)):
+        return
+    opp_store.mark_notified(ids)
+    for cid, _uid, palier, _texte in rappels:
+        opp_store.mark_reminder(cid, palier)
+    s.pop("a_remettre", None); s.pop("retour_du", None)
+    session_manager.set(user_id, s)
+
+
 async def route_incoming(channel, user_id, chat_id, username, raw):
     async with _verrou_utilisateur(user_id):
+        recu = datetime.now(timezone.utc).isoformat()
         try:
-            return await _route_incoming(channel, user_id, chat_id, username, raw)
+            await _route_incoming(channel, user_id, chat_id, username, raw)
+            try:
+                await _au_retour(user_id, recu)
+            except Exception as e:                        # sa réponse est partie : pas de message d'erreur
+                logger.error(f"[retour] {e}", exc_info=True)
+            return
         except Exception as e:
             # INVARIANT : quoi qu'il arrive, l'utilisateur reçoit une réponse PROPRE (jamais un
             # silence ni un stacktrace). On log le détail côté serveur et on alerte l'admin.
@@ -17145,7 +17254,10 @@ def _url_specificity(url: str) -> int:
 _PHONE_CC = {**{p["indicatif"]: p["nom"] for p in so.PAYS.values() if p["indicatif"]}, "1": "Canada"}
 
 def _pays_from_phone(number: str) -> str:
-    """Déduit le pays à partir d'un numéro international (ex. WhatsApp 22962… -> Bénin)."""
+    """Déduit le pays à partir d'un numéro international (ex. WhatsApp 22962… -> Bénin), ou de
+    l'identifiant que WhatsApp donne quand le numéro est caché (« BJ.1349… »)."""
+    if m := re.match(r"([A-Z]{2})\.", str(number or "")):
+        return so.nom_pays(m[1].lower())
     d = re.sub(r"\D", "", str(number or ""))
     if d.startswith("00"):
         d = d[2:]
@@ -18619,7 +18731,7 @@ async def collect(_auth: bool = Depends(verify_api_key)):
             except Exception as e:
                 logger.error(f"[collect] sources user={s.get('user_id')}: {e}")
             return n
-    counts = await asyncio.gather(*[_one(s) for s in users[:100]])
+    counts = await asyncio.gather(*[_one(s) for s in users])
     total_new = sum(counts)
     logger.info(f"[collect] users={len(users)} sources_ingerees={ingested} nouvelles={total_new}")
     return {"ok": True, "users_actifs": len(users), "sources_ingerees": ingested, "offres_collectees": total_new}
@@ -18631,80 +18743,102 @@ async def score(_auth: bool = Depends(verify_api_key)):
 
 @app.post("/api/notify")
 async def notify(_auth: bool = Depends(verify_api_key)):
-    users = session_manager.list_active()
-    notified = 0
-    weekday_today = datetime.now(timezone.utc).weekday()
-    for s in users[:50]:
-        chat_id = s.get("chat_id")
-        n = _get_notif(s)
-        if not n["enabled"]:
+    jour = datetime.now(timezone.utc).date()
+    notified = rappels = attendent = 0
+    for s in session_manager.list_active():               # tout le monde : le plafond de 50 en oubliait
+        uid, n = s.get("user_id"), _get_notif(s)
+        if not s.get("chat_id") or not _accepte_offres(s):
             continue
-        if n["freq"] == "hebdo" and weekday_today != JOURS.get(n["jour"], 0):
+        if n["freq"] == "hebdo" and jour.weekday() != JOURS.get(n["jour"], 0):
             continue  # digest hebdomadaire : seulement le jour choisi
-        rows = opp_store.pending(s.get("user_id"), 60)
-        if not rows or not chat_id:
-            continue
-        _today = datetime.now(timezone.utc).date()
-        lignes, ids = [], []
-        for (oid, titre, orga, typ, url, fin, deadline, sc, raison) in rows:
-            # QUALITÉ DIGEST : on ne envoie JAMAIS une offre dont la DEADLINE est passée
-            # (plainte testeur n°1 : « bourse déjà clôturée »). On la marque quand même notifiée
-            # pour ne pas la re-proposer, mais on ne l'affiche pas.
-            if deadline and _deadline_is_past(deadline, _today):
-                ids.append(oid)   # purge silencieuse du pool
-                continue
-            ids.append(oid)
-            em = "🔥" if sc >= 75 else "✅"
-            ligne = f"{_type_label(typ)}  {em}\n   *{_md_clean(titre)[:60]}*\n   🏢 {_md_clean(orga)} · 📊 {sc}/100"
-            _lk = _offer_link(_short(str(url)) if url else "", s.get("channel", "telegram"))
-            if _lk:
-                ligne += "\n   " + _lk
-            if deadline:
-                ligne += "\n   📅 " + _md_clean(deadline)
-            lignes.append(ligne)
-            if len(lignes) >= 5:
-                break
-        if not lignes:
-            # Tout le pool du jour était périmé -> on purge et on n'envoie PAS de digest vide.
-            opp_store.mark_notified(ids)
-            continue
-        st = opp_store.user_stats(s.get("user_id"))
-        entete = f"🔔 *Tes meilleures offres du jour* ({len(lignes)} sélectionnées pour ton profil)\n"
-        if st["recent"]:
-            entete += f"📈 {st['recent']} nouvelles cette semaine · {st['total']} au total dans ta veille\n"
-        msg = (entete + "━━━━━━━━━━━━━━━━━━\n\n"
-               + "\n\n".join(lignes)
-               + "\n\n_/postuler <titre> pour ton CV + lettre · 👍/👎 pour affiner · /stop pour ne plus en recevoir._")
-        up = _upsell_line(s, "generic")
-        if up:
-            msg += "\n\n" + up
-        if await deliver_text(s, msg):
-            opp_store.mark_notified(ids)
-            notified += 1
-    # rappels de deadline (J-14 / J-7 / J-3 / J-1)
-    today = datetime.now(timezone.utc).date()
-    rappels = 0
-    for (cid, uid, cible, diso, sent) in opp_store.all_candidatures():
         try:
-            d = datetime.strptime(str(diso)[:10], "%Y-%m-%d").date()
-        except (TypeError, ValueError):
-            continue
-        days = (d - today).days
-        if days < 0 or days > 14:
-            continue
-        applicable = next((m for m in (1, 3, 7, 14) if days <= m), None)
-        if applicable is None or str(applicable) in [p for p in (sent or "").split(",") if p]:
-            continue
+            if not _fenetre_ouverte(s):
+                if opp_store.pending(uid, 60):
+                    attendent += 1
+                    await _attendre_le_retour(s)
+                continue
+            msg, ids = _digest(s, jour)
+            if msg and not await _pousser(s, msg):
+                continue
+            opp_store.mark_notified(ids)
+            notified += bool(msg)
+        except Exception as e:                            # un profil abîmé ne prive pas les suivants
+            logger.warning(f"[notify] {uid}: {e}")
+    for cid, uid, palier, texte in _rappels_dus(jour):
         s2 = session_manager.get(uid)
         if not s2 or not s2.get("chat_id") or not _accepte_messages(s2):
             continue
-        rmsg = (f"⏰ *Rappel deadline · J-{days}*\n🗂️ {_md_clean(cible)[:70]}\n📅 {diso}\n\n"
-                "Finalise ton dossier ! /dossier pour régénérer, /status pour suivre.\n\n_/stop pour ne plus recevoir de rappels._")
-        if await deliver_text(s2, rmsg):
-            opp_store.mark_reminder(cid, applicable)
+        if not _fenetre_ouverte(s2):
+            await _attendre_le_retour(s2)
+        elif await _pousser(s2, texte):
+            opp_store.mark_reminder(cid, palier)
             rappels += 1
-    logger.info(f"[notify] users_notifies={notified} rappels={rappels}")
-    return {"ok": True, "users_notifies": notified, "rappels_deadline": rappels}
+    if (GRAPH_FIN - jour).days < 60 and cache.prendre("_graph_fin", ttl=30 * 86400):
+        await _alert_admin(f"⚠️ L'API de Meta utilisée par WhatsApp et Messenger s'arrête le {GRAPH_FIN:%d/%m/%Y}. "
+                           "Change la version dans `api/channels.py`.")
+    logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent}")
+    return {"ok": True, "users_notifies": notified, "rappels_deadline": rappels, "attendent_leur_retour": attendent}
+
+
+async def _attendre_le_retour(s: dict) -> None:
+    """Meta interdit d'écrire à cette personne. Offres et rappels restent dus : `_au_retour` les remettra."""
+    if not s.get("retour_du"):
+        await _maj_session(s.get("user_id"), lambda x: x.__setitem__("retour_du", True))
+
+
+def _digest(s: dict, jour) -> tuple[str, list]:
+    """Les meilleures offres en attente pour cette personne, et les identifiants à marquer comme servis.
+    Le texte est vide quand il n'y a rien à montrer."""
+    lignes, ids = [], []
+    for (oid, titre, orga, typ, url, fin, deadline, sc, raison) in opp_store.pending(s.get("user_id"), 60):
+        # QUALITÉ DIGEST : on n'envoie JAMAIS une offre dont la DEADLINE est passée
+        # (plainte testeur n°1 : « bourse déjà clôturée »). On la marque quand même notifiée
+        # pour ne pas la re-proposer, mais on ne l'affiche pas.
+        ids.append(oid)
+        if deadline and _deadline_is_past(deadline, jour):
+            continue
+        em = "🔥" if sc >= 75 else "✅"
+        ligne = f"{_type_label(typ)}  {em}\n   *{_md_clean(titre)[:60]}*\n   🏢 {_md_clean(orga)} · 📊 {sc}/100"
+        _lk = _offer_link(_short(str(url)) if url else "", s.get("channel", "telegram"))
+        if _lk:
+            ligne += "\n   " + _lk
+        if deadline:
+            ligne += "\n   📅 " + _md_clean(deadline)
+        lignes.append(ligne)
+        if len(lignes) >= 5:
+            break
+    if not lignes:
+        return "", ids                  # tout était périmé : pas de digest vide
+    st = opp_store.user_stats(s.get("user_id"))
+    entete = f"🔔 *Tes meilleures offres du jour* ({len(lignes)} sélectionnées pour ton profil)\n"
+    if st["recent"]:
+        entete += f"📈 {st['recent']} nouvelles cette semaine · {st['total']} au total dans ta veille\n"
+    msg = (entete + "━━━━━━━━━━━━━━━━━━\n\n"
+           + "\n\n".join(lignes)
+           + "\n\n_/postuler <titre> pour ton CV + lettre · 👍/👎 pour affiner · /stop pour ne plus en recevoir._")
+    up = _upsell_line(s, "generic")
+    return msg + ("\n\n" + up if up else ""), ids
+
+
+def _rappels_dus(jour, user_id=None) -> list:
+    """Rappels de date limite à envoyer (J-14, J-7, J-3, J-1) : (candidature, personne, palier, texte)."""
+    dus = []
+    for (cid, uid, cible, diso, sent) in opp_store.all_candidatures():
+        if user_id is not None and str(uid) != str(user_id):
+            continue
+        try:
+            days = (datetime.strptime(str(diso)[:10], "%Y-%m-%d").date() - jour).days
+        except (TypeError, ValueError):
+            continue
+        if days < 0 or days > 14:
+            continue
+        palier = next((m for m in (1, 3, 7, 14) if days <= m), None)
+        if palier is None or str(palier) in [p for p in (sent or "").split(",") if p]:
+            continue
+        dus.append((cid, uid, palier,
+                    f"⏰ *Rappel deadline · J-{days}*\n🗂️ {_md_clean(cible)[:70]}\n📅 {diso}\n\n"
+                    "Finalise ton dossier ! /dossier pour régénérer, /status pour suivre.\n\n_/stop pour ne plus recevoir de rappels._"))
+    return dus
 
 # B2 · cadence des relances par palier (heures d'inactivité avant une relance). Admin : jamais.
 _RELANCE_HOURS = {"premium": 24, "pro": 24, "vip": 48, "free": 72}
@@ -18948,7 +19082,7 @@ async def relances(_auth: bool = Depends(verify_api_key)):
             # Le dernier. On le dit : quelqu'un qui n'avait pas vu les précédents doit savoir
             # que celui-ci ne sera pas suivi d'un autre, et que revenir ne tient qu'à lui.
             msg += "\n\n_C'est mon dernier rappel — je ne reviendrai pas t'embêter. Le bot reste là quand tu veux._"
-        if await deliver_text(s, msg):
+        if await _pousser(s, msg):
             def _noter(x):
                 _noter_relance(x, "relance_sent", "relances_sans_reponse", now)
                 x["relances_envoyees"] = int(x.get("relances_envoyees") or 0) + 1
@@ -19010,7 +19144,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
                + _recruit_buy_line()
                + "\n\n_Réponds ici si tu veux un coup de main · /stop pour ne plus recevoir de rappels._")
         try:
-            if await deliver_text({"channel": chan, "chat_id": str(chat)}, msg):
+            if await _pousser({**s, "channel": chan, "chat_id": str(chat)}, msg):
                 await _maj_session(rid, lambda x: _noter_relance(
                     x, "nudge_sent", "nudge_sans_reponse", now))
                 sent += 1
@@ -19040,7 +19174,6 @@ _PORTEUR = f"{os.getpid()}-{secrets.token_hex(6)}"
 _REPRISE_ESSAIS = 2
 # Au-delà, « oui » ou « 2 » ne répond plus à rien : on demande de renvoyer plutôt que de deviner.
 _REPRISE_AGE_S = 2 * 3600
-_FENETRE_META_S = 23 * 3600     # Meta refuse un message libre plus de 24 h après le dernier reçu
 _REPRISE_PLACES = 2             # le worker qui reprend sert aussi les messages du moment
 
 
@@ -19180,12 +19313,11 @@ async def wa_webhook(request: Request):
         for entry in body.get("entry", []):
             for ch in entry.get("changes", []):
                 val = ch.get("value", {})
-                names = {c.get("wa_id"): (c.get("profile", {}) or {}).get("name", "utilisateur") for c in val.get("contacts", [])}
                 for m in val.get("messages", []):
-                    frm = m.get("from")
-                    if frm:
+                    compte, adresse, nom = wa_expediteur(m, val.get("contacts") or [])
+                    if compte:
                         # Réponse immédiate à Meta, traitement en tâche de fond (évite timeouts/retries).
-                        await _recevoir("whatsapp", m.get("id"), frm, frm, names.get(frm, "utilisateur"), m)
+                        await _recevoir("whatsapp", m.get("id"), compte, adresse, nom, m)
                 for st in val.get("statuses", []):
                     wa_statut(st)
     except Exception as e:
@@ -19350,22 +19482,14 @@ async def admin_broadcast(payload: dict = Body(...), _auth: bool = Depends(verif
     inclure_dormants = bool(payload.get("inclure_dormants"))
     send = bool(payload.get("send"))
     targets = _broadcast_targets(filters, actif_jours=0 if inclure_dormants else 30)
+    joignables, hors = _joignables(targets)
     par_canal = {}
-    for g in targets:
+    for g in joignables:
         par_canal[g["channel"]] = par_canal.get(g["channel"], 0) + 1
     if not send:
-        return {"preview": True, "cibles": len(targets), "par_canal": par_canal,
-                "echantillon": [g.get("username") or g.get("user_id") for g in targets[:8]]}
-    sent = 0; failed = 0
-    for g in targets:
-        try:
-            ok_s = await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, message_bc)
-            sent += 1 if ok_s else 0
-            failed += 0 if ok_s else 1
-        except Exception as e:
-            failed += 1
-            logger.warning(f"[admin/broadcast] {g.get('chat_id')}: {e}")
-        await asyncio.sleep(0.05)
+        return {"preview": True, "cibles": len(joignables), "hors_fenetre": hors, "par_canal": par_canal,
+                "echantillon": [g.get("username") or g.get("user_id") for g in joignables[:8]]}
+    sent, failed = await _envoyer_a_tous(joignables, message_bc)
     flt_txt = ", ".join(f"{k}={v}" for k, v in filters.items()) or "aucun"
     portee = "tous" if inclure_dormants else "actifs 30j"
     try:
@@ -19373,7 +19497,7 @@ async def admin_broadcast(payload: dict = Body(...), _auth: bool = Depends(verif
     except Exception as e:
         logger.warning(f"[admin/broadcast] log: {e}")
     logger.info(f"[admin/broadcast] web filtres={filters} portée={portee} envoyés={sent} échecs={failed}")
-    return {"preview": False, "cibles": len(targets), "envoyes": sent, "echecs": failed, "par_canal": par_canal}
+    return {"preview": False, "cibles": len(joignables), "hors_fenetre": hors, "envoyes": sent, "echecs": failed, "par_canal": par_canal}
 
 
 @app.get("/api/selfcheck")

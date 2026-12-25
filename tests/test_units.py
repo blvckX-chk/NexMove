@@ -3588,7 +3588,8 @@ def test_nudge_cible_recruteur_sans_credits(monkeypatch):
                      {"titre": "Dev", "entreprise": "ACME"})
     monkeypatch.setattr(main, "recruiter_offer_store", rstore)
     # Session recruteur sans crédits
-    rec_sess = {"user_id": "recN", "channel": "whatsapp", "chat_id": "22990", "credits": 0}
+    rec_sess = {"user_id": "recN", "channel": "whatsapp", "chat_id": "22990", "credits": 0,
+                "dernier_recu": main.datetime.now(main.timezone.utc).isoformat()}
     monkeypatch.setattr(main.session_manager, "get", lambda uid: rec_sess if uid == "recN" else None)
     saved = {}
     monkeypatch.setattr(main.session_manager, "set", lambda uid, s: saved.update({uid: s}))
