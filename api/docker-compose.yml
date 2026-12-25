@@ -19,3 +19,9 @@ services:
       - .env
     volumes:
       - ./data:/app/data
+    # Sans limite, Docker garde les journaux jusqu'au prochain déploiement et peut remplir le disque.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

@@ -2,6 +2,33 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.83 — Des journaux sans personne dedans, une configuration complète
+
+**Le défaut**, trouvé par l'audit du 25/12/2026 : les journaux du serveur gardaient le début des messages et des
+notes vocales, les noms lus sur les CV, les noms de fichiers, l'humeur, les contraintes de vie et les numéros de
+téléphone. Un journal se copie et se colle dans une conversation d'aide.
+
+- **Le code n'écrit plus de contenu.** Un test lit tous les appels au journal et refuse le texte d'une personne.
+- **Un filtre passe sur chaque ligne** (`api/journal.py`), y compris les adresses demandées à l'API : numéros
+  remplacés par un nom de code stable, e-mails, jetons, clés et noms de fichiers masqués. On suit toujours une
+  personne d'une ligne à l'autre ; `docs/RUNBOOK.md` dit comment retrouver son nom de code.
+- **La trace d'une erreur est enfin gardée.** L'ancien format la perdait, donc l'endroit de la panne aussi.
+- **Les journaux du conteneur s'arrêtent à 50 Mo** (cinq fichiers de 10). Le `docker-compose.yml` du serveur
+  n'est jamais écrasé : `deploy.sh` dit quel bloc y recopier s'il manque.
+- **`api/.env.example` est complet** : 48 variables lues par le code n'y étaient pas, dont le secret du webhook
+  Telegram. Une ligne en commentaire montre la valeur que le bot prend sans elle, et un test compare au code.
+- **Un index sur les offres** : la lecture des offres à envoyer relisait toute la table pour chaque personne.
+  Mesuré à 5 000 comptes et 500 000 offres : 38,6 ms, puis 0,5 ms.
+- **L'API impose HTTPS** aux navigateurs (`Strict-Transport-Security`).
+
+**Vérifié** : 39 tests nouveaux, 21 défauts réintroduits, 21 attrapés, 852 commandes rejouées sans une différence.
+Sur un vrai serveur à deux workers, un message, un numéro, un jeton et un mot de passe envoyés exprès : aucun
+n'apparaît dans les journaux.
+
+**Limites** : les anciennes lignes restent dans les journaux du serveur jusqu'au prochain déploiement, qui recrée
+le conteneur. Une erreur d'une bibliothèque qui citerait un mot écrit par la personne passerait encore : le filtre
+reconnaît des formes (numéro, e-mail, fichier), pas des phrases.
+
 ## v4.82 — Le service dit lui-même ce qui ne va pas
 
 **Trois trous, trouvés par l'audit du 25/12/2026.** L'autocontrôle existait (`/api/selfcheck`), mais rien ne

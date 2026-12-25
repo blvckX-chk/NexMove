@@ -8,7 +8,7 @@ Un outil ne peut pas deviner cette intention : il les voit « inutilisés » et 
 les `# noqa: F401`, qui ne masquent pas une négligence mais déclarent un choix.
 Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autres modules.
 """
-import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re, shutil, textwrap, unicodedata
+import os, io, json, base64, secrets, time, asyncio, hashlib, hmac, re, shutil, textwrap, unicodedata
 import calendar
 import colorsys
 import functools
@@ -62,15 +62,8 @@ except Exception:
     _DocxDocument = None
     _DOCX_OK = False
 
-class JSONFormatter(logging.Formatter):
-    def format(self, record):
-        return json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "level": record.levelname, "service": "forge-nex-api", "msg": record.getMessage(), "module": record.module})
-
-handler = logging.StreamHandler()
-handler.setFormatter(JSONFormatter())
-logger = logging.getLogger("forge-nex")
-logger.addHandler(handler)
-logger.setLevel(logging.INFO)
+import journal
+logger = journal.installer()
 
 # ── Clés et modèles LLM : ILS APPARTIENNENT À `llm.py` ──────────────────────────────────
 # Retirés d'ici le 18/12/2026. Ils y étaient définis une première fois, puis RE-IMPORTÉS de
@@ -106,9 +99,8 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Retirés le 18/12/2026 ; l'import de `channels.py` est désormais en haut, avec les autres.
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
-GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.82"
+VERSION         = "4.83"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -355,7 +347,8 @@ _RATE_BUCKET: dict[str, list[float]] = {}
 _RATE_EXEMPT = ("/health", "/webhook/", "/l/")
 
 _SEC_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
-                "Referrer-Policy": "strict-origin-when-cross-origin"}
+                "Referrer-Policy": "strict-origin-when-cross-origin",
+                "Strict-Transport-Security": "max-age=31536000"}
 
 @app.middleware("http")
 async def _rate_limit_mw(request: Request, call_next):
@@ -3929,8 +3922,7 @@ def _reconcile_objectif(session: dict) -> dict:
     if assess["state"] == "corrige" and assess["suggere"]:
         prefs = profil.setdefault("preferences", {})
         if prefs.get("objectif") != assess["suggere"]:
-            logger.info(f"[coherence] objectif {prefs.get('objectif')!r} -> {assess['suggere']!r} "
-                        f"({assess['raison']}) pour {session.get('user_id')}")
+            logger.info(f"[coherence] objectif corrigé pour {session.get('user_id')}")
             prefs["objectif"] = assess["suggere"]
             session["profil"] = profil
         session.pop("objectif_ambigu", None)
@@ -5810,7 +5802,7 @@ def _capture_urgency(session: dict, t: str) -> bool:
     session["urgence"] = {"level": "haute" if urgent else "deadline",
                           "detail": (dl.group(0) if dl else "exprimée")[:40],
                           "at": time.time()}
-    logger.info(f"[urgence] captée pour {session.get('user_id')}: {session['urgence']}")
+    logger.info(f"[urgence] captée pour {session.get('user_id')}")
     return True
 
 def _urgence_active(session: dict) -> dict:
@@ -5851,7 +5843,7 @@ def _capture_mood(session: dict, t: str) -> bool:
     for state, rx in _MOOD_RE:
         if rx.search(low):
             session["humeur"] = {"state": state, "at": time.time()}
-            logger.info(f"[humeur] {state} capté pour {session.get('user_id')}")
+            logger.info(f"[humeur] captée pour {session.get('user_id')}")
             return True
     return False
 
@@ -5898,7 +5890,7 @@ def _capture_life_constraints(session: dict, t: str) -> bool:
     if changed:
         profil["contraintes"] = contr
         session["profil"] = profil
-        logger.info(f"[contraintes] {session.get('user_id')} -> { {k: contr[k] for k, _ in _LIFE_RE if contr.get(k)} }")
+        logger.info(f"[contraintes] captées pour {session.get('user_id')}")
     return changed
 
 def _capture_user_prefs(session: dict, t: str) -> bool:
@@ -5925,8 +5917,7 @@ def _capture_user_prefs(session: dict, t: str) -> bool:
             pp["contrainte_dure"] = _c; changed = True
     if changed:
         session["profil"]["profil_plus"] = pp
-        logger.info(f"[prefs] préférence de forme captée pour {session.get('user_id')}: "
-                    f"{ {k: pp.get(k) for k in ('style_cv','langue_doc','ton','contrainte_dure') if pp.get(k)} }")
+        logger.info(f"[prefs] préférence de forme captée pour {session.get('user_id')}")
     return changed
 
 async def _enrich_profile(session: dict, t: str) -> None:
@@ -13199,7 +13190,7 @@ async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
         await deliver_text(session, f"❌ {he.detail}")
         return
     except Exception as e:
-        logger.error(f"[cv] extraction {fn}: {e}")
+        logger.error(f"[cv] extraction : {e}")
         cv_text = ""
     if profil_from_vision is None and (not cv_text or len(cv_text.strip()) < 50):
         if is_image and not _ocr_available():
@@ -13384,7 +13375,7 @@ Document: {cv_text[:6000]}"""
     if nom and nom != "—":
         _nom2, _fixed = _reconcile_cv_name(nom, filename, cv_text)
         if _fixed:
-            logger.info(f"[cv] nom IA {nom!r} incohérent avec le fichier/CV -> {_nom2!r}")
+            logger.info("[cv] nom lu par l'IA incohérent avec le fichier et le CV : remplacé")
             nom = _nom2
             profil.setdefault("identite", {})["nom"] = nom
     # Le nom pris à tort pour un établissement (« Logistique · NOM PRÉNOM ») est retiré.
@@ -13723,7 +13714,7 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
             await deliver_text(session, "🎙️ Je n'ai pas bien compris ton vocal. Réessaie près du micro, ou écris-le.")
             return
         _quota_bump(session, "voice")
-        logger.info(f"[voice] {channel} transcrit: {transcript[:60]!r}")
+        logger.info(f"[voice] {channel} transcrit : {len(transcript)} caractères")
         text, doc = transcript, None      # on continue dans le flux TEXTE ci-dessous
     if doc:
         pdf = await _download_doc(channel, doc)
@@ -14125,7 +14116,7 @@ async def _chat_sous_verrou(request: ChatRequest) -> dict:
     if not check_rate_limit(uid):
         await deliver_text(session, "⚠️ Trop de messages. Attends 1 minute.")
         return {"ok": True}
-    logger.info(f"[chat] tg user={uid} text={request.text[:50]!r}")
+    logger.info(f"[chat] user={uid} : {len(request.text)} caractères")
     message, session = await process_text_message(session, request.text)
     show_menu = session.pop("_show_menu", False)
     kb_options = session.pop("_kb_options", None)
@@ -14153,7 +14144,7 @@ async def _chat_cv_sous_verrou(file: UploadFile, user_id: str, chat_id: str, use
         session["chat_id"] = str(user_id) if _valid_id(user_id) else session.get("chat_id")
     if username and username != "utilisateur":
         session["username"] = username
-    logger.info(f"[chat-cv] user={user_id} chat_in={chat_id!r} chat_resolved={session.get('chat_id')!r} file={file.filename!r}")
+    logger.info(f"[chat-cv] user={user_id} chat_in={chat_id!r} chat_resolved={session.get('chat_id')!r}")
     if not _valid_id(session.get("chat_id")):
         # n8n n'a fourni AUCUN identifiant exploitable -> impossible de répondre. On l'indique clairement.
         logger.error("[chat-cv] aucun chat_id/user_id valide reçu de n8n (nœud fichier à corriger) · réponse impossible.")
@@ -14558,7 +14549,7 @@ async def fetch_url_text(url: str) -> dict:
                 body = b"".join(chunks)
                 final_url = str(resp.url)
         except Exception as e:
-            logger.warning(f"[lien] fetch {cur}: {e}")
+            logger.warning(f"[lien] fetch {_domain(cur)}: {type(e).__name__}")
             return {"ok": False, "reason": "injoignable"}
         try:
             html = body.decode("utf-8", "replace")
@@ -14567,7 +14558,7 @@ async def fetch_url_text(url: str) -> dict:
             return {"ok": True, "url": final_url, "title": " ".join(p.title.split())[:200],
                     "text": texte[:6000], "corps": texte[:20000], "date": _date_de_la_page(html)}
         except Exception as e:
-            logger.warning(f"[lien] parse {cur}: {e}")
+            logger.warning(f"[lien] parse {_domain(cur)}: {type(e).__name__}")
             return {"ok": False, "reason": "illisible"}
     return {"ok": False, "reason": "trop de redirections"}
 
@@ -18373,7 +18364,7 @@ async def short_link_redirect(code: str):
 
 @app.post("/api/osint")
 async def osint_mobilite(request: MobilityRequest, _auth: bool = Depends(verify_api_key)):
-    logger.info(f"[osint] user={request.user_id} cible={request.cible}")
+    logger.info(f"[osint] user={request.user_id}")
     session = session_manager.get(request.user_id)
     profil = session.get("profil", {}) if session else {}
     res = await run_osint(profil, request.cible, request.user_id,

@@ -59,6 +59,15 @@ Les pannes déjà vues et leur cause :
 | alerte 🚨 « La base ne s'écrit plus » | disque plein, ou base abîmée | `df -h`, libérer (`docker system prune -af`) ; sinon §4 |
 | alerte ⚠️ « message(s) non traité(s) » | un message a échoué deux fois, peut-être en faisant tomber le serveur | chercher `[boite]` et l'erreur juste avant dans les logs |
 
+**Suivre une personne dans les journaux.** Ils ne montrent aucun numéro : chacun y porte un nom de code stable.
+Pour trouver celui d'un numéro WhatsApp ou d'un identifiant Telegram :
+
+```bash
+docker exec forge-nex-api python -c "import journal; print(journal.pseudo('22901000000'))"   # -> u:1a2b3c4d
+docker logs forge-nex-api 2>&1 | grep u:1a2b3c4d
+```
+Le nom de code change si `FORGE_NEX_API_KEY` change.
+
 ```bash
 # c) Le tunnel est-il debout ? (API vivante en local mais injoignable de l'extérieur)
 curl -s http://127.0.0.1:8000/health      # si ça répond ici mais pas dehors -> tunnel

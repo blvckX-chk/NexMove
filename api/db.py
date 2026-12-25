@@ -140,6 +140,8 @@ class OppStore:
             con.execute("ALTER TABLE offres ADD COLUMN deadline_iso TEXT DEFAULT ''")
         except sqlite3.OperationalError:      # colonne déjà là
             pass
+        # Lue pour chaque personne à chaque tournée. Sans index, toute la table était relue à chaque fois.
+        con.execute("CREATE INDEX IF NOT EXISTS offres_en_attente ON offres(user_id, notified, score)")
         con.execute("""CREATE TABLE IF NOT EXISTS candidatures (
             id TEXT PRIMARY KEY, user_id TEXT, cible TEXT, deadline TEXT,
             statut TEXT DEFAULT 'en_preparation', created_at TEXT)""")

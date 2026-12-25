@@ -131,7 +131,7 @@ Vérifs :
 
 ```bash
 docker logs forge-nex-api --tail 20
-# tu dois voir "[chat] wa user=..." et pas d'erreur
+# aucune ligne "ERROR" (les journaux ne montrent ni message ni numéro, c'est voulu)
 ```
 
 **Teste ensuite** :
