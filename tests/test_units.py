@@ -9,6 +9,7 @@ os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 os.environ.setdefault("GEMINI_API_KEY", "")
 os.environ.setdefault("GROQ_API_KEY", "")
 
+import documents
 main = importlib.import_module("main")
 
 
@@ -106,13 +107,13 @@ def test_offer_signal_stopwords_ignores():
 
 # ------------------ Parseur de pages « 1-3,5 » ------------------
 def test_parse_pages_range_and_single():
-    assert main._parse_pages("1-3,5", 10) == [0, 1, 2, 4]
+    assert documents._parse_pages("1-3,5", 10) == [0, 1, 2, 4]
 
 def test_parse_pages_hors_bornes_ignore():
-    assert main._parse_pages("99", 3) == []
+    assert documents._parse_pages("99", 3) == []
 
 def test_parse_pages_dedup():
-    assert main._parse_pages("2,2,3", 5) == [1, 2]
+    assert documents._parse_pages("2,2,3", 5) == [1, 2]
 
 
 # ------------------ RSS tolérant (feed mal formé) ------------------
@@ -169,7 +170,7 @@ def test_compress_pdf_valid_output():
     assert len(data) > 200            # non vide
 
 def test_extract_text_docx_roundtrip():
-    if not main._DocxDocument:
+    if not documents._DocxDocument:
         return  # python-docx absent : skip silencieux
     from docx import Document
     d = Document()
@@ -2644,7 +2645,7 @@ def test_send_docpack_word_sans_pack(monkeypatch):
     assert _run(main._send_docpack_word({"user_id": "w0", "profil": {}})) is False
 
 def test_date_fr_lieu():
-    d = main._date_fr_lieu("Abomey-Calavi, Bénin")
+    d = documents._date_fr_lieu("Abomey-Calavi, Bénin")
     assert d.startswith("Abomey-Calavi, le ") and "/" not in d   # format français, pas 27/10/2026
     assert any(mois in d for mois in main._MOIS_FR)
 

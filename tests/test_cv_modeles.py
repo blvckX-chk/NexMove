@@ -24,6 +24,7 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import documents
 import main
 
 
@@ -35,24 +36,24 @@ def test_chaque_accent_est_lisible_sur_blanc():
     """La contrainte qui a rattrapé « Teal ». Elle couvre les DEUX usages de l'accent — texte
     blanc posé dessus, et texte de cette couleur sur blanc — parce que le rapport de contraste
     est symétrique."""
-    fautifs = [(k, v["accent"], main._contraste_sur_blanc(v["accent"]))
+    fautifs = [(k, v["accent"], documents._contraste_sur_blanc(v["accent"]))
                for k, v in main._CV_TEMPLATES.items()
-               if main._contraste_sur_blanc(v["accent"]) < main.CV_CONTRASTE_MIN]
+               if documents._contraste_sur_blanc(v["accent"]) < documents.CV_CONTRASTE_MIN]
     assert not fautifs, fautifs
 
 
 def test_le_teal_dorigine_ne_serait_plus_accepte():
     """Le garde-fou nommé : si quelqu'un remet cette couleur, le test tombe."""
-    assert main._contraste_sur_blanc("#0D9488") < main.CV_CONTRASTE_MIN
+    assert documents._contraste_sur_blanc("#0D9488") < documents.CV_CONTRASTE_MIN
 
 
 def test_pas_de_fond_plein_en_quasi_noir():
     """Beaucoup de CV s'impriment ici dans un cybercafé. Une bannière pleine teinte en
     quasi-noir sort baveuse, coûte cher, et se fait parfois refuser. Ce n'est pas une
     préférence esthétique : c'est un CV qui ne sort pas."""
-    lourds = [(k, main._contraste_sur_blanc(v["accent"])) for k, v in main._CV_TEMPLATES.items()
+    lourds = [(k, documents._contraste_sur_blanc(v["accent"])) for k, v in main._CV_TEMPLATES.items()
               if main._CV_LAYOUTS[v["layout"]][2]
-              and main._contraste_sur_blanc(v["accent"]) > main.CV_ENCRE_LOURDE]
+              and documents._contraste_sur_blanc(v["accent"]) > documents.CV_ENCRE_LOURDE]
     assert not lourds, lourds
 
 
@@ -62,7 +63,7 @@ def test_les_cles_et_les_libelles_sont_uniques():
 
 
 def test_le_modele_par_defaut_existe():
-    assert main._CV_TEMPLATE_DEFAULT in main._CV_TEMPLATES
+    assert documents._CV_TEMPLATE_DEFAULT in main._CV_TEMPLATES
 
 
 def test_les_dix_anciens_noms_marchent_toujours():
@@ -72,7 +73,7 @@ def test_les_dix_anciens_noms_marchent_toujours():
                    "indigo-minimal", "noir-minimal", "elegant", "sidebar-marine",
                    "sidebar-anthracite"):
         t = main._resolve_cv_template(ancien)
-        assert t and main._contraste_sur_blanc(t["accent"]) >= main.CV_CONTRASTE_MIN, ancien
+        assert t and documents._contraste_sur_blanc(t["accent"]) >= documents.CV_CONTRASTE_MIN, ancien
 
 
 def test_un_nom_partiel_rend_ce_quon_a_demande():
@@ -164,20 +165,20 @@ def test_deux_mots_pour_une_couleur_ne_font_pas_une_erreur():
 def test_une_couleur_hors_palette_est_fabriquee():
     tpl, _notes, _i = main._cv_depuis_description("quelque chose de turquoise")
     assert tpl.get("_sur_mesure") is True
-    assert main._contraste_sur_blanc(tpl["accent"]) >= main.CV_CONTRASTE_MIN
+    assert documents._contraste_sur_blanc(tpl["accent"]) >= documents.CV_CONTRASTE_MIN
 
 
 def test_une_couleur_trop_claire_est_foncee_et_on_le_dit():
     """Le turquoise demandé (#0D9488) vaut 3,74 : illisible imprimé. On le FONCE — on ne le
     remplace pas par une autre couleur — et la note le dit."""
     tpl, notes, _i = main._cv_depuis_description("turquoise")
-    assert main._contraste_sur_blanc(tpl["accent"]) >= main.CV_CONTRASTE_MIN
+    assert documents._contraste_sur_blanc(tpl["accent"]) >= documents.CV_CONTRASTE_MIN
     assert notes and "fonc" in notes[0].lower(), notes
 
 
 def test_un_fond_plein_quasi_noir_est_eclairci_et_on_le_dit():
     tpl, notes, _i = main._cv_depuis_description("noir, bannière")
-    assert main._contraste_sur_blanc(tpl["accent"]) <= main.CV_ENCRE_LOURDE
+    assert documents._contraste_sur_blanc(tpl["accent"]) <= documents.CV_ENCRE_LOURDE
     assert notes and "clairci" in notes[0].lower(), notes
 
 
@@ -186,7 +187,7 @@ def test_la_teinte_est_conservee_quand_on_corrige():
     import colorsys
     for depart in ("#0D9488", "#22C55E", "#F59E0B"):
         for plein in (True, False):
-            arrivee, _note = main._ajuste_pour_impression(depart, plein)
+            arrivee, _note = documents._ajuste_pour_impression(depart, plein)
             t1 = colorsys.rgb_to_hls(*[int(depart.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)])[0]
             t2 = colorsys.rgb_to_hls(*[int(arrivee.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)])[0]
             assert abs(t1 - t2) < 0.02, (depart, arrivee, plein)
@@ -195,15 +196,15 @@ def test_la_teinte_est_conservee_quand_on_corrige():
 def test_toute_description_donne_un_modele_imprimable():
     """La garantie de fond : quoi qu'on demande, ce qui sort est lisible — et imprimable sur
     un fond plein. Une description ne peut pas produire un CV illisible."""
-    mots = (list(main._CV_MOTS_COULEUR) + list(main._CV_MOTS_FORME) + list(main._CV_MOTS_AMBIANCE))
+    mots = (list(documents._CV_MOTS_COULEUR) + list(documents._CV_MOTS_FORME) + list(documents._CV_MOTS_AMBIANCE))
     for mot in mots:
         for forme in ("", " bannière", " colonne", " minimal", " centré", " bandeau"):
             tpl, _n, _i = main._cv_depuis_description(mot + forme)
             assert tpl, (mot, forme)
-            c = main._contraste_sur_blanc(tpl["accent"])
-            assert c >= main.CV_CONTRASTE_MIN, (mot, forme, c)
+            c = documents._contraste_sur_blanc(tpl["accent"])
+            assert c >= documents.CV_CONTRASTE_MIN, (mot, forme, c)
             if main._CV_LAYOUTS[tpl["layout"]][2]:
-                assert c <= main.CV_ENCRE_LOURDE, (mot, forme, c)
+                assert c <= documents.CV_ENCRE_LOURDE, (mot, forme, c)
 
 
 def test_rien_compris_ne_rend_pas_le_defaut_en_silence():

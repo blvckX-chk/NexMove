@@ -2,6 +2,20 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.85 — Les documents sortent de `main.py`
+
+Premier bloc du découpage annoncé par l'audit. Lire un CV ou une photo, écrire les CV et les lettres, assembler,
+alléger ou découper un PDF : tout vit maintenant dans `api/documents.py`, qui ne connaît ni les conversations, ni
+les abonnements, ni les canaux. `main.py` passe de 19 600 à 18 700 lignes.
+
+**Rien ne change pour les personnes.** Vérifié en fabriquant 112 documents avec l'ancien code puis avec le
+nouveau (tous les modèles de CV, lettres, versions Word, fusion, compression, lecture d'une photo) : 112
+identiques. 852 commandes rejouées sans une différence.
+
+**Corrigé au passage** : `docs/ETAT-ACTUEL.md` affirmait que les modèles d'IA ne reçoivent jamais l'identité de la
+personne. C'est faux pour un CV, qui part avec le nom et les coordonnées. Le site porte la même phrase :
+c'est l'objet de la version suivante.
+
 ## v4.84 — Les modèles d'IA retirés, et plus aucune réponse vide
 
 **Le défaut**, trouvé le 25/12/2026 en vérifiant la configuration sur les pages des fournisseurs :
