@@ -2,6 +2,26 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.79 — Trois bibliothèques à jour, et un test qui ne ment plus
+
+**Les mises à jour.** Proposées par dependabot (PR #253) : starlette 1.11.2, fastapi 0.168.4,
+python-multipart 0.0.37. Le comportement du bot ne change pas.
+
+**Vérifié avant de les prendre**, avec le code de la v4.78 sous Python 3.11 : la suite complète passe, et
+53 requêtes identiques, envoyées à un serveur avec les anciennes versions et à un autre avec les
+nouvelles, donnent la même réponse sauf dans trois cas, voulus par les bibliothèques. Un fichier précédé
+de texte ou d'espaces, permis par la norme, est maintenant accepté. Un en-tête coupé par un retour à la
+ligne est refusé. Une adresse suivie d'un retour à la ligne (`/health%0A`) n'existe plus. Aucune faille
+connue de plus.
+
+**Le test.** Après la fusion de la v4.78, la CI de `main` a réussi une fois et échoué une fois, sur le même
+code. `test_un_traitement_long_garde_son_verrou` donnait au verrou 0,3 s de vie : une pause de 0,35 s de la
+machine de CI suffit à l'expirer, reproduit ici. En production il vit 45 s et se prolonge toutes les 15 s. Le
+test avance maintenant une horloge simulée, avec les vraies durées. Il attrape toujours un verrou qu'on
+ne prolonge pas, ou qu'on prolonge trop tard.
+
+**Tests** : `tests/test_verrou_partage.py`. Suite complète : 2 479 réussis, 1 ignoré.
+
 ## v4.78 — Des vœux à chacun le sien, et un /stop qui arrête vraiment tout
 
 **Le défaut trouvé en vérifiant.** `/stop` répond « je ne t'enverrai plus de rappels ni de messages

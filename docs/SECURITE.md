@@ -46,7 +46,7 @@ Dependabot propose une mise à jour groupée chaque semaine.
 > Pourquoi ça compte ici : `Pillow` lit les **photos de CV envoyées par des inconnus**,
 > `starlette` traite **chaque requête HTTP**, `python-multipart` analyse les **fichiers
 > téléversés**. Au 22/11/2026, ces trois paquets cumulaient **68 failles connues** ; ils ont
-> été mis à jour (Pillow 11→13, starlette 0.41→1.10, python-multipart 0.0.20→0.0.34).
+> été mis à jour. Les versions en place sont dans `api/requirements.txt`, et nulle part ailleurs.
 
 Vérifier à la main :
 ```bash
