@@ -2,6 +2,63 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.78 — Des vœux à chacun le sien, et un /stop qui arrête vraiment tout
+
+**Le défaut trouvé en vérifiant.** `/stop` répond « je ne t'enverrai plus de rappels ni de messages
+automatiques ». Trois envois ne le lisaient pas : la diffusion (`/diffuser` et le panneau web), les
+offres de recruteurs, et les rappels de date limite. On ne sait pas combien de personnes ont reçu un
+message après l'avoir tapé.
+
+Chaque envoi relisait le drapeau de son côté, d'où les oublis. La règle tient maintenant dans une
+fonction, `_accepte_messages`, et un test lit le code : un envoi qui parcourt les comptes sans la
+demander fait échouer la CI. Quatre autres défauts corrigés avec :
+
+| | avant | maintenant |
+|---|---|---|
+| « non » à « je continue à chercher pour toi ? » | recevait les diffusions, puis le digest une fois inscrit | silence, comme promis |
+| `/rappels off` | recevait les offres de recruteurs | plus d'offres ; les dates limites restent, comme annoncé |
+| `/digest` seul, pour lire l'aide, après `/stop` | réactivait le digest | ne change rien |
+| un message de plusieurs paragraphes dans `/diffuser` | partait en un seul bloc | garde ses retours à la ligne |
+
+**Les vœux** (demande du Propriétaire). Le matin de Noël et du Nouvel An, le bot montre à
+l'administrateur les messages, le nombre de destinataires et un bouton. Rien ne part sans ce clic, et
+chaque personne reçoit le sien une seule fois, même avec deux clics ou un redémarrage. Telegram seulement :
+sur WhatsApp, écrire à quelqu'un plus de 24 h après son dernier message demande un modèle approuvé.
+Aucune ligne à ajouter au crontab : le serveur s'en charge.
+
+**À chacun le sien.** « *Prénom*, joyeux Noël si vous le fêtez ! Aujourd'hui, votre recherche d'un poste de
+comptable au Togo peut attendre. » Le prénom vient du compte Telegram au moment d'écrire, ou du CV ; au
+moindre doute (« 👑 King », « Boutique… », deux mots en capitales), pas de prénom. La recherche vient du
+profil, ou de ce que la personne a dit à l'accueil. Rien de ce qu'elle a tapé n'est recopié : un
+domaine ou un métier hors de la liste est passé sous silence. Le Nouvel An propose un geste, un seul,
+celui qui sert à cette personne (son CV, ses candidatures, son dossier).
+
+**Pas de détection de la religion.** La demande de départ l'évoquait. L'article 394 du Code du numérique
+interdit de traiter « la religion ou les croyances » sans accord explicite, et une erreur blesse. On ne
+la déduit pas non plus du prénom : la phrase est la même pour tous.
+
+**Les règles de nos messages, appliquées au bot.** Le digest vendait encore chaque jour un Premium
+« à -40 % (durée limitée) » alors que tout est gratuit jusqu'au 1er mars : la v4.77 ne l'avait retiré que du
+message de limite. Six endroits passaient par la même ligne, ils proposent maintenant `/testeur`.
+« De plus en plus de candidats préparent leur avenir avec NexMove » affirmait une affluence jamais
+mesurée : retiré. Le digest, les rappels de date limite, les offres de recruteurs et la relance des
+recruteurs n'indiquaient pas comment arrêter : ils le disent.
+
+**Les réponses aux vœux.** « Joyeux Noël à toi aussi » recevait « Bonne question ! » avant l'inscription.
+« Bonne année, tu as des bourses au Canada ? » lançait une recherche sur le mot « année ». Le bot
+répond au vœu, ou le retire et lit la question.
+
+**Vérifié** : le vrai serveur avec ses deux workers et un faux Telegram, deux clics sur le bouton, un
+seul envoi par personne ; vingt-six défauts réintroduits, vingt-six attrapés ;
+2 556 commandes et 44 conversations rejouées sur la v4.77 et la v4.78,
+seuls changent le numéro de version et les textes décrits ici.
+
+**Limites.** Les fêtes dont la date dépend de la lune n'y sont pas : elles demandent une date confirmée
+chaque année. Entre 21 h et 7 h, le bot ne propose rien de lui-même ; `/voeux` marche à toute heure.
+
+**Tests** : `tests/test_voeux.py`. Suite complète : 2 479 réussis, 1 ignoré, sous Python 3.11 et dans
+l'environnement de travail.
+
 ## v4.77 — Une commande, une fonction
 
 `process_text_message` faisait 3 022 lignes : 95 blocs « si le message commence par … » à la suite.

@@ -87,6 +87,7 @@
   "veille": ["/veille"],
   "version": ["/about", "/version"],
   "visa": ["/visa"],
+  "voeux": ["/voeu", "/voeux", "/vœux"],
   "voir_annonce": ["/annonce_voir", "/voir_annonce"],
   "webhook": ["/setwebhook", "/webhook", "/webhookinfo"]
 }

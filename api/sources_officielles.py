@@ -443,6 +443,29 @@ def nom_pays(iso: str) -> str:
     return PAYS.get(iso, {}).get("nom", "")
 
 
+_MASCULIN_EN_E = {"gb", "mx", "kh", "mz", "zw", "bz", "sr"}
+_SANS_ARTICLE = {"cu", "cy", "mt", "mu", "mg", "mc", "sg", "dj", "bh", "om", "tw", "hk", "st", "sm", "lc", "vc", "kn",
+                 "ag", "tt", "ws", "to", "tv", "nr", "ki", "bn"}
+_ARTICLE_LA = {"dm", "bb", "gd"}
+
+
+def dans_pays(iso: str) -> str:
+    """« au Togo », « en Côte d'Ivoire », « aux États-Unis », « à Madagascar »."""
+    nom = nom_pays(iso)
+    if not nom:
+        return ""
+    tete = nom.split()[0].split("-")[0]
+    if iso in _SANS_ARTICLE:
+        return "à " + nom
+    if iso in _ARTICLE_LA:
+        return "à la " + nom
+    if iso == "fj" or (tete.endswith("s") and iso not in ("la", "hn", "ls")):
+        return "aux " + nom.replace("Îles", "îles")
+    if iso in ("cd", "sl", "ht") or (iso not in _MASCULIN_EN_E and (tete.endswith("e") or plie(tete)[0] in "aeiou")):
+        return "en " + nom
+    return "au " + nom
+
+
 # ══ 2. LES PORTAILS D'ÉTAT ════════════════════════════════════════════════════════════════
 # iso | besoin (emploi / etudes) | titre | url
 # RÈGLE D'ENTRÉE : la page a été LUE (http 200, titre cohérent) le 23/12/2026. Un portail qui

@@ -108,7 +108,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.77"
+VERSION         = "4.78"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -448,7 +448,7 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 # appelés par main : ils sont RÉ-EXPORTÉS (voir la note sur les imports, en tête de fichier).
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
-    _mime_for, send_message, edit_message, answer_callback, _send_telegram_document,
+    _mime_for, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
     _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
     fb_text, fb_menu, fb_document, tg_get_file,
 )
@@ -463,6 +463,7 @@ import employeurs as emp       # offres prises chez l'employeur, annonces transm
 import pertinence             # classement du pool pour une personne (module pur)
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
+import voeux                  # fêtes, vœux envoyés et reçus (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
@@ -528,7 +529,25 @@ JOURS = {"lundi": 0, "mardi": 1, "mercredi": 2, "jeudi": 3, "vendredi": 4, "same
 def _get_notif(session: dict) -> dict:
     """Préférences de notification de l'utilisateur (défaut : activées, quotidien)."""
     n = session.get("notif") or {}
-    return {"enabled": n.get("enabled", True), "freq": n.get("freq", "quotidien"), "jour": n.get("jour", "lundi")}
+    # Sans réglage explicite, « non » à « je continue à chercher pour toi ? » vaut pour le digest aussi.
+    refus = bool((session.get("accueil") or {}).get("refus"))
+    return {"enabled": n.get("enabled", not refus), "freq": n.get("freq", "quotidien"), "jour": n.get("jour", "lundi")}
+
+def _accepte_messages(s: dict) -> bool:
+    """Peut-on écrire à cette personne sans qu'elle ait rien demandé ?
+
+    Règle UNIQUE de tout envoi automatique. Jusqu'à la v4.78, chaque envoi relisait le drapeau de
+    son côté, et trois l'avaient oublié : la diffusion, les offres de recruteurs et les rappels de
+    date limite écrivaient à des gens à qui /stop avait promis le silence.
+    Avant l'inscription, « non » à « je te préviens ? » vaut aussi un refus : le bot répond
+    « je ne t'écrirai pas de moi-même ».
+    """
+    return not s.get("relances_off", bool((s.get("accueil") or {}).get("refus")))
+
+
+def _accepte_offres(s: dict) -> bool:
+    """Une offre poussée est une notification d'opportunité : « /rappels off » l'arrête aussi."""
+    return _accepte_messages(s) and _get_notif(s)["enabled"]
 
 # Persona partagée : conseiller d'orientation & mobilité internationale senior.
 # Règle anti-hallucination GÉNÉRALE · s'applique à TOUTES les conversations (pas seulement les offres).
@@ -1283,7 +1302,7 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
     filters: {objectif, pays, tier, canal} (valeurs en minuscules, sous-chaîne tolérée).
     actif_jours > 0 : ne garde que les utilisateurs actifs dans cette fenêtre (par défaut 30 j).
     C'est important pour WhatsApp (envoi libre limité à la fenêtre de 24 h) et évite d'arroser
-    des comptes dormants. actif_jours=0 = tout le monde.
+    des comptes dormants. actif_jours=0 = tout le monde, sauf qui a demandé le silence (/stop).
     Retourne une liste de dicts {user_id, chat_id, channel, username}."""
     f_obj = (filters.get("objectif") or "").lower().strip()
     f_pays = (filters.get("pays") or "").lower().strip()
@@ -1294,7 +1313,7 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
     seen = set()
     for s in session_manager.list_all():
         chat_id = s.get("chat_id"); canal = (s.get("channel") or "telegram").lower()
-        if not chat_id:
+        if not _valid_id(chat_id) or not _accepte_messages(s):
             continue
         prefs = ((s.get("profil") or {}).get("preferences") or {})
         obj = str(prefs.get("objectif", "")).lower()
@@ -1329,12 +1348,12 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
 def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
     """Destinataires d'une offre recruteur validée.
     tous=False : uniquement les CANDIDATS qui cherchent un emploi (objectif = travail).
-    tous=True  : tous les utilisateurs. actif_jours borne aux comptes actifs (0 = inclure dormants)."""
+    tous=True  : tous les utilisateurs, sauf qui a coupé les notifications. actif_jours borne aux comptes actifs (0 = inclure dormants)."""
     now = datetime.now(timezone.utc)
     out = []; seen = set()
     for s in session_manager.list_all():
         chat_id = s.get("chat_id"); canal = (s.get("channel") or "telegram").lower()
-        if not chat_id:
+        if not _valid_id(chat_id) or not _accepte_offres(s):
             continue
         prefs = ((s.get("profil") or {}).get("preferences") or {})
         objectif = str(prefs.get("objectif", "")).lower()
@@ -1359,12 +1378,13 @@ def _parse_broadcast_args(arg: str) -> tuple[dict, str, bool, bool]:
     """Découpe '/diffuser' : tokens filtre `clef:valeur`, mots-clés `envoyer` / `tous`, reste = message.
     Retourne (filters, message, do_send, inclure_dormants)."""
     filters = {}; do_send = False; inclure_dormants = False
-    toks = (arg or "").split()
-    i = 0
+    message = (arg or "").strip()
     # Les options (filtres clef:valeur, `envoyer`, `tous`) ne sont lues qu'EN TÊTE : dès le premier
     # mot « ordinaire », tout le reste est le message verbatim (sinon « Bonjour à tous » casserait).
-    while i < len(toks):
-        tok = toks[i]; low = tok.lower()
+    # On coupe la tête mot à mot, sans recoller la suite : recollée, elle perdait ses retours à la
+    # ligne et un message en trois paragraphes partait en un seul bloc.
+    while message:
+        tok, *reste = message.split(maxsplit=1); low = tok.lower()
         if low in ("envoyer", "envoi", "send", "confirmer", "go"):
             do_send = True
         elif low in ("tous", "all", "dormants"):
@@ -1378,8 +1398,7 @@ def _parse_broadcast_args(arg: str) -> tuple[dict, str, bool, bool]:
             elif k in ("canal", "channel"): filters["canal"] = v
         else:
             break
-        i += 1
-    message = " ".join(toks[i:]).strip()
+        message = reste[0] if reste else ""
     return filters, message, do_send, inclure_dormants
 
 # ── Observabilité : journal des « ratés » de compréhension (pour apprendre des vrais échecs) ──
@@ -1768,7 +1787,7 @@ def _profile_perk(session: dict) -> str:
 
 def _upsell_line(session: dict, moment: str = "generic") -> str:
     """Renvoie UNE phrase d'incitation adaptée au moment et au palier (vide pour admin/pro/vip).
-    Leviers : valeur gratuite offerte, accès illimité, rareté (offre de lancement), preuve sociale."""
+    Leviers : ce que ça débloque pour ce profil. Ni rareté, ni affluence qu'on n'a pas mesurée."""
     try:
         tier = _user_tier(session)
     except Exception:
@@ -1782,6 +1801,10 @@ def _upsell_line(session: dict, moment: str = "generic") -> str:
                 "💎 Membre Premium : besoin d'un accompagnement renforcé ? Découvre le *Pro* · /offres.",
             ])
         return ""  # pro / vip : on ne sollicite pas
+    if _lancement_actif():
+        # Même règle que `_quota_exceeded_msg` : tant que tout est gratuit, on ne vend pas un Premium
+        # « à -40 % ». Le digest le faisait encore chaque jour (relevé le 25/12/2026).
+        return f"🧪 Tape */testeur* : accès complet et gratuit jusqu'au {_lancement_fin_fr()}."
     perk = _profile_perk(session)   # bénéfice personnalisé selon l'objectif du profil
     nudges = {
         "quota": [
@@ -1798,7 +1821,7 @@ def _upsell_line(session: dict, moment: str = "generic") -> str:
         ],
         "generic": [
             f"💎 Avec *Premium* : {perk} · /offres. " + _LAUNCH_OFFER,
-            "⭐ De plus en plus de candidats préparent leur avenir avec NexMove. *Premium* pour aller plus vite · /offres.",
+            f"⭐ *Premium* débloque {perk} · /offres.",      # aucune affluence affirmée sans mesure
         ],
     }
     return secrets.choice(nudges.get(moment, nudges["generic"]))
@@ -7269,8 +7292,10 @@ async def _ap_suite_recherche(session: dict, t: str, low: str, now: str, valeur)
     if genre == "stop":
         return await process_text_message(session, "/stop")
     if genre == "reprends":
-        if not session.get("relances_off") and _get_notif(session)["enabled"]:
-            return None                      # rien n'est arrêté : « continue » s'adresse au conseiller
+        # Rien n'a été arrêté par /stop : « continue » s'adresse au conseiller, et ne revient pas sur
+        # un « non » dit à l'accueil. D'où les réglages explicites, et non `_accepte_offres`.
+        if not session.get("relances_off") and (session.get("notif") or {}).get("enabled", True):
+            return None
         return await process_text_message(session, "/rappels on")
     if genre == "zero" and not inscrit:
         session["accueil"] = {"dits": {}, "poses": [], "attend": "", "presente": a.get("presente", False)}
@@ -7314,7 +7339,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
         _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
     # 2) « Bonjour » tout court : l'accueil, ou la question suivante si on s'est déjà présentés.
-    if accueil.est_un_salut(t):
+    if accueil.est_un_salut(t) or voeux.est_un_voeu(t):
         premier = not any(m.get("role") == "assistant" for m in (session.get("historique") or []))
         if a.get("attend") in a["poses"]:    # elle salue, elle n'a pas répondu : la question tient toujours
             a["poses"] = [x for x in a["poses"] if x != a["attend"]]
@@ -9384,7 +9409,7 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
         return msg, session
     annonce = ("📢 *Nouvelle offre d'emploi*\n━━━━━━━━━━━━━━━━━━\n"
                + _format_recruiter_offer(o, for_admin=False)
-               + "\n\n_Diffusé via NexMove · vérifie les détails auprès du recruteur._")
+               + "\n\n_Diffusé via NexMove · vérifie les détails auprès du recruteur · /stop pour ne plus en recevoir._")
     sent = 0; failed = 0
     for g in targets:
         try:
@@ -9483,7 +9508,7 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
         par_canal[g["channel"]] = par_canal.get(g["channel"], 0) + 1
     resume_canal = ", ".join(f"{k}: {v}" for k, v in par_canal.items()) or "aucun"
     flt_txt = ", ".join(f"{k}={v}" for k, v in filters.items()) or "aucun"
-    portee = "tous (dormants inclus)" if inclure_dormants else "actifs 30 j"
+    portee = ("tous (dormants inclus)" if inclure_dormants else "actifs 30 j") + ", sans les /stop"
     if not do_send:
         apercu = []
         for g in targets[:5]:
@@ -9519,6 +9544,163 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
            f"Envoyés : *{sent}* · Échecs : {failed} · Total ciblé : {len(targets)}")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
+
+
+def _destinataires_voeux(v: voeux.Voeu) -> list:
+    """Les sessions à qui écrire. Telegram seulement : ailleurs, écrire à quelqu'un qui n'a pas parlé
+    dans les 24 h demande un modèle approuvé et payant. Le statut WhatsApp couvre les autres."""
+    pas_encore = {str(s.get("user_id")): s for s in session_manager.list_all() if s.get("dernier_voeu") != v.id}
+    return [pas_encore[u] for g in _broadcast_targets({"canal": "telegram"}) if (u := str(g["user_id"])) in pas_encore]
+
+
+def _faits_pour_ecrire(s: dict) -> dict:
+    """Ce que cette personne cherche POUR ELLE : son profil, sinon ce qu'elle a dit à l'accueil."""
+    dits = (s.get("accueil") or {}).get("dits") or {}
+    if dits.get("tiers"):
+        return {}                       # elle demandait pour un proche : « votre recherche » serait faux
+    f = _faits_du_profil(s)
+    if not f["objectif"]:
+        f = {"objectif": dits.get("objectif", ""), "domaine": dits.get("domaine", ""), "pays": dits.get("pays") or []}
+    return {**f, "cv": bool(s.get("cv_parsed"))}
+
+
+async def _son_prenom(s: dict) -> str:
+    nom_du_cv = ((s.get("profil") or {}).get("identite") or {}).get("nom") or ""
+    return voeux.prenom(await tg_prenom(s.get("chat_id")), nom_du_cv)
+
+
+async def _apercu_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> tuple[str, list]:
+    """Ce que l'administrateur lit avant de décider, et le bouton qui décide. Les messages diffèrent :
+    il voit le sien en entier, puis ce qui change, avec un exemple réel mais sans nommer personne."""
+    exemples: dict = {}
+    for s in cibles:
+        f = _faits_pour_ecrire(s); but = f.get("objectif") or "sans objectif connu"
+        nb, phrase = exemples.get(but, (0, ""))
+        exemples[but] = (nb + 1, max(phrase, voeux.recherche(f) or "vos projets", key=len))
+    change = "\n".join(f"• {but} ({nb}) : « {phrase} »" for but, (nb, phrase) in sorted(exemples.items(), key=lambda x: -x[1][0]))
+    le_votre = v.texte(await _son_prenom(admin), _faits_pour_ecrire(admin))
+    nb = len(cibles)
+    return (f"📬 *Vœux · {v.nom}* · les messages sont prêts\n━━━━━━━━━━━━━━━━━━\n\n{le_votre}\n\n━━━━━━━━━━━━━━━━━━\n"
+            "Ci-dessus, le vôtre. *Chacun reçoit le sien* : son prénom s'il est sûr, et ce qu'il cherche.\n"
+            f"{change}\n\n"
+            f"Destinataires : *{nb}* sur Telegram (actifs 30 j, sans les /stop, chacun une seule fois).\n"
+            "Rien n'est encore parti.",
+            [(f"✅ Envoyer à {nb}", f"onb:/voeux envoyer {v.id}")])
+
+
+async def _souhaiter(cible: dict, v: voeux.Voeu) -> Optional[str]:
+    """Le vœu d'une personne : « nomme » s'il porte son prénom, « recu » sinon, « rate » si Telegram
+    refuse, None si elle l'a déjà ou vient de taper /stop.
+
+    On note AVANT d'envoyer : un arrêt entre les deux prive une personne d'un vœu, l'inverse le
+    lui enverrait deux fois. Un envoi refusé efface la note, pour qu'on puisse réessayer."""
+    uid, prenom = cible["user_id"], await _son_prenom(cible)
+    ecrit = []
+
+    def _noter(x):
+        if _accepte_messages(x) and x.get("dernier_voeu") != v.id:
+            x["dernier_voeu"] = v.id; x["voeu_recu"] = datetime.now(timezone.utc).isoformat()
+            ecrit.append(v.texte(prenom, _faits_pour_ecrire(x)))      # le profil du moment, pas celui de la liste
+            _push(x, "assistant", ecrit[0])     # le conseiller doit savoir à quoi « merci » répond
+
+    def _oublier(x):
+        x.pop("dernier_voeu", None); x.pop("voeu_recu", None)
+        if (x.get("historique") or [{}])[-1].get("content") == ecrit[0]:
+            x["historique"].pop()
+
+    s = await _maj_session(uid, _noter)
+    if not (s and ecrit):
+        return None
+    if await deliver_text(s, ecrit[0]):
+        return "nomme" if prenom else "recu"
+    await _maj_session(uid, _oublier)
+    return "rate"
+
+
+async def _envoyer_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> None:
+    """En arrière-plan : à cent personnes et plus, la commande ne répondrait qu'à la fin."""
+    bilan = {"nomme": 0, "recu": 0, "rate": 0}
+    try:
+        for s in cibles:
+            try:
+                r = await _souhaiter(s, v)
+            except Exception as e:
+                logger.warning(f"[voeux] {s.get('user_id')}: {e}")
+                r = "rate"
+            if r:
+                bilan[r] += 1
+            await asyncio.sleep(0.05)
+    except asyncio.CancelledError:
+        cache.rendre(f"_voeux_proposes:{v.id}")      # redémarrage en plein envoi : reproposer le reste
+        raise
+    finally:
+        cache.rendre(f"_voeux_envoi:{v.id}")
+        recus, rates = bilan["nomme"] + bilan["recu"], bilan["rate"]
+        logger.info(f"[voeux] {v.id} {bilan} cibles={len(cibles)}")
+        try:
+            opp_store.add_broadcast(admin.get("user_id"), f"vœux {v.id} · telegram · actifs 30 j · personnalisés",
+                                    v.texte(), len(cibles), recus, rates)
+        except Exception as e:
+            logger.warning(f"[voeux] non journalisés : {e}")
+    await deliver_text(admin, f"✅ *Vœux · {v.nom}* · envoi terminé.\nReçus : *{recus}*, dont {bilan['nomme']} avec le prénom"
+                       f" · Non remis : {rates}"
+                       + ("\n_Un envoi non remis vient souvent d'un bot bloqué. `/voeux` pour réessayer._" if rates else ""))
+
+
+async def _cmd_voeux(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    v = voeux.du_jour(datetime.now(timezone.utc))
+    mots = low.split()[1:]
+    if not v:
+        p = voeux.prochain(datetime.now(timezone.utc))
+        msg = (f"📅 Rien à envoyer pour l'instant. Prochains vœux : *{p.nom}*, le {p.jour:%d/%m/%Y}.\n"
+               "Le matin même, le bot montre le message et le nombre de destinataires. Rien ne part sans accord.\n"
+               f"━━━━━━━━━━━━━━━━━━\n\n{p.texte(await _son_prenom(session), _faits_pour_ecrire(session))}")
+    else:
+        cibles = _destinataires_voeux(v)
+        if not cibles:
+            msg = f"✅ *Vœux · {v.nom}* : plus personne à qui écrire. Toutes les personnes joignables les ont reçus."
+        elif mots not in (["envoyer"], ["envoyer", v.id]):      # un vieux bouton n'envoie pas les vœux du jour
+            msg, session["_kb_options"] = await _apercu_voeux(v, cibles, session)
+        elif not cache.prendre(f"_voeux_envoi:{v.id}", ttl=max(600, 3 * len(cibles))):
+            msg = "⏳ Les vœux sont déjà en train de partir. Le bilan arrive ici à la fin."
+        else:
+            admin = {k: session.get(k) for k in ("user_id", "chat_id", "channel")}
+            fond.lancer(_envoyer_voeux(v, cibles, admin), "voeux")
+            msg = f"📤 C'est parti pour *{len(cibles)}* personne(s). Le bilan arrive ici à la fin."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _proposer_voeux() -> None:
+    """Le matin d'une fête, montre le message à l'administrateur avec un bouton. Une seule fois,
+    même avec deux workers ; si Telegram refuse, on réessaiera au tour suivant."""
+    maintenant = datetime.now(timezone.utc)
+    v = voeux.du_jour(maintenant)
+    if not (v and voeux.bonne_heure(maintenant) and TELEGRAM_TOKEN and _ADMIN_IDS):
+        return
+    cibles = _destinataires_voeux(v)
+    if not cibles or not cache.prendre(f"_voeux_proposes:{v.id}", ttl=2 * 86400):
+        return
+    vu = False
+    for aid in filter(_valid_id, sorted(_ADMIN_IDS)):
+        texte, boutons = await _apercu_voeux(v, cibles, session_manager.get(aid) or {"user_id": aid, "chat_id": aid})
+        vu = await send_message(aid, texte, _tg_keyboard(boutons)) or vu
+    if not vu:
+        cache.rendre(f"_voeux_proposes:{v.id}")
+
+
+async def _veiller_fetes() -> None:
+    """Tourne avec le worker : pas de ligne à ajouter dans le crontab, donc rien à oublier."""
+    while True:
+        try:
+            await _proposer_voeux()
+        except Exception as e:
+            logger.warning(f"[voeux] veille : {e}")
+        await asyncio.sleep(600)
 
 
 async def _cmd_journal_diffusions(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
@@ -10329,7 +10511,7 @@ async def _cmd_admin(session: dict, t: str, low: str, now: str) -> Optional[tupl
                "*Testeurs et messages*\n"
                "`/retours` retours reçus · `/repondre <id> <texte>` répondre à un testeur\n"
                "`/contacts_log` demandes de contact · `/diffuser <texte>` message à tous\n"
-               "`/diffuser_log` historique des diffusions\n\n"
+               "`/diffuser_log` historique des diffusions · `/voeux` les vœux du jour ou les prochains\n\n"
                "*Offres recruteurs*\n"
                "`/annonces` file d'attente · `/annonce_voir <n>` · `/valider <n>` · `/refuser <n>`\n\n"
                "*Technique*\n"
@@ -11073,7 +11255,8 @@ async def _cmd_stop(session: dict, t: str, low: str, now: str) -> Optional[tuple
     # Opt-out global des messages proactifs (relances + digest) · conformité.
     session["relances_off"] = True
     n = _get_notif(session); n["enabled"] = False; session["notif"] = n
-    msg = ("🔕 *C'est noté.* Je ne t'enverrai plus de rappels ni de messages automatiques.\n"
+    msg = ("🔕 *C'est noté.* Je ne t'enverrai plus de rappels ni de messages automatiques, "
+           "même pour les dates limites de tes dossiers.\n"
            "Tu peux toujours m'écrire quand tu veux. Pour réactiver les offres du jour : /rappels on.")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -11081,13 +11264,11 @@ async def _cmd_stop(session: dict, t: str, low: str, now: str) -> Optional[tuple
 
 async def _cmd_rappels(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     n = _get_notif(session)
-    # Réactiver les notifications lève aussi l'opt-out global des relances.
-    if session.get("relances_off") and len(t.split(maxsplit=1)) > 1 and t.split(maxsplit=1)[1].strip().lower() in ("on", "oui", "activer", "active", "1"):
-        session["relances_off"] = False
     sp = t.split(maxsplit=1)
     arg = sp[1].strip().lower() if len(sp) > 1 else ""
     if arg in ("on", "oui", "activer", "active", "1"):
         n["enabled"] = True; msg = "🔔 Notifications *activées*."
+        session["relances_off"] = False      # lève aussi un /stop, ou un « non » dit avant l'inscription
     elif arg in ("off", "non", "desactiver", "désactiver", "stop", "0"):
         n["enabled"] = False
         msg = "🔕 Notifications d'opportunités *désactivées*.\n_(Les rappels de deadline de tes dossiers restent actifs.)_"
@@ -11105,14 +11286,13 @@ async def _cmd_digest(session: dict, t: str, low: str, now: str) -> Optional[tup
     n = _get_notif(session)
     parts = low.split()
     if len(parts) >= 2 and parts[1] in ("quotidien", "quotidienne", "jour", "daily"):
-        n["freq"] = "quotidien"; msg = "🗓️ Digest *quotidien* activé."
+        n["freq"] = "quotidien"; n["enabled"] = True; msg = "🗓️ Digest *quotidien* activé."
     elif len(parts) >= 2 and parts[1] in ("hebdo", "hebdomadaire", "semaine", "weekly"):
         jour = next((p for p in parts[2:] if p in JOURS), "lundi")
-        n["freq"] = "hebdo"; n["jour"] = jour
+        n["freq"] = "hebdo"; n["jour"] = jour; n["enabled"] = True
         msg = f"🗓️ Digest *hebdomadaire* activé (chaque *{jour}*)."
-    else:
+    else:                                    # demander l'aide ne réactive rien
         msg = ("🗓️ *Fréquence du digest*\n• /digest quotidien\n• /digest hebdo <jour>\n\nEx : /digest hebdo lundi")
-    n["enabled"] = True
     session["notif"] = n
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -11175,6 +11355,7 @@ _COMMANDES = {
     "refuser": _cmd_refuser,
     "diffuser": _cmd_diffuser,
     "journal_diffusions": _cmd_journal_diffusions,
+    "voeux": _cmd_voeux,
     "ajouter_offre": _cmd_ajouter_offre,
     "formations": _cmd_formations,
     "profil": _cmd_profil,
@@ -11242,8 +11423,22 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
         else:
             _noter_source(session, _ref.group(1))
             t = _reste
-    low = t.lower()
     now = datetime.now(timezone.utc).isoformat()
+    # Un vœu n'est ni une question ni une recherche. Seul, on y répond ; devant une demande, on le
+    # retire. À quelqu'un qui n'a jamais parlé au bot, c'est l'accueil qui répond.
+    _vient_de_recevoir = session.pop("voeu_recu", "") > (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    if not t.startswith("/"):
+        _connu = session.get("onboarding_complete") or any(
+            m.get("role") == "assistant" for m in (session.get("historique") or []))
+        if _connu and (voeux.est_un_voeu(t) or (_vient_de_recevoir and voeux.est_un_retour(t))):
+            _note_routage("acquit")
+            msg = voeux.reponse(t)
+            if voeux.est_un_voeu(t):
+                session["voeu_recu"] = now       # à notre « très belle année », on répond « amen »
+            _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+            return msg, session
+        t = voeux.sans_voeu(t)
+    low = t.lower()
     # Compteur de routage : on compte à l'ENTRÉE, pas en fin de chaîne — sinon tous les
     # messages attrapés par un handler précoce manquent à l'appel et le taux est faux.
     # Les appels internes passent une commande « /… » : ils ne sont donc jamais recomptés.
@@ -18417,7 +18612,7 @@ async def notify(_auth: bool = Depends(verify_api_key)):
             entete += f"📈 {st['recent']} nouvelles cette semaine · {st['total']} au total dans ta veille\n"
         msg = (entete + "━━━━━━━━━━━━━━━━━━\n\n"
                + "\n\n".join(lignes)
-               + "\n\n_/postuler <titre> pour ton CV + lettre · 👍/👎 pour affiner._")
+               + "\n\n_/postuler <titre> pour ton CV + lettre · 👍/👎 pour affiner · /stop pour ne plus en recevoir._")
         up = _upsell_line(s, "generic")
         if up:
             msg += "\n\n" + up
@@ -18439,12 +18634,11 @@ async def notify(_auth: bool = Depends(verify_api_key)):
         if applicable is None or str(applicable) in [p for p in (sent or "").split(",") if p]:
             continue
         s2 = session_manager.get(uid)
-        chat2 = s2.get("chat_id") if s2 else None
-        if not chat2:
+        if not s2 or not s2.get("chat_id") or not _accepte_messages(s2):
             continue
         rmsg = (f"⏰ *Rappel deadline · J-{days}*\n🗂️ {_md_clean(cible)[:70]}\n📅 {diso}\n\n"
-                "Finalise ton dossier ! /dossier pour régénérer, /status pour suivre.")
-        if s2 and await deliver_text(s2, rmsg):
+                "Finalise ton dossier ! /dossier pour régénérer, /status pour suivre.\n\n_/stop pour ne plus recevoir de rappels._")
+        if await deliver_text(s2, rmsg):
             opp_store.mark_reminder(cid, applicable)
             rappels += 1
     logger.info(f"[notify] users_notifies={notified} rappels={rappels}")
@@ -18551,7 +18745,7 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
     now = datetime.now(timezone.utc)
     envoyes, vus = 0, 0
     for s in session_manager.list_all():
-        if s.get("premium_tier") != _TIER_TESTEUR or s.get("relances_off"):
+        if s.get("premium_tier") != _TIER_TESTEUR or not _accepte_messages(s):
             continue
         if (s.get("channel") or "telegram") != "telegram" or not _valid_id(s.get("chat_id")):
             continue
@@ -18649,7 +18843,7 @@ async def relances(_auth: bool = Depends(verify_api_key)):
     now = datetime.now(timezone.utc)
     sent = 0
     for s in session_manager.list_all():
-        if s.get("relances_off"):
+        if not _accepte_messages(s):
             continue
         if (s.get("channel") or "telegram") != "telegram":
             continue  # proactif payant hors Telegram -> on n'envoie pas
@@ -18727,7 +18921,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
             continue
         vus.add(rid)
         s = session_manager.get(rid)
-        if not s or s.get("relances_off"):
+        if not s or not _accepte_messages(s):
             continue
         # Cap : pas plus d'une relance ciblée par fenêtre…
         ns = s.get("nudge_sent")
@@ -18752,7 +18946,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         msg = (f"💼 Ton offre *{titre}* (#{o.get('id')}) est prête mais *pas encore diffusée*.\n"
                f"Pour qu'elle parte aux candidats qui correspondent, il te faut des *crédits de diffusion*.\n"
                + _recruit_buy_line()
-               + "\n\n_Réponds ici si tu veux un coup de main._")
+               + "\n\n_Réponds ici si tu veux un coup de main · /stop pour ne plus recevoir de rappels._")
         try:
             if await deliver_text({"channel": chan, "chat_id": str(chat)}, msg):
                 await _maj_session(rid, lambda x: _noter_relance(
@@ -19141,6 +19335,7 @@ async def _startup_alert():
     set_alerte_fournisseur(_alerte_fournisseur_bloque)
     pannes.brancher(_alert_admin)
     fond.lancer(_veiller_boite(), "boite", veille=True)
+    fond.lancer(_veiller_fetes(), "fetes", veille=True)
     try:
         verrous.purger()
         # Un redémarrage rouvre les épisodes : mieux vaut redire une panne que la taire.

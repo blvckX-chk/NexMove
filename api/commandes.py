@@ -117,6 +117,7 @@ COMMANDES: dict[str, tuple[str, ...]] = {
     "refuser": ("/refuser",),
     "diffuser": ("/diffuser", "/broadcast", "/annonce"),
     "journal_diffusions": ("/diffuser_log", "/diffusions"),
+    "voeux": ("/voeux", "/vœux", "/voeu"),
     "ajouter_offre": ("/offre", "/ajouteroffre", "/addoffre"),
     "banniere": ("/banniere", "/bandeau"),
     "codes": ("/codes",),

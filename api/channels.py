@@ -172,6 +172,19 @@ async def send_message(chat_id, text, keyboard=None) -> bool:
     return ok
 
 
+async def tg_prenom(chat_id) -> str:
+    """Le prénom affiché sur le compte Telegram, "" si on ne l'a pas. Jamais bloquant : un message
+    sans prénom vaut mieux que pas de message. Lu au moment d'écrire, donc rien à stocker."""
+    if not TELEGRAM_TOKEN:
+        return ""
+    try:
+        r = await _poster(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getChat", json={"chat_id": str(chat_id)}, timeout=10.0)
+        return str(((r.json() or {}).get("result") or {}).get("first_name") or "") if r.status_code == 200 else ""
+    except Exception as e:
+        logger.warning(f"tg getChat: {e}")
+        return ""
+
+
 async def tg_get_file(file_id: str):
     """Télécharge un fichier Telegram (getFile puis download). Renvoie les octets ou None.
     Sert au webhook Telegram natif (réception des CV en document/photo)."""
