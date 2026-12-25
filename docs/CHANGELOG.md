@@ -2,6 +2,39 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.82 — Le service dit lui-même ce qui ne va pas
+
+**Trois trous, trouvés par l'audit du 25/12/2026.** L'autocontrôle existait (`/api/selfcheck`), mais rien ne
+l'appelait. `/health` répondait « ok » sans rien regarder, même base en panne. La sauvegarde pouvait échouer
+chaque nuit dans un journal que personne ne lit.
+
+- **La veille tourne avec le bot**, sans ligne à ajouter au crontab. Toutes les dix minutes : tâches
+  planifiées, sauvegarde, base, disque, livraison des messages par Telegram. Un souci doit être vu deux fois
+  de suite, se dit une fois, puis une fois par semaine s'il dure. Son retour est annoncé.
+- **Chaque tâche planifiée laisse une trace.** Si la collecte, l'envoi des offres ou la sauvegarde ne viennent
+  plus, l'administrateur le sait, y compris quand la ligne n'a jamais été posée.
+- **La sauvegarde rend compte au bot**, réussie ou non, et `/stats` montre son âge, sa taille et où elle est.
+- **Une copie part hors du serveur** dès qu'un endroit est réglé (`docs/SAUVEGARDE.md`). Dans l'Union
+  européenne, puisque le site le dit. Le script n'y efface jamais rien : un serveur piraté ne peut pas détruire
+  ses propres sauvegardes.
+- **Une vigie regarde de l'extérieur**, depuis GitHub, quatre fois par heure : l'API et le site. Trois échecs
+  de suite ouvrent un ticket sur le dépôt, et le retour le ferme.
+- **Le crontab complet** est en tête de `scripts/nex-cron.sh`. Le script refusait `nudge`, la relance des
+  recruteurs dont l'offre attend des crédits : elle n'a donc jamais pu partir par lui.
+
+**Corrigé au passage** : l'ancien contrôle prenait la dernière erreur gardée en mémoire par Telegram pour une
+panne en cours, et n'aurait rien dit d'un deuxième souci tant que le premier durait. Une erreur de connexion à
+Telegram pouvait recopier l'adresse, donc le jeton, dans l'alerte. La page de confidentialité et `/supprimer`
+disent maintenant qu'une copie peut rester 30 jours dans les sauvegardes chiffrées ; `backup.sh` efface au-delà.
+
+**Vérifié** : 37 tests nouveaux, 29 défauts réintroduits, 29 attrapés. Sur un vrai serveur à deux workers, avec un faux
+Telegram et le temps accéléré : une tâche rendue absente donne une alerte, une seule, puis « réglé » quand elle
+repasse. Une vraie sauvegarde chiffrée est partie et a été vérifiée des deux côtés.
+
+**Limites** : la vigie ne démarre qu'une fois sur `main`, GitHub peut retarder un passage, et il la suspend après
+60 jours sans activité. La copie vers Cloudflare R2 est essayée avec le vrai `rclone` vers un dossier, pas
+encore vers R2.
+
 ## v4.81 — Sur WhatsApp, rien ne se perd quand Meta interdit d'écrire
 
 **Le défaut**, trouvé par l'audit du 25/12/2026 et reproduit : plus de 24 h après le dernier message d'une personne,

@@ -108,7 +108,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.81"
+VERSION         = "4.82"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -463,6 +463,7 @@ import employeurs as emp       # offres prises chez l'employeur, annonces transm
 import pertinence             # classement du pool pour une personne (module pur)
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
+import surveillance           # tâches planifiées, sauvegarde, base et disque : prévenir
 import voeux                  # fêtes, vœux envoyés et reçus (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
@@ -10662,6 +10663,8 @@ async def _cmd_stats(session: dict, t: str, low: str, now: str) -> Optional[tupl
     if canal:
         lignes.append(f"📲 Canal : {canal}")
     lignes.append(_ligne_whatsapp(d["whatsapp_mois"]))
+    lignes.append(surveillance.ligne_sauvegarde())
+    lignes += [f"⚠️ {souci}" for souci in surveillance.en_cours()]
     if d.get("par_objectif"):
         lignes.append("🎯 Objectifs : " + " · ".join(f"{k} {v}" for k, v in d["par_objectif"].items()))
     if d.get("top_domaines"):
@@ -10782,7 +10785,8 @@ async def _cmd_supprimer(session: dict, t: str, low: str, now: str) -> Optional[
     msg = ("🗑️ *C'est fait.* Ton profil, ton CV, ton historique, tes candidatures et les fichiers "
            "que tu m'as envoyés sont supprimés.\n\n"
            "_Un code promo déjà utilisé reste marqué comme utilisé, sans ton identifiant : "
-           "c'est ce qui empêche qu'il resserve._\n\n"
+           "c'est ce qui empêche qu'il resserve. Une copie peut rester 30 jours au plus dans nos "
+           "sauvegardes chiffrées, qui ne servent qu'à réparer une panne._\n\n"
            "Fais /start pour repartir de zéro quand tu veux.")
     cleared["historique"] = [{"role": "assistant", "content": msg, "ts": now}]
     return msg, cleared
@@ -18642,12 +18646,14 @@ async def api_banniere(response: Response):
 
 
 @app.post("/api/banniere/refresh")
+@surveillance.suivie("banniere")
 async def api_banniere_refresh(_auth: bool = Depends(verify_api_key)):
     """Cron : complète la file. Voir `_banniere_rafraichir`."""
     return await _banniere_rafraichir()
 
 
 @app.post("/api/collect")
+@surveillance.suivie("collect")
 async def collect(_auth: bool = Depends(verify_api_key)):
     ingested = await ingest_feeds() + await ingest_structured()
     # Le pool se nettoie tout seul. Les offres closes ne sont plus SERVIES dès l'échéance
@@ -18742,6 +18748,7 @@ async def score(_auth: bool = Depends(verify_api_key)):
     return {"ok": True, "en_attente_notif": opp_store.count_pending()}
 
 @app.post("/api/notify")
+@surveillance.suivie("notify")
 async def notify(_auth: bool = Depends(verify_api_key)):
     jour = datetime.now(timezone.utc).date()
     notified = rappels = attendent = 0
@@ -18931,6 +18938,7 @@ def _relance_utile(session: dict) -> str:
             "dernières entrées, `/menu` pour le reste.\n\n_/stop pour ne plus recevoir de rappels._")
 
 @app.post("/api/rappel-testeurs")
+@surveillance.suivie("rappel-testeurs")
 async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
     """Relance les testeurs silencieux — avec une question PRÉCISE, pas un « alors ? ».
 
@@ -18984,6 +18992,7 @@ async def rappel_testeurs(_auth: bool = Depends(verify_api_key)):
 
 
 @app.post("/api/rapport")
+@surveillance.suivie("rapport")
 async def rapport_terrain(jours: int = 7, _auth: bool = Depends(verify_api_key)):
     """Envoie le rapport terrain à l'admin, en fichier Markdown.
 
@@ -19018,6 +19027,7 @@ async def rapport_terrain(jours: int = 7, _auth: bool = Depends(verify_api_key))
 
 
 @app.post("/api/relances")
+@surveillance.suivie("relances")
 async def relances(_auth: bool = Depends(verify_api_key)):
     """B2 · Relances des utilisateurs décrochés/inactifs, cadence selon le palier (_RELANCE_HOURS).
     Telegram UNIQUEMENT (gratuit) ; WhatsApp exclu (coûts/templates). Opt-out via /stop.
@@ -19097,6 +19107,7 @@ async def relances(_auth: bool = Depends(verify_api_key)):
 NUDGE_COOLDOWN_H = int(os.getenv("NUDGE_COOLDOWN_H", "48"))   # 1 relance ciblée max / 48 h / utilisateur
 
 @app.post("/api/nudge")
+@surveillance.suivie("nudge")
 async def nudge(_auth: bool = Depends(verify_api_key)):
     """Proactivité MESURÉE et orientée REVENU : on ne relance PAS tout le monde, seulement les
     comptes à forte intention d'achat. Segment prioritaire : un RECRUTEUR qui a déposé une offre
@@ -19350,9 +19361,15 @@ async def fb_webhook(request: Request):
     return {"ok": True}
 
 @app.get("/health")
-async def health():
-    """Santé PUBLIQUE minimale (pas de détail d'infra). Le détail est sur /api/admin/health (clé requise)."""
-    return {"status": "ok", "version": VERSION,
+async def health(response: Response):
+    """Santé PUBLIQUE minimale (pas de détail d'infra). Le détail est sur /api/admin/health (clé requise).
+
+    Jusqu'à la v4.81, elle répondait « ok » sans rien regarder, base en panne comprise. La vigie de
+    GitHub la lit : une base illisible répond 503, un souci confirmé « degrade »."""
+    sante = surveillance.etat_public()
+    if sante == "panne":
+        response.status_code = 503
+    return {"status": sante, "version": VERSION,
             "whatsapp_configured": bool(WHATSAPP_TOKEN and WHATSAPP_PHONE_ID)}
 
 
@@ -19368,25 +19385,35 @@ async def admin_llm(_auth: bool = Depends(verify_api_key)):
     return _llm.llm_stats()
 
 
-async def _check_health() -> dict:
-    """Vérifie les dépendances critiques (surtout le webhook Telegram, cause n°1 des coupures)."""
-    problems, webhook = [], {}
+async def _soucis_du_service() -> dict:
+    """{clé: phrase} : ce que personne d'autre n'annonce. Les refus de clé et les fournisseurs d'IA
+    bloqués ont déjà leur propre alerte."""
+    soucis = surveillance.soucis_des_taches()
+    if plein := surveillance.disque():
+        soucis["disque"] = plein
     if TELEGRAM_TOKEN:
         try:
             r = await http().get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getWebhookInfo", timeout=10.0)
             info = r.json().get("result", {}) if r.status_code == 200 else {}
-            webhook = {"url_set": bool(info.get("url")), "last_error": info.get("last_error_message"),
-                       "pending": info.get("pending_update_count", 0)}
+            attente = info.get("pending_update_count") or 0
+            # Telegram garde sa dernière erreur en mémoire longtemps après le retour à la normale.
+            recente = time.time() - (info.get("last_error_date") or 0) < 1200
             if not info.get("url"):
-                problems.append("Webhook Telegram non configuré (url vide) → réactive le workflow n8n / réenregistre le webhook.")
-            elif info.get("last_error_message"):
-                problems.append(f"Webhook Telegram en erreur : {info.get('last_error_message')} (n8n/ngrok à vérifier).")
-            elif (info.get("pending_update_count") or 0) > 20:
-                problems.append(f"{info.get('pending_update_count')} messages en attente non livrés → le bot ne répond probablement plus.")
-        except Exception as e:
-            problems.append(f"Impossible d'interroger Telegram (getWebhookInfo) : {e}")
+                soucis["webhook"] = "Telegram n'a plus d'adresse où livrer les messages : envoyer `/setwebhook` au bot."
+            elif attente > 20 or (attente and recente):
+                soucis["webhook"] = (f"Telegram n'arrive pas à livrer {attente} message(s) : "
+                                     f"{_md_clean(str(info.get('last_error_message') or 'aucune erreur donnée'))[:120]}.")
+        except Exception as e:                            # le type seul : le message peut citer l'adresse, donc le jeton
+            soucis["webhook"] = f"Telegram ne répond pas ({type(e).__name__})."
     if not [p for p in _LLM_PROVIDERS if p["key"]]:
-        problems.append("Aucun fournisseur LLM configuré.")
+        soucis["ia"] = "Aucun fournisseur LLM configuré."
+    return soucis
+
+
+async def _check_health() -> dict:
+    """Tout ce qui ne va pas, pour l'administrateur."""
+    soucis = await _soucis_du_service()
+    problems = list(soucis.values())
     bloques = fournisseurs_bloques()
     for nom, etat in bloques.items():
         problems.append(f"Fournisseur IA {nom} bloqué depuis {etat.get('depuis')} : "
@@ -19394,7 +19421,8 @@ async def _check_health() -> dict:
                         f"(HTTP {etat.get('code')}) → recharger les crédits ou remplacer la clé.")
     refus = pannes.en_cours()
     problems += [f"{nom} nous refuse l'accès → vérifier sa clé dans le .env." for nom in refus]
-    return {"ok": not problems, "problems": problems, "webhook": webhook, "version": VERSION,
+    return {"ok": not problems, "problems": problems, "version": VERSION,
+            "taches": {nom: surveillance.etat(nom) for nom in surveillance.TACHES},
             "acces_refuses": refus, "messages_en_attente": boite.en_attente(),
             "fournisseurs_bloques": bloques,
             "checked_at": datetime.now(timezone.utc).isoformat()}
@@ -19441,13 +19469,16 @@ async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: st
                        "_Une seule alerte par épisode. Le rétablissement sera signalé._")
 
 
-async def _alert_admin(text: str) -> None:
+async def _alert_admin(text: str) -> bool:
+    """Vrai si au moins un administrateur l'a reçue."""
+    recue = False
     for aid in (_ADMIN_IDS or ([ADMIN_CHAT_ID] if ADMIN_CHAT_ID else [])):
         if _valid_id(aid) and TELEGRAM_TOKEN:
             try:
-                await send_message(str(aid), text)
+                recue = await send_message(str(aid), text) or recue
             except Exception as e:
                 logger.warning(f"alert admin {aid}: {e}")
+    return recue
 
 
 @app.get("/api/admin/stats")
@@ -19501,19 +19532,28 @@ async def admin_broadcast(payload: dict = Body(...), _auth: bool = Depends(verif
 
 
 @app.get("/api/selfcheck")
-async def selfcheck(alert: int = 1, _auth: bool = Depends(verify_api_key)):
-    """Surveillance : à appeler périodiquement (cron/uptime). Alerte l'admin sur CHANGEMENT d'état."""
-    res = await _check_health()
-    if alert:
-        prev = cache.get("_health_ok")
-        now_ok = res["ok"]
-        if prev is None or bool(prev) != now_ok:
-            if not now_ok:
-                await _alert_admin("🚨 *NexMove · panne détectée*\n- " + "\n- ".join(res["problems"]))
-            elif prev is not None:
-                await _alert_admin("✅ *NexMove · service rétabli.* Tout est revenu à la normale.")
-        cache.set("_health_ok", 1 if now_ok else 0, ttl=6 * 3600)
-    return res
+async def selfcheck(_auth: bool = Depends(verify_api_key)):
+    """L'état complet, à la demande. Les alertes partent de `_veiller_service`, sans qu'on l'appelle."""
+    return await _check_health()
+
+
+@app.post("/api/sauvegarde")
+async def sauvegarde_faite(ok: int = 1, octets: int = 0, copie: str = "absente", etape: str = "",
+                           _auth: bool = Depends(verify_api_key)):
+    """`scripts/backup.sh` dit ici comment il a fini. La base ne peut pas le savoir seule."""
+    surveillance.noter("sauvegarde", bool(ok), f"étape {etape}", octets=octets, copie=copie)
+    return {"ok": True}
+
+
+async def _veiller_service() -> None:
+    """Tourne avec le worker, comme les fêtes. Premier passage après une minute, le temps de s'installer."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await surveillance.passe(_soucis_du_service, _alert_admin)
+        except Exception as e:
+            logger.warning(f"[surveillance] {e}")
+        await asyncio.sleep(surveillance.PAUSE_S)
 
 
 async def _startup_alert():
@@ -19525,6 +19565,7 @@ async def _startup_alert():
     pannes.brancher(_alert_admin)
     fond.lancer(_veiller_boite(), "boite", veille=True)
     fond.lancer(_veiller_fetes(), "fetes", veille=True)
+    fond.lancer(_veiller_service(), "service", veille=True)
     try:
         verrous.purger()
         # Un redémarrage rouvre les épisodes : mieux vaut redire une panne que la taire.

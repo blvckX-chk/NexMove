@@ -234,9 +234,9 @@ docker logs forge-nex-api --tail 80 | grep -Ei 'error|429|embed|euraxess|llm'
 - [ ] `.env` renseigné (Telegram, un LLM, Tavily, Gemini pour embeddings)
 - [ ] `docker compose up -d --build` OK, `/health` = bonne version
 - [ ] Tunnel nommé Cloudflare actif (`scripts/nexmove-named-tunnel.sh`, relancé au boot)
-- [ ] WF0 planifié (veille 24 h)
+- [ ] Tâches planifiées posées : le crontab complet est en tête de `scripts/nex-cron.sh`
 - [ ] Test Telegram : /start → CV → bilan + 3 pistes → /veille → /compresser
-- [ ] `data/` sauvegardé régulièrement
+- [ ] Sauvegarde vue par le bot (`/stats`), et copiée hors du serveur (`docs/SAUVEGARDE.md`)
 
 ---
 
