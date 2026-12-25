@@ -32,7 +32,7 @@ def monde(monkeypatch):
     """Des sessions en mémoire, un jour choisi, et tout ce qui part sur Telegram."""
     class Monde:
         sessions, envois, refuse, jour = {}, [], set(), NOEL
-    m = Monde(); m.sessions, m.envois, m.refuse = {}, [], set()
+    m = Monde(); m.sessions, m.envois, m.refuse, m.comptes = {}, [], set(), {}
 
     class _Horloge(datetime):
         @classmethod
@@ -43,12 +43,13 @@ def monde(monkeypatch):
         m.envois.append((str(chat_id), texte, clavier))
         return str(chat_id) not in m.refuse
 
-    async def _vite(_s):
-        return None
+    async def _prenom(chat_id):
+        return m.comptes.get(str(chat_id), "")
     vrai_dormir = asyncio.sleep
     monkeypatch.setattr(main.asyncio, "sleep", lambda s: vrai_dormir(0))
     monkeypatch.setattr(main, "datetime", _Horloge)
     monkeypatch.setattr(main, "send_message", _envoi)
+    monkeypatch.setattr(main, "tg_prenom", _prenom)
     monkeypatch.setattr(main, "TELEGRAM_TOKEN", "x")
     monkeypatch.setattr(main, "_ADMIN_IDS", {ADMIN})
     monkeypatch.setattr(main.session_manager, "list_all", lambda: [dict(s) for s in m.sessions.values()])
@@ -90,7 +91,7 @@ def _recu(m, uid):
 def test_rien_ne_part_sans_accord(monde):
     monde.ajoute(_membre("1"), _membre("2"))
     msg, s = _commande("/voeux")
-    assert "*2*" in msg and "Joyeux Noël" in msg and not monde.envois
+    assert "*2*" in msg and "Joyeux Noël" in msg and "Rien n'est encore parti" in msg and not monde.envois
     assert s["_kb_options"][0][1] == "onb:/voeux envoyer noel-2026"
     assert len(s["_kb_options"][0][1].encode()) <= 64, "limite d'un bouton Telegram"
 
@@ -101,7 +102,7 @@ def test_chacun_le_recoit_une_seule_fois_et_le_bilan_arrive(monde):
     assert "*2*" in msg
     _commande("/voeux envoyer noel-2026")
     assert len(_recu(monde, "1")) == len(_recu(monde, "2")) == 1
-    assert "Reçus : *2* · Non remis : 0" in _recu(monde, ADMIN)[0]
+    assert "Reçus : *2*, dont 0 avec le prénom · Non remis : 0" in _recu(monde, ADMIN)[0]
     assert monde.sessions["1"]["historique"][-1]["content"] == _recu(monde, "1")[0]
 
 
@@ -117,7 +118,7 @@ def test_stop_tape_pendant_lenvoi_est_respecte(monde):
     monde.ajoute(_membre("1"))
     monde.sessions["1"]["relances_off"] = True       # après la liste, avant son tour
     v = voeux.du_jour(NOEL)
-    assert asyncio.run(main._souhaiter("1", v)) is None and not monde.envois
+    assert asyncio.run(main._souhaiter(_membre("1"), v)) is None and not monde.envois
 
 
 def test_un_envoi_refuse_peut_etre_reessaye(monde):
@@ -138,10 +139,10 @@ def test_un_redemarrage_en_plein_envoi_ne_double_rien(monde, monkeypatch):
     asyncio.run(main._proposer_voeux())
     vrai = main._souhaiter
 
-    async def _coupe(uid, v):
-        if uid == "2":
+    async def _coupe(cible, v):
+        if cible["user_id"] == "2":
             raise asyncio.CancelledError
-        return await vrai(uid, v)
+        return await vrai(cible, v)
     monkeypatch.setattr(main, "_souhaiter", _coupe)
     v = voeux.du_jour(NOEL)
     with pytest.raises(asyncio.CancelledError):
@@ -206,14 +207,127 @@ def test_les_dates_sont_celles_de_cotonou():
     assert voeux.du_jour(datetime(2026, 12, 25, 23, 30, tzinfo=timezone.utc)) is None
 
 
+# ── À chacun le sien (demande du Propriétaire, 25/12/2026) ────────────────────────────────────
+def _profil(objectif="", domaine="", pays="", nom=""):
+    return {"identite": {"nom": nom}, "preferences": {"objectif": objectif, "mots_cles": domaine, "pays_cibles": pays}}
+
+
+def test_chacun_recoit_le_sien(monde):
+    monde.ajoute(_membre("1", profil=_profil("emploi", "comptable", "Togo")),
+                 _membre("2", profil=_profil("bourse", "agronomie", "Canada")), _membre("3"))
+    monde.comptes = {"1": "Prénomun", "2": "👑 King"}
+    _commande("/voeux envoyer")
+    un, deux, trois = (_recu(monde, u)[0] for u in "123")
+    assert un.startswith("🎄 *Prénomun, joyeux Noël*") and "votre recherche d'un poste de comptable au Togo" in un
+    assert deux.startswith("🎄 *Joyeux Noël*") and "votre recherche de bourse en agronomie au Canada" in deux
+    assert "vos projets peuvent attendre" in trois
+    assert "Reçus : *3*, dont 1 avec le prénom" in _recu(monde, ADMIN)[0]
+
+
+def test_lapercu_montre_ce_qui_change_sans_nommer_personne(monde):
+    monde.ajoute(_membre(ADMIN, profil=_profil("emploi")), _membre("1", profil=_profil("stage", "droit", "Bénin")),
+                 _membre("2", profil=_profil("stage")))
+    monde.comptes = {ADMIN: "Moimême", "1": "Prénomun"}
+    asyncio.run(main._proposer_voeux())
+    (apercu,) = _recu(monde, ADMIN)
+    assert "*Moimême, joyeux Noël*" in apercu and "• stage (2) : « votre recherche de stage en droit au Bénin »" in apercu
+    assert "Prénomun" not in apercu and "Destinataires : *3*" in apercu
+
+
+def test_avant_linscription_on_lit_laccueil_et_jamais_pour_un_proche():
+    dits = {"objectif": "étudier", "domaine": "droit", "pays": ["fr"]}
+    s = _membre("1", accueil={"dits": dits})
+    assert voeux.recherche(main._faits_pour_ecrire(s)) == "votre projet d'études en droit en France"
+    dits["tiers"] = True
+    assert voeux.recherche(main._faits_pour_ecrire(s)) == ""
+
+
+def test_le_nouvel_an_propose_un_seul_geste_le_bon():
+    an = voeux._pour(voeux.FETES[1], 2027)
+    assert "préparer votre CV." in an.texte("", {"objectif": "emploi"})
+    assert "préparer vos candidatures." in an.texte("", {"objectif": "emploi", "cv": True})
+    assert "préparer votre dossier" in an.texte("", {"objectif": "bourse"})
+    assert "le poste d'infirmière que vous cherchez" in an.texte("", {"objectif": "emploi", "domaine": "infirmière"})
+
+
+@pytest.mark.parametrize("compte,cv,attendu", [
+    ("Awa", "", "Awa"), ("AWA", "", "Awa"), ("Aïcha 🌸", "", "Aïcha"), ("𝓐𝔀𝓪", "", "Awa"), ("jean-paul", "", "Jean-Paul"),
+    ("N'dah", "", "N'Dah"), ("TCHIBOZO Awa", "", "Awa"), ("", "Awa TCHIBOZO", "Awa"),
+    # Au moindre doute, pas de prénom.
+    ("KOFFI JEAN", "", ""), ("", "Awa Tchibozo", ""), ("👑 King", "", ""), ("Boutique Chez Awa", "", ""), ("Mr", "", ""),
+    ("user123", "", ""), ("M", "", ""), (".", "", ""), ("", "Candidat", ""), ("محمد", "", ""), ("@awa", "", ""), ("Bcdfg", "", "")])
+def test_un_prenom_seulement_sil_est_sur(compte, cv, attendu):
+    assert voeux.prenom(compte, cv) == attendu
+
+
+@pytest.mark.parametrize("domaine", ["Python, SQL", "['Excel', 'Word']", "je sais pas", "*_[x](http://y)", "musulman", ""])
+def test_ce_quelle_a_tape_nest_jamais_recopie(domaine):
+    for f in voeux.FETES:
+        for but in ("emploi", "stage", "bourse", "étudier", "télétravail"):
+            assert voeux._pour(f, 2027).texte("", {"objectif": but, "domaine": domaine}) == \
+                voeux._pour(f, 2027).texte("", {"objectif": but})
+
+
+def test_le_prenom_ne_change_que_la_salutation():
+    """Aucune religion déduite d'un prénom : même phrase pour toutes et tous."""
+    for f in voeux.FETES:
+        v = voeux._pour(f, 2027)
+        corps = {v.texte(p, {"objectif": "emploi"}).split("\n\n", 1)[1] for p in ("", "Awa", "Pierre", "Aïcha", "Moussa")}
+        assert len(corps) == 1
+    assert "si vous le fêtez" in voeux._pour(voeux.FETES[0], 2026).texte("Awa")
+
+
+def test_chaque_domaine_se_dit_avec_son_propre_mot():
+    """Relu avant l'envoi : « agronomie » sortait « en informatique »."""
+    assert len(set(voeux._DOMAINES.values())) == len(voeux._DOMAINES)
+    assert voeux._DOMAINES["agronomie"] == "en agronomie" and voeux._DOMAINES["elevage"] == "dans l'élevage"
+    assert voeux._de("électricien") == "d'électricien" and voeux._de("comptable") == "de comptable"
+
+
+@pytest.mark.parametrize("iso,attendu", [
+    ("bj", "au Bénin"), ("fr", "en France"), ("ci", "en Côte d'Ivoire"), ("us", "aux États-Unis"), ("mg", "à Madagascar"),
+    ("gb", "au Royaume-Uni"), ("ht", "en Haïti"), ("cd", "en RD Congo"), ("nl", "aux Pays-Bas"), ("mx", "au Mexique"),
+    ("ml", "au Mali"), ("ne", "au Niger"), ("ae", "aux Émirats arabes unis"), ("za", "en Afrique du Sud"), ("zz", "")])
+def test_au_en_aux(iso, attendu):
+    assert voeux.so.dans_pays(iso) == attendu
+
+
 # ── Le texte ─────────────────────────────────────────────────────────────────────────────────
+_PROFILS = [{}, *({"objectif": b, "domaine": d, "pays": p, "cv": c} for b in ("emploi", "stage", "bourse", "étudier", "télétravail")
+                  for d in ("", "comptable", "santé") for p in ([], ["bj"], ["ca", "fr"], ["ca", "fr", "be"]) for c in (False, True))]
+
+
 @pytest.mark.parametrize("fete", voeux.FETES, ids=lambda f: f[0])
-def test_le_texte_vouvoie_et_dit_comment_arreter(fete):
-    texte = voeux._pour(fete, 2027).texte
-    mots = {m.strip(".,;:!*_\u00a0").lower() for m in texte.replace("'", " ").split()}
-    assert not mots & {"tu", "te", "toi", "ton", "ta", "tes", "t", "tiens"}
-    assert "/stop" in texte and "{" not in texte
-    assert main._scrub_outbound(texte) == texte and texte.count("*") % 2 == 0
+def test_chaque_texte_respecte_les_regles(fete):
+    """Vouvoiement, sortie facile, une idée, un seul geste, ni rareté, ni promesse, ni vente."""
+    for prenom in ("", "Awa"):
+        for f in _PROFILS:
+            texte = voeux._pour(fete, 2027).texte(prenom, f)
+            mots = {m.strip(".,;:!*_\u00a0").lower() for m in texte.replace("'", " ").split()}
+            assert not mots & {"tu", "te", "toi", "ton", "ta", "tes", "t", "tiens"}
+            assert texte.count("/stop") == 1 and texte.count("écrivez-moi") <= 1
+            assert not mots & {"premium", "offre", "garanti", "vite", "gratuit", "%", "http"} and "—" not in texte
+            assert "  " not in texte and " ." not in texte and "{" not in texte and "None" not in texte
+            assert main._scrub_outbound(texte) == texte and texte.count("*") == 2 and len(texte) < 520
+
+
+def test_tout_message_automatique_dit_comment_arreter(monde, monkeypatch):
+    """Digest et date limite sont lus tels qu'ils partent ; les autres, dans la phrase qui les compose."""
+    monde.jour = datetime.now(timezone.utc)
+    monde.ajoute(_membre("1"))
+    fin = (monde.jour + timedelta(days=3)).strftime("%Y-%m-%d")
+    monkeypatch.setattr(main.session_manager, "list_active", lambda: [monde.sessions["1"]])
+    monkeypatch.setattr(main.opp_store, "pending", lambda *a: [(1, "Poste", "Orga", "emploi", "", "", "", 80, "")])
+    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [(1, "1", "Bourse", fin, "")])
+    for nom in ("mark_reminder", "mark_notified"):
+        monkeypatch.setattr(main.opp_store, nom, lambda *a: None)
+    asyncio.run(main.notify(True))
+    digest, limite = _recu(monde, "1")
+    assert "/stop" in digest and "%" not in digest and "/stop" in limite
+    for debut, fin in (("               f\"🧪 *Petit point testeur*", "await _maj_session"), ("    annonce = (\"📢", "    sent = 0"),
+                       ("        msg = (f\"💼 Ton offre", "        try:")):
+        bloc = MAIN[MAIN.index(debut):]
+        assert "/stop" in bloc[:bloc.index(fin)], debut
 
 
 # ── Les vœux qu'on nous rend ─────────────────────────────────────────────────────────────────

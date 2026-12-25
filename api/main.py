@@ -448,7 +448,7 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 # appelés par main : ils sont RÉ-EXPORTÉS (voir la note sur les imports, en tête de fichier).
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
-    _mime_for, send_message, edit_message, answer_callback, _send_telegram_document,
+    _mime_for, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
     _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media,
     fb_text, fb_menu, fb_document, tg_get_file,
 )
@@ -1787,7 +1787,7 @@ def _profile_perk(session: dict) -> str:
 
 def _upsell_line(session: dict, moment: str = "generic") -> str:
     """Renvoie UNE phrase d'incitation adaptée au moment et au palier (vide pour admin/pro/vip).
-    Leviers : valeur gratuite offerte, accès illimité, rareté (offre de lancement), preuve sociale."""
+    Leviers : ce que ça débloque pour ce profil. Ni rareté, ni affluence qu'on n'a pas mesurée."""
     try:
         tier = _user_tier(session)
     except Exception:
@@ -1801,6 +1801,10 @@ def _upsell_line(session: dict, moment: str = "generic") -> str:
                 "💎 Membre Premium : besoin d'un accompagnement renforcé ? Découvre le *Pro* · /offres.",
             ])
         return ""  # pro / vip : on ne sollicite pas
+    if _lancement_actif():
+        # Même règle que `_quota_exceeded_msg` : tant que tout est gratuit, on ne vend pas un Premium
+        # « à -40 % ». Le digest le faisait encore chaque jour (relevé le 25/12/2026).
+        return f"🧪 Tape */testeur* : accès complet et gratuit jusqu'au {_lancement_fin_fr()}."
     perk = _profile_perk(session)   # bénéfice personnalisé selon l'objectif du profil
     nudges = {
         "quota": [
@@ -1817,7 +1821,7 @@ def _upsell_line(session: dict, moment: str = "generic") -> str:
         ],
         "generic": [
             f"💎 Avec *Premium* : {perk} · /offres. " + _LAUNCH_OFFER,
-            "⭐ De plus en plus de candidats préparent leur avenir avec NexMove. *Premium* pour aller plus vite · /offres.",
+            f"⭐ *Premium* débloque {perk} · /offres.",      # aucune affluence affirmée sans mesure
         ],
     }
     return secrets.choice(nudges.get(moment, nudges["generic"]))
@@ -9405,7 +9409,7 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
         return msg, session
     annonce = ("📢 *Nouvelle offre d'emploi*\n━━━━━━━━━━━━━━━━━━\n"
                + _format_recruiter_offer(o, for_admin=False)
-               + "\n\n_Diffusé via NexMove · vérifie les détails auprès du recruteur._")
+               + "\n\n_Diffusé via NexMove · vérifie les détails auprès du recruteur · /stop pour ne plus en recevoir._")
     sent = 0; failed = 0
     for g in targets:
         try:
@@ -9543,71 +9547,103 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
 
 
 def _destinataires_voeux(v: voeux.Voeu) -> list:
-    """Telegram seulement : ailleurs, écrire à quelqu'un qui n'a pas parlé dans les 24 h demande un
-    modèle approuvé et payant. Le statut WhatsApp couvre les autres."""
-    deja = {str(s.get("user_id")) for s in session_manager.list_all() if s.get("dernier_voeu") == v.id}
-    return [g for g in _broadcast_targets({"canal": "telegram"}) if str(g["user_id"]) not in deja]
+    """Les sessions à qui écrire. Telegram seulement : ailleurs, écrire à quelqu'un qui n'a pas parlé
+    dans les 24 h demande un modèle approuvé et payant. Le statut WhatsApp couvre les autres."""
+    pas_encore = {str(s.get("user_id")): s for s in session_manager.list_all() if s.get("dernier_voeu") != v.id}
+    return [pas_encore[u] for g in _broadcast_targets({"canal": "telegram"}) if (u := str(g["user_id"])) in pas_encore]
 
 
-def _apercu_voeux(v: voeux.Voeu, nb: int) -> tuple[str, list]:
-    """Ce que l'administrateur lit avant de décider, et le bouton qui décide."""
-    return (f"📬 *Vœux · {v.nom}* · le message est prêt\n━━━━━━━━━━━━━━━━━━\n\n{v.texte}\n\n━━━━━━━━━━━━━━━━━━\n"
+def _faits_pour_ecrire(s: dict) -> dict:
+    """Ce que cette personne cherche POUR ELLE : son profil, sinon ce qu'elle a dit à l'accueil."""
+    dits = (s.get("accueil") or {}).get("dits") or {}
+    if dits.get("tiers"):
+        return {}                       # elle demandait pour un proche : « votre recherche » serait faux
+    f = _faits_du_profil(s)
+    if not f["objectif"]:
+        f = {"objectif": dits.get("objectif", ""), "domaine": dits.get("domaine", ""), "pays": dits.get("pays") or []}
+    return {**f, "cv": bool(s.get("cv_parsed"))}
+
+
+async def _son_prenom(s: dict) -> str:
+    nom_du_cv = ((s.get("profil") or {}).get("identite") or {}).get("nom") or ""
+    return voeux.prenom(await tg_prenom(s.get("chat_id")), nom_du_cv)
+
+
+async def _apercu_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> tuple[str, list]:
+    """Ce que l'administrateur lit avant de décider, et le bouton qui décide. Les messages diffèrent :
+    il voit le sien en entier, puis ce qui change, avec un exemple réel mais sans nommer personne."""
+    exemples: dict = {}
+    for s in cibles:
+        f = _faits_pour_ecrire(s); but = f.get("objectif") or "sans objectif connu"
+        nb, phrase = exemples.get(but, (0, ""))
+        exemples[but] = (nb + 1, max(phrase, voeux.recherche(f) or "vos projets", key=len))
+    change = "\n".join(f"• {but} ({nb}) : « {phrase} »" for but, (nb, phrase) in sorted(exemples.items(), key=lambda x: -x[1][0]))
+    le_votre = v.texte(await _son_prenom(admin), _faits_pour_ecrire(admin))
+    nb = len(cibles)
+    return (f"📬 *Vœux · {v.nom}* · les messages sont prêts\n━━━━━━━━━━━━━━━━━━\n\n{le_votre}\n\n━━━━━━━━━━━━━━━━━━\n"
+            "Ci-dessus, le vôtre. *Chacun reçoit le sien* : son prénom s'il est sûr, et ce qu'il cherche.\n"
+            f"{change}\n\n"
             f"Destinataires : *{nb}* sur Telegram (actifs 30 j, sans les /stop, chacun une seule fois).\n"
             "Rien n'est encore parti.",
             [(f"✅ Envoyer à {nb}", f"onb:/voeux envoyer {v.id}")])
 
 
-async def _souhaiter(uid, v: voeux.Voeu) -> Optional[bool]:
-    """Un vœu à une personne. None : elle l'a déjà, ou vient de taper /stop.
+async def _souhaiter(cible: dict, v: voeux.Voeu) -> Optional[str]:
+    """Le vœu d'une personne : « nomme » s'il porte son prénom, « recu » sinon, « rate » si Telegram
+    refuse, None si elle l'a déjà ou vient de taper /stop.
 
     On note AVANT d'envoyer : un arrêt entre les deux prive une personne d'un vœu, l'inverse le
     lui enverrait deux fois. Un envoi refusé efface la note, pour qu'on puisse réessayer."""
-    pris = []
+    uid, prenom = cible["user_id"], await _son_prenom(cible)
+    ecrit = []
 
     def _noter(x):
         if _accepte_messages(x) and x.get("dernier_voeu") != v.id:
             x["dernier_voeu"] = v.id; x["voeu_recu"] = datetime.now(timezone.utc).isoformat()
-            _push(x, "assistant", v.texte)      # le conseiller doit savoir à quoi « merci » répond
-            pris.append(True)
+            ecrit.append(v.texte(prenom, _faits_pour_ecrire(x)))      # le profil du moment, pas celui de la liste
+            _push(x, "assistant", ecrit[0])     # le conseiller doit savoir à quoi « merci » répond
 
     def _oublier(x):
         x.pop("dernier_voeu", None); x.pop("voeu_recu", None)
-        if (x.get("historique") or [{}])[-1].get("content") == v.texte:
+        if (x.get("historique") or [{}])[-1].get("content") == ecrit[0]:
             x["historique"].pop()
 
     s = await _maj_session(uid, _noter)
-    if not (s and pris):
+    if not (s and ecrit):
         return None
-    if await deliver_text(s, v.texte):
-        return True
+    if await deliver_text(s, ecrit[0]):
+        return "nomme" if prenom else "recu"
     await _maj_session(uid, _oublier)
-    return False
+    return "rate"
 
 
 async def _envoyer_voeux(v: voeux.Voeu, cibles: list, admin: dict) -> None:
     """En arrière-plan : à cent personnes et plus, la commande ne répondrait qu'à la fin."""
-    recus = rates = 0
+    bilan = {"nomme": 0, "recu": 0, "rate": 0}
     try:
-        for g in cibles:
+        for s in cibles:
             try:
-                ok = await _souhaiter(g["user_id"], v)
+                r = await _souhaiter(s, v)
             except Exception as e:
-                logger.warning(f"[voeux] {g['user_id']}: {e}")
-                ok = False
-            recus += ok is True; rates += ok is False
+                logger.warning(f"[voeux] {s.get('user_id')}: {e}")
+                r = "rate"
+            if r:
+                bilan[r] += 1
             await asyncio.sleep(0.05)
     except asyncio.CancelledError:
         cache.rendre(f"_voeux_proposes:{v.id}")      # redémarrage en plein envoi : reproposer le reste
         raise
     finally:
         cache.rendre(f"_voeux_envoi:{v.id}")
-        logger.info(f"[voeux] {v.id} recus={recus} rates={rates} cibles={len(cibles)}")
+        recus, rates = bilan["nomme"] + bilan["recu"], bilan["rate"]
+        logger.info(f"[voeux] {v.id} {bilan} cibles={len(cibles)}")
         try:
-            opp_store.add_broadcast(admin.get("user_id"), f"vœux {v.id} · telegram · actifs 30 j", v.texte,
-                                    len(cibles), recus, rates)
+            opp_store.add_broadcast(admin.get("user_id"), f"vœux {v.id} · telegram · actifs 30 j · personnalisés",
+                                    v.texte(), len(cibles), recus, rates)
         except Exception as e:
             logger.warning(f"[voeux] non journalisés : {e}")
-    await deliver_text(admin, f"✅ *Vœux · {v.nom}* · envoi terminé.\nReçus : *{recus}* · Non remis : {rates}"
+    await deliver_text(admin, f"✅ *Vœux · {v.nom}* · envoi terminé.\nReçus : *{recus}*, dont {bilan['nomme']} avec le prénom"
+                       f" · Non remis : {rates}"
                        + ("\n_Un envoi non remis vient souvent d'un bot bloqué. `/voeux` pour réessayer._" if rates else ""))
 
 
@@ -9622,13 +9658,13 @@ async def _cmd_voeux(session: dict, t: str, low: str, now: str) -> Optional[tupl
         p = voeux.prochain(datetime.now(timezone.utc))
         msg = (f"📅 Rien à envoyer pour l'instant. Prochains vœux : *{p.nom}*, le {p.jour:%d/%m/%Y}.\n"
                "Le matin même, le bot montre le message et le nombre de destinataires. Rien ne part sans accord.\n"
-               f"━━━━━━━━━━━━━━━━━━\n\n{p.texte}")
+               f"━━━━━━━━━━━━━━━━━━\n\n{p.texte(await _son_prenom(session), _faits_pour_ecrire(session))}")
     else:
         cibles = _destinataires_voeux(v)
         if not cibles:
             msg = f"✅ *Vœux · {v.nom}* : plus personne à qui écrire. Toutes les personnes joignables les ont reçus."
         elif mots not in (["envoyer"], ["envoyer", v.id]):      # un vieux bouton n'envoie pas les vœux du jour
-            msg, session["_kb_options"] = _apercu_voeux(v, len(cibles))
+            msg, session["_kb_options"] = await _apercu_voeux(v, cibles, session)
         elif not cache.prendre(f"_voeux_envoi:{v.id}", ttl=max(600, 3 * len(cibles))):
             msg = "⏳ Les vœux sont déjà en train de partir. Le bilan arrive ici à la fin."
         else:
@@ -9646,12 +9682,14 @@ async def _proposer_voeux() -> None:
     v = voeux.du_jour(maintenant)
     if not (v and voeux.bonne_heure(maintenant) and TELEGRAM_TOKEN and _ADMIN_IDS):
         return
-    nb = len(_destinataires_voeux(v))
-    if not nb or not cache.prendre(f"_voeux_proposes:{v.id}", ttl=2 * 86400):
+    cibles = _destinataires_voeux(v)
+    if not cibles or not cache.prendre(f"_voeux_proposes:{v.id}", ttl=2 * 86400):
         return
-    texte, boutons = _apercu_voeux(v, nb)
-    vus = [await send_message(aid, texte, _tg_keyboard(boutons)) for aid in sorted(_ADMIN_IDS) if _valid_id(aid)]
-    if not any(vus):
+    vu = False
+    for aid in filter(_valid_id, sorted(_ADMIN_IDS)):
+        texte, boutons = await _apercu_voeux(v, cibles, session_manager.get(aid) or {"user_id": aid, "chat_id": aid})
+        vu = await send_message(aid, texte, _tg_keyboard(boutons)) or vu
+    if not vu:
         cache.rendre(f"_voeux_proposes:{v.id}")
 
 
@@ -18574,7 +18612,7 @@ async def notify(_auth: bool = Depends(verify_api_key)):
             entete += f"📈 {st['recent']} nouvelles cette semaine · {st['total']} au total dans ta veille\n"
         msg = (entete + "━━━━━━━━━━━━━━━━━━\n\n"
                + "\n\n".join(lignes)
-               + "\n\n_/postuler <titre> pour ton CV + lettre · 👍/👎 pour affiner._")
+               + "\n\n_/postuler <titre> pour ton CV + lettre · 👍/👎 pour affiner · /stop pour ne plus en recevoir._")
         up = _upsell_line(s, "generic")
         if up:
             msg += "\n\n" + up
@@ -18599,7 +18637,7 @@ async def notify(_auth: bool = Depends(verify_api_key)):
         if not s2 or not s2.get("chat_id") or not _accepte_messages(s2):
             continue
         rmsg = (f"⏰ *Rappel deadline · J-{days}*\n🗂️ {_md_clean(cible)[:70]}\n📅 {diso}\n\n"
-                "Finalise ton dossier ! /dossier pour régénérer, /status pour suivre.")
+                "Finalise ton dossier ! /dossier pour régénérer, /status pour suivre.\n\n_/stop pour ne plus recevoir de rappels._")
         if await deliver_text(s2, rmsg):
             opp_store.mark_reminder(cid, applicable)
             rappels += 1
@@ -18908,7 +18946,7 @@ async def nudge(_auth: bool = Depends(verify_api_key)):
         msg = (f"💼 Ton offre *{titre}* (#{o.get('id')}) est prête mais *pas encore diffusée*.\n"
                f"Pour qu'elle parte aux candidats qui correspondent, il te faut des *crédits de diffusion*.\n"
                + _recruit_buy_line()
-               + "\n\n_Réponds ici si tu veux un coup de main._")
+               + "\n\n_Réponds ici si tu veux un coup de main · /stop pour ne plus recevoir de rappels._")
         try:
             if await deliver_text({"channel": chan, "chat_id": str(chat)}, msg):
                 await _maj_session(rid, lambda x: _noter_relance(

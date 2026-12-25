@@ -1110,9 +1110,17 @@ def test_relances_cadence_par_palier(monkeypatch):
     assert sent == ["prem"]
 
 # ------------------ Upsell / nudges + boîte à outils ------------------
-def test_upsell_gratuit_quota_incite():
+def test_upsell_gratuit_quota_incite(monkeypatch):
+    monkeypatch.setattr(main, "_lancement_actif", lambda *a: False)
     line = main._upsell_line({"user_id": "u", "chat_id": "1"}, "quota")
     assert "Premium" in line and "/offres" in line
+
+def test_pendant_le_lancement_on_ne_vend_rien(monkeypatch):
+    """Le digest proposait chaque jour un Premium « à -40 % » alors que tout est gratuit (25/12/2026)."""
+    monkeypatch.setattr(main, "_lancement_actif", lambda *a: True)
+    for moment in ("quota", "tool", "success", "generic") * 6:
+        line = main._upsell_line({"user_id": "u", "chat_id": "1"}, moment)
+        assert "/testeur" in line and "gratuit" in line and "Premium" not in line and "%" not in line
 
 def test_upsell_admin_vide(monkeypatch):
     monkeypatch.setattr(main, "_ADMIN_IDS", {"42"})
