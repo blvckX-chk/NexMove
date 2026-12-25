@@ -1,0 +1,333 @@
+"""Les vœux, et le silence promis par /stop (v4.78).
+
+Demande du Propriétaire du 25/12/2026 : que le bot envoie les vœux. En vérifiant, la diffusion
+écrivait aussi aux gens qui avaient tapé /stop. Ces tests gardent les deux : le vœu part une fois,
+avec un accord, et AUCUN envoi automatique ne passe outre un refus. Aucun nom de personne réelle.
+"""
+import ast
+import asyncio
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from test_accueil_adaptatif import _neuf, _sans_ia_ni_recherche  # noqa: F401  (fixture autouse)
+
+import fond
+import main
+import voeux
+
+MAIN = Path(main.__file__).read_text(encoding="utf-8")
+NOEL = datetime(2026, 12, 25, 14, 0, tzinfo=timezone.utc)
+ADMIN = "900"
+
+
+def _membre(uid, **plus):
+    il_y_a = datetime.now(timezone.utc) - timedelta(days=plus.pop("inactif", 1))
+    return {"user_id": uid, "chat_id": uid, "channel": "telegram", "profil": {}, "historique": [],
+            "onboarding_complete": True, "derniere_activite": il_y_a.isoformat(), **plus}
+
+
+@pytest.fixture
+def monde(monkeypatch):
+    """Des sessions en mémoire, un jour choisi, et tout ce qui part sur Telegram."""
+    class Monde:
+        sessions, envois, refuse, jour = {}, [], set(), NOEL
+    m = Monde(); m.sessions, m.envois, m.refuse = {}, [], set()
+
+    class _Horloge(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return m.jour.astimezone(tz) if tz else m.jour
+
+    async def _envoi(chat_id, texte, clavier=None):
+        m.envois.append((str(chat_id), texte, clavier))
+        return str(chat_id) not in m.refuse
+
+    async def _vite(_s):
+        return None
+    vrai_dormir = asyncio.sleep
+    monkeypatch.setattr(main.asyncio, "sleep", lambda s: vrai_dormir(0))
+    monkeypatch.setattr(main, "datetime", _Horloge)
+    monkeypatch.setattr(main, "send_message", _envoi)
+    monkeypatch.setattr(main, "TELEGRAM_TOKEN", "x")
+    monkeypatch.setattr(main, "_ADMIN_IDS", {ADMIN})
+    monkeypatch.setattr(main.session_manager, "list_all", lambda: [dict(s) for s in m.sessions.values()])
+    monkeypatch.setattr(main.session_manager, "get", lambda uid: m.sessions.get(str(uid)))
+    monkeypatch.setattr(main.session_manager, "set", lambda uid, s: m.sessions.__setitem__(str(uid), s))
+    for cle in main.cache.cles("_voeux_"):
+        main.cache.rendre(cle)
+
+    def ajoute(*membres):
+        for s in membres:
+            s["derniere_activite"] = (m.jour - timedelta(days=s.pop("_age", 1))).isoformat()
+            m.sessions[s["user_id"]] = s
+    m.ajoute = ajoute
+    return m
+
+
+@pytest.fixture
+def ia_sans_avis(monkeypatch):
+    """Le conseiller attend du JSON : la fausse IA commune rend du texte."""
+    async def _ia(*_a, **_k):
+        return {}
+    monkeypatch.setattr(main, "call_groq", _ia)
+
+
+def _commande(texte, uid=ADMIN):
+    async def _tout():
+        s = {"user_id": uid, "chat_id": uid, "channel": "telegram", "profil": {}, "historique": []}
+        msg, s = await main.process_text_message(s, texte)
+        await fond.terminer(20)
+        return msg, s
+    return asyncio.run(_tout())
+
+
+def _recu(m, uid):
+    return [t for c, t, _ in m.envois if c == uid]
+
+
+# ── Le vœu part une fois, avec un accord ─────────────────────────────────────────────────────
+def test_rien_ne_part_sans_accord(monde):
+    monde.ajoute(_membre("1"), _membre("2"))
+    msg, s = _commande("/voeux")
+    assert "*2*" in msg and "Joyeux Noël" in msg and not monde.envois
+    assert s["_kb_options"][0][1] == "onb:/voeux envoyer noel-2026"
+    assert len(s["_kb_options"][0][1].encode()) <= 64, "limite d'un bouton Telegram"
+
+
+def test_chacun_le_recoit_une_seule_fois_et_le_bilan_arrive(monde):
+    monde.ajoute(_membre("1"), _membre("2"))
+    msg, _ = _commande("/voeux envoyer noel-2026")
+    assert "*2*" in msg
+    _commande("/voeux envoyer noel-2026")
+    assert len(_recu(monde, "1")) == len(_recu(monde, "2")) == 1
+    assert "Reçus : *2* · Non remis : 0" in _recu(monde, ADMIN)[0]
+    assert monde.sessions["1"]["historique"][-1]["content"] == _recu(monde, "1")[0]
+
+
+def test_qui_ne_recoit_rien(monde):
+    monde.ajoute(_membre("oui"), _membre("stop", relances_off=True), _membre("wa", channel="whatsapp"),
+                 _membre("fb", channel="messenger"), _membre("dort", _age=45),
+                 _membre("non", onboarding_complete=False, accueil={"refus": True}))
+    _commande("/voeux envoyer")
+    assert {c for c, _, _ in monde.envois} == {"oui", ADMIN}
+
+
+def test_stop_tape_pendant_lenvoi_est_respecte(monde):
+    monde.ajoute(_membre("1"))
+    monde.sessions["1"]["relances_off"] = True       # après la liste, avant son tour
+    v = voeux.du_jour(NOEL)
+    assert asyncio.run(main._souhaiter("1", v)) is None and not monde.envois
+
+
+def test_un_envoi_refuse_peut_etre_reessaye(monde):
+    monde.ajoute(_membre("1"))
+    monde.refuse = {"1"}
+    _commande("/voeux envoyer")
+    s = monde.sessions["1"]
+    assert "Non remis : 1" in _recu(monde, ADMIN)[0]
+    assert "dernier_voeu" not in s and "voeu_recu" not in s and not s["historique"]
+    monde.refuse = set()
+    _commande("/voeux envoyer")
+    assert s["dernier_voeu"] == "noel-2026"
+
+
+def test_un_redemarrage_en_plein_envoi_ne_double_rien(monde, monkeypatch):
+    """Le serveur s'arrête après la première personne : le reste est reproposé, elle ne reçoit rien de plus."""
+    monde.ajoute(_membre("1"), _membre("2"), _membre("3"))
+    asyncio.run(main._proposer_voeux())
+    vrai = main._souhaiter
+
+    async def _coupe(uid, v):
+        if uid == "2":
+            raise asyncio.CancelledError
+        return await vrai(uid, v)
+    monkeypatch.setattr(main, "_souhaiter", _coupe)
+    v = voeux.du_jour(NOEL)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main._envoyer_voeux(v, main._destinataires_voeux(v), {"user_id": ADMIN, "chat_id": ADMIN}))
+    monkeypatch.setattr(main, "_souhaiter", vrai)
+    asyncio.run(main._proposer_voeux())
+    assert "Destinataires : *2*" in _recu(monde, ADMIN)[-1]
+    _commande("/voeux envoyer noel-2026")
+    assert [len(_recu(monde, u)) for u in "123"] == [1, 1, 1]
+
+
+def test_un_vieux_bouton_nenvoie_pas_les_voeux_du_jour(monde):
+    monde.jour = datetime(2027, 1, 1, 9, tzinfo=timezone.utc)
+    monde.ajoute(_membre("1", dernier_voeu="noel-2026"))
+    msg, _ = _commande("/voeux envoyer noel-2026")
+    assert "2027" in msg and "Rien n'est encore parti" in msg and not monde.envois
+    _commande("/voeux envoyer nouvel-an-2027")
+    assert "année 2027" in _recu(monde, "1")[0], "avoir reçu Noël n'empêche pas de recevoir le Nouvel An"
+
+
+def test_un_autre_jour_montre_les_prochains(monde):
+    monde.jour = datetime(2026, 12, 28, 9, tzinfo=timezone.utc)
+    monde.ajoute(_membre("1"))
+    msg, s = _commande("/voeux envoyer")
+    assert "01/01/2027" in msg and not monde.envois and not s.get("_kb_options")
+
+
+def test_reserve_a_ladministrateur(monde):
+    monde.ajoute(_membre("1"))
+    msg, _ = _commande("/voeux envoyer", uid="1")
+    assert not monde.envois and "Joyeux" not in msg
+
+
+# ── Le bot propose de lui-même ───────────────────────────────────────────────────────────────
+def test_le_bot_propose_une_seule_fois(monde):
+    monde.ajoute(_membre("1"))
+    for _ in range(3):
+        asyncio.run(main._proposer_voeux())
+    assert [c for c, _, _ in monde.envois] == [ADMIN]
+    assert "voeux envoyer noel-2026" in str(monde.envois[0][2])
+
+
+def test_une_proposition_non_remise_est_refaite(monde):
+    monde.ajoute(_membre("1")); monde.refuse = {ADMIN}
+    asyncio.run(main._proposer_voeux())
+    monde.refuse = set()
+    asyncio.run(main._proposer_voeux())
+    assert len(monde.envois) == 2
+
+
+@pytest.mark.parametrize("heure,propose", [(4, 0), (6, 1), (19, 1), (21, 0)])
+def test_jamais_la_nuit_a_cotonou(monde, heure, propose):
+    monde.jour = NOEL.replace(hour=heure)
+    monde.ajoute(_membre("1"))
+    asyncio.run(main._proposer_voeux())
+    assert len(monde.envois) == propose
+
+
+def test_les_dates_sont_celles_de_cotonou():
+    minuit_et_demi = datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc)
+    assert voeux.du_jour(minuit_et_demi).id == "nouvel-an-2027"
+    assert voeux.du_jour(datetime(2026, 12, 25, 23, 30, tzinfo=timezone.utc)) is None
+
+
+# ── Le texte ─────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("fete", voeux.FETES, ids=lambda f: f[0])
+def test_le_texte_vouvoie_et_dit_comment_arreter(fete):
+    texte = voeux._pour(fete, 2027).texte
+    mots = {m.strip(".,;:!*_\u00a0").lower() for m in texte.replace("'", " ").split()}
+    assert not mots & {"tu", "te", "toi", "ton", "ta", "tes", "t", "tiens"}
+    assert "/stop" in texte and "{" not in texte
+    assert main._scrub_outbound(texte) == texte and texte.count("*") % 2 == 0
+
+
+# ── Les vœux qu'on nous rend ─────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("ecrit", [
+    "Joyeux Noël", "Merci, joyeux noel à toi aussi 🎄", "Bonne et heureuse année 2027 !!", "Meilleurs vœux",
+    "Bonne année, santé et prospérité", "happy new year", "Bonne fête à vous et à votre famille"])
+def test_on_repond_a_un_voeu(ecrit, _sans_ia_ni_recherche):  # noqa: F811
+    msg, s = asyncio.run(main.process_text_message(_membre("1"), ecrit))
+    assert msg.startswith("Merci beaucoup") and not _sans_ia_ni_recherche["ia"]
+    msg, _ = asyncio.run(main.process_text_message(s, "Amen, à vous aussi"))
+    assert msg.startswith("Merci beaucoup") and not _sans_ia_ni_recherche["ia"]
+
+
+@pytest.mark.parametrize("ecrit", ["merci", "Amen 🙏", "à vous aussi", "Pareillement"])
+def test_merci_ne_repond_a_un_voeu_que_sil_vient_de_partir(ecrit, ia_sans_avis):
+    def _il_y_a(jours):
+        return _membre("1", voeu_recu=(datetime.now(timezone.utc) - timedelta(days=jours)).isoformat())
+    msg, s = asyncio.run(main.process_text_message(_il_y_a(0), ecrit))
+    assert msg.startswith("Merci beaucoup")
+    msg, _ = asyncio.run(main.process_text_message(_il_y_a(5), ecrit))
+    assert not msg.startswith("Merci beaucoup")
+    msg, _ = asyncio.run(main.process_text_message(s, ecrit))
+    assert not msg.startswith("Merci beaucoup")
+
+
+@pytest.mark.parametrize("ecrit,reste", [
+    ("Bonne année, tu as des bourses au Canada ?", "tu as des bourses au Canada ?"),
+    ("Joyeux noel je cherche un job", "je cherche un job"),
+    ("Bonne année, santé, bonheur. Je cherche un stage", "Je cherche un stage"),
+    ("Bonne année scolaire 2027 en France, quelles dates ?", None), ("Meilleurs vœux de réussite", None),
+    ("Bonne année santé publique master ?", None), ("Bonjour, je cherche un emploi", None),
+    ("bonne formation à Cotonou", None), ("J'ai eu une bonne année", None)])
+def test_le_voeu_ne_devient_pas_un_mot_cherche(ecrit, reste):
+    assert voeux.sans_voeu(ecrit) == (reste or ecrit)
+
+
+def test_la_recherche_ne_porte_plus_sur_annee(_sans_ia_ni_recherche):  # noqa: F811
+    asyncio.run(main.process_text_message(_membre("1"), "Bonne année, tu as des bourses au Canada ?"))
+    assert not any("ann" in str(c).lower() for c in _sans_ia_ni_recherche["recherches"])
+
+
+def test_un_inconnu_qui_souhaite_noel_est_accueilli():
+    msg, _ = asyncio.run(main.process_text_message(_neuf("77"), "Joyeux Noël"))
+    assert "NexMove" in msg and not msg.startswith("Merci beaucoup")
+
+
+# ── /stop : la famille ───────────────────────────────────────────────────────────────────────
+# Ils lisent toutes les sessions sans écrire à personne.
+_LISENT_SEULEMENT = {"_rapport_testeurs", "_destinataires_voeux"}
+
+
+def test_aucun_envoi_automatique_noublie_stop():
+    """Toute fonction qui parcourt les comptes doit demander `_accepte_messages` (ou `_accepte_offres`,
+    ou le réglage de la personne). C'est l'oubli de trois d'entre elles qui a fait ce défaut."""
+    parcourt, fautives = set(), []
+    for f in ast.walk(ast.parse(MAIN)):
+        if not isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        noms = {n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(f)
+                if isinstance(n, (ast.Attribute, ast.Name))}
+        if not noms & {"list_all", "list_active", "all_candidatures"} or "deliver_file" in noms:
+            continue
+        parcourt.add(f.name)
+        ecrit = noms & {"deliver_text", "send_message"} or f.name.endswith("_targets")
+        if ecrit and not noms & {"_accepte_messages", "_accepte_offres"}:
+            fautives.append(f.name)
+    assert {"_broadcast_targets", "_recruit_targets", "notify", "relances", "rappel_testeurs"} <= parcourt
+    assert not fautives, fautives
+    assert MAIN.count('get("relances_off"') == 2, "le drapeau se lit par _accepte_messages (et par « reprends »)"
+
+
+def test_diffusion_et_offres_respectent_le_silence(monde):
+    monde.ajoute(_membre("ok"), _membre("stop", relances_off=True), _membre("off", notif={"enabled": False}))
+    assert [g["user_id"] for g in main._broadcast_targets({}, actif_jours=0)] == ["ok", "off"]
+    assert [g["user_id"] for g in main._recruit_targets(tous=True, actif_jours=0)] == ["ok"]
+
+
+@pytest.mark.parametrize("plus,attendus", [({}, 1), ({"relances_off": True}, 0), ({"notif": {"enabled": False}}, 1)])
+def test_rappels_de_date_limite(monde, monkeypatch, plus, attendus):
+    """/stop les arrête, il l'a promis. « /rappels off » les garde, il le dit aussi."""
+    monde.ajoute(_membre("1", **plus))
+    fin = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%d")
+    monde.jour = datetime.now(timezone.utc)
+    monkeypatch.setattr(main.session_manager, "list_active", lambda: [])
+    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [(1, "1", "Bourse", fin, "")])
+    monkeypatch.setattr(main.opp_store, "mark_reminder", lambda *a: None)
+    assert asyncio.run(main.notify(True))["rappels_deadline"] == attendus
+
+
+def test_rappels_on_rouvre_la_porte():
+    s = _membre("1", accueil={"refus": True})
+    assert not main._accepte_messages(s)
+    asyncio.run(main.process_text_message(s, "/stop"))
+    assert not main._accepte_messages(s)
+    asyncio.run(main.process_text_message(s, "/digest"))
+    assert not main._get_notif(s)["enabled"], "demander l'aide du digest ne réactive rien"
+    asyncio.run(main.process_text_message(s, "/rappels on"))
+    assert main._accepte_offres(s)
+
+
+def test_un_non_a_laccueil_vaut_aussi_pour_le_digest(ia_sans_avis):
+    """« Je ne t'écrirai pas de moi-même » tenait jusqu'à l'inscription, puis le digest partait."""
+    s = _neuf("88")
+    s["accueil"] = {"dits": {}, "poses": [], "attend": "", "en_attente": True}
+    msg, s = asyncio.run(main.process_text_message(s, "non"))
+    assert "je ne t'écrirai pas" in msg
+    s["onboarding_complete"] = True
+    assert not main._get_notif(s)["enabled"] and not main._accepte_messages(s)
+    asyncio.run(main.process_text_message(s, "continue"))
+    assert not main._get_notif(s)["enabled"], "« continue » parle au conseiller, pas des notifications"
+    asyncio.run(main.process_text_message(s, "/digest quotidien"))
+    assert main._get_notif(s)["enabled"]
+
+
+def test_la_diffusion_garde_les_paragraphes():
+    filtres, msg, envoi, _ = main._parse_broadcast_args("canal:telegram envoyer Bonjour à tous,\n\nDeux  lignes.\nFin")
+    assert filtres == {"canal": "telegram"} and envoi and msg == "Bonjour à tous,\n\nDeux  lignes.\nFin"

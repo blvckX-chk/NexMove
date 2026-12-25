@@ -2,6 +2,49 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.78 — Les vœux, et un /stop qui arrête vraiment tout
+
+**Le défaut trouvé en vérifiant.** `/stop` répond « je ne t'enverrai plus de rappels ni de messages
+automatiques ». Trois envois ne le lisaient pas : la diffusion (`/diffuser` et le panneau web), les
+offres de recruteurs, et les rappels de date limite. On ne sait pas combien de personnes ont reçu un
+message après l'avoir tapé.
+
+Chaque envoi relisait le drapeau de son côté, d'où les oublis. La règle tient maintenant dans une
+fonction, `_accepte_messages`, et un test lit le code : un envoi qui parcourt les comptes sans la
+demander fait échouer la CI. Quatre autres défauts corrigés avec :
+
+| | avant | maintenant |
+|---|---|---|
+| « non » à « je continue à chercher pour toi ? » | recevait les diffusions, puis le digest une fois inscrit | silence, comme promis |
+| `/rappels off` | recevait les offres de recruteurs | plus d'offres ; les dates limites restent, comme annoncé |
+| `/digest` seul, pour lire l'aide, après `/stop` | réactivait le digest | ne change rien |
+| un message de plusieurs paragraphes dans `/diffuser` | partait en un seul bloc | garde ses retours à la ligne |
+
+**Les vœux** (demande du Propriétaire). Le matin de Noël et du Nouvel An, le bot montre à
+l'administrateur le message, le nombre de destinataires et un bouton. Rien ne part sans ce clic, et
+chaque personne le reçoit une seule fois, même avec deux clics ou un redémarrage. Telegram seulement :
+sur WhatsApp, écrire à quelqu'un plus de 24 h après son dernier message demande un modèle approuvé.
+Aucune ligne à ajouter au crontab : le serveur s'en charge.
+
+**Pas de détection de la religion.** La demande de départ l'évoquait. L'article 394 du Code du numérique
+interdit de traiter « la religion ou les croyances » sans accord explicite, et une erreur blesse. Le
+texte est le même pour tous et s'adresse à « celles et ceux qui le fêtent ».
+
+**Les réponses aux vœux.** « Joyeux Noël à toi aussi » recevait « Bonne question ! » avant l'inscription.
+« Bonne année, tu as des bourses au Canada ? » lançait une recherche sur le mot « année ». Le bot
+répond au vœu, ou le retire et lit la question.
+
+**Vérifié** : le vrai serveur avec ses deux workers et un faux Telegram, deux clics sur le bouton, un
+seul envoi par personne ; quinze défauts réintroduits, quinze attrapés ;
+2 556 commandes et 44 conversations rejouées sur la v4.77 et la v4.78, seuls changent le numéro de
+version et les textes de `/stop`, `/admin` et `/diffuser`.
+
+**Limites.** Les fêtes dont la date dépend de la lune n'y sont pas : elles demandent une date confirmée
+chaque année. Entre 21 h et 7 h, le bot ne propose rien de lui-même ; `/voeux` marche à toute heure.
+
+**Tests** : `tests/test_voeux.py`. Suite complète : 2 430 réussis, 1 ignoré, sous Python 3.11 et dans
+l'environnement de travail.
+
 ## v4.77 — Une commande, une fonction
 
 `process_text_message` faisait 3 022 lignes : 95 blocs « si le message commence par … » à la suite.
