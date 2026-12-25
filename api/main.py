@@ -8,7 +8,7 @@ Un outil ne peut pas deviner cette intention : il les voit « inutilisés » et 
 les `# noqa: F401`, qui ne masquent pas une négligence mais déclarent un choix.
 Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autres modules.
 """
-import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re, shutil, unicodedata
+import os, io, json, base64, logging, secrets, time, asyncio, hashlib, hmac, re, shutil, textwrap, unicodedata
 import calendar
 import colorsys
 import functools
@@ -108,7 +108,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.79"
+VERSION         = "4.80"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -449,7 +449,7 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
     _mime_for, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
-    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_statut,
+    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_statut, wa_usage,
     fb_text, fb_menu, fb_document, tg_get_file,
 )
 
@@ -1319,7 +1319,7 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
         obj = str(prefs.get("objectif", "")).lower()
         pays = str(prefs.get("pays_cibles", "")).lower()
         tier = _user_tier(s)
-        if f_obj and f_obj not in obj:
+        if f_obj and f_obj not in obj and (_objectif_cle(f_obj) or "-") != _objectif_cle(obj):
             continue
         if f_pays and f_pays not in pays:
             continue
@@ -1654,14 +1654,15 @@ def _admin_stats() -> dict:
                     active_7d += 1
             except (TypeError, ValueError):
                 pass
-        ch = s.get("channel") or "?"
+        ch = _canal(s)
         by_channel[ch] = by_channel.get(ch, 0) + 1
         _prefs = ((s.get("profil", {}) or {}).get("preferences", {}) or {})
-        obj = _prefs.get("objectif")
+        obj = _objectif_cle(_prefs.get("objectif")) or str(_prefs.get("objectif") or "").strip().lower()
         if obj:
             by_objectif[obj] = by_objectif.get(obj, 0) + 1
         # Domaines CHERCHÉS (demande réelle) : 1er mot-clé normalisé.
-        _dom = str(_prefs.get("mots_cles") or "").split(",")[0].strip().lower()[:24]
+        _dom = str(_prefs.get("mots_cles") or "").split(",")[0].strip().lower()
+        _dom = textwrap.shorten(_dom, 36, placeholder="…")      # jamais au milieu d'un mot
         if _dom and _dom not in ("tous", "tout", "-", "aucun"):
             by_domaine[_dom] = by_domaine.get(_dom, 0) + 1
         if ((s.get("profil", {}) or {}).get("profil_plus", {}) or {}).get("reconversion_active"):
@@ -1693,6 +1694,7 @@ def _admin_stats() -> dict:
         "taux_retention_7j": _rate(active_7d, users),
         "inscriptions_14j": serie,
         "par_canal": by_channel,
+        "whatsapp_mois": wa_usage(),
         "par_objectif": dict(sorted(by_objectif.items(), key=lambda x: -x[1])[:6]),
         "top_domaines": dict(sorted(by_domaine.items(), key=lambda x: -x[1])[:8]),
         "reconversions": reconversions,
@@ -7205,14 +7207,18 @@ async def _activer_profil(session: dict) -> None:
     except Exception as e:
         logger.error(f"referral reward: {e}")
 
+def _objectif_cle(objectif) -> str:
+    """Un seul nom par objectif : « Travailler », « travailler » et « emploi » sont le même. "" sinon."""
+    obj = str(objectif or "").lower()
+    return ("bourse" if "bourse" in obj or "fellowship" in obj else "stage" if "stage" in obj
+            else "emploi" if _is_travail(obj) or "télétravail" in obj
+            else "étudier" if any(k in obj for k in _OBJ_ETUDE) else "")
+
+
 def _faits_du_profil(session: dict) -> dict:
     """Les faits utiles à la « suite », lus dans le profil final (CV et corrections compris)."""
     prefs = (session.get("profil") or {}).get("preferences") or {}
-    obj = str(prefs.get("objectif") or "").lower()
-    cle = ("bourse" if "bourse" in obj or "fellowship" in obj else "stage" if "stage" in obj
-           else "emploi" if _is_travail(obj) or "télétravail" in obj
-           else "étudier" if any(k in obj for k in _OBJ_ETUDE) else "")
-    return {"objectif": cle, "domaine": str(prefs.get("mots_cles") or ""),
+    return {"objectif": _objectif_cle(prefs.get("objectif")), "domaine": str(prefs.get("mots_cles") or ""),
             "pays": so.destinations(str(prefs.get("pays_cibles") or ""))}
 
 def _suite_du_profil(session: dict) -> str:
@@ -10564,6 +10570,16 @@ async def _cmd_admin(session: dict, t: str, low: str, now: str) -> Optional[tupl
     return msg, session
 
 
+def _ligne_whatsapp(u: dict) -> str:
+    """Où en est le quota gratuit de Meta, et depuis quand on compte."""
+    if not u["depuis"]:
+        return "💬 WhatsApp, réponses remises : le compte commence au prochain accusé de Meta."
+    depuis = datetime.fromisoformat(u["depuis"])
+    return (f"💬 WhatsApp, réponses remises en {_MOIS_FR[int(u['mois'][5:]) - 1]} : *{u['remis']}* sur {u['gratuits']} gratuites"
+            + (f" (comptées depuis le {depuis:%d/%m à %Hh%M})" if f"{depuis:%Y-%m}" == u["mois"] else "")
+            + (" · ⚠️ quota épuisé" if u["epuise"] else ""))
+
+
 async def _cmd_stats(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     if not _is_admin(session):
         msg = _refus_admin(session)
@@ -10581,6 +10597,7 @@ async def _cmd_stats(session: dict, t: str, low: str, now: str) -> Optional[tupl
               f"🗓️ Inscriptions 14j : {spark}  (total {sum(p['n'] for p in d.get('inscriptions_14j', []))})"]
     if canal:
         lignes.append(f"📲 Canal : {canal}")
+    lignes.append(_ligne_whatsapp(d["whatsapp_mois"]))
     if d.get("par_objectif"):
         lignes.append("🎯 Objectifs : " + " · ".join(f"{k} {v}" for k, v in d["par_objectif"].items()))
     if d.get("top_domaines"):
@@ -19105,6 +19122,7 @@ async def _veiller_boite() -> None:
             await _reprendre_messages()
             if tour % 180 == 0:         # une fois par heure
                 boite.purger()
+                cache.purger()
         except Exception as e:
             logger.warning(f"[boite] veille : {e}")
         tour += 1

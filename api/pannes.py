@@ -33,7 +33,8 @@ def brancher(prevenir) -> None:
     _PREVENIR = prevenir
 
 
-def _dire(texte: str) -> None:
+def dire(texte: str) -> None:
+    """Prévient l'administrateur, depuis un module qui ne connaît pas Telegram."""
     if not _PREVENIR:
         return
     try:
@@ -49,13 +50,13 @@ def noter(service: str, code: int, consequence: str = "") -> None:
             _DERNIERE_VERIF.pop(service, None)
             if db.cache.prendre(_PREFIXE + service, ttl=_EPISODE_S):
                 logger.error(f"[acces] {service} refuse l'accès : HTTP {code}")
-                _dire(f"🔑 *{service} nous refuse l'accès*\n{'HTTP' if code < 600 else 'Code'} {code} : {REFUS[code]}."
+                dire(f"🔑 *{service} nous refuse l'accès*\n{'HTTP' if code < 600 else 'Code'} {code} : {REFUS[code]}."
                       + (f"\n\n{consequence}" if consequence else "")
                       + "\n\n_Une seule alerte par panne. Le retour sera signalé._")
         elif code == 200 and time.monotonic() - _DERNIERE_VERIF.get(service, -_VERIF_OK_S) >= _VERIF_OK_S:
             _DERNIERE_VERIF[service] = time.monotonic()
             if db.cache.rendre(_PREFIXE + service):
-                _dire(f"✅ *{service} répond de nouveau.*")
+                dire(f"✅ *{service} répond de nouveau.*")
     except Exception as e:
         logger.warning(f"[acces] suivi de {service} : {e}")
 

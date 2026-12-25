@@ -546,6 +546,12 @@ class OppStore:
                     "ON CONFLICT(nom) DO UPDATE SET n = n + excluded.n", (str(nom)[:40], int(n)))
         con.commit(); con.close()
 
+    def poser_compteur(self, nom: str, n: int) -> None:
+        """Écrit la valeur si le nom est libre, sinon ne touche à rien : la première gagne."""
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("INSERT INTO compteurs(nom, n) VALUES(?, ?) ON CONFLICT(nom) DO NOTHING", (str(nom)[:40], int(n)))
+        con.commit(); con.close()
+
     def get_counters(self) -> dict:
         con = sqlite3.connect(self._path, timeout=10)
         rows = con.execute("SELECT nom, n FROM compteurs").fetchall()
@@ -1160,6 +1166,15 @@ class Cache:
                               (key, maintenant + ttl, maintenant))
             con.commit()
             return cur.rowcount == 1
+        finally:
+            con.close()
+
+    def purger(self) -> None:
+        """Retire les entrées expirées. Elles ne servaient plus à rien et restaient pour toujours."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            con.execute("DELETE FROM cache WHERE expires<=?", (time.time(),))
+            con.commit()
         finally:
             con.close()
 

@@ -449,7 +449,7 @@ def test_un_refus_annonce_apres_coup_par_meta_alerte_une_fois(monkeypatch):
         async def body(self):
             return self.corps
     monkeypatch.setattr(main, "_meta_signature_ok", lambda *_: True)
-    monkeypatch.setattr(main.pannes, "_dire", dits.append)
+    monkeypatch.setattr(main.pannes, "dire", dits.append)
     main.cache.rendre(main.pannes._PREFIXE + "WhatsApp (paiement)")
     main.pannes._DERNIERE_VERIF.pop("WhatsApp (paiement)", None)
     refus = {"status": "failed", "errors": [{"code": 131042, "title": "x"}]}

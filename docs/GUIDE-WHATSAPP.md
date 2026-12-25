@@ -176,8 +176,11 @@ Règles en vigueur depuis le **1er octobre 2026**, lues sur la page de Meta le 2
   par mois et par numéro**, comptées par message remis. Une réponse coupée en trois compte trois fois. Le compteur
   repart à zéro chaque mois.
 - **Au-delà, sans moyen de paiement enregistré, Meta ne remet plus les messages** : le bot devient muet sur
-  WhatsApp jusqu'au mois suivant. Le moyen de paiement s'ajoute dans le Billing Hub de Meta. Le bot
-  alerte l'administrateur si Meta signale un problème de paiement (v4.79).
+  WhatsApp jusqu'au mois suivant. La carte (Visa ou Mastercard, Bénin accepté) s'ajoute dans Meta Business Suite :
+  Paramètres, Facturation et paiements, Comptes de messagerie. Le bot alerte l'administrateur si Meta signale
+  un problème de paiement (v4.79).
+- **Où en est le mois** : `/stats` (v4.80), et chez Meta : Business Suite, Plus d'options, Gestionnaire WhatsApp,
+  Statistiques.
 - **Après 24 h sans message de la personne** : seulement un modèle approuvé par Meta. Un modèle marketing
   est payant, au tarif du pays.
 - Pour tes tests : **0 €** tant que tu restes sur le numéro de test avec ta whitelist.
