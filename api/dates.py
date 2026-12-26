@@ -11,7 +11,7 @@ _FR_MONTHS = {
     "janvier": 1, "fevrier": 2, "février": 2, "mars": 3, "avril": 4, "mai": 5,
     "juin": 6, "juillet": 7, "aout": 8, "août": 8, "septembre": 9, "octobre": 10,
     "novembre": 11, "decembre": 12, "décembre": 12,
-    "jan": 1, "feb": 2, "fev": 2, "fév": 2, "apr": 4, "avr": 4, "jun": 6, "jul": 7,
+    "jan": 1, "janv": 1, "feb": 2, "fev": 2, "fév": 2, "févr": 2, "fevr": 2, "mar": 3, "apr": 4, "avr": 4, "jun": 6, "jul": 7,
     "jui": 6, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12, "déc": 12,
     # Onze de nos vingt-quatre sources publient en anglais. Les mois complets manquaient :
     # « November 17, 2026 » passait pour une offre encore ouverte. Mesuré le 14/12/2026.
@@ -26,6 +26,21 @@ _FR_MONTHS = {
 # aucune erreur, sans qu'une ligne de log le dise. Une année écrite en dur dans
 # une requête n'est pas une faute de frappe : c'est une information périmée à
 # retardement, qui se déclenche toute seule au 1er janvier.
+
+# Un jour, un mois en lettres, une année : les morceaux dont toutes les écritures sont faites.
+_LETTRE = "a-zéèêûôàç"
+_MOIS = rf"(?<![{_LETTRE}])(" + "|".join(sorted(_FR_MONTHS, key=len, reverse=True)) + rf")(?![{_LETTRE}])"
+_JOUR = r"(?<!\d)(\d{1,2})"
+_ENTRE = r"(?:\s+|[-/.])?(?:of\s+|du\s+mois\s+de\s+|de\s+)?"          # « 5 janvier », « 30-nov », « 5 of january »
+_ORDINAL = re.compile(r"(?<=\d)\s?(?:st|nd|rd|th|ers?|ère|e|è?me|eme)\b")
+_ISO = re.compile(r"(?<!\d)(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)")
+_CHIFFRES = re.compile(_JOUR + r"\s?[-/.]\s?(\d{1,2})\s?[-/.]\s?(20\d{2})(?!\d)")
+_CHIFFRES_COURT = re.compile(_JOUR + r"([/.])(\d{1,2})\2(\d{2})(?![\d/.]\d|\d)")
+_JOUR_MOIS_AN = re.compile(rf"(?:{_JOUR}{_ENTRE})?{_MOIS}[\s.,/-]*(20\d{{2}})(?!\d)")
+_MOIS_JOUR_AN = re.compile(rf"{_MOIS}\.?\s*(\d{{1,2}})(?:\s*,\s*|\s+)(20\d{{2}})(?!\d)")
+_JOUR_MOIS = re.compile(rf"{_JOUR}{_ENTRE}{_MOIS}(?![\s.,/-]*20\d{{2}})")
+_MOIS_JOUR = re.compile(rf"{_MOIS}\.?\s*(\d{{1,2}})(?![\d:h]|\s*,?\s*20\d{{2}})")
+
 
 def _annee_courante(today=None):
     """L'année en cours. Pour tout ce qui se renouvelle par année civile :
@@ -73,10 +88,12 @@ def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
     échéances étaient encore ouvertes. C'est l'erreur chère : l'offre valable qu'on écarte
     sans que personne ne le sache jamais.
 
-    Formats couverts, tous mesurés : ISO (2026-12-01), JJ/MM/AAAA, JJ.MM.AAAA, le français
-    (« 15 janvier 2026 », « 17 nov. 2026 »), l'anglais (« November 17, 2026 ») et le mois
-    seul (« janvier 2026 »), pris à la fin du mois — sans date précise, on laisse
-    sa chance à l'offre jusqu'au dernier jour.
+    Formats couverts, tous relevés dans de vraies offres : ISO (2026-12-01), JJ/MM/AAAA avec
+    barre, point ou tiret, le français (« 1er mars 2027 », « 17 nov. 2026 »), l'anglais
+    (« November 17, 2026 », « December 31st, 2026 », « 31 Mar 2027 », « 30-Nov-2025 ») et le mois
+    seul (« janvier 2026 »), pris à la fin du mois : sans date précise, on laisse sa chance à
+    l'offre jusqu'au dernier jour. Ce repli a une exigence : un jour écrit doit être LU. Jusqu'au
+    26/12/2026, « 1er mars 2027 » devenait le 31 mars, un mois après la vraie clôture.
 
     `sans_annee` : lit aussi « 27 décembre », sans année. Ajouté le 18/12/2026 avec l'ANIP,
     où 8 des 11 offres relevées écrivent « Date limite pour postuler : dimanche 27 décembre
@@ -110,39 +127,28 @@ def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
         fin_de_mois = calendar.monthrange(an, mois)[1]
         vues.add(date(an, mois, min(max(jour, 1), fin_de_mois)))
 
-    # ISO : AAAA-MM-JJ
-    for m in re.finditer(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", t):
-        _ajoute(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    # JJ/MM/AAAA ou JJ.MM.AAAA
-    for m in re.finditer(r"\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b", t):
-        _ajoute(int(m.group(3)), int(m.group(2)), int(m.group(1)))
-    # « November 17, 2026 » : la forme anglaise met le JOUR APRÈS le mois, avec une virgule.
-    # Elle n'était pas lue du tout — et onze de nos vingt-quatre sources publient en anglais.
-    for m in re.finditer(r"\b([a-zéûôà]{3,})\.?\s+(\d{1,2})\s*,\s*(20\d{2})\b", t):
-        mois = _FR_MONTHS.get(m.group(1))
-        if mois:
-            _ajoute(int(m.group(3)), mois, int(m.group(2)))
-    # « 15 janvier 2026 », « 17 nov. 2026 » ou « janvier 2026 ».
-    # Le POINT des abréviations manquait : « 17 nov. 2026 » — le format exact de matchworks,
-    # où les 50 offres relevées étaient toutes périmées depuis trois semaines — passait pour
-    # une offre encore ouverte. C'est le défaut qu'on avait repéré À LA MAIN en novembre, et
-    # que le code ne savait toujours pas voir.
-    for m in re.finditer(r"(?:(\d{1,2})\s+)?([a-zéûôà]+)\.?\s+(20\d{2})", t):
-        mois = _FR_MONTHS.get(m.group(2))
-        if mois:
-            _ajoute(int(m.group(3)), mois, int(m.group(1)) if m.group(1) else 31)
-    # « 27 décembre », sans année — uniquement sur demande (voir la docstring).
-    if sans_annee:
+    t = _ORDINAL.sub("", t)                       # « 1er », « 31st », « 5th »
+    for m in _ISO.finditer(t):
+        _ajoute(int(m[1]), int(m[2]), int(m[3]))
+    for m in _CHIFFRES.finditer(t):
+        jour, mois = int(m[1]), int(m[2])
+        # « 12/31/2026 » : il n'y a pas de trente et unième mois, c'est l'ordre américain. Quand les
+        # deux lectures sont possibles, on garde la nôtre.
+        _ajoute(int(m[3]), *((jour, mois) if mois > 12 else (mois, jour)))
+    for m in _JOUR_MOIS_AN.finditer(t):
+        _ajoute(int(m[3]), _FR_MONTHS[m[2]], int(m[1]) if m[1] else 31)
+    for m in _MOIS_JOUR_AN.finditer(t):
+        _ajoute(int(m[3]), _FR_MONTHS[m[1]], int(m[2]))
+    if sans_annee:                                # uniquement sur demande (voir la docstring)
         ref = aujourdhui or datetime.now(timezone.utc).date()
-        for m in re.finditer(r"\b(\d{1,2})(?:er)?\s+([a-zéûôà]{3,})\.?(?!\s*,?\s*20\d{2})", t):
-            mois = _FR_MONTHS.get(m.group(2))
-            if not mois:
-                continue
-            jour = int(m.group(1))
+        for m in _CHIFFRES_COURT.finditer(t):     # « 31/12/26 »
+            _ajoute(2000 + int(m[4]), int(m[3]), int(m[1]))
+        for jour, mois in ([(m[1], m[2]) for m in _JOUR_MOIS.finditer(t)]
+                           + [(m[2], m[1]) for m in _MOIS_JOUR.finditer(t)]):
             proches = []
             for an in (ref.year - 1, ref.year, ref.year + 1):
-                fin = calendar.monthrange(an, mois)[1]
-                d = date(an, mois, min(max(jour, 1), fin))
+                fin = calendar.monthrange(an, _FR_MONTHS[mois])[1]
+                d = date(an, _FR_MONTHS[mois], min(max(int(jour), 1), fin))
                 proches.append((abs((d - ref).days), d))
             vues.add(min(proches)[1])
     return sorted(vues)

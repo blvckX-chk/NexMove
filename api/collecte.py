@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import quote, unquote, urljoin, urlparse
 
@@ -407,8 +408,7 @@ async def fetch_json_listing(url: str, chemin: str, champs: dict,
     `champs["faits"]` : clés dont la valeur ouvre le résumé (coût, durée, organisme).
     """
     try:
-        r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=20.0,
-                             follow_redirects=True)
+        r = await _page(url, 20.0)
         if r.status_code != 200:
             return []
         if len(r.content) > _FLUX_MAX_OCTETS:          # même garde-fou que les flux XML
@@ -443,7 +443,7 @@ async def fetch_json_listing(url: str, chemin: str, champs: dict,
 
 async def _corps(url: str, delai: float = 30.0) -> str:
     """Le corps d'une source officielle, "" si elle refuse ou dépasse la taille admise."""
-    r = await http().get(url, headers={"User-Agent": _BROWSER_UA}, timeout=delai, follow_redirects=True)
+    r = await _page(url, delai)
     if r.status_code != 200 or len(r.content) > _FLUX_MAX_OCTETS:
         logger.warning(f"[officiel] {url[:80]} : HTTP {r.status_code}, {len(r.content)} octets")
         return ""
@@ -509,6 +509,30 @@ async def lire_source(s: dict) -> list:
         logger.warning(f"[officiel] {url[:80]} : {type(e).__name__} {e}")
         return []
     raise ValueError(f"lecteur inconnu : {kind}")
+
+
+DE_FRONT = 12
+DELAI_SOURCE_S = 90
+
+
+async def lire_de_front(sources: list):
+    """Lit les sources à plusieurs et rend (source, offres) dès que chacune a fini.
+
+    L'une après l'autre, les 171 sources attendaient 231 secondes de réponses ; douze de front, 42 secondes
+    (26/12/2026, mémoire et temps de réponse du bot inchangés). Un même site ne reçoit qu'une demande à la
+    fois : Jobicy sert 19 de nos sources, et dix-neuf demandes d'un coup nous feraient fermer la porte.
+    """
+    places, sites = asyncio.Semaphore(DE_FRONT), defaultdict(asyncio.Lock)
+
+    async def _une(s: dict) -> tuple:
+        async with sites[urlparse(s["url"]).netloc], places:
+            try:
+                return s, await asyncio.wait_for(lire_source(s), DELAI_SOURCE_S)
+            except Exception as e:               # une source en défaut ne prive pas des cent soixante-dix autres
+                logger.warning(f"[collecte] {s['url'][:80]} : {type(e).__name__} {e}")
+                return s, []
+    for fini in asyncio.as_completed([_une(s) for s in sources]):
+        yield await fini
 
 
 # Ce que l'annonce hérite de sa source quand elle ne le dit pas elle-même.

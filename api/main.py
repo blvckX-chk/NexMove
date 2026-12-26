@@ -1048,6 +1048,15 @@ def _rapport_testeurs(jours: int = 7) -> str:
         out.append(f"_Lecture impossible : {e}_")
     out.append("")
 
+    # 9. Une source morte ne fait pas de bruit : les offres d'un pays disparaissent, et rien ne le dit.
+    out.append("## 9. Sources d'offres muettes")
+    muettes = surveillance.sources_muettes()
+    out += [f"- {j} jours · {u}" for u, j in muettes] or ["_Aucune._"]
+    if muettes:
+        out.append("")
+        out.append("> Le site a changé, ou il refuse l'adresse du serveur : `scripts/sonde-sources.py` dit lequel des deux.")
+    out.append("")
+
     out.append("---")
     out.append("**Quoi en faire** : les blocs 2 et 3 sont actionnables tels quels. Le bloc 2 se colle "
                "dans le jeu d'évaluation du routage ; le bloc 3 dit ce qui a déçu et pourquoi.")
@@ -10396,6 +10405,7 @@ async def _cmd_stats(session: dict, t: str, low: str, now: str) -> Optional[tupl
         lignes.append(f"📲 Canal : {canal}")
     lignes.append(_ligne_whatsapp(d["whatsapp_mois"]))
     lignes.append(surveillance.ligne_sauvegarde())
+    lignes.append(surveillance.ligne_sources())
     lignes += [f"⚠️ {souci}" for souci in surveillance.en_cours()]
     if d.get("par_objectif"):
         lignes.append("🎯 Objectifs : " + " · ".join(f"{k} {v}" for k, v in d["par_objectif"].items()))
@@ -13965,11 +13975,13 @@ async def _range_au_pool(offres: list) -> int:
 
 
 async def ingest_feeds() -> int:
-    total = 0
-    for url in catalogue.SOURCE_FEEDS:
-        meta = catalogue._SOURCE_META.get(url) or {"url": url}
-        total += await _range_au_pool([collecte._enrichit(it, meta) for it in await collecte.lire_source(meta)
+    total, lues = 0, {}
+    async for meta, offres in collecte.lire_de_front([catalogue._SOURCE_META.get(u) or {"url": u}
+                                                      for u in catalogue.SOURCE_FEEDS]):
+        lues[meta["url"]] = len(offres)
+        total += await _range_au_pool([collecte._enrichit(it, meta) for it in offres
                                        if not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))])
+    surveillance.noter_sources("catalogue", lues)
     return total
 
 
@@ -13981,18 +13993,12 @@ async def ingest_euraxess() -> int:
         # 1ère requête = découverte de l'endpoint ; si rien ne répond, on n'insiste pas.
         first = await collecte.fetch_euraxess(queries[0])
         if first:
-            for it in first:
-                if opp_store.add_source(it):
-                    total += 1
+            total += await _range_au_pool(first)
             for q in queries[1:]:
-                for it in await collecte.fetch_euraxess(q):
-                    if opp_store.add_source(it):
-                        total += 1
+                total += await _range_au_pool(await collecte.fetch_euraxess(q))
     if collecte.EURAXESS_RSS:
-        for it in await collecte.fetch_rss(collecte.EURAXESS_RSS):
-            it["type"] = "fellowship"
-            if opp_store.add_source(it):
-                total += 1
+        total += await _range_au_pool([{**it, "type": "fellowship"}
+                                       for it in await collecte.fetch_rss(collecte.EURAXESS_RSS)])
     return total
 
 def _collect_user_queries(limit: int = 8) -> list:
@@ -14036,13 +14042,18 @@ def _pays_des_profils(limite: int = 12) -> list:
 async def ingest_structured() -> int:
     """Ingère les offres d'emploi structurées (arbeitnow + RemoteOK + Remotive + Jobicy
     + ReliefWeb si l'appname est configuré + employeurs + Adzuna si configuré + EURAXESS) dans le pool."""
-    total = 0
+    total, lues = 0, {}
     for fetch in (collecte.fetch_arbeitnow, collecte.fetch_remoteok, collecte.fetch_remotive, collecte.fetch_jobicy, collecte.fetch_himalayas,
                   collecte.fetch_themuse, collecte.fetch_reliefweb, collecte.fetch_reliefweb_formations, collecte.fetch_employeurs):
+        nom, offres = getattr(fetch, "__name__", "?").removeprefix("fetch_"), []
         try:
-            total += await _range_au_pool(await fetch())
+            offres = await fetch()
+            total += await _range_au_pool(offres)
         except Exception as e:
-            logger.error(f"ingest {getattr(fetch, '__name__', '?')}: {e}")
+            logger.error(f"ingest {nom}: {e}")
+        if collecte.RELIEFWEB_APPNAME or not nom.startswith("reliefweb"):    # sans clé, ce silence est voulu
+            lues[nom] = len(offres)
+    surveillance.noter_sources("api", lues)
     if collecte.ADZUNA_APP_ID and collecte.ADZUNA_APP_KEY:
         queries = _collect_user_queries()          # requêtes adaptées aux mots-clés réels
         # Les pays des profils d'abord, puis la liste par défaut, dans le même budget de huit.
@@ -16466,7 +16477,7 @@ async def admin_llm(_auth: bool = Depends(verify_api_key)):
 async def _soucis_du_service() -> dict:
     """{clé: phrase} : ce que personne d'autre n'annonce. Les refus de clé et les fournisseurs d'IA
     bloqués ont déjà leur propre alerte."""
-    soucis = surveillance.soucis_des_taches()
+    soucis = surveillance.soucis_des_taches() | surveillance.soucis_des_sources()
     if plein := surveillance.disque():
         soucis["disque"] = plein
     if TELEGRAM_TOKEN:

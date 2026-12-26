@@ -118,6 +118,52 @@ def ligne_sauvegarde() -> str:
     return f"🗄️ Sauvegarde : {quand} · {e.get('octets', 0) / 1e6:.1f} Mo · {copie}"
 
 
+# ── Les sources d'offres ────────────────────────────────────────────────────────────────────
+
+_MUETTE_JOURS = 4              # sous ce délai, c'est un site en panne ; au-delà, il a changé ou il nous refuse
+
+
+def _sources() -> dict:
+    return {u: v for lot in (db.cache.get("_sources") or {}).values() for u, v in lot.items()}
+
+
+def noter_sources(lot: str, lues: dict) -> None:
+    """La lecture d'un lot (le catalogue, les API) vient de finir. `lues` = {source: nombre d'offres rendues}."""
+    try:
+        tout, le = db.cache.get("_sources") or {}, _maintenant().isoformat()
+        avant = tout.get(lot) or {}
+        vues = {u: {"n": n, "vue": le if n else avant.get(u, {}).get("vue", ""),
+                    "muette": "" if n else avant.get(u, {}).get("muette") or le} for u, n in lues.items()}
+        db.cache.set("_sources", {**tout, lot: vues}, ttl=_TTL)
+    except Exception as e:
+        logger.warning(f"[surveillance] suivi des sources : {e}")
+
+
+def sources_muettes() -> list:
+    """[(source, jours de silence)], la plus ancienne d'abord."""
+    out = [(u, (_maintenant() - datetime.fromisoformat(v["muette"])).days)
+           for u, v in _sources().items() if v.get("muette")]
+    return sorted((x for x in out if x[1] >= _MUETTE_JOURS), key=lambda x: (-x[1], x[0]))
+
+
+def ligne_sources() -> str:
+    vues = _sources()
+    if not vues:
+        return "📡 Sources : aucune collecte vue pour l'instant."
+    muettes = sources_muettes()
+    return (f"📡 Sources : *{sum(1 for v in vues.values() if v['n'])}* sur {len(vues)} ont donné des offres"
+            + (f" · {len(muettes)} muettes depuis {_MUETTE_JOURS} jours ou plus (liste dans le rapport du dimanche)"
+               if muettes else ""))
+
+
+def soucis_des_sources() -> dict:
+    """Une source muette est banale. La moitié d'un coup, c'est nous : réseau, pare-feu ou adresse bloquée."""
+    vues = _sources()
+    ok = sum(1 for v in vues.values() if v["n"])
+    return {"sources": f"Collecte des offres : seulement {ok} sources sur {len(vues)} ont répondu. "
+                       "Le serveur a-t-il encore accès à Internet ?"} if len(vues) >= 10 and ok < len(vues) / 2 else {}
+
+
 def disque() -> str:
     libre = shutil.disk_usage(os.path.dirname(os.path.abspath(db.DB_PATH))).free
     return "" if libre >= _DISQUE_MIN else f"Disque presque plein : {libre / 1e9:.1f} Go libres (docs/INSTALLATION.md, §9)."

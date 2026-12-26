@@ -222,7 +222,9 @@ class OppStore:
             if deja:
                 # Écrire à chaque passage coûterait une transaction par annonce et par collecte.
                 # Tous les trois jours suffit, sauf si la source a repoussé la clôture.
-                fin = str(it.get("deadline_iso") or "")[:10]
+                # Relue à chaque passage : une date mal comprise à l'entrée se corrige toute seule
+                # quand le lecteur de dates s'améliore. Avant, elle restait fausse jusqu'à la purge.
+                fin = self._echeance(it)
                 if (deja[0] or "") < (jour - timedelta(days=3)).isoformat() or (fin and fin != deja[1]):
                     con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, "
                                 + ", ".join(f"{k}=?" for k in self._FAITS) + " WHERE id=?",
