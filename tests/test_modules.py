@@ -16,6 +16,8 @@ SORTIS = {                                     # module : les autres modules du 
     "documents": set(),
     "coordonnees": set(),
     "dates": set(),
+    "texte": set(),
+    "lecture_cv": {"texte"},
     "catalogue": {"sources_officielles"},
     "collecte": {"dates", "employeurs", "http_client", "pannes", "routage", "sources_officielles"},
 }
