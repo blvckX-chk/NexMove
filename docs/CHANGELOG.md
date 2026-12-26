@@ -2,6 +2,45 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.88 — Des documents lus en entier, et rendus sans les abîmer
+
+Première application de la règle du 26/12 : essayer sur des cas réels chaque fonction sortie de `main.py`. Les fonctions
+de documents ont été déplacées en v4.85 sans rien changer ; dix cas ordinaires y donnaient un mauvais résultat.
+
+**Le serveur ne peut plus être mis à terre par un fichier.** Un PDF de 520 octets contenant une page démesurée montait à
+1,7 Go de mémoire, une image de 481 Ko à 1,8 Go, sur un serveur de 2 Go. Une page trop grande est maintenant rendue moins
+finement (195 Mo au plus dans les mêmes essais), et une image trop grande est refusée avant d'être décodée.
+
+**Lire en entier :**
+- un PDF qui mêle texte et pages scannées se lit page par page ; une seule page de texte faisait ignorer les scans ;
+- un CV Word se lit avec son en-tête, ses zones de texte et les champs des modèles de Word, dans l'ordre de la page ;
+- une photo prise téléphone couché est redressée avant la lecture ;
+- `/extraire` accepte aussi un Word, et dit combien de pages scannées il a laissées de côté.
+
+**Rendre sans abîmer :**
+- `/compresser` garde le texte et réduit seulement les images. Un CV devenu une suite d'images n'était plus lisible par
+  les logiciels de recrutement. Si la taille demandée est hors d'atteinte, le bot propose la version en images, en disant
+  ce qu'elle coûte. La finesse suit la taille demandée au lieu de tomber d'un coup ;
+- une photo de téléphone tient sur une page A4 : elle donnait une feuille d'un mètre de large, de 6 Mo ;
+- un fond transparent (signature) reste blanc.
+
+**Dire ce qui ne va pas :**
+- un PDF protégé ou abîmé est signalé dès sa réception, et non découvert dans le document final ;
+- un assemblage incomplet nomme ce qui manque ; il annonçait « 3 fichiers » pour un seul ;
+- un envoi refusé par le canal ne dit plus « c'est prêt », et les fichiers restent là pour réessayer ;
+- « 1 à 3 », « 1 3 5 » et « 5- » sont compris par `/decouper`.
+
+**WhatsApp :** les photos allégées, les textes extraits et la feuille de route partaient avec un type que Meta n'a pas dans
+sa liste (relu dans sa documentation, pas essayé en vrai faute d'accès). Une image part maintenant comme une image, et
+`/enimages` envoie les pages une par une, puisque Meta n'accepte pas les `.zip`.
+
+**Vie privée :** les fichiers déposés pour un assemblage jamais terminé restaient sur le serveur sans limite de temps. La
+collecte du matin efface ceux de plus de 24 h. La politique de confidentialité disait que les plus anciens étaient
+remplacés, ce que le code ne faisait pas : corrigé.
+
+Ce qui reste : une photo iPhone au format HEIC n'est lue que par Gemini ; un PDF dont le dessin est très chargé peut encore
+occuper un cœur longtemps (prévu en v4.91, lecture dans un processus à part, limité en temps et en mémoire).
+
 ## v4.87 — La collecte des offres sort de `main.py`
 
 Trois modules de plus, et `main.py` passe de 18 700 à 16 600 lignes (19 600 avant la v4.85).

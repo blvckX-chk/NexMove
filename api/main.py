@@ -10,6 +10,7 @@ Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autre
 """
 import os, io, json, secrets, time, asyncio, hashlib, hmac, re, textwrap, unicodedata
 import functools
+import pathlib
 import html as _htmlmod
 from html.parser import HTMLParser
 from urllib.parse import urlparse, urljoin
@@ -36,8 +37,9 @@ from documents import (
     _CV_LAYOUTS, _CV_TEMPLATES, _DOCX_OK, _MOIS_FR, _ocr_available,
     _resolve_cv_template, _sanitize_doc_text, _slug, _tool_add_file, _tool_clear,
     _tool_files, build_cv_docx, build_cv_pdf, build_letter_docx, build_letter_pdf,
-    compress_image, compress_pdf, extract_text_docx, extract_text_image, extract_text_pdf,
-    images_to_pdf, merge_pdfs, pdf_to_b64, pdf_to_images_zip, split_pdf)
+    assembler_pdf, compress_image, compress_pdf, en_zip, extract_text_docx, extract_text_image, extract_text_pdf,
+    Illisible, lire_pdf, mime_image, nature, OCR_MAX_PAGES, pdf_en_images, pdf_to_b64, purger_tampon, split_pdf,
+    TAMPON_FICHIERS, verifier_fichier)
 import catalogue                # les sources, et la raison de chaque refus
 import collecte                 # lire une source ; ranger se décide ici
 import journal
@@ -64,7 +66,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.87"
+VERSION         = "4.88"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -5708,6 +5710,8 @@ def _err(quoi: str, e=None, pistes=None, contexte: str = "") -> str:
     """
     if e is not None:
         logger.warning(f"[err] {contexte or quoi}: {type(e).__name__}: {e}")
+    if isinstance(e, (Illisible, EnvoiRate)):
+        return f"😕 {e}"                     # déjà écrit pour la personne, avec quoi faire
     cause, conseil = _err_cause(e)
     lignes = [f"😕 Je n'ai pas réussi à {quoi}."]
     if cause:
@@ -8403,7 +8407,62 @@ async def _cmd_canada(session: dict, t: str, low: str, now: str) -> Optional[tup
     return msg, session
 
 
+async def _alleger(session: dict, octets: bytes, nom: str, cible: int, en_images: bool = False) -> tuple:
+    """Allège un PDF ou une photo, l'envoie, et rend (réponse, boutons). Le fichier décide de l'outil : une photo
+    envoyée après /compresser, ou un PDF après /compresserimage, n'est plus une erreur."""
+    avant, base = len(octets) // 1024, _slug((nom or "document").rsplit(".", 1)[0])
+    if nature(octets, nom) == "image":
+        data, ko = await asyncio.to_thread(compress_image, octets, cible)
+        if len(data) >= len(octets):
+            return f"✅ Ta photo est déjà légère : *{avant} Ko*. Tu peux l'envoyer telle quelle.", []
+        await _remettre(session, f"{base}_allegee.{'png' if mime_image(data) == 'image/png' else 'jpg'}", data,
+                        f"🖼️ {avant} Ko → {ko} Ko")
+        return (f"✅ Image allégée : *{avant} Ko → {ko} Ko*."
+                + ("" if ko <= cible else f"\n⚠️ Sous {cible} Ko, elle deviendrait illisible.")), []
+    pdf = await asyncio.to_thread(compress_pdf, octets, cible, en_images)
+    logger.info(f"[compress] {session.get('channel')} : {avant} Ko, puis {pdf.ko} Ko")
+    peu = len(octets) - len(pdf.octets) < max(len(octets) // 10, 20 * 1024)   # pas de quoi renvoyer un fichier
+    if en_images and (pdf.texte or peu):
+        return "Même en images, ce PDF ne serait pas plus léger. Garde la version que je t'ai déjà envoyée.", []
+    if peu:
+        if avant <= cible:
+            return (f"✅ Ton PDF est déjà léger : *{avant} Ko*, sous la limite de {cible} Ko. Envoie-le tel quel."
+                    + (f"\nPour aller plus bas : `/compresser {max(100, avant // 2)}`." if avant > 200 else "")), []
+        debut = f"Ton PDF fait {avant} Ko, et je ne sais pas le rendre plus léger"
+    else:
+        await _remettre(session, f"{base}_compresse.pdf", pdf.octets, f"🗜️ {avant} Ko → {pdf.ko} Ko")
+        debut = f"✅ PDF allégé : *{avant} Ko → {pdf.ko} Ko*"
+    if en_images:
+        return (debut + ".\n\n⚠️ Ses pages sont devenues des images : garde cette version pour les sites qui "
+                "limitent la taille, et envoie l'autre aux recruteurs."), []
+    if pdf.ko <= cible:
+        return debut + ".", []
+    if not pdf.texte:
+        return debut + f".\n⚠️ Sous {cible} Ko, il deviendrait illisible. Relance avec une cible plus haute si besoin.", []
+    # Le texte passe d'abord. La version en images reste un choix de la personne, fait en connaissance de cause.
+    uid = session.get("user_id")
+    _tool_clear(uid)
+    await asyncio.to_thread(_tool_add_file, uid, octets, "pdf")
+    session["compress_attente"] = {"cible": cible, "nom": nom}
+    return (debut + f".\n\nJe ne peux pas descendre sous {cible} Ko sans toucher au texte. Si le site le refuse encore, "
+            "je peux transformer les pages en images : tape `/compresser images`.\n"
+            "⚠️ Un logiciel de recrutement ne pourra pas lire cette version-là."), [("🖼️ Version en images", "act:compress_images")]
+
+
 async def _cmd_compresser(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    attente = session.pop("compress_attente", None)
+    if re.search(r"\bimages?\b", low):
+        fichiers = _tool_files(session.get("user_id")) if attente and not session.get("tool_mode") else []
+        if not fichiers:
+            return await _cmd_compresser_image(session, t, low, now)
+        try:
+            octets = await asyncio.to_thread(pathlib.Path(fichiers[0]).read_bytes)
+            msg, _ = await _alleger(session, octets, attente["nom"], attente["cible"], en_images=True)
+        except Exception as e:
+            msg = _err("transformer ce PDF en images", e, ["Renvoie-le après avoir tapé /compresser."], "compresser images")
+        _tool_clear(session.get("user_id"))
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
     target = 2000  # Ko par défaut (~2 Mo)
     for p in t.split()[1:]:
         d = re.sub(r"[^0-9]", "", p)
@@ -8423,8 +8482,8 @@ async def _cmd_compresser(session: dict, t: str, low: str, now: str) -> Optional
 
 async def _cmd_fusionner(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     _tool_clear(session.get("user_id")); session["tool_mode"] = "merge"
-    msg = ("📎 *Fusion de PDF.*\nEnvoie les PDF à assembler un par un (dans l'ordre voulu), "
-           "puis tape */terminer*.\n_/annuler pour arrêter._")
+    msg = ("📎 *Fusion de PDF.*\nEnvoie les PDF à assembler un par un (dans l'ordre voulu), les photos marchent "
+           "aussi, puis tape */terminer*.\n_/annuler pour arrêter._")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -8451,7 +8510,7 @@ async def _cmd_decouper(session: dict, t: str, low: str, now: str) -> Optional[t
 
 async def _cmd_extraire(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     _tool_clear(session.get("user_id")); session["tool_mode"] = "extract"
-    msg = ("🔎 *Extraire le texte.*\nEnvoie un *PDF* ou une *image/photo* (même scannée) · "
+    msg = ("🔎 *Extraire le texte.*\nEnvoie un *PDF*, un *Word* ou une *image/photo* (même scannée) · "
            "je t'en ressors le *texte copiable*.\n_/annuler pour arrêter._")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -8474,7 +8533,7 @@ async def _cmd_compresser_image(session: dict, t: str, low: str, now: str) -> Op
 
 async def _cmd_en_images(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     _tool_clear(session.get("user_id")); session["tool_mode"] = "pdf2img"
-    msg = ("📄➡️🖼️ *PDF en images.*\nEnvoie le *PDF* · je te renvoie chaque page en *PNG* (dans un .zip).\n"
+    msg = ("📄➡️🖼️ *PDF en images.*\nEnvoie le *PDF* · je te renvoie chaque page en *image*.\n"
            "_/annuler pour arrêter._")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -8494,7 +8553,7 @@ async def _cmd_cv_une_page(session: dict, t: str, low: str, now: str) -> Optiona
                 comps = (cp.get("competences", {}).get("techniques", []) + cp.get("competences", {}).get("outils", []))[:8]
                 buf = await asyncio.to_thread(build_cv_pdf, cp, "CV", cp.get("resume_profil", ""), comps, watermark=not _is_premium(session))
                 nom = (profil.get("identite") or {}).get("nom") or "Candidat"
-                await deliver_file(session, f"CV_1page_{_slug(nom)}.pdf", buf.getvalue(), "📄 Ton CV condensé (1 page)")
+                await _remettre(session, f"CV_1page_{_slug(nom)}.pdf", buf.getvalue(), "📄 Ton CV condensé (1 page)")
                 msg = "✅ Voici ton *CV condensé* · parfait quand un recruteur veut du synthétique."
             except Exception as e:
                 msg = _err("produire ton CV en une page", e, ["Si ton CV est très long, retire une expérience ancienne puis réessaie."], "cv1page")
@@ -8515,7 +8574,7 @@ async def _cmd_anonymiser(session: dict, t: str, low: str, now: str) -> Optional
                 ap = _anonymize_profil(profil)
                 comps = (ap.get("competences", {}).get("techniques", []) + ap.get("competences", {}).get("outils", []))[:14]
                 buf = await asyncio.to_thread(build_cv_pdf, ap, "CV (anonyme)", ap.get("resume_profil", ""), comps, watermark=not _is_premium(session))
-                await deliver_file(session, "CV_anonyme.pdf", buf.getvalue(), "🕶️ Ton CV anonymisé")
+                await _remettre(session, "CV_anonyme.pdf", buf.getvalue(), "🕶️ Ton CV anonymisé")
                 msg = "✅ *CV anonymisé* (nom et coordonnées masqués) · idéal pour une candidature à l'aveugle ou une CVthèque."
             except Exception as e:
                 msg = _err("anonymiser ton CV", e, ["Renvoie-le en PDF si tu l'as envoyé en image."], "anonymiser")
@@ -8610,24 +8669,31 @@ async def _cmd_terminer(session: dict, t: str, low: str, now: str) -> Optional[t
         return msg, session
     mode = session.get("tool_mode")
     files = _tool_files(session.get("user_id"))
+    garder = False
     if mode not in ("merge", "img2pdf"):
         msg = "Rien à générer. Lance /fusionner (PDF) ou /enpdf (images) d'abord."
     elif not files:
         msg = "📎 Aucun fichier reçu. Envoie au moins un fichier avant /terminer."
     else:
         try:
-            if mode == "merge":
-                data = await asyncio.to_thread(merge_pdfs, files); cap = "📎 PDF fusionné"
-            else:
-                data = await asyncio.to_thread(images_to_pdf, files); cap = "📄 PDF créé depuis tes images"
-            await deliver_file(session, "NexMove_document.pdf", data, f"{cap} ({len(files)} fichier·s)")
+            data, manquants = await asyncio.to_thread(assembler_pdf, files)
+            cap, n = ("📎 PDF fusionné" if mode == "merge" else "📄 PDF créé depuis tes images"), len(files) - len(manquants)
+            await _remettre(session, "NexMove_document.pdf", data, f"{cap} ({n} fichier{'s' if n > 1 else ''})")
             msg = "✅ C'est prêt ! Trop lourd pour une soumission ? Tape /compresser."
+            if manquants:
+                msg = ("⚠️ *Ton PDF est incomplet.* Il manque :\n"
+                       + "\n".join(f"• le fichier n°{rang} : {raison}" for rang, raison in manquants)
+                       + "\n\nLes autres y sont, dans l'ordre. Pour l'avoir en entier, relance /fusionner avec un "
+                         "fichier corrigé.")
             up = _upsell_line(session, "tool")
             if up:
                 msg += "\n\n" + up
         except Exception as e:
+            garder = isinstance(e, EnvoiRate)       # le PDF est bon, l'envoi a raté : ne pas tout redemander
             msg = _err("traiter ce fichier", e, ["Vérifie qu'il s'ouvre bien chez toi, puis renvoie-le."], f"tool {mode}")
-        _tool_clear(session.get("user_id")); session["tool_mode"] = None
+            msg += "\n\nTes fichiers sont toujours là : tape /terminer pour réessayer." if garder else ""
+        if not garder:
+            _tool_clear(session.get("user_id")); session["tool_mode"] = None
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -8635,6 +8701,7 @@ async def _cmd_terminer(session: dict, t: str, low: str, now: str) -> Optional[t
 async def _cmd_annuler(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     _tool_clear(session.get("user_id"))
     session["tool_mode"] = None; session.pop("split_spec", None); session.pop("compress_target", None)
+    session.pop("compress_attente", None)
     session["guide_mode"] = False; session.pop("guide_context", None)
     session["sim_mode"] = False
     session.pop("orient_test", None); session.pop("orient_until", None)
@@ -10808,8 +10875,8 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
             cv_buf = await asyncio.to_thread(build_cv_pdf, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
             lm_buf = await asyncio.to_thread(build_letter_pdf, profil, r.get("objet") or f"Projet d'études · {cible_desc}", r.get("corps", ""), watermark=not _is_premium(session))
             nom = _slug(ident.get("nom", "candidat"))
-            await deliver_file(session,f"CV_{nom}.pdf", cv_buf.getvalue(), "📄 CV")
-            await deliver_file(session,f"Projet_{nom}.pdf", lm_buf.getvalue(), "✍️ Lettre / projet d'études")
+            await _remettre(session,f"CV_{nom}.pdf", cv_buf.getvalue(), "📄 CV")
+            await _remettre(session,f"Projet_{nom}.pdf", lm_buf.getvalue(), "✍️ Lettre / projet d'études")
             if _DOCX_OK:
                 try:
                     cv_dx = await asyncio.to_thread(build_cv_docx, profil, cible_desc[:40], profil.get("resume_profil", ""), competences, watermark=not _is_premium(session))
@@ -10825,8 +10892,7 @@ JSON: {{"documents":["..."],"a_traduire":["..."],"deadline":"","deadline_iso":""
             if up:
                 msg += "\n\n" + up
         except Exception as e:
-            logger.error(f"dossier: {e}")
-            msg = "😕 La préparation du dossier a échoué, réessaie."
+            msg = _err("préparer ton dossier", e, ["Relance la même commande dans une minute."], "dossier")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -10928,7 +10994,7 @@ async def _cmd_calendrier(session: dict, t: str, low: str, now: str) -> Optional
     try:
         png = await asyncio.to_thread(render_timeline_png, CF_STAGES, cf, titre, deadlines)
         if png:
-            await deliver_file(session, "NexMove_timeline.png", png, "🗺️ Ta feuille de route visuelle")
+            await _remettre(session, "NexMove_timeline.png", png, "🗺️ Ta feuille de route visuelle")
             msg = "🗺️ Voici ta *feuille de route* ! Étapes ✅ faites · 🟠 en cours · ⚪ à venir.\nFais /etape quand tu avances, puis /timeline pour la remettre à jour."
         else:
             msg = _err("construire ta feuille de route", None,
@@ -11322,8 +11388,8 @@ async def _send_docpack_word(session: dict) -> bool:
     try:
         cv_dx = await asyncio.to_thread(build_cv_docx, profil, dp.get("titre", ""), dp.get("resume", ""), dp.get("competences", []), watermark=wm)
         lm_dx = await asyncio.to_thread(build_letter_docx, profil, dp.get("objet", ""), dp.get("corps", ""), watermark=wm)
-        await deliver_file(session, f"CV_ATS_{nom}.docx", cv_dx.getvalue(), "📝 CV · version Word (modifiable)")
-        await deliver_file(session, f"LM_{nom}.docx", lm_dx.getvalue(), "📝 Lettre · version Word (modifiable)")
+        await _remettre(session, f"CV_ATS_{nom}.docx", cv_dx.getvalue(), "📝 CV · version Word (modifiable)")
+        await _remettre(session, f"LM_{nom}.docx", lm_dx.getvalue(), "📝 Lettre · version Word (modifiable)")
         return True
     except Exception as e:
         logger.warning(f"[docx-ondemand] {e}")
@@ -11510,7 +11576,19 @@ async def deliver_file(session, filename, data, caption=""):
         return await fb_document(to, filename, data, caption)
     return await _send_telegram_document(to, filename, data, caption)
 
-_ACT_CMD = {"veille": "/veille", "parcours": "/parcours", "etape": "/etape", "profil": "/profil",
+
+class EnvoiRate(Exception):
+    """Le fichier est prêt et le canal ne l'a pas pris. Le texte s'adresse à la personne."""
+
+
+async def _remettre(session, filename, data, caption="") -> None:
+    """Envoie un fichier, ou lève. Le bot annonçait « c'est prêt » sans regarder si le canal avait accepté."""
+    if not await deliver_file(session, filename, data, caption):
+        raise EnvoiRate("Ton fichier est prêt, mais je n'ai pas réussi à te l'envoyer. Réessaie dans un instant.")
+
+
+_ACT_CMD = {"compress_images": "/compresser images",
+            "veille": "/veille", "parcours": "/parcours", "etape": "/etape", "profil": "/profil",
             "status": "/status", "campusfrance": "/campusfrance", "aide": "/aide",
             "formations": "/formations", "supprimer": "/supprimer",
             "ecoles": "/ecoles", "logement": "/logement", "entretien": "/entretien", "canada": "/canada",
@@ -11765,8 +11843,7 @@ async def _process_general_screenshot(session, img_bytes, filename, caption):
     if not img_bytes or len(img_bytes) > 20 * 1024 * 1024:
         await deliver_text(session, "❌ Image illisible ou trop lourde (max 20 Mo). Reprends une capture nette.")
         return
-    fn = (filename or "capture").lower()
-    mime = "image/png" if fn.endswith(".png") else ("image/webp" if fn.endswith(".webp") else "image/jpeg")
+    mime = mime_image(img_bytes, filename) or "image/jpeg"
     ok, _ = _quota_check(session, "guide", FREE_GUIDE_DAILY)   # vision = option coûteuse ; admin illimité
     if not ok:
         await deliver_text(session, _quota_exceeded_msg("l'analyse d'image"))
@@ -11817,9 +11894,8 @@ async def _process_guide_screenshot(session, img_bytes, filename="capture.jpg"):
     if not img_bytes or len(img_bytes) > 20 * 1024 * 1024:
         await deliver_text(session, "❌ Capture illisible ou trop lourde (max 20 Mo). Reprends une capture nette.")
         return
-    fn = (filename or "capture").lower()
-    is_image = fn.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic")) or (img_bytes[:3] in (b"\xff\xd8\xff", b"\x89PN"))
-    if not is_image:
+    mime = mime_image(img_bytes, filename)
+    if not mime:
         await deliver_text(session, "📸 Envoie une *capture d'écran* (image JPG/PNG) de l'écran où tu es bloqué·e. "
                                     "_Tape /annuler pour quitter le mode guidage._")
         return
@@ -11828,7 +11904,6 @@ async def _process_guide_screenshot(session, img_bytes, filename="capture.jpg"):
     if not ok:
         await deliver_text(session, _quota_exceeded_msg("le guidage par capture d'écran"))
         return
-    mime = "image/png" if fn.endswith(".png") else ("image/webp" if fn.endswith(".webp") else "image/jpeg")
     try:
         guidance = await analyze_screenshot_vision(img_bytes, mime, session.get("guide_context", ""))
     except Exception as e:
@@ -11879,6 +11954,48 @@ async def _process_bug_screenshot(session, data, filename, caption=""):
 CV_ANALYSE_RETRY_PAUSE_S = 2.0
 
 
+async def _outil_document(session: dict, mode: str, octets: bytes, nom: str, cible: int) -> tuple:
+    """Passe UN fichier dans l'outil demandé, l'envoie, et rend (réponse, boutons). Ce qui rate lève, avec un texte
+    écrit pour la personne : l'appelant n'a qu'un endroit où le dire."""
+    if cible:
+        return await _alleger(session, octets, nom, cible)
+    base, quoi = _slug((nom or "document").rsplit(".", 1)[0]), nature(octets, nom)
+    if mode == "extract":
+        if quoi == "pdf":
+            txt, reste = await asyncio.to_thread(lire_pdf, octets)
+        else:
+            txt, reste = await asyncio.to_thread(extract_text_docx if quoi == "word" else extract_text_image, octets), 0
+        txt = (txt or "").strip()
+        if not txt:
+            raise Illisible("Je n'ai trouvé aucun texte dans ce document. Si c'est une photo, reprends-la bien à plat, "
+                            "avec une bonne lumière.")
+        # Se taire sur ce qui manque, c'est laisser croire que le document est lu en entier.
+        note = (f"\n\n⚠️ {reste} page{'s' if reste > 1 else ''} scannée{'s' if reste > 1 else ''} de plus n'{'ont' if reste > 1 else 'a'} "
+                f"pas été lue{'s' if reste > 1 else ''} (j'en lis {OCR_MAX_PAGES} au plus). Découpe le PDF avec /decouper, puis "
+                "renvoie la suite.") if reste else ""
+        if len(txt) <= 3000:
+            return "🔎 *Texte extrait :*\n\n" + txt + note, []
+        await _remettre(session, "texte_extrait.txt", txt.encode("utf-8"), "🔎 Texte extrait (fichier)")
+        return note.strip(), []
+    if quoi != "pdf":
+        raise Illisible("Il me faut un *PDF* pour ça. Relance la commande, puis envoie-le.")
+    if mode == "split":
+        spec = session.pop("split_spec", "")
+        await _remettre(session, f"{base}_pages_{_slug(spec.replace(',', '_'))}.pdf",
+                        await asyncio.to_thread(split_pdf, octets, spec), f"✂️ Pages {spec}")
+        return "", []
+    # PDF en images. WhatsApp refuse les .zip : chaque page y part comme une photo.
+    en_photos = session.get("channel") != "telegram"
+    pages, total = await asyncio.to_thread(pdf_en_images, octets, 10 if en_photos else 30, jpeg=en_photos)
+    if en_photos:
+        for i, page in enumerate(pages, 1):
+            await _remettre(session, f"page_{i:02d}.jpg", page, f"🖼️ Page {i} sur {total}")
+    else:
+        await _remettre(session, "pages_png.zip", await asyncio.to_thread(en_zip, pages), "🖼️ Chaque page du PDF en PNG (zip)")
+    return (f"⚠️ Ton PDF a {total} pages, je t'envoie les {len(pages)} premières. Pour la suite, découpe-le avec "
+            f"`/decouper {len(pages) + 1}-{total}`, puis relance /enimages." if total > len(pages) else ""), []
+
+
 async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
     uid = session.get("user_id")
     set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
@@ -11894,95 +12011,44 @@ async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
         return
     # Analyse d'IMAGE À LA DEMANDE (vision générale) : la légende dit « analyse cette capture / conversation,
     # comprends le contexte… » -> on lit l'image et on répond, au lieu de la refuser comme « pas un CV ».
-    _is_img = (filename or "").lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".heic")) \
-        or (pdf_bytes[:3] in (b"\xff\xd8\xff", b"\x89PN"))
-    if _is_img and _wants_image_analysis(_cap_low):
+    if mime_image(pdf_bytes, filename) and _wants_image_analysis(_cap_low):
         await _process_general_screenshot(session, pdf_bytes, filename, caption)
         return
-    # Boîte à outils PDF : fusion / images->PDF (tampon) ou découpe (immédiat)
-    mode = session.get("tool_mode")
-    if mode in ("merge", "img2pdf"):
-        ext = "pdf" if (filename or "").lower().endswith(".pdf") else ((filename or "img").rsplit(".", 1)[-1].lower() or "jpg")
-        n = await asyncio.to_thread(_tool_add_file, uid, pdf_bytes, ext)
-        if n < 0:
-            await deliver_text(session, "⚠️ Limite atteinte (15 fichiers). Tape /terminer pour générer, ou /annuler.")
-        else:
-            quoi = "PDF" if mode == "merge" else "image"
-            await deliver_text(session, f"📎 {quoi} n°{n} ajouté. Envoie le suivant, ou tape /terminer pour générer le PDF.")
-        return
-    if mode == "split":
-        spec = session.pop("split_spec", "")
-        session["tool_mode"] = None
-        session_manager.set(uid, session)
-        err = None
-        try:
-            data = await asyncio.to_thread(split_pdf, pdf_bytes, spec)
-            ok = data and len(data) > 100
-        except Exception as e:
-            logger.error(f"[split] {e}"); ok = False; err = e   # `e` disparaît à la sortie du except
-        if ok:
-            await deliver_file(session, f"{_slug((filename or 'document').rsplit('.',1)[0])}_pages_{spec.replace(',', '_')}.pdf", data, f"✂️ Pages {spec}")
-        else:
-            await deliver_text(session, _err("découper ce PDF", err, ["Donne les pages sous la forme `1-3` ou `2,5,7`, sans dépasser le nombre de pages du document."]))
-        return
-    if mode == "extract":
-        session["tool_mode"] = None; session_manager.set(uid, session)
-        fn = (filename or "").lower()
-        try:
-            if fn.endswith(".pdf") or pdf_bytes[:4] == b"%PDF":
-                txt = await asyncio.to_thread(extract_text_pdf, pdf_bytes)
-            else:
-                txt = await asyncio.to_thread(extract_text_image, pdf_bytes)
-        except Exception as e:
-            logger.error(f"[extract] {e}"); txt = ""
-        txt = (txt or "").strip()
-        if not txt:
-            await deliver_text(session, "😕 Je n'ai pas réussi à extraire de texte (document vide ou illisible).")
-        elif len(txt) <= 3000:
-            await deliver_text(session, "🔎 *Texte extrait :*\n\n" + txt)
-        else:
-            await deliver_file(session, "texte_extrait.txt", txt.encode("utf-8"), "🔎 Texte extrait (fichier)")
-        return
+    # Boîte à outils : assembler, découper, alléger… Le fichier suit l'outil demandé juste avant.
+    mode, target_kb = session.get("tool_mode"), session.pop("compress_target", 0)
     if mode == "imgcompress":
-        target = session.pop("imgcompress_target", 300); session["tool_mode"] = None; session_manager.set(uid, session)
-        try:
-            data, kb = await asyncio.to_thread(compress_image, pdf_bytes, target)
-            await deliver_file(session, "image_compressee.jpg", data, f"🖼️ {len(pdf_bytes)//1024} Ko → {kb} Ko")
-        except Exception as e:
-            logger.error(f"[imgcompress] {e}")
-            await deliver_text(session, _err("compresser cette image", e, ["Envoie-la en JPG ou PNG classique (pas en HEIC ni en capture d'écran protégée)."]))
+        target_kb = session.pop("imgcompress_target", 300)
+    if (mode or target_kb) and (not pdf_bytes or len(pdf_bytes) > 25 * 1024 * 1024):
+        await deliver_text(session, "❌ Fichier vide ou trop lourd (max 25 Mo).")
         return
-    if mode == "pdf2img":
-        session["tool_mode"] = None; session_manager.set(uid, session)
-        if not (pdf_bytes[:4] == b"%PDF" or (filename or "").lower().endswith(".pdf")):
-            await deliver_text(session, "❌ Envoie un *PDF* pour la conversion en images.")
-            return
+    if mode in ("merge", "img2pdf"):
+        recus = len(_tool_files(uid))
+        suite = f"J'ai toujours {recus} fichier{'s' if recus > 1 else ''}. Envoie le suivant, ou tape /terminer." if recus \
+            else "Envoie le suivant, ou tape /annuler."
         try:
-            z = await asyncio.to_thread(pdf_to_images_zip, pdf_bytes)
-            await deliver_file(session, "pages_png.zip", z, "🖼️ Chaque page du PDF en PNG (zip)")
-        except Exception as e:
-            logger.error(f"[pdf2img] {e}")
-            await deliver_text(session, _err("convertir ce fichier", e, ["Vérifie que le fichier s'ouvre bien chez toi, puis renvoie-le."]))
+            await asyncio.to_thread(verifier_fichier, pdf_bytes, filename)
+        except Illisible as e:
+            await deliver_text(session, f"⚠️ Je n'ai pas ajouté ce fichier. {e}\n\n{suite}")
+            return
+        quoi = nature(pdf_bytes, filename)
+        n = await asyncio.to_thread(_tool_add_file, uid, pdf_bytes, "pdf" if quoi == "pdf" else "img")
+        if n < 0:
+            await deliver_text(session, f"⚠️ C'est plein ({TAMPON_FICHIERS} fichiers ou 45 Mo au plus). Tape /terminer pour "
+                                        "générer le PDF, ou /annuler.")
+        else:
+            await deliver_text(session, f"📎 {'PDF' if quoi == 'pdf' else 'Image'} n°{n} ajouté{'' if quoi == 'pdf' else 'e'}. "
+                                        "Envoie le suivant, ou tape /terminer pour générer le PDF.")
         return
-    # Mode compression : l'utilisateur a demandé /compresser puis envoie un PDF
-    target_kb = session.pop("compress_target", 0)
-    if target_kb:
-        session_manager.set(session.get("user_id"), session)   # on retire le flag
-        if not pdf_bytes or len(pdf_bytes) > 25 * 1024 * 1024:
-            await deliver_text(session, "❌ PDF illisible ou trop lourd (max 25 Mo).")
-            return
-        orig_kb = len(pdf_bytes) // 1024
+    if mode or target_kb:
+        session["tool_mode"] = None
+        boutons: list = []
         try:
-            data, kb = await asyncio.to_thread(compress_pdf, pdf_bytes, target_kb)
+            msg, boutons = await _outil_document(session, mode, pdf_bytes, filename, target_kb)
         except Exception as e:
-            logger.error(f"[compress] {e}")
-            await deliver_text(session, _err("compresser ce fichier", e, ["Le fichier est peut-être protégé par mot de passe ou abîmé : réenregistre-le puis renvoie-le."]))
-            return
-        base = _slug((filename or "document").rsplit(".", 1)[0])
-        await deliver_file(session, f"{base}_compresse.pdf", data, f"🗜️ {orig_kb} Ko → {kb} Ko")
-        note = "" if kb <= target_kb else f"\n⚠️ Je n'ai pas pu descendre sous {target_kb} Ko sans trop dégrader la qualité. Relance avec une cible plus haute si besoin."
-        await deliver_text(session, f"✅ PDF allégé : *{orig_kb} Ko → {kb} Ko*.{note}")
-        logger.info(f"[compress] {session.get('channel')} {orig_kb}->{kb} Ko (cible {target_kb})")
+            msg = _err("traiter ce fichier", e, ["Vérifie qu'il s'ouvre bien chez toi, puis renvoie-le."], f"outil {mode or 'compresser'}")
+        session_manager.set(uid, session)
+        if msg:
+            await deliver_text(session, msg, options=boutons or None)
         return
     if not pdf_bytes or len(pdf_bytes) > 20 * 1024 * 1024:
         await deliver_text(session, "❌ Fichier illisible ou trop lourd (max 20 Mo).")
@@ -12010,10 +12076,8 @@ async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
     if used_credit:
         session_manager.set(uid, session)   # persiste le débit du crédit
         await deliver_text(session, "🎟️ Limite gratuite atteinte · j'utilise *1 crédit* pour analyser ton CV.")
-    fn = (filename or "cv").lower()
-    is_pdf = fn.endswith(".pdf") or pdf_bytes[:4] == b"%PDF"
-    is_docx = fn.endswith((".docx", ".dotx"))
-    is_image = fn.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic")) or pdf_bytes[:3] in (b"\xff\xd8\xff", b"\x89PN")
+    quoi = nature(pdf_bytes, filename)
+    is_pdf, is_docx, is_image = quoi == "pdf", quoi == "word", quoi == "image"
     await _send_typing(session)   # latence perçue : l'analyse CV/vision prend quelques secondes
     profil_from_vision = None
     cv_text = ""
@@ -12024,7 +12088,7 @@ async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
             cv_text = await asyncio.to_thread(extract_text_docx, pdf_bytes)
         elif is_image:
             # 1) Vision Gemini (le mieux sur photos) · renvoie DIRECTEMENT le JSON profil
-            mime = "image/png" if fn.endswith(".png") else ("image/webp" if fn.endswith(".webp") else "image/jpeg")
+            mime = mime_image(pdf_bytes, filename)
             profil_from_vision = await analyze_cv_image_vision(pdf_bytes, mime)
             if not profil_from_vision:
                 # 2) Repli OCR
@@ -12032,8 +12096,9 @@ async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
         else:
             await deliver_text(session, "❌ Format non supporté. Envoie ton CV en *PDF*, *DOCX* ou *image* (JPG/PNG).")
             return
-    except HTTPException as he:
-        await deliver_text(session, f"❌ {he.detail}")
+    except Illisible as e:
+        logger.info(f"[cv] {quoi} illisible : {e.__cause__!r}")
+        await deliver_text(session, f"❌ {e}")
         return
     except Exception as e:
         logger.error(f"[cv] extraction : {e}")
@@ -13019,7 +13084,10 @@ async def parse_cv(file: UploadFile = File(...), user_id: str = Form("unknown"),
     if not (file.content_type == "application/pdf" or (file.filename or "").lower().endswith(".pdf")):
         raise HTTPException(415, "PDF requis.")
     pdf_bytes = await file.read()
-    cv_text = await asyncio.to_thread(extract_text_pdf, pdf_bytes)
+    try:
+        cv_text = await asyncio.to_thread(extract_text_pdf, pdf_bytes)
+    except Illisible as e:
+        raise HTTPException(422, str(e)) from e
     if not cv_text.strip():
         raise HTTPException(422, "PDF vide ou scanné sans OCR.")
     system = "Tu es expert en analyse de CV. JSON uniquement."
@@ -15671,6 +15739,11 @@ async def collect(_auth: bool = Depends(verify_api_key)):
     except Exception as e:
         logger.error(f"[collect] purge: {e}")
         purge = {}
+    try:
+        if n := await asyncio.to_thread(purger_tampon):
+            logger.info(f"[collect] fichiers déposés et abandonnés, effacés : {n} dossier(s)")
+    except OSError as e:
+        logger.error(f"[collect] tampon : {e}")
     users = session_manager.list_active()
     sem = asyncio.Semaphore(3)
     async def _one(s):

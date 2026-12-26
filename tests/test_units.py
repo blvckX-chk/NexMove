@@ -147,7 +147,8 @@ def _mkpdf(text: str, pages: int) -> bytes:
 def test_merge_pdfs(tmp_path):
     a = tmp_path / "a.pdf"; a.write_bytes(_mkpdf("A", 2))
     b = tmp_path / "b.pdf"; b.write_bytes(_mkpdf("B", 3))
-    out = main.merge_pdfs([str(a), str(b)])
+    out, manquants = main.assembler_pdf([str(a), str(b)])
+    assert manquants == []
     import pymupdf
     doc = pymupdf.open("pdf", out)
     try:
@@ -167,7 +168,8 @@ def test_split_pdf_ranges():
 
 def test_compress_pdf_valid_output():
     src = _mkpdf("D", 3)
-    data, kb = main.compress_pdf(src, 2000)
+    data, kb, texte = main.compress_pdf(src, 2000)
+    assert texte                     # un PDF allégé garde son texte
     assert data[:5] == b"%PDF-"      # PDF valide
     assert isinstance(kb, int) and kb >= 0    # taille en Ko (peut être 0 pour un mini-PDF)
     assert len(data) > 200            # non vide
@@ -1163,7 +1165,9 @@ def test_compress_image_reduit():
 def test_pdf_to_images_zip():
     import pymupdf as _f
     d = _f.open(); d.new_page(); d.new_page(); raw = d.tobytes(); d.close()
-    z = main.pdf_to_images_zip(raw)
+    pages, total = main.pdf_en_images(raw)
+    assert len(pages) == total == 2
+    z = main.en_zip(pages)
     assert z[:2] == b"PK" and len(z) > 50
 
 def test_anonymize_profil_masque():

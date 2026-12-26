@@ -1,8 +1,8 @@
 """Les documents : lire un CV ou une image, écrire un CV ou une lettre, assembler et alléger des PDF.
 
-Sorti de `main.py` le 25/12/2026, sans changer une ligne de comportement : les 112 documents produits avant et
-après sont identiques. Rien ici ne connaît une conversation, un abonnement ni un canal. On reçoit un profil et
-des octets, on rend des octets ; l'envoi et les droits restent dans `main.py`.
+Rien ici ne connaît une conversation, un abonnement ni un canal. On reçoit un profil et des octets, on rend des
+octets ; l'envoi et les droits restent dans `main.py`. Ce qu'on ne peut pas lire lève `Illisible`, avec un texte
+écrit pour la personne.
 """
 from __future__ import annotations
 import base64
@@ -13,10 +13,13 @@ import logging
 import os
 import re
 import shutil
+import time
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 import pymupdf
-from fastapi import HTTPException
 from reportlab.lib.colors import HexColor
 from reportlab.lib.enums import TA_JUSTIFY, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -28,9 +31,9 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 # Import tolérant : si tesseract n'est pas installé, l'app démarre quand même (OCR désactivé).
 # Pillow (utile pour l'OCR ET la compression PDF) importé indépendamment de tesseract.
 try:
-    from PIL import Image
+    from PIL import Image, ImageOps
 except Exception:
-    Image = None
+    Image = ImageOps = None
 try:
     import pytesseract
 except Exception:
@@ -105,80 +108,227 @@ def _sanitize_doc_text(s: str) -> str:
     cleaned = re.sub(r" +([,.;:!?])", r"\1", cleaned)
     return cleaned.strip()
 
+class Illisible(Exception):
+    """Un document qu'on ne peut pas traiter. Le texte s'adresse à la personne et dit quoi faire ; la cause
+    technique reste dans la trace (`from e`), jamais dans la conversation."""
+
+
+# Le serveur a 2 Go. Mesuré le 26/12/2026 : un PDF de 520 octets, avec une seule page de 1,8 m de côté, montait
+# à 1,7 Go une fois rendu ; une image de 481 Ko, à 1,8 Go. Ces trois plafonds passent AVANT tout décodage.
+PIXELS_MAX = 12_000_000            # une page rendue ou une photo décodée ; un A4 à 216 dpi en fait 4,5 millions
+PIXELS_SOURCE_MAX = 60_000_000     # une image à décoder en entier ; un A4 scanné à 600 dpi en fait 35 millions
+WORD_MAX_OCTETS = 30 * 1024 * 1024 # le texte d'un .docx une fois décompressé
+PAGES_LUES_MAX = 300
+_PAGE_PRESQUE_VIDE = 50            # caractères : en dessous, avec une image, c'est un scan (« Scanné avec… »)
+
+_IMAGES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG", "image/png"), (b"GIF8", "image/gif"), (b"BM", "image/bmp"))
+_EXT_IMAGES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+               ".heic": "image/heic", ".heif": "image/heic"}
+_EXIF_SENS = 0x0112                # la note « tourner cette photo » laissée par le téléphone
+_OLE = b"\xd0\xcf\x11\xe0"         # ancien Word (.doc), et .docx protégé par un mot de passe
+
+
+def mime_image(octets: bytes, nom: str = "") -> str:
+    """Le type d'une image, "" si ce n'en est pas une. Le contenu d'abord : WhatsApp renomme les fichiers, et une
+    photo d'iPhone (HEIC) annoncée en JPEG était refusée par le lecteur d'images."""
+    o = octets or b""
+    for debut, mime in _IMAGES:
+        if o.startswith(debut):
+            return mime
+    if o[:4] == b"RIFF" and o[8:12] == b"WEBP":
+        return "image/webp"
+    if o[4:8] == b"ftyp" and o[8:12] in (b"heic", b"heix", b"hevc", b"mif1", b"msf1", b"heim", b"heis"):
+        return "image/heic"
+    if b"%PDF" in o[:1024] or o[:4] in (b"PK\x03\x04", _OLE):
+        return ""
+    return _EXT_IMAGES.get(os.path.splitext((nom or "").lower())[1], "")
+
+
+def nature(octets: bytes, nom: str = "") -> str:
+    """« pdf », « word », « image » ou "" : ce que dit le contenu, puis l'extension s'il ne dit rien."""
+    o, ext = octets or b"", os.path.splitext((nom or "").lower())[1]
+    if b"%PDF" in o[:1024]:
+        return "pdf"
+    if mime_image(o, nom):
+        return "image"
+    if ext in (".docx", ".dotx", ".doc") or (o[:4] == b"PK\x03\x04" and b"word/" in o):
+        return "word"
+    return "pdf" if ext == ".pdf" else ""
+
+
+def _ouvre_pdf(octets: bytes):
+    try:
+        doc = pymupdf.open(stream=octets, filetype="pdf")
+    except Exception as e:
+        raise Illisible("Ce PDF est abîmé, ou ce n'en est pas un. Ouvre-le chez toi pour vérifier, puis "
+                        "renvoie-le.") from e
+    if doc.needs_pass:
+        doc.close()
+        raise Illisible("Ce PDF est protégé par un mot de passe. Ouvre-le, fais *Imprimer → Enregistrer en PDF*, "
+                        "puis envoie-moi la copie.")
+    if not doc.page_count:
+        doc.close()
+        raise Illisible("Ce PDF ne contient aucune page. Vérifie que tu as envoyé le bon fichier.")
+    return doc
+
+
+def _poids_decode(doc) -> int:
+    """Les octets que prendrait la plus grosse image du PDF une fois décodée."""
+    canaux = {"DeviceGray": 1, "CalGray": 1, "Indexed": 1, "DeviceCMYK": 4}
+    vues = {im[0]: im[2] * im[3] * (im[4] or 8) * canaux.get(im[5], 3) // 8
+            for p in doc for im in p.get_images(full=True)}
+    return max(vues.values(), default=0)
+
+
+def _rendu(page, dpi: float):
+    """Une page en image, sans jamais dépasser `PIXELS_MAX` : une page démesurée sort moins fine, pas plus lourde."""
+    z = dpi / 72
+    pixels = max(1.0, page.rect.width * page.rect.height * z * z)
+    z *= min(1.0, (PIXELS_MAX / pixels) ** 0.5)
+    return page.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
+
+
+_TROP_GRANDE = ("Cette image est trop grande pour moi. Envoie-la comme une *photo* et non comme un fichier : elle sera "
+                "réduite toute seule.")
+
+
+def _ouvre_image(octets: bytes, pixels: int = PIXELS_MAX):
+    """Une photo prête à lire ou à enregistrer : à l'endroit, sur fond blanc, à une taille raisonnable.
+
+    Un téléphone tenu couché enregistre l'image couchée, avec une note qui dit de la tourner. Sans la suivre, la
+    lecture ne trouvait aucun mot, et la photo allégée ressortait couchée. Un fond transparent (une signature)
+    devenait noir.
+    """
+    if mime_image(octets) == "image/heic":
+        raise Illisible("Cette photo est au format HEIC de l'iPhone, que je ne sais pas ouvrir. Envoie-la comme une "
+                        "*photo* et non comme un fichier, ou enregistre-la en JPG.")
+    try:
+        img = Image.open(io.BytesIO(octets))
+        ratio = min(1.0, (pixels / max(1, img.width * img.height)) ** 0.5)
+        taille = max(1, int(img.width * ratio)), max(1, int(img.height * ratio))
+        img.draft("RGB", taille)                       # JPEG : décodé directement en plus petit
+        if img.width * img.height > PIXELS_SOURCE_MAX:
+            raise Illisible(_TROP_GRANDE)
+        if ratio < 1.0:
+            img.thumbnail(taille)
+        img = ImageOps.exif_transpose(img)
+        if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+            img = img.convert("RGBA")
+            fond = Image.new("RGB", img.size, "white")
+            fond.paste(img, mask=img.getchannel("A"))
+            return fond
+        return img.convert("RGB")
+    except Illisible:
+        raise
+    except Image.DecompressionBombError as e:
+        raise Illisible(_TROP_GRANDE) from e
+    except Exception as e:
+        raise Illisible("Je n'arrive pas à ouvrir cette image. Envoie-la en JPG ou en PNG.") from e
+
+
+def _jpeg(img, qualite: int) -> bytes:
+    b = io.BytesIO()
+    img.save(b, format="JPEG", quality=qualite, optimize=True)
+    return b.getvalue()
+
+
 def _lire_image(img) -> str:
     """Le texte d'une image. Le délai tue une lecture bloquée : sans lui, la personne n'avait jamais
     de réponse, et le serveur gardait un cœur occupé pour rien."""
     return (pytesseract.image_to_string(img, lang=OCR_LANG, timeout=OCR_DELAI_S) or "").strip()
 
 
-def _ocr_pdf(pdf_bytes: bytes) -> str:
-    """OCR de secours pour PDF scannés/images : rend chaque page en image puis tesseract."""
-    if not _ocr_available():
-        return ""
-    parts = []
+def _ocr_page(page) -> str:
     try:
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-        mat = pymupdf.Matrix(OCR_ZOOM, OCR_ZOOM)
+        pix = _rendu(page, 72 * OCR_ZOOM)
+        return _lire_image(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
+    except Exception as e:
+        logger.warning(f"[ocr] page {page.number + 1} : {e}")
+        return ""
+
+
+def lire_pdf(octets: bytes) -> tuple:
+    """(texte, pages scannées laissées de côté). Chaque page décide pour elle-même : un CV exporté de Word suivi
+    d'un diplôme scanné se lit en entier. Jusqu'au 26/12/2026, une seule page de texte suffisait à ignorer
+    toutes les pages scannées du document."""
+    doc = _ouvre_pdf(octets)
+    try:
+        textes, scans = [], []
         for i, page in enumerate(doc):
-            if i >= OCR_MAX_PAGES:
+            if i >= PAGES_LUES_MAX:
                 break
-            try:
-                pix = page.get_pixmap(matrix=mat, alpha=False)
-                img = Image.open(io.BytesIO(pix.tobytes("png")))
-                if txt := _lire_image(img):
-                    parts.append(txt)
-            except Exception as pe:
-                logger.warning(f"[ocr] page {i} échouée: {pe}")
+            t = page.get_text("text").strip()
+            if len(t) < _PAGE_PRESQUE_VIDE and (not t or page.get_images()):
+                scans.append(i)
+            textes.append(t)
+        if scans and (not _ocr_available() or _poids_decode(doc) > 3 * PIXELS_SOURCE_MAX):
+            return "\n".join(t for t in textes if t), len(scans)
+        for i in scans[:OCR_MAX_PAGES]:
+            if len(lu := _ocr_page(doc[i])) > len(textes[i]):
+                textes[i] = lu
+        return "\n".join(t for t in textes if t), len(scans[OCR_MAX_PAGES:])
+    finally:
         doc.close()
-    except Exception as e:
-        logger.warning(f"[ocr] échec global: {e}")
-        return ""
-    out = "\n".join(parts).strip()
-    if out:
-        logger.info(f"[ocr] {len(out)} caractères extraits (lang={OCR_LANG})")
-    return out
 
-def extract_text_pdf(pdf_bytes: bytes) -> str:
+
+def extract_text_pdf(octets: bytes) -> str:
+    return lire_pdf(octets)[0]
+
+
+def _lignes_word(bloc, ligne: list, lignes: list) -> None:
+    """Descend dans le XML de Word, dans l'ordre de la page. Le nom d'une balise suffit : Word, Google Docs et
+    LibreOffice n'écrivent pas tous le même espace de noms."""
+    for e in bloc:
+        nom = str(e.tag).rsplit("}", 1)[-1]
+        if nom == "Fallback":                  # la même zone de texte, redite pour les Word d'avant 2010
+            continue
+        if nom == "p":
+            dedans: list = []
+            _lignes_word(e, dedans, lignes)
+            if texte := "".join(dedans).strip():
+                lignes.append(texte)
+        elif nom == "t":
+            ligne.append(e.text or "")
+        elif nom in ("tab", "br", "cr"):
+            ligne.append("\t" if nom == "tab" else "\n")
+        else:
+            _lignes_word(e, ligne, lignes)
+
+
+def extract_text_docx(octets: bytes) -> str:
+    """Le texte d'un Word, dans l'ordre : en-têtes, page, pieds de page.
+
+    Lu dans le XML et non par python-docx, qui ne rend ni l'en-tête (souvent le nom et le téléphone), ni les zones
+    de texte, ni les champs à remplir des modèles de CV de Word, et rejette les tableaux à la fin.
+    """
+    if (octets or b"")[:4] == _OLE:
+        raise Illisible("C'est un ancien fichier Word (.doc), ou un Word protégé par un mot de passe. Enregistre-le "
+                        "en PDF, puis envoie-le-moi.")
     try:
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-        text = "\n".join(p.get_text("text") for p in doc if p.get_text("text").strip())
-        doc.close()
-        text = text.strip()
+        with zipfile.ZipFile(io.BytesIO(octets)) as z:
+            parts = [p for motif in (r"word/header\d*\.xml", r"word/document\d*\.xml", r"word/footer\d*\.xml")
+                     for p in sorted(z.namelist()) if re.fullmatch(motif, p)]
+            if sum(z.getinfo(p).file_size for p in parts) > WORD_MAX_OCTETS:
+                raise Illisible("Ce document Word est trop long pour moi. Envoie seulement les pages utiles, en PDF.")
+            lignes: list = []
+            for p in parts:
+                neuves: list = []
+                _lignes_word(ET.fromstring(z.read(p)), [], neuves)
+                # L'en-tête de la première page et celui des suivantes répètent souvent le même nom.
+                lignes += neuves if "document" in p else [t for t in neuves if t not in lignes]
+    except Illisible:
+        raise
     except Exception as e:
-        # `from e` : la cause d'origine reste dans la trace du serveur. Sans elle, le
-        # journal ne montre que le 422 et on ne sait plus POURQUOI le PDF a résisté.
-        raise HTTPException(422, f"Lecture PDF impossible: {e}") from e
-    # PDF scanné / image : le texte embarqué est vide ou trop court -> bascule OCR
-    if len(text) < 50:
-        ocr_text = _ocr_pdf(pdf_bytes)
-        if len(ocr_text) > len(text):
-            return ocr_text
-    return text
+        raise Illisible("Je n'arrive pas à ouvrir ce document Word. Enregistre-le en PDF, puis envoie-le-moi.") from e
+    return "\n".join(lignes)
 
-def extract_text_docx(data: bytes) -> str:
-    """Extraction texte d'un .docx (python-docx)."""
-    if not _DocxDocument:
-        raise HTTPException(422, "Lecture DOCX indisponible sur ce serveur.")
-    try:
-        d = _DocxDocument(io.BytesIO(data))
-        parts = [p.text for p in d.paragraphs if p.text and p.text.strip()]
-        for tbl in d.tables:
-            for row in tbl.rows:
-                for cell in row.cells:
-                    if cell.text and cell.text.strip():
-                        parts.append(cell.text)
-        return "\n".join(parts).strip()
-    except Exception as e:
-        raise HTTPException(422, f"Lecture DOCX impossible: {e}") from e
 
-def extract_text_image(img_bytes: bytes) -> str:
-    """OCR d'une image (JPG/PNG/HEIC…) via tesseract."""
+def extract_text_image(octets: bytes) -> str:
+    """Le texte d'une photo, "" si on n'y lit rien. Une image qu'on ne peut pas OUVRIR lève `Illisible`."""
     if not _ocr_available():
         return ""
+    img = _ouvre_image(octets)
     try:
-        img = Image.open(io.BytesIO(img_bytes))
-        if img.mode != "RGB":
-            img = img.convert("RGB")
         return _lire_image(img)
     except Exception as e:
         logger.warning(f"[img-ocr] {e}")
@@ -191,78 +341,98 @@ def pdf_to_b64(buf: io.BytesIO) -> str:
     return base64.b64encode(buf.read()).decode()
 
 def _parse_pages(spec: str, n: int) -> list:
-    """« 1-3,5,8 » (1-indexé) -> indices 0-indexés valides et ordonnés."""
-    out = []
-    for part in str(spec or "").replace(" ", "").split(","):
-        if not part:
+    """« 1-3,5,8 », « 1 à 3 et 5 », « 1 3 5 », « 4- » : les pages demandées qui existent, de 0 à n-1, sans doublon
+    et dans l'ordre dit par la personne."""
+    s = re.sub(r"\s*(?:-|\u2013|à|\ba\b|\bau\b|\bto\b)\s*", "-", str(spec or "").lower())
+    res: dict = {}
+    for debut, tiret, fin in re.findall(r"(\d*)(-?)(\d*)", s):
+        if not (debut or fin):
             continue
-        if "-" in part:
+        a = int(debut or 1)
+        b = int(fin or n) if tiret else a
+        for p in range(max(1, min(a, b)), min(n, max(a, b)) + 1):     # borné AVANT de compter : « 1-30000000 »
+            res[p - 1] = None
+    return list(res)
+
+def _ecrit(doc, **options) -> bytes:
+    return doc.tobytes(garbage=4, deflate=True, **options)
+
+
+def _page_photo(sortie, octets: bytes) -> None:
+    """Une photo sur une page A4, debout ou couchée selon la photo, à environ 200 dpi.
+
+    La page prenait la taille de la photo : une photo de téléphone donnait une feuille d'un mètre de large et de
+    6 Mo, que les plateformes de candidature refusent.
+    """
+    img = _ouvre_image(octets, pixels=4_000_000)
+    l, h = pymupdf.paper_size("a4" if img.height >= img.width else "a4-l")
+    page = sortie.new_page(width=l, height=h)
+    page.insert_image(page.rect, stream=_jpeg(img, 85), keep_proportion=True)
+
+
+def verifier_fichier(octets: bytes, nom: str = "") -> None:
+    """Lève `Illisible` si ce PDF ou cette image ne pourra pas entrer dans un assemblage. Appelé à la réception :
+    la personne corrige tout de suite, au lieu de le découvrir dans le document final."""
+    quoi = nature(octets, nom)
+    if quoi == "word":
+        raise Illisible("J'assemble seulement des PDF et des photos. Enregistre ce document Word en PDF, puis "
+                        "envoie-le-moi.")
+    if quoi == "image":
+        _ouvre_image(octets, pixels=100_000)
+    else:
+        _ouvre_pdf(octets).close()
+
+
+def assembler_pdf(chemins: list) -> tuple:
+    """Des PDF et des photos, mélangés ou non, en un seul PDF : (octets, [(rang, raison)] de ceux qui manquent)."""
+    sortie, manquants = pymupdf.open(), []
+    try:
+        for rang, chemin in enumerate(chemins, 1):
             try:
-                a, b = part.split("-", 1)
-                a = int(a); b = int(b)
-            except (TypeError, ValueError):
-                continue
-            for p in range(min(a, b), max(a, b) + 1):
-                if 1 <= p <= n:
-                    out.append(p - 1)
-        else:
-            try:
-                p = int(part)
-                if 1 <= p <= n:
-                    out.append(p - 1)
-            except (TypeError, ValueError):
-                continue
-    seen = set(); res = []
-    for i in out:
-        if i not in seen:
-            seen.add(i); res.append(i)
-    return res
+                with open(chemin, "rb") as f:
+                    octets = f.read()
+                if nature(octets, chemin) == "image":
+                    _page_photo(sortie, octets)
+                else:
+                    with _ouvre_pdf(octets) as src:
+                        sortie.insert_pdf(src)
+            except Exception as e:
+                logger.warning(f"[assembler] fichier {rang} : {type(e).__name__} {e}")
+                manquants.append((rang, str(e) if isinstance(e, Illisible) else "Je n'arrive pas à l'ouvrir."))
+        if not sortie.page_count:
+            raise Illisible("Aucun de tes fichiers ne s'ouvre. " + (manquants[0][1] if manquants else ""))
+        return _ecrit(sortie), manquants
+    finally:
+        sortie.close()
 
-def merge_pdfs(paths: list) -> bytes:
-    out = pymupdf.open()
-    for p in paths:
-        try:
-            src = pymupdf.open(p); out.insert_pdf(src); src.close()
-        except Exception as e:
-            logger.warning(f"[merge] {p}: {e}")
-    data = out.tobytes(garbage=4, deflate=True); out.close()
-    return data
+def split_pdf(octets: bytes, spec: str) -> bytes:
+    with _ouvre_pdf(octets) as doc, pymupdf.open() as sortie:
+        pages = _parse_pages(spec, doc.page_count)
+        if not pages:
+            raise Illisible(f"Ton PDF a {doc.page_count} page{'s' if doc.page_count > 1 else ''}, et « {spec[:40]} » "
+                            "n'en désigne aucune. Écris par exemple `/decouper 1-3` ou `/decouper 2,5`, puis renvoie "
+                            "le PDF.")
+        for i in pages:
+            sortie.insert_pdf(doc, from_page=i, to_page=i)
+        return _ecrit(sortie)
 
-def images_to_pdf(paths: list) -> bytes:
-    out = pymupdf.open()
-    for p in paths:
-        try:
-            im = pymupdf.open(p)
-            pdfbytes = im.convert_to_pdf(); im.close()
-            src = pymupdf.open("pdf", pdfbytes); out.insert_pdf(src); src.close()
-        except Exception as e:
-            logger.warning(f"[img2pdf] {p}: {e}")
-    data = out.tobytes(garbage=4, deflate=True); out.close()
-    return data
-
-def split_pdf(pdf_bytes: bytes, spec: str) -> bytes:
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    idx = _parse_pages(spec, doc.page_count)
-    out = pymupdf.open()
-    for i in idx:
-        out.insert_pdf(doc, from_page=i, to_page=i)
-    data = out.tobytes(garbage=4, deflate=True); out.close(); doc.close()
-    return data
-
-# --- Tampon de fichiers sur disque (fusion PDF / images->PDF), volume ./data persistant ---
+# --- Tampon de fichiers sur disque (assemblage, PDF à alléger), volume ./data persistant ---
 _TOOL_DIR = "data/tmp"
+TAMPON_FICHIERS = 15
+TAMPON_OCTETS = 45 * 1024 * 1024       # au-delà, Telegram refuse d'envoyer le résultat (50 Mo)
 
 def _tool_dir(uid) -> str:
     return os.path.join(_TOOL_DIR, hashlib.sha1(str(uid).encode(), usedforsecurity=False).hexdigest()[:16])
 
 def _tool_add_file(uid, data: bytes, ext: str) -> int:
+    """Range un fichier et rend son numéro ; -1 si le tampon est plein."""
     d = _tool_dir(uid); os.makedirs(d, exist_ok=True)
-    n = len(os.listdir(d))
-    if n >= 15:
+    poids = [os.path.getsize(os.path.join(d, f)) for f in os.listdir(d)]
+    if len(poids) >= TAMPON_FICHIERS or sum(poids) + len(data) > TAMPON_OCTETS:
         return -1
-    with open(os.path.join(d, f"{n:02d}.{ext}"), "wb") as f:
+    with open(os.path.join(d, f"{len(poids):02d}.{re.sub(r'[^a-z0-9]', '', ext.lower())[:5] or 'bin'}"), "xb") as f:
         f.write(data)
-    return n + 1
+    return len(poids) + 1
 
 def _tool_files(uid) -> list:
     d = _tool_dir(uid)
@@ -271,75 +441,122 @@ def _tool_files(uid) -> list:
 def _tool_clear(uid):
     shutil.rmtree(_tool_dir(uid), ignore_errors=True)
 
-def compress_pdf(pdf_bytes: bytes, target_kb: int = 2000) -> tuple:
-    """Compresse un PDF sous ~target_kb. 1) reconstruction lossless (nettoyage/deflate).
-    2) si toujours trop lourd et Pillow dispo, rendu des pages en JPEG à DPI décroissant.
-    Renvoie (bytes, taille_ko_finale)."""
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    try:
-        best = doc.tobytes(garbage=4, deflate=True, clean=True, deflate_images=True, deflate_fonts=True)
-    except Exception:
-        best = pdf_bytes
-    target = max(50, target_kb) * 1024
-    if len(best) <= target or Image is None:
-        doc.close()
-        return best, len(best) // 1024
-    for dpi, q in ((150, 75), (120, 70), (96, 65), (72, 55)):
+def purger_tampon(heures: float = 24) -> int:
+    """Efface les fichiers déposés puis abandonnés. Sans elle, le passeport envoyé pour un assemblage jamais terminé
+    restait sur le serveur sans limite de temps. Rend le nombre de personnes concernées."""
+    limite, n = time.time() - heures * 3600, 0
+    for d in os.scandir(_TOOL_DIR) if os.path.isdir(_TOOL_DIR) else ():
+        if d.is_dir(follow_symlinks=False) and d.stat().st_mtime < limite:
+            shutil.rmtree(d.path, ignore_errors=True)
+            n += 1
+    return n
+
+
+class Allege(NamedTuple):
+    octets: bytes
+    ko: int
+    texte: bool            # le texte se sélectionne encore : un logiciel de recrutement peut lire le CV
+
+
+_PALIERS = ((200, 80), (150, 75), (120, 70), (96, 65), (72, 55))   # (points par pouce, qualité JPEG), du plus net au plus léger
+
+
+def _reduire_images(doc, dpi: int, qualite: int) -> None:
+    """Ramène les images d'un PDF à `dpi`, sans toucher au texte.
+
+    `rewrite_images` divise par un nombre entier : une image à 200 dpi restait entière jusqu'à 101, puis tombait à
+    100 d'un coup. Le réglage bicubique vise la taille exacte. Un scan en noir et blanc pur garde 200 dpi : ses
+    lettres se cassent en dessous, et il est déjà léger.
+    """
+    m = pymupdf.mupdf
+    o = m.PdfImageRewriterOptions()
+    for sorte in ("color_lossless", "color_lossy", "gray_lossless", "gray_lossy", "bitonal"):
+        nb = sorte == "bitonal"
+        for champ, valeur in (("recompress_method", m.FZ_RECOMPRESS_FAX if nb else m.FZ_RECOMPRESS_JPEG),
+                              ("recompress_quality", str(qualite)),
+                              ("subsample_method", m.FZ_SUBSAMPLE_AVERAGE if nb else m.FZ_SUBSAMPLE_BICUBIC),
+                              ("subsample_threshold", 300 if nb else dpi + 10), ("subsample_to", 200 if nb else dpi)):
+            setattr(o, f"{sorte}_image_{champ}", valeur)
+    doc.rewrite_images(options=o)
+
+
+def compress_pdf(octets: bytes, target_kb: int = 2000, en_images: bool = False) -> Allege:
+    """Allège un PDF vers `target_kb` en gardant son texte : seules ses images sont réduites.
+
+    Les pages étaient transformées en photos. Un CV passait sous la taille demandée, et plus aucun logiciel de
+    recrutement ne pouvait le lire, sans que la personne le sache. `en_images` le fait encore, quand elle le
+    demande après avoir été prévenue. Un document scanné n'a pas de texte à perdre : il y passe tout seul.
+    """
+    cible = max(50, target_kb) * 1024
+    with _ouvre_pdf(octets) as doc:
         try:
-            nd = pymupdf.open()
-            for page in doc:
-                pix = page.get_pixmap(dpi=dpi, alpha=False)
-                img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-                b = io.BytesIO(); img.save(b, format="JPEG", quality=q, optimize=True)
-                npage = nd.new_page(width=page.rect.width, height=page.rect.height)
-                npage.insert_image(page.rect, stream=b.getvalue())
-            cand = nd.tobytes(garbage=4, deflate=True)
-            nd.close()
-            if len(cand) < len(best):
-                best = cand
-            if len(best) <= target:
-                break
+            mieux = min(octets, _ecrit(doc, clean=True, deflate_images=True, deflate_fonts=True), key=len)
         except Exception as e:
-            logger.warning(f"[compress] dpi={dpi}: {e}")
-            break
-    doc.close()
-    return best, len(best) // 1024
-
-def compress_image(data: bytes, target_kb: int = 300) -> tuple:
-    """Allège une image (qualité JPEG + redimensionnement) pour viser ~target_kb. Renvoie (bytes, kb)."""
-    if Image is None:
-        return data, len(data) // 1024
-    img = Image.open(io.BytesIO(data))
-    if img.mode not in ("RGB", "L"):
-        img = img.convert("RGB")
-    target = max(30, target_kb) * 1024
-    w, h = img.size
-    best = data
-    for scale, q in ((1.0, 80), (1.0, 65), (0.8, 65), (0.65, 60), (0.5, 55), (0.4, 50)):
-        im2 = img if scale == 1.0 else img.resize((max(1, int(w * scale)), max(1, int(h * scale))))
-        b = io.BytesIO(); im2.save(b, format="JPEG", quality=q, optimize=True)
-        cand = b.getvalue()
-        if len(cand) < len(best):
-            best = cand
-        if len(best) <= target:
-            break
-    return best, len(best) // 1024
-
-def pdf_to_images_zip(pdf_bytes: bytes, dpi: int = 150, max_pages: int = 30) -> bytes:
-    """Rend chaque page d'un PDF en PNG et renvoie un ZIP (1 PNG par page)."""
-    import zipfile
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    buf = io.BytesIO()
-    try:
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            for i, page in enumerate(doc):
-                if i >= max_pages:
+            logger.warning(f"[compress] réécriture : {e}")
+            mieux = octets
+        texte = any(p.get_text("text").strip() for p in doc)
+        trop_grosse = _poids_decode(doc) > 3 * PIXELS_SOURCE_MAX
+        if len(mieux) > cible and not trop_grosse:
+            for dpi, q in _PALIERS:
+                try:
+                    with _ouvre_pdf(octets) as d:
+                        _reduire_images(d, dpi, q)
+                        mieux = min(mieux, _ecrit(d, clean=True, deflate_fonts=True), key=len)
+                except Exception as e:
+                    logger.warning(f"[compress] images à {dpi} dpi : {e}")
                     break
-                pix = page.get_pixmap(dpi=dpi, alpha=False)
-                z.writestr(f"page_{i+1:02d}.png", pix.tobytes("png"))
-    finally:
-        doc.close()
-    return buf.getvalue()
+                if len(mieux) <= cible:
+                    break
+        if len(mieux) > cible and not trop_grosse and (en_images or not texte):
+            for dpi, q in _PALIERS:
+                try:
+                    with pymupdf.open() as nd:
+                        for page in doc:
+                            pix = _rendu(page, dpi)
+                            np = nd.new_page(width=page.rect.width, height=page.rect.height)
+                            np.insert_image(np.rect, stream=_jpeg(Image.frombytes("RGB", (pix.width, pix.height), pix.samples), q))
+                        essai = _ecrit(nd)
+                except Exception as e:
+                    logger.warning(f"[compress] pages à {dpi} dpi : {e}")
+                    break
+                if len(essai) < len(mieux):
+                    mieux, texte = essai, False
+                if len(mieux) <= cible:
+                    break
+    return Allege(mieux, len(mieux) // 1024, texte)
+
+def compress_image(octets: bytes, target_kb: int = 300) -> tuple:
+    """Une photo à l'endroit, vers `target_kb` : (octets, Ko). En JPEG, sauf si l'original est déjà plus léger."""
+    cible = max(30, target_kb) * 1024
+    img = _ouvre_image(octets)
+    mieux = b""
+    for echelle, q in ((1.0, 80), (1.0, 65), (0.8, 65), (0.65, 60), (0.5, 55), (0.4, 50)):
+        im2 = img if echelle == 1.0 else img.resize((max(1, int(img.width * echelle)), max(1, int(img.height * echelle))))
+        essai = _jpeg(im2, q)
+        if not mieux or len(essai) < len(mieux):
+            mieux = essai
+        if len(mieux) <= cible:
+            break
+    if len(mieux) >= len(octets) and mime_image(octets) in ("image/jpeg", "image/png"):
+        with Image.open(io.BytesIO(octets)) as brut:
+            if brut.getexif().get(_EXIF_SENS, 1) == 1:
+                mieux = octets
+    return mieux, len(mieux) // 1024
+
+def pdf_en_images(octets: bytes, maxi: int = 30, dpi: int = 150, jpeg: bool = False) -> tuple:
+    """(les premières pages en images, le nombre total de pages)."""
+    with _ouvre_pdf(octets) as doc:
+        if _poids_decode(doc) > 3 * PIXELS_SOURCE_MAX:
+            raise Illisible("Les images de ce PDF sont trop grandes pour moi. Allège-le d'abord avec /compresser.")
+        pages = [_rendu(doc[i], dpi) for i in range(min(maxi, doc.page_count))]
+        return [p.tobytes("jpeg", jpg_quality=85) if jpeg else p.tobytes("png") for p in pages], doc.page_count
+
+def en_zip(pages: list) -> bytes:
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_STORED) as z:      # un PNG est déjà compressé
+        for i, p in enumerate(pages, 1):
+            z.writestr(f"page_{i:02d}.png", p)
+    return b.getvalue()
 
 def _anonymize_profil(profil: dict) -> dict:
     """Copie du profil avec nom + coordonnées masqués (candidature à l'aveugle / CVthèque)."""

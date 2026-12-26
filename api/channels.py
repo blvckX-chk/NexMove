@@ -47,13 +47,16 @@ MESSENGER_TOKEN       = os.getenv("MESSENGER_TOKEN", "")
 
 
 # ── MIME helper (partagé par les 3 canaux) ──
+# Meta refuse un fichier dont le type n'est pas dans sa liste ou ne correspond pas au contenu (erreur 131053).
+# Seuls .pdf et .docx y étaient : sur WhatsApp, une image allégée, un texte extrait ou une feuille de route
+# n'arrivaient donc jamais (vu en relisant les envois le 26/12/2026, contre la documentation de Meta).
+_MIMES = {".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/plain", ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg", ".png": "image/png", ".zip": "application/zip",
+          ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
 def _mime_for(filename: str) -> str:
-    fn = (filename or "").lower()
-    if fn.endswith(".docx"):
-        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    if fn.endswith(".pdf"):
-        return "application/pdf"
-    return "application/octet-stream"
+    return _MIMES.get(os.path.splitext((filename or "").lower())[1], "application/octet-stream")
 
 
 # ── Découpage des messages longs (partagé par les 3 canaux) ──
@@ -429,9 +432,12 @@ async def wa_document(to, filename, data, caption: str = "") -> bool:
         if up.status_code != 200:
             logger.error(f"wa media {up.status_code}: {up.text[:200]}")
             return False
-        mid = up.json().get("id")
-        return await wa_send({"messaging_product": "whatsapp", **_wa_vers(to), "type": "document",
-                              "document": {"id": mid, "filename": filename, "caption": (caption or "")[:900]}})
+        media = {"id": up.json().get("id"), "caption": (caption or "")[:900]}
+        # Une image n'est pas un « document » pour Meta : elle a son propre type de message.
+        genre = "image" if _mt.startswith("image/") else "document"
+        if genre == "document":
+            media["filename"] = filename
+        return await wa_send({"messaging_product": "whatsapp", **_wa_vers(to), "type": genre, genre: media})
     except Exception as e:
         logger.error(f"wa doc: {e}")
         return False
