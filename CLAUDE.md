@@ -69,6 +69,18 @@ sans numéro parce que le remplacement visait une ancre qui n'existait plus, en 
 *Le routage du langage naturel a tourné des mois avec 218 mots-clés sans qu'aucune mesure
 existe : première mesure, 55 %.*
 
+**Sortir du code de `main.py`, c'est le réexaminer.** Demandé par le Propriétaire le 26 décembre
+2026 : à chaque fonction déplacée, vérifier que c'est encore la meilleure solution. En trois temps,
+jamais mélangés :
+1. **Déplacer sans rien changer**, et le prouver (mêmes entrées, mêmes sorties, avant et après).
+2. **Essayer la fonction sur des cas réels** : un fichier de téléphone, un document protégé, une
+   entrée géante, un service en panne. Une relecture ne suffit pas.
+3. **Proposer au Propriétaire** ce qui mérite de changer, avec la mesure et l'autre solution, puis
+   améliorer dans un commit séparé. Une fonction qui tient se garde telle quelle, et on le dit.
+
+*Mesuré le 26/12 sur les documents déplacés en v4.85 : 112 documents identiques avant et après, et
+pourtant un CV trop lourd ressortait de la compression en images, sans aucun texte lisible.*
+
 **Un jeu d'évaluation écrit par celui qui code ne mesure rien.** Il mesure sa mémoire. Seules
 les lignes marquées `"source": "terrain"` dans `tests/jeu_routage.jsonl` comptent. *Mesuré :
 100 % sur le lot que j'avais corrigé, 70 % sur un lot écrit juste après.*
