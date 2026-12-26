@@ -40,7 +40,8 @@ except Exception:
     pytesseract = None
 _OCR_IMPORTED = bool(pytesseract and Image)
 
-from dates import _MOIS_FR
+from dates import _date_ecrite
+from texte import _sanitize_doc_text
 
 # Export Word (.docx) optionnel · python-docx est pur Python (aucune dépendance système).
 try:
@@ -71,44 +72,6 @@ def _ocr_available() -> bool:
         return True
     except Exception:
         return False
-
-# Glyphes « carreau »/cases/symboles parasites que le LLM glisse parfois dans un document
-# (case à cocher, puce géométrique, caractère de remplacement) et qui s'affichent comme un petit
-# carré dans Word/PDF. On les retire du texte des documents générés (CV, lettre).
-_BOX_GLYPHS = "�☐☑☒■□▪▫◻◼◽◾◆◇●○•‣⁃⁌⁍∙◦❖⬛⬜"
-
-# Caractères exotiques (tirets/espaces/guillemets) que la police PDF ne sait pas rendre -> « carreau ».
-# On les NORMALISE vers un équivalent ASCII sûr (ex. le « e‑commerce » avec tiret insécable devenait « e■commerce »).
-_CHAR_NORMALISE = {
-    "‐": "-", "‑": "-", "‒": "-", "―": "-", "−": "-",  # tirets/moins exotiques
-    "–": "-", "—": "-",                                              # en/em dash -> tiret simple
-    " ": " ", " ": " ", " ": " ", " ": " ", " ": " ", # espaces insécables/fines
-    "‘": "'", "’": "'", "‚": "'", "′": "'",                 # apostrophes typographiques
-    "“": '"', "”": '"', "„": '"', "″": '"',                 # guillemets anglais
-    "…": "...", "\u200b": "", "‌": "", "‍": "", "﻿": "",    # points de suspension / largeur nulle
-}
-
-def _sanitize_doc_text(s: str) -> str:
-    """Nettoie le texte d'un document généré : normalise les tirets/espaces/guillemets exotiques (cause
-    des « carreaux » dans le PDF), retire les glyphes parasites, le caractère de remplacement et les
-    caractères de contrôle, sans toucher la ponctuation normale."""
-    if not s:
-        return s
-    out = []
-    for ch in str(s):
-        if ch in _CHAR_NORMALISE:
-            out.append(_CHAR_NORMALISE[ch]); continue
-        if ch in _BOX_GLYPHS:
-            continue
-        # caractères de contrôle (hors \n \t) et zone privée (glyphes « tofu »)
-        o = ord(ch)
-        if (o < 32 and ch not in "\n\t") or (0xE000 <= o <= 0xF8FF):
-            continue
-        out.append(ch)
-    cleaned = "".join(out)
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    cleaned = re.sub(r" +([,.;:!?])", r"\1", cleaned)
-    return cleaned.strip()
 
 class Illisible(Exception):
     """Un document qu'on ne peut pas traiter. Le texte s'adresse à la personne et dit quoi faire ; la cause
@@ -1045,7 +1008,7 @@ def _slug(s):
 def _date_fr_lieu(ville: str = "") -> str:
     """Date d'en-tête à la française : « Cotonou, le 27 octobre 2026 » (ou sans ville si inconnue)."""
     d = datetime.now(timezone.utc)
-    jour = f"le {d.day} {_MOIS_FR[d.month - 1]} {d.year}"
+    jour = f"le {_date_ecrite(d)}"
     ville = (ville or "").split(",")[0].strip()
     return f"{ville}, {jour}" if ville else jour.capitalize()
 

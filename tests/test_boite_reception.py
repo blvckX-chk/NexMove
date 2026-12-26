@@ -409,7 +409,7 @@ def test_la_sonde_couvre_les_sources_a_cle_sans_toucher_a_la_base(alertes, monke
     spec.loader.exec_module(sonde)
     monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", "cle")
     monkeypatch.setattr(collecte, "ADZUNA_APP_ID", "")
-    monkeypatch.setattr(main, "http", lambda: _Canal(403, 403))
+    monkeypatch.setattr(collecte, "http", lambda: _Canal(403, 403))
     monkeypatch.setattr(pannes, "noter", pannes.noter)      # remis en place après la sonde
     lignes = asyncio.run(sonde._sonde_cles())
     assert [(x["url"], x["etat"]) for x in lignes] == [("ReliefWeb (clé)", "erreur")]

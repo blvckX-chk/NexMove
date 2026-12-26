@@ -55,7 +55,7 @@ def test_les_indicatifs_ne_confondent_plus_les_voisins():
 def test_un_nigerian_garde_les_offres_pour_nigerians():
     """« Nigéria » et « Nigeria » : deux écritures, et l'offre faite pour lui était écartée."""
     offre = {"title": "Essay Competition For Nigerians", "url": "", "content": ""}
-    assert not main._restriction_de_nationalite(offre, main._pays_from_nat("nigériane"))
+    assert not main._restriction_de_nationalite(offre, recherche._pays_from_nat("nigériane"))
     assert not main._restriction_de_nationalite({"title": "Commonwealth Youth Awards"}, "Nigéria")
     assert main._restriction_de_nationalite(offre, "Bénin")
 
@@ -104,12 +104,12 @@ def test_officiel_ne_se_dit_pas_dun_agregateur():
 
 def test_le_repli_suit_le_pays_demande():
     """« Bourse en Turquie » et « bourse au Japon » recevaient la même liste."""
-    tr = main._portails_de_repli(True, ["tr"], "bj")
-    jp = main._portails_de_repli(True, ["jp"], "bj")
+    tr = recherche._portails_de_repli(True, ["tr"], "bj")
+    jp = recherche._portails_de_repli(True, ["jp"], "bj")
     assert tr[0]["url"] != jp[0]["url"]
     assert tr[0]["url"] in [p["url"] for p in so.portails("tr")]
     for bourse in (True, False):
-        for p in main._portails_de_repli(bourse, [], "bj"):
+        for p in recherche._portails_de_repli(bourse, [], "bj"):
             assert so.est_officiel(p["url"]) or "reliefweb.int" in p["url"], p["url"]
 
 

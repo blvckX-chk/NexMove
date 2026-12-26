@@ -151,7 +151,8 @@ def _rang(o: dict) -> tuple:
     # Une seule définition d'« officiel », celle du registre. Celle d'ici comptait tout « .org »
     # pour officiel : n'importe qui en achète un.
     officiel = 1 if so.est_officiel(o.get("url", "")) else 0
-    return (int(o.get("score", 0) or 0), officiel, len(str(o.get("resume", "") or "")),
+    # Lisait « score » et « resume », que l'offre choisie ne porte pas : le profil ne décidait de rien (26/12/2026).
+    return (int(o.get("score_composite") or 0), officiel, len(str(o.get("content") or o.get("resume") or "")),
             1 if o.get("deadline") else 0)
 
 
@@ -288,10 +289,11 @@ _LEGITIME = re.compile(
 def signaux_arnaque_offre(opp: dict) -> list:
     """Rend la liste des signaux relevés dans une annonce, vide si rien.
 
-    On lit le titre, le résumé et la raison : tout ce qu'on s'apprête à MONTRER.
+    On lit aussi le texte de l'annonce, qu'on ne montre pas : c'est là que s'écrivent « frais de dossier :
+    15 000 FCFA ». Il manquait, et une annonce qui les réclamait passait sans un mot (26/12/2026).
     """
     txt = rt._plie(" ".join(str(opp.get(k, "") or "") for k in
-                         ("titre", "resume", "raison", "description")))
+                         ("titre", "resume", "content", "raison", "description")))
     if not txt or _LEGITIME.search(txt):
         return []
     return [nom for nom, motif in _SIGNAUX if motif.search(txt)]
@@ -329,10 +331,6 @@ for _iso in so.PAYS:
 _GEO_CANON_ALIASES: dict = {}
 for _a, _c in _GEO_ALIASES.items():
     _GEO_CANON_ALIASES.setdefault(_c, set()).add(_a)
-# déclencheurs de négation : ce qui SUIT est exclu (« oublie X », « sans X », « sauf X »…)
-_NEG_TRIGGERS = ("oubli", "sauf", "exclu", "hormis", "hors ", "à part", "a part",
-                 "autre que", "autres que", "sans ", "pas de ", "pas la ", "pas le ",
-                 "pas en ", "pas au ", "pas aux ", "évit", "evit", " ni ")
 _WORD_EDGE = "a-zàâäéèêëïîôöùûüç0-9"
 # Le plus long d'abord, et chaque lettre lue une seule fois : « Guinée-Bissau » n'est pas la
 # Guinée, « RD Congo » n'est pas le Congo.
@@ -344,20 +342,15 @@ def _geo_terms_in(text: str) -> set:
     return {_GEO_ALIASES[m.group(1)] for m in _GEO_RE.finditer((text or "").lower())}
 
 def _parse_pays_prefs(text: str):
-    """Sépare les lieux VISÉS des lieux EXCLUS dans une phrase libre.
-    « en Afrique ou Europe, oublie la France et le Bénin »
-      -> inclus={afrique, europe}, exclus={france, benin}.
-    Retourne (inclus:set, exclus:set) en formes canoniques."""
-    low = (text or "").lower()
-    if not low.strip():
-        return set(), set()
-    neg_pos = min((low.find(t) for t in _NEG_TRIGGERS if t in low), default=-1)
-    if neg_pos < 0:
-        return _geo_terms_in(low), set()
-    inclus = _geo_terms_in(low[:neg_pos])
-    exclus = _geo_terms_in(low[neg_pos:])
-    inclus -= exclus   # un lieu explicitement exclu ne peut pas rester visé
-    return inclus, exclus
+    """Sépare les lieux VISÉS des lieux ÉCARTÉS dans une phrase libre, en formes canoniques.
+
+    « en Afrique ou Europe, oublie la France et le Bénin » -> {afrique, europe}, {france, benin}.
+    La règle est celle de `so.lieux_lus`. Il y en avait une autre ici, qui écartait TOUT ce qui suivait la
+    première négation : « oublie la France, je veux le Canada » et « sans expérience au Canada » écartaient le
+    Canada, et le profil le retenait (26/12/2026)."""
+    lus = [(_GEO_ALIASES[m.group(1)], sens) for m, sens in so.lieux_lus(_GEO_RE, so.plie(text))]
+    exclus = {x for x, sens in lus if sens == "ecarte"}
+    return {x for x, sens in lus if sens == "vise"} - exclus, exclus
 
 def _result_pays_exclu(src: dict, exclus: set) -> bool:
     """Vrai si un résultat web porte clairement sur un pays EXCLU (titre/url/extrait)."""
@@ -585,6 +578,9 @@ def _etat_de_lannonce(titre: str, extrait: str, page: dict, jour: date) -> str:
 # — on ne peut pas noter l'adéquation d'un sommaire à un profil.
 # ══════════════════════════════════════════════════════════════════════════════════════════
 _PAGINATION_RE = re.compile(r"\bpage\s*\d+\s*(?:sur|/|of|de)\s*\d+\b|\bpage\s*\d+\s*$", re.I)
+# « /vacancies/?gh_jid=8267044 », « /search?search=BC1657 » : la fiche est nommée dans la requête. 85 vraies offres
+# sur 6 079, dont trente bourses de Campus France, passaient pour des pages à explorer (26/12/2026).
+_FICHE_DANS_LA_REQUETE = re.compile(r"[?&](?!(?:page|paged|annee|year|start|offset|limit|date)=)[\w-]+=[A-Za-z-]{0,6}\d{3,}\b", re.I)
 # Un seul segment, générique : c'est une rubrique, pas une annonce.
 _RUBRIQUES = frozenset("""
 offre offres emploi emplois job jobs recrutement recrutements annonce annonces
@@ -646,6 +642,8 @@ def _est_page_de_liste(titre: str, url: str) -> bool:
         chemin = urlparse(str(url or "")).path
     except Exception:
         chemin = str(url or "")
+    if _FICHE_DANS_LA_REQUETE.search(str(url or "")):
+        return False
     segs = [x for x in chemin.split("/") if x]
     if any(re.fullmatch(r"page", x, re.I) for x in segs):
         return True
@@ -795,7 +793,7 @@ def _rank_urgent(opps: list) -> list:
     puis par score ; le reste garde l'ordre par score. Les non-datables ne sont pas pénalisées entre elles."""
     today = datetime.now(timezone.utc).date()
     def _key(o):
-        dl = _deadline_days_left(f"{o.get('deadline','')} {o.get('titre','')}", today)
+        dl = _deadline_days_left(f"{o.get('deadline_iso') or o.get('deadline','')} {o.get('titre','')}", today)
         proche = 0 if (dl is not None and dl <= 30) else 1
         return (proche, -(o.get("score_composite", 0) or 0), dl if dl is not None else 9999)
     return sorted(opps or [], key=_key)

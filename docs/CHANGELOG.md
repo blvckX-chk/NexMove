@@ -2,6 +2,47 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.90 — La recherche comprend « oublie la France », et répond même quand l'IA est en panne
+
+`run_osint` faisait 519 lignes. La recherche se lit maintenant en étapes : comprendre, écarter, choisir, rédiger
+(`recherche.py`, `annonces.py`), et il reste une soixantaine de lignes dans `main.py` pour interroger le web, la base et l'IA. Déplacée
+d'abord sans rien changer (62 recherches rejouées sur 6 079 vraies offres, identiques), puis améliorée.
+
+**Comprendre la phrase :**
+- « oublie la France, **je veux le Canada** » écartait aussi le Canada, et le profil le retenait. « Emploi **sans
+  expérience** au Canada » aussi. Deux règles se contredisaient dans le code ; il n'en reste qu'une, qui comprend les
+  listes, les régions, « évite », « autre que », « ne m'intéresse plus », « n'oublie pas », et l'anglais ;
+- un pays écarté quitte aussi les pays visés du profil. Laissé des deux côtés, il revenait à la recherche suivante ;
+- « oublie », « expérience », « étranger », « nuit », « béninois » ne deviennent plus le métier cherché ;
+- « sans expérience », « débutant » ferment les postes qui demandent des années ;
+- ce qu'un proche refuse ne va plus dans le profil de qui demande pour lui.
+
+**Trouver :**
+- **si l'IA est en panne, les annonces ouvertes de la base sortent quand même**, sans note ni avis, et le bot le dit.
+  Il répondait « l'analyse a échoué » ;
+- tout ce qui ferme une annonce est jugé **avant** le choix de l'IA. Elle dépensait ses places sur des annonces closes ou
+  déjà montrées, et la même demande faite deux fois répondait « aucune opportunité » alors qu'il en restait. Quand il n'y a
+  vraiment rien de neuf, le bot le dit et remontre celles qu'il croit encore ouvertes ;
+- la date limite vient de l'annonce, jamais de l'IA ;
+- 85 vraies offres dont l'adresse nomme la fiche dans la requête (trente bourses de Campus France) étaient présentées comme
+  des « pages à explorer », sans date ni note ;
+- les annonces en allemand et davantage d'annonces en espagnol ou en portugais ne vont plus qu'à ceux qui lisent ces langues.
+
+**Prévenir :**
+- « frais de dossier à payer avant l'entretien », écrit dans le texte de l'annonce, déclenche l'avertissement. Seuls le
+  titre et le résumé étaient lus ;
+- les boutons 👍/👎 disparaissent quand rien ne répond à la demande. C'était décidé depuis la v4.46, le signal n'arrivait
+  pas ; et une cinquième offre, jamais affichée, avait ses boutons.
+
+**Écrire :** « 1er mars 2027 » au lieu de « 1 mars 2027 », partout. Un conseil qui cite un numéro interne est retiré en
+entier : il restait « Regarde l'. ».
+
+**La recherche de nuit** affichait « en train d'écrire » chez les gens et marquait comme montrées des offres qu'ils
+n'avaient pas reçues. Ce réglage est éteint par défaut.
+
+**Tests.** Aucun ne sort plus sur Internet : sept ouvraient de vraies pages, et l'un d'eux en faisait échouer un autre au
+hasard. Les tests qui lisaient le texte de l'ancienne fonction vérifient maintenant le message envoyé.
+
 ## v4.89 — La collecte lit de front, et un fichier reçu sait à qui il est
 
 **La collecte.**

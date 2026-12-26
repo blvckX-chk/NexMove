@@ -119,16 +119,16 @@ def test_on_garde_loffre_la_mieux_notee_pour_cette_personne():
     doublons, on garde celui que le scoring a jugé le plus pertinent pour la personne."""
     # Titre volontairement DISTINCTIF : depuis la règle des deux mots communs minimum,
     # « Comptable » tout seul ne fusionne plus — et c'est voulu.
-    lot = [_o("Comptable junior audit interne", "https://a.com/1", score=42, resume="court"),
-           _o("Comptable junior audit interne", "https://b.org/2", score=88, resume="x")]
+    lot = [_o("Comptable junior audit interne", "https://a.com/1", score_composite=42, resume="court"),
+           _o("Comptable junior audit interne", "https://b.org/2", score_composite=88, resume="x")]
     res = main.fusionner_doublons(lot)
     assert len(res) == 1
-    assert res[0]["score"] == 88
+    assert res[0]["score_composite"] == 88
 
 
 def test_a_score_egal_la_source_officielle_passe_devant():
-    lot = [_o("Recrutement de deux pharmaciens", "https://agregateur.com/1", score=70),
-           _o("Recrutement de deux pharmaciens", "https://www.gouv.bj/opportunite/1/x", score=70)]
+    lot = [_o("Recrutement de deux pharmaciens", "https://agregateur.com/1", score_composite=70),
+           _o("Recrutement de deux pharmaciens", "https://www.gouv.bj/opportunite/1/x", score_composite=70)]
     res = main.fusionner_doublons(lot)
     assert "gouv.bj" in res[0]["url"]
 

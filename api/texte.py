@@ -98,3 +98,41 @@ def _trim_to_sentence(s: str) -> str:
         if len(cand) >= 20 and not _looks_truncated(cand):
             return cand
     return s
+
+# Glyphes « carreau »/cases/symboles parasites que le LLM glisse parfois dans un document
+# (case à cocher, puce géométrique, caractère de remplacement) et qui s'affichent comme un petit
+# carré dans Word/PDF. On les retire du texte des documents générés (CV, lettre).
+_BOX_GLYPHS = "�☐☑☒■□▪▫◻◼◽◾◆◇●○•‣⁃⁌⁍∙◦❖⬛⬜"
+
+# Caractères exotiques (tirets/espaces/guillemets) que la police PDF ne sait pas rendre -> « carreau ».
+# On les NORMALISE vers un équivalent ASCII sûr (ex. le « e‑commerce » avec tiret insécable devenait « e■commerce »).
+_CHAR_NORMALISE = {
+    "‐": "-", "‑": "-", "‒": "-", "―": "-", "−": "-",  # tirets/moins exotiques
+    "–": "-", "—": "-",                                              # en/em dash -> tiret simple
+    " ": " ", " ": " ", " ": " ", " ": " ", " ": " ", # espaces insécables/fines
+    "‘": "'", "’": "'", "‚": "'", "′": "'",                 # apostrophes typographiques
+    "“": '"', "”": '"', "„": '"', "″": '"',                 # guillemets anglais
+    "…": "...", "\u200b": "", "‌": "", "‍": "", "﻿": "",    # points de suspension / largeur nulle
+}
+
+def _sanitize_doc_text(s: str) -> str:
+    """Nettoie le texte d'un document généré : normalise les tirets/espaces/guillemets exotiques (cause
+    des « carreaux » dans le PDF), retire les glyphes parasites, le caractère de remplacement et les
+    caractères de contrôle, sans toucher la ponctuation normale."""
+    if not s:
+        return s
+    out = []
+    for ch in str(s):
+        if ch in _CHAR_NORMALISE:
+            out.append(_CHAR_NORMALISE[ch]); continue
+        if ch in _BOX_GLYPHS:
+            continue
+        # caractères de contrôle (hors \n \t) et zone privée (glyphes « tofu »)
+        o = ord(ch)
+        if (o < 32 and ch not in "\n\t") or (0xE000 <= o <= 0xF8FF):
+            continue
+        out.append(ch)
+    cleaned = "".join(out)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r" +([,.;:!?])", r"\1", cleaned)
+    return cleaned.strip()

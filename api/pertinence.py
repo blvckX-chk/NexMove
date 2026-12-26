@@ -252,16 +252,23 @@ def sujet(texte: str) -> str:
 
 # ── Langue d'une annonce, lue sur son titre ─────────────────────────────────────────────────
 _INDICES_LANGUE = {
-    "es": re.compile(r"\b(?:del|el|los|las|para|y|con|consultor|consultora|asistente|asociad[oa]|analista|coordinador|coordinadora|medico internista|beca|becas|especialista)\b"),
-    "pt": re.compile(r"\b(?:para|uma|dos|das|bolsa|bolsas|pesquisa|exterior|gestao|servicos|em|vaga|vagas)\b"),
+    "es": re.compile(r"\b(?:del|el|los|las|para|y|con|consultor|consultora|asistente|asociad[oa]|analista|coordinador|coordinadora|medico internista|beca|becas|especialista|desarrollador|desarrolladora|vendedor|vendedora|asesor|asesora|gerente)\b"),
+    "pt": re.compile(r"\b(?:para|uma|dos|das|bolsa|bolsas|pesquisa|exterior|gestao|servicos|em|vaga|vagas|pessoa|pessoas|engenheiro|engenheira|desenvolvedor|desenvolvedora)\b"),
     "fr": re.compile(r"\b(?:et|des|du|les|pour|le|aux|bourse|bourses|charge|chargee|responsable|recrutement|conseiller|conseillere|un|une|expert|experte|assistante|dans|etudes|chef|cheffe)\b"),
     "en": re.compile(r"\b(?:and|of|the|for|officer|manager|assistant|associate|specialist|intern|internship|engineer|scholarship|scholarships|fellowship|coordinator|advisor|head|chief|with|analyst|senior)\b"),
 }
 
 
+_LANGUES_RARES = {"es": "espagnol", "pt": "portugais", "de": "allemand"}    # servies seulement à qui les parle
+
+
 def langue_du_titre(titre: str) -> str:
-    """« fr », « en », « es », « pt » ou "" quand le titre ne le dit pas."""
+    """« fr », « en », « es », « pt », « de » ou "" quand le titre ne le dit pas."""
     t = plie(titre)
+    # « (m/w/d) » est la mention légale des annonces allemandes, même quand le titre est en anglais. 44 vraies offres
+    # sur 6 079 partaient vers des gens qui n'ont jamais dit parler allemand (26/12/2026).
+    if re.search(r"\b(?:m/w/d|w/m/d|werkstudent\w*|mitarbeiter\w*)\b", t):
+        return "de"
     notes = {k: len(set(r.findall(t))) for k, r in _INDICES_LANGUE.items()}
     if re.search(r"ñ|ción\b", titre.lower()):
         notes["es"] += 2
@@ -285,6 +292,8 @@ def langues_lues(preference: str, autres: str = "") -> set:
         out.add("es")
     if "portug" in p + a:
         out.add("pt")
+    if "allemand" in p + a:
+        out.add("de")
     return out
 
 
@@ -356,8 +365,8 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
         raison = so.refus(o, candidat)
         if not raison and langues:
             lg = langue_du_titre(str(o.get("titre") or ""))
-            if lg in ("es", "pt") and lg not in langues:
-                raison = "annonce en " + {"es": "espagnol", "pt": "portugais"}[lg]
+            if lg in _LANGUES_RARES and lg not in langues:
+                raison = f"annonce en {_LANGUES_RARES[lg]}"
             elif lg and lg not in langues:
                 base -= 0.3
         if raison:

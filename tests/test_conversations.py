@@ -15,6 +15,7 @@ from test_accueil_adaptatif import _neuf, _parle, _sans_ia_ni_recherche  # noqa:
 
 import accueil
 import main
+import recherche
 import routage as rt
 import sources_officielles as so
 
@@ -284,5 +285,6 @@ def test_une_precision_rapide_attend_au_lieu_detre_refusee(monkeypatch):
 
 
 def test_un_portail_ne_porte_pas_de_note():
-    src = (API / "main.py").read_text(encoding="utf-8")
-    assert '_liste = bool(opp.get("_portail")) or _est_page_de_liste(' in src
+    dem = recherche.comprendre({}, "emploi soudeur au Bénin")
+    msg, rien = recherche.rediger(dem, recherche.portails_de_secours(dem), lambda url, _tel_quel: url, etat="portails")
+    assert "Page à explorer" in msg and "/100" not in msg and not rien

@@ -258,10 +258,13 @@ def _deadline_days_left(text, today):
     return None
 
 
+def _date_ecrite(d: date) -> str:
+    """« 11 mars 2027 », « 1er mars 2027 » : c'est ainsi que ça s'écrit."""
+    return f"{'1er' if d.day == 1 else d.day} {_MOIS_FR[d.month - 1]} {d.year}"
+
 def _date_fr_courte(iso: str) -> str:
     """« 2027-03-11 » → « 11 mars 2027 ». Chaîne vide si la date est illisible."""
     try:
-        d = date.fromisoformat(str(iso)[:10])
-        return f"{d.day} {_MOIS_FR[d.month - 1]} {d.year}"
+        return _date_ecrite(date.fromisoformat(str(iso)[:10]))
     except Exception:
         return ""

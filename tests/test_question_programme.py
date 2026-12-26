@@ -319,7 +319,7 @@ def test_le_filtre_couvre_toutes_les_sorties_de_texte_libre():
     `_conseil_ancre_web` (qui alimente /ecoles, /logement, /entretien, /canada), et la toute
     première réponse faite à un visiteur — passaient sans contrôle. Une source morte
     recommandée dans la PREMIÈRE réponse est la pire des trois."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    src = "".join((RACINE / "api" / f"{m}.py").read_text(encoding="utf-8") for m in ("main", "recherche"))
     assert src.count("_sans_sites_morts(") >= 5, src.count("_sans_sites_morts(")
 
 

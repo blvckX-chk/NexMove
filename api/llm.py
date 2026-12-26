@@ -15,7 +15,7 @@ from fastapi import HTTPException
 import fond
 from http_client import http
 from db import cache
-from dates import _MOIS_FR
+from dates import _date_ecrite
 from lecture_cv import FORME_PROFIL
 
 logger = logging.getLogger("forge-nex")
@@ -374,7 +374,7 @@ def bloc_date() -> str:
     28 appels au modèle, donc le seul endroit qu'un prompt futur ne peut pas oublier.
     """
     d = datetime.now(timezone.utc)
-    return (f"CONTEXTE TEMPOREL : nous sommes le {d.day} {_MOIS_FR[d.month - 1]} {d.year}. "
+    return (f"CONTEXTE TEMPOREL : nous sommes le {_date_ecrite(d)}. "
             "Sers-t'en pour dire si une échéance est passée ou encore à venir, et pour ne "
             "jamais parler d'une édition révolue au présent. En revanche tu ne connais PAS "
             "les calendriers en cours : n'annonce JAMAIS de mémoire une date d'ouverture, de "

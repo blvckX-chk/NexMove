@@ -15,6 +15,7 @@ import collecte
 import dates
 import lecture_cv
 import texte as texte_
+import annonces
 import recherche
 main = importlib.import_module("main")
 
@@ -92,13 +93,13 @@ def test_intent_emploi_pas_de_faux_positifs():
 
 # ------------------ Nationalité → pays local ------------------
 def test_pays_from_nat_benin():
-    assert main._pays_from_nat("béninoise") == "Bénin"
+    assert recherche._pays_from_nat("béninoise") == "Bénin"
 
 def test_pays_from_nat_cote_ivoire():
-    assert main._pays_from_nat("ivoirienne") == "Côte d'Ivoire"
+    assert recherche._pays_from_nat("ivoirienne") == "Côte d'Ivoire"
 
 def test_pays_from_nat_inconnu():
-    assert main._pays_from_nat("martienne") == ""
+    assert recherche._pays_from_nat("martienne") == ""
 
 
 # ------------------ Feedback : signature d'offre ------------------
@@ -497,10 +498,10 @@ def test_cmd_annuler_quitte_simulation():
 
 # ------------------ Alertes mots-clés personnalisées (extra) ------------------
 def test_alertes_match():
-    assert main._alertes_match({"titre": "Bourse Master Cybersécurité", "raison": ""}, ["cybersécurité"]) == "cybersécurité"
-    assert main._alertes_match({"titre": "Stage Data", "raison": "cloud AWS"}, ["cloud"]) == "cloud"
-    assert main._alertes_match({"titre": "Offre RH"}, ["data", "cloud"]) == ""
-    assert main._alertes_match({"titre": "x"}, []) == ""
+    assert annonces._alertes_match({"titre": "Bourse Master Cybersécurité", "raison": ""}, ["cybersécurité"]) == "cybersécurité"
+    assert annonces._alertes_match({"titre": "Stage Data", "raison": "cloud AWS"}, ["cloud"]) == "cloud"
+    assert annonces._alertes_match({"titre": "Offre RH"}, ["data", "cloud"]) == ""
+    assert annonces._alertes_match({"titre": "x"}, []) == ""
 
 def test_cmd_alerte_ajout_liste_suppr():
     session = {"user_id": "a1", "etape": "ACTIF", "profil": {}, "historique": [], "onboarding_complete": True}
@@ -745,12 +746,12 @@ def test_cmd_id_donne_identifiants():
 
 # ------------------ Sources locales enrichies (Bénin/UEMOA) ------------------
 def test_local_sources_txt_benin():
-    txt = main._local_sources_txt("Bénin")
+    txt = recherche._local_sources_txt("Bénin")
     assert "emploibenin.com" in txt and "jobbenin.com" in txt and "offresdemplois.bj" in txt
     assert "Jooble" in txt   # sources régionales incluses
 
 def test_local_sources_txt_pays_inconnu_garde_regional():
-    txt = main._local_sources_txt("Atlantide")
+    txt = recherche._local_sources_txt("Atlantide")
     assert "Jooble" in txt or "Talent2Africa" in txt   # régional toujours présent
 
 # ------------------ Robustesse chat_id (bug "chat not found" sur CV) ------------------
@@ -1021,12 +1022,12 @@ def test_sources_locales_voisins_ajoutes():
     assert "indeed" in reg and "linkedin" in reg and "jobberman" in reg
 
 def test_local_sources_txt_benin_inclut_regional():
-    txt = main._local_sources_txt("Bénin")
+    txt = recherche._local_sources_txt("Bénin")
     assert "emploibenin.com" in txt and "Indeed" in txt
 
 def test_local_sources_extra_env(monkeypatch):
     monkeypatch.setenv("LOCAL_SOURCES_EXTRA_BENIN", "monportail.bj,autre.bj")
-    txt = main._local_sources_txt("Bénin")
+    txt = recherche._local_sources_txt("Bénin")
     assert "monportail.bj" in txt and "autre.bj" in txt
 
 # ------------------ B1 : pré-remplissage des préférences depuis le CV ------------------
@@ -2678,7 +2679,7 @@ def test_build_letter_docx_sans_carreau():
 def test_url_specificity_prefers_specific():
     search = "https://fr.jooble.org/emploi-benin"
     specific = "https://fr.jooble.org/desc/1234567890"
-    assert main._url_specificity(specific) > main._url_specificity(search)
+    assert annonces._url_specificity(specific) > annonces._url_specificity(search)
 
 def test_short_link_roundtrip(monkeypatch):
     monkeypatch.setattr(main, "SHORT_LINK_BASE", "https://api.example")
@@ -2701,7 +2702,7 @@ def test_profil_search_terms_priorise_motscles():
               "experience": [{"poste": "Technicien support"}],
               "formation": [{"domaine": "informatique"}],
               "competences": {"techniques": ["Python", "Linux"]}}
-    t = main._profil_search_terms(profil)
+    t = recherche._profil_search_terms(profil)
     assert t["domaine"] == "cybersécurité"
     assert "réseaux" in t["keywords"] and "Technicien support" in t["keywords"]
     assert t["mots_list"][:2] == ["cybersécurité", "réseaux"]
@@ -2710,11 +2711,11 @@ def test_profil_search_terms_reconversion_sans_motscles():
     # pas de mots-clés -> dernier poste prioritaire (reconversion possible)
     profil = {"preferences": {}, "experience": [{"poste": "Data analyst"}],
               "formation": [{"domaine": "gestion"}]}
-    assert main._profil_search_terms(profil)["domaine"] == "Data analyst"
+    assert recherche._profil_search_terms(profil)["domaine"] == "Data analyst"
 
 def test_build_osint_queries_angles_varies():
     terms = {"domaine": "cybersécurité", "keywords": ["cybersécurité", "réseaux", "cloud"], "mots_list": ["cybersécurité", "réseaux"]}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "Canada", "Bénin", "", True)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "Canada", "Bénin", "", True)
     assert len(qs) >= 4 and len(set(qs)) == len(qs)   # requêtes distinctes
     # free prend les 2 premières (cœur + local)
     assert "cybersécurité" in qs[0].lower()
@@ -2736,10 +2737,10 @@ def test_feed_candidates_filtre_par_type(monkeypatch):
     assert len(bourse) == 1 and bourse[0]["url"] == "https://b.co/2"
 
 def test_opp_quality_ok():
-    assert main._opp_quality_ok({"titre": "Analyste SOC", "url": "https://x.co/1"})
-    assert not main._opp_quality_ok({"titre": "", "url": "https://x.co/1"})
-    assert not main._opp_quality_ok({"titre": "Poste", "url": "pas-une-url"})
-    assert not main._opp_quality_ok({"titre": "Poste [entreprise]", "url": "https://x.co/1"})
+    assert annonces._opp_quality_ok({"titre": "Analyste SOC", "url": "https://x.co/1"})
+    assert not annonces._opp_quality_ok({"titre": "", "url": "https://x.co/1"})
+    assert not annonces._opp_quality_ok({"titre": "Poste", "url": "pas-une-url"})
+    assert not annonces._opp_quality_ok({"titre": "Poste [entreprise]", "url": "https://x.co/1"})
 
 def test_run_osint_multirequete_integration(monkeypatch, tmp_path):
     calls = {"queries": []}
@@ -3216,7 +3217,7 @@ def test_is_remote_profil():
 
 def test_build_queries_remote_sans_pays():
     terms = {"domaine": "rédaction web", "keywords": ["rédaction web", "seo"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
+    qs = recherche._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
     blob = " ".join(qs).lower()
     assert "bénin" not in blob and "benin" not in blob          # pas de restriction pays
     assert "remoteok" in blob or "remote" in blob                # job boards remote
@@ -3870,14 +3871,14 @@ def test_search_terms_reconversion_ignore_competences_cv():
             "formation": [{"domaine": "Informatique"}],
             "profil_plus": {"reconversion_active": True},
             "preferences": {"mots_cles": "finance"}}
-    terms = main._profil_search_terms(prof)
+    terms = recherche._profil_search_terms(prof)
     assert terms["domaine"] == "finance"
     blob = " ".join(terms["keywords"]).lower()
     assert "python" not in blob and "php" not in blob and "développeur" not in blob
     # SANS le flag (simple écart de vocabulaire, pas une reconversion) : on garde les compétences.
     prof2 = {"competences": {"techniques": ["Python"]}, "formation": [{"domaine": "Informatique"}],
              "preferences": {"mots_cles": "développement web"}}
-    assert "python" in " ".join(main._profil_search_terms(prof2)["keywords"]).lower()
+    assert "python" in " ".join(recherche._profil_search_terms(prof2)["keywords"]).lower()
 
 def test_reconversion_avec_base_vise_junior(monkeypatch):
     async def _osint(*a, **k):
@@ -4297,21 +4298,21 @@ def test_audit_portail_guide_au_lieu_de_rejeter(monkeypatch):
 # ------------------ OSINT : portails d'opportunités panafricains ciblés (v3.20) ------------------
 def test_osint_cible_portails_bourses_africains():
     terms = {"domaine": "agronomie", "keywords": ["agronomie", "agroécologie"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "étudier", "bourse", "Bénin", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "étudier", "bourse", "Bénin", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "greatyop.com" in blob
     assert any("opportunitiesforafricans.com" in q or "opportunitydesk.org" in q for q in qs)
 
 def test_osint_emploi_garde_sources_locales():
     terms = {"domaine": "comptabilité", "keywords": ["comptabilité"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "emploibenin.com" in blob and ("linkedin.com" in blob or "indeed.com" in blob)
 
 # ---- OSINT : combler le trou LinkedIn via des agrégateurs bien indexés (v3.21) ----
 def test_osint_emploi_combine_linkedin_et_agregateurs():
     terms = {"domaine": "data", "keywords": ["data"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "France", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "France", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     # LinkedIn + agrégateurs (jooble/indeed/goafricaonline) dans la même stratégie
     assert "linkedin.com" in blob
@@ -4337,7 +4338,7 @@ def test_sources_benin_verifiees_v322():
 
 def test_osint_emploi_angle_ong_developpement_v322():
     terms = {"domaine": "logistique", "keywords": ["logistique"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "reliefweb.int" in blob and ("unjobs.org" in blob or "devex.com" in blob)
 
@@ -4357,14 +4358,14 @@ def test_sources_sous_region_lot2_v323():
 
 def test_opp_sites_lot2_dans_requete_v323():
     terms = {"domaine": "santé", "keywords": ["santé"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "étudier", "bourse", "Afrique", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "étudier", "bourse", "Afrique", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "heysuccess.com" in blob   # entré dans le top-7 ciblé
     assert "2ie-edu.org" in recherche._AFRICA_OPP_SITES
 
 def test_remote_sources_elargies_v323():
     terms = {"domaine": "data", "keywords": ["data"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
+    qs = recherche._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
     blob = " ".join(qs)
     assert "remote.co" in blob and "wellfound.com" in blob
 

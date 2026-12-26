@@ -21,11 +21,13 @@ import inspect
 import os
 import pathlib
 import sys
+from datetime import date
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import annonces
+import recherche
 import main   # le chemin sys.path doit être posé avant cet import (E402 n'est pas activé)
 
 
@@ -129,38 +131,32 @@ def test_le_filtre_ne_vide_jamais_le_pool():
 
 # ── LA FAMILLE PLUS LARGE : un champ demandé doit SERVIR ──────────────────────────────────
 
+PROFIL_LONG = {
+    "resume_profil": "Récit très long. " * 40,
+    "formation": [{"diplome": "Licence en comptabilité et gestion des entreprises " * 3}] * 3,
+    "experience": [{"poste": "Assistante de direction", "organisation": "Société Essai"}] * 3,
+    "competences": {"techniques": ["Excel"] * 8},
+    "preferences": {"nationalite": "béninoise", "objectif": "etudier", "financement": "total", "niveau": "licence",
+                    "certifs_langue": "TCF B2"}}
+
+
 def test_les_criteres_durs_sont_en_tete_du_profil_envoye_au_relecteur():
-    """LA CORRECTION LA PLUS DISCRÈTE DU 20/12/2026. `profil_txt` était construit dans l'ordre
-    résumé, formations, expériences, compétences, PUIS objectif, financement, nationalité — et
-    `_qc_review_offers` n'en recevait que les 400 premiers caractères. Un résumé de 200 plus
-    deux formations suffisent à dépasser 400 : les critères qui DÉCIDENT de l'éligibilité
-    étaient donc coupés avant d'arriver au relecteur, qui jugeait sur le récit du candidat et
-    jamais sur ses contraintes. Le test porte sur l'ORDRE, parce que c'était ça le défaut :
-    élargir la fenêtre sans réordonner n'aurait fait que repousser le problème."""
-    src = inspect.getsource(main)
-    # Il y a QUATRE chaînes de profil dans le code, et la première version de ce test n'en
-    # regardait qu'une — celle qu'elle trouvait en premier, qui n'était pas celle corrigée.
-    # C'est ce qui a fait découvrir les deux autres. On les passe donc TOUTES en revue.
-    blocs, i = [], src.find("profil_txt = (")
+    """LA CORRECTION LA PLUS DISCRÈTE DU 20/12/2026. Le profil était écrit dans l'ordre résumé, formations,
+    expériences, compétences, PUIS objectif, financement, nationalité, et le relecteur n'en recevait que les 400
+    premiers caractères : les critères qui DÉCIDENT de l'éligibilité étaient coupés avant d'arriver au juge."""
+    tete = recherche._profil_en_une_ligne(PROFIL_LONG)[:400]
+    for critere in ("nationalité: béninoise", "objectif: etudier", "financement: total", "niveau: licence", "TCF B2"):
+        assert critere in tete, critere
+    # Les deux autres juges d'éligibilité écrivent leur propre ligne, avec la même règle.
+    src, lignes = inspect.getsource(main), []
+    i = src.find("profil_txt = (")
     while i > 0:
-        blocs.append(src[i:i + 800])
+        lignes.append(src[i:i + 800].split("\n\n")[0])
         i = src.find("profil_txt = (", i + 1)
-    assert len(blocs) >= 3, f"{len(blocs)} chaînes de profil trouvées — le code a changé de forme"
-    avec_nationalite = 0
-    for bloc in blocs:
-        fin = bloc.find("\n\n")           # on s'arrête à la fin de l'expression
-        bloc = bloc[:fin] if fin > 0 else bloc
-        if "nationalité" not in bloc:
-            continue                      # la chaîne de la VEILLE s'en passe exprès : voir le code
-        avec_nationalite += 1
-        for mou in ("résumé", "compétences"):
-            if mou in bloc:
-                assert bloc.find("nationalité") < bloc.find(mou), (
-                    f"« nationalité » doit précéder « {mou} » : une troncature ne doit jamais "
-                    "pouvoir retirer ce qui décide de l'éligibilité")
-    assert avec_nationalite >= 3, (
-        f"seules {avec_nationalite} chaînes de profil portent la nationalité ; il en faut au "
-        "moins 3 (les deux juges d'éligibilité et la recherche)")
+    juges = [x for x in lignes if "nationalité" in x]      # la VEILLE s'en passe exprès : voir le code
+    assert len(juges) >= 2, f"{len(juges)} chaînes de profil trouvées : le code a changé de forme"
+    for x in juges:
+        assert all(x.find("nationalité") < x.find(mou) for mou in ("résumé", "compétences") if mou in x), x
 
 
 def test_les_champs_demandes_a_lutilisateur_atteignent_un_prompt():
@@ -168,15 +164,10 @@ def test_les_champs_demandes_a_lutilisateur_atteignent_un_prompt():
     récapitulatif du profil, et n'atteignaient AUCUN prompt : on faisait répondre l'utilisateur
     pour rien. Demander une information qu'on n'utilise pas n'est pas neutre — ça allonge
     l'onboarding et ça laisse croire que la réponse a servi."""
-    src = inspect.getsource(main)
-    for champ in ("certifications de langue", "niveau:", "nationalité:"):
-        assert champ in src, f"« {champ} » n'atteint toujours aucun prompt"
-    # Et ils doivent atteindre la RECHERCHE, pas seulement un récapitulatif affiché.
-    i = src.find('profil_txt = (f"nationalité: {nationalite}')
-    assert i > 0, "la chaîne de profil de la recherche a changé de forme"
-    bloc = src[i:i + 600]
-    for champ in ("certifications de langue", "niveau", "financement"):
-        assert champ in bloc, f"« {champ} » n'atteint pas le prompt de RECHERCHE"
+    dem = recherche.comprendre(PROFIL_LONG)
+    _, invite = recherche.consigne(dem, [{"title": "Bourse", "url": "https://essai.test/1"}], date(2026, 12, 26))
+    for champ in ("béninoise", "TCF B2", "niveau: licence", "financement: total"):
+        assert champ in invite, f"« {champ} » n'atteint pas le prompt de RECHERCHE"
 
 
 def test_la_sonde_deligibilite_appelle_la_fonction_de_production():
