@@ -13,11 +13,13 @@ import pytest
 
 API = pathlib.Path(__file__).resolve().parent.parent / "api"
 SORTIS = {                                     # module : les autres modules du bot qu'il peut importer
-    "documents": set(),
+    "documents": {"dates"},
     "coordonnees": set(),
     "dates": set(),
     "texte": set(),
     "lecture_cv": {"texte"},
+    "annonces": {"dates", "pertinence", "routage", "sources_officielles"},
+    "recherche": {"accueil", "annonces", "catalogue", "pertinence", "routage", "sources_officielles"},
     "catalogue": {"sources_officielles"},
     "collecte": {"dates", "employeurs", "http_client", "pannes", "routage", "sources_officielles"},
 }

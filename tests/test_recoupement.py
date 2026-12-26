@@ -22,6 +22,7 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import annonces
 import main
 
 
@@ -138,7 +139,7 @@ def test_les_mots_rares_pesent_plus_que_les_mots_courants():
     « 2026 » reviennent partout, « OHCHR » n'apparaît que dans sa propre annonce."""
     lot = [_o(f"Youth Challenge 2026 numero {i}", f"https://s{i}.org/x") for i in range(10)]
     lot.append(_o("OHCHR Youth Challenge 2026", "https://ohchr.org/x"))
-    w = main._poids_rarete(lot)
+    w = annonces._poids_rarete(lot)
     assert w["ohchr"] > w["challenge"], (w.get("ohchr"), w.get("challenge"))
     assert w["ohchr"] > w["2026"]
 
@@ -146,7 +147,7 @@ def test_les_mots_rares_pesent_plus_que_les_mots_courants():
 def test_le_bruit_des_annonces_est_retire_du_titre():
     """« AVIS DE RECRUTEMENT : 02 Comptables (H/F) — URGENT » et « Comptable » sont le même
     poste : tout ce qui diffère décrit la FORME de l'annonce, pas le poste."""
-    j = main._jetons_titre("AVIS DE RECRUTEMENT : 02 Comptables (H/F) — URGENT")
+    j = annonces._jetons_titre("AVIS DE RECRUTEMENT : 02 Comptables (H/F) — URGENT")
     for bruit in ("avis", "recrutement", "urgent", "02"):
         assert bruit not in j, (bruit, j)
 
@@ -202,7 +203,7 @@ def test_le_bruit_est_retire_dans_tous_les_domaines():
     """Chaque famille a ses mots de présentation. Ce qui reste doit être ce qui DISTINGUE
     l'annonce, et rien d'autre."""
     for domaine, titre, attendu in CAS_PAR_DOMAINE:
-        assert main._jetons_titre(titre) == attendu, (domaine, main._jetons_titre(titre))
+        assert annonces._jetons_titre(titre) == attendu, (domaine, annonces._jetons_titre(titre))
 
 
 def test_deux_bourses_differentes_ne_fusionnent_pas_pour_leur_emballage():
@@ -224,7 +225,7 @@ def test_la_ponderation_se_recalibre_sur_le_lot_presente():
     bourses, « scholarship » est banal ; dans un lot mixte, il distingue. Aucune liste à
     tenir à jour pour ça."""
     bourses = [_o(f"Machin Scholarship {i} Taiwan Korea", f"https://s{i}.org/x") for i in range(12)]
-    w_bourses = main._poids_rarete(bourses)
+    w_bourses = annonces._poids_rarete(bourses)
     mixte = bourses[:1] + [_o(f"Soudeur chantier numero {i}", f"https://e{i}.com/x") for i in range(11)]
-    w_mixte = main._poids_rarete(mixte)
+    w_mixte = annonces._poids_rarete(mixte)
     assert w_mixte.get("taiwan", 0) > w_bourses.get("taiwan", 0)

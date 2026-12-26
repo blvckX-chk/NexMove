@@ -18,11 +18,13 @@ domaines, jamais qui a fait la recherche.
 """
 import os
 import pathlib
+import re
 import sys
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import annonces
 import main
 
 TECH = "TechLeaders: Critical Emerging Technologies Exchange 2027"
@@ -48,7 +50,7 @@ def opp_total():
 def test_un_regroupement_est_enregistre_quand_on_le_demande():
     avant = opp_total()
     res = main.fusionner_doublons([_o(TECH, "https://a.org/1"), _o(TECH2, "https://b.com/2")],
-                                  journal=True)
+                                  journal=main.opp_store.add_recoupement)
     assert len(res) == 1
     assert opp_total() == avant + 1
 
@@ -65,12 +67,12 @@ def test_le_journal_retient_la_proximite_la_plus_basse_du_groupe():
     lot = [_o("Programme Tremplin Jeunes Benin 2027", "https://a.org/1"),
            _o("Programme Tremplin Jeunes Togo 2027", "https://b.com/2"),
            _o("Le Programme Tremplin pour les Jeunes 2027", "https://c.net/3")]
-    w = main._poids_rarete(lot)
-    attendues = [main._proximite_offres(x, y, w) for x, y in combinations(lot, 2)]
+    w = annonces._poids_rarete(lot)
+    attendues = [annonces._proximite_offres(x, y, w) for x, y in combinations(lot, 2)]
     retenues = [p for p in attendues if p >= main.SEUIL_RECOUPEMENT]
     if not retenues:                      # aucun regroupement : rien à vérifier ici
         return
-    main.fusionner_doublons(lot, journal=True)
+    main.fusionner_doublons(lot, journal=main.opp_store.add_recoupement)
     ligne = main.opp_store.list_recoupements(1)[0]
     assert abs(float(ligne["proximite"]) - min(retenues)) < 1e-6, (ligne, attendues)
 
@@ -79,14 +81,14 @@ def test_le_journal_garde_le_seuil_en_vigueur():
     """Sans lui, une ligne ancienne serait illisible : on ne saurait pas à quel seuil elle
     a été prise, donc on ne pourrait pas s'en servir pour décider."""
     main.fusionner_doublons([_o(TECH, "https://a.org/1"), _o(TECH2, "https://b.com/2")],
-                            journal=True)
+                            journal=main.opp_store.add_recoupement)
     ligne = main.opp_store.list_recoupements(1)[0]
     assert float(ligne["seuil"]) == main.SEUIL_RECOUPEMENT
 
 
 def test_le_journal_note_les_sources_et_leur_nombre():
     main.fusionner_doublons([_o(TECH, f"https://s{i}.org/x") for i in range(3)]
-                            + [_o(TECH2, "https://autre.com/y")], journal=True)
+                            + [_o(TECH2, "https://autre.com/y")], journal=main.opp_store.add_recoupement)
     ligne = main.opp_store.list_recoupements(1)[0]
     assert int(ligne["n"]) == 4, ligne
     assert "autre.com" in ligne["domaines"]
@@ -113,13 +115,8 @@ def test_les_statistiques_servent_a_decider():
 def test_le_seuil_nest_jamais_modifie_par_le_journal():
     """LA règle de ce fichier. Journaliser n'est pas apprendre : rien dans le code ne doit
     réécrire le seuil tout seul."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    assert src.count("SEUIL_RECOUPEMENT = ") == 1, "le seuil est défini une seule fois"
-    for interdit in ("SEUIL_RECOUPEMENT =", "SEUIL_RECOUPEMENT +=", "SEUIL_RECOUPEMENT -="):
-        # une seule définition, aucune réaffectation ailleurs
-        pass
-    apres = src.split("SEUIL_RECOUPEMENT = ", 1)[1]
-    assert "SEUIL_RECOUPEMENT =" not in apres, "le seuil est réaffecté quelque part"
+    src = "".join(p.read_text(encoding="utf-8") for p in (RACINE / "api").glob("*.py"))
+    assert len(re.findall(r"SEUIL_RECOUPEMENT\s*[+*/-]?=(?!=)", src)) == 1, "le seuil est défini une fois, et jamais réaffecté"
 
 
 def test_une_erreur_de_journal_ne_casse_pas_la_recherche(monkeypatch):
@@ -129,5 +126,5 @@ def test_une_erreur_de_journal_ne_casse_pas_la_recherche(monkeypatch):
         raise RuntimeError("base indisponible")
     monkeypatch.setattr(main.opp_store, "add_recoupement", _boum)
     res = main.fusionner_doublons([_o(TECH, "https://a.org/1"), _o(TECH2, "https://b.com/2")],
-                                  journal=True)
+                                  journal=main.opp_store.add_recoupement)
     assert len(res) == 1

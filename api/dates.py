@@ -19,6 +19,9 @@ _FR_MONTHS = {
     "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 }
 
+_MOIS_FR = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+            "novembre", "décembre")
+
 # ── Dates : ne jamais servir une information périmée ──────────────────────────
 # Défaut constaté le 26/11/2026 : quinze recherches web portaient « 2026 » écrit
 # en dur. Le 2 janvier 2027, /parcours, /visa, /canada, /logement et /ecoles
@@ -253,3 +256,12 @@ def _deadline_days_left(text, today):
         if d >= today:
             return (d - today).days
     return None
+
+
+def _date_fr_courte(iso: str) -> str:
+    """« 2027-03-11 » → « 11 mars 2027 ». Chaîne vide si la date est illisible."""
+    try:
+        d = date.fromisoformat(str(iso)[:10])
+        return f"{d.day} {_MOIS_FR[d.month - 1]} {d.year}"
+    except Exception:
+        return ""

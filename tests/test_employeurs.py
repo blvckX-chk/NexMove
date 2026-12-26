@@ -16,6 +16,7 @@ os.environ.setdefault("FORGE_NEX_API_KEY", "test")
 import employeurs as emp
 import catalogue
 import collecte
+import recherche
 import main
 import pertinence
 import sources_officielles as so
@@ -213,7 +214,7 @@ def test_adzuna_suit_les_pays_des_utilisateurs(monkeypatch):
 
 
 def test_un_pays_sans_table_a_quand_meme_ses_sites():
-    assert main._sites_locaux("Madagascar") and main._sites_locaux("Pays-qui-n'existe-pas") == []
+    assert recherche._sites_locaux("Madagascar") and recherche._sites_locaux("Pays-qui-n'existe-pas") == []
 
 
 def test_plus_aucun_defaut_beninois_dans_la_recherche():

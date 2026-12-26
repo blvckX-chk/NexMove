@@ -40,6 +40,8 @@ except Exception:
     pytesseract = None
 _OCR_IMPORTED = bool(pytesseract and Image)
 
+from dates import _MOIS_FR
+
 # Export Word (.docx) optionnel · python-docx est pur Python (aucune dépendance système).
 try:
     from docx import Document as _DocxDocument
@@ -1039,8 +1041,6 @@ def _slug(s):
     s = "".join(c for c in str(s or "candidat") if c.isalnum() or c in " -_")
     return (s.strip().replace(" ", "_")[:40]) or "candidat"
 
-_MOIS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-            "septembre", "octobre", "novembre", "décembre"]
 
 def _date_fr_lieu(ville: str = "") -> str:
     """Date d'en-tête à la française : « Cotonou, le 27 octobre 2026 » (ou sans ville si inconnue)."""

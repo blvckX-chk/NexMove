@@ -15,6 +15,7 @@ os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import catalogue
 import collecte
 import dates
+import recherche
 import main
 import sources_officielles as so
 
@@ -46,9 +47,9 @@ def test_le_lieu_de_depart_nest_pas_la_destination():
 
 def test_les_indicatifs_ne_confondent_plus_les_voisins():
     """245 donnait la Guinée et 243 le Congo : deux pays entiers rangés chez le voisin."""
-    assert main._pays_from_phone("245955000000") == "Guinée-Bissau"
-    assert so.iso_du_nom(main._pays_from_phone("243810000000")) == "cd"
-    assert main._pays_from_phone("22901000000") == "Bénin"
+    assert recherche._pays_from_phone("245955000000") == "Guinée-Bissau"
+    assert so.iso_du_nom(recherche._pays_from_phone("243810000000")) == "cd"
+    assert recherche._pays_from_phone("22901000000") == "Bénin"
 
 
 def test_un_nigerian_garde_les_offres_pour_nigerians():

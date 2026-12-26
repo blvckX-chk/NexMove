@@ -15,6 +15,7 @@ import collecte
 import dates
 import lecture_cv
 import texte as texte_
+import recherche
 main = importlib.import_module("main")
 
 
@@ -1015,8 +1016,8 @@ def test_feeds_bourses_mobilite_presents():
 
 # ------------------ A4 : sources locales / régionales ------------------
 def test_sources_locales_voisins_ajoutes():
-    assert "Ghana" in main.LOCAL_JOB_SOURCES and "Nigéria" in main.LOCAL_JOB_SOURCES
-    reg = " ".join(main._REGIONAL_JOB_SOURCES).lower()
+    assert "Ghana" in recherche.LOCAL_JOB_SOURCES and "Nigéria" in recherche.LOCAL_JOB_SOURCES
+    reg = " ".join(recherche._REGIONAL_JOB_SOURCES).lower()
     assert "indeed" in reg and "linkedin" in reg and "jobberman" in reg
 
 def test_local_sources_txt_benin_inclut_regional():
@@ -1762,7 +1763,7 @@ def test_run_osint_fallback_portails_reels(monkeypatch):
     assert "Campus France" in titres   # portail officiel connu
 
 def test_real_portals_sont_des_urls():
-    for p in main._REAL_SCHOLARSHIP_PORTALS + main._REAL_JOB_PORTALS:
+    for p in recherche._REAL_SCHOLARSHIP_PORTALS + recherche._REAL_JOB_PORTALS:
         assert p["url"].startswith("https://") and "." in p["organisation"]
 
 # ── 4e fournisseur LLM : OpenRouter (dernier recours) (v2.72) ──
@@ -3222,13 +3223,13 @@ def test_build_queries_remote_sans_pays():
 
 # ── Pays réel depuis l'indicatif téléphonique (v2.91) ──
 def test_pays_from_phone_sous_region():
-    assert main._pays_from_phone("22962118761") == "Bénin"
-    assert main._pays_from_phone("2250700000000") == "Côte d'Ivoire"
-    assert main._pays_from_phone("221771234567") == "Sénégal"
-    assert main._pays_from_phone("+228 90 00 00 00") == "Togo"
-    assert main._pays_from_phone("33612345678") == "France"
-    assert main._pays_from_phone("00225070000") == "Côte d'Ivoire"   # préfixe 00
-    assert main._pays_from_phone("abc") == ""
+    assert recherche._pays_from_phone("22962118761") == "Bénin"
+    assert recherche._pays_from_phone("2250700000000") == "Côte d'Ivoire"
+    assert recherche._pays_from_phone("221771234567") == "Sénégal"
+    assert recherche._pays_from_phone("+228 90 00 00 00") == "Togo"
+    assert recherche._pays_from_phone("33612345678") == "France"
+    assert recherche._pays_from_phone("00225070000") == "Côte d'Ivoire"   # préfixe 00
+    assert recherche._pays_from_phone("abc") == ""
 
 def test_run_osint_local_depuis_numero(monkeypatch):
     cap = {"q": []}
@@ -4321,18 +4322,18 @@ def test_osint_emploi_combine_linkedin_et_agregateurs():
     assert idx_board < idx_local
 
 def test_sources_locales_benin_enrichies_v321():
-    benin = " ".join(main.LOCAL_JOB_SOURCES.get("Bénin", []))
+    benin = " ".join(recherche.LOCAL_JOB_SOURCES.get("Bénin", []))
     assert "goafricaonline.com" in benin and "coinafrique" in benin
     # Portails bourses francophones ajoutés
-    assert "leboursier.net" in main._AFRICA_OPP_SITES
-    assert "scholarshipsforafricans.com" in main._AFRICA_OPP_SITES
+    assert "leboursier.net" in recherche._AFRICA_OPP_SITES
+    assert "scholarshipsforafricans.com" in recherche._AFRICA_OPP_SITES
 
 # ---- Sources soumises par l'admin, vérifiées & ajoutées (v3.22) ----
 def test_sources_benin_verifiees_v322():
-    benin = " ".join(main.LOCAL_JOB_SOURCES.get("Bénin", []))
+    benin = " ".join(recherche.LOCAL_JOB_SOURCES.get("Bénin", []))
     for s in ("emploi.bsmgroupe.com", "setondji.org", "cadreannonces.com", "emploi-pipeline.gouv.bj"):
         assert s in benin
-    assert "opportunitiesforyouths.com" in main._AFRICA_OPP_SITES[:6]
+    assert "opportunitiesforyouths.com" in recherche._AFRICA_OPP_SITES[:6]
 
 def test_osint_emploi_angle_ong_developpement_v322():
     terms = {"domaine": "logistique", "keywords": ["logistique"], "mots_list": []}
@@ -4342,16 +4343,16 @@ def test_osint_emploi_angle_ong_developpement_v322():
 
 # ---- 2e lot de sources admin vérifiées (v3.23) ----
 def test_sources_benin_lot2_v323():
-    benin = " ".join(main.LOCAL_JOB_SOURCES.get("Bénin", []))
+    benin = " ".join(recherche.LOCAL_JOB_SOURCES.get("Bénin", []))
     for s in ("matchworks.app", "beninformations.bj", "optioncarriere.bj", "jobartis.com"):
         assert s in benin
     # GDIZ écarté (pas d'offre ouverte datée) : ne doit PAS être présent
     assert "gdiz" not in benin
 
 def test_sources_sous_region_lot2_v323():
-    ci = " ".join(main.LOCAL_JOB_SOURCES.get("Côte d'Ivoire", []))
-    sn = " ".join(main.LOCAL_JOB_SOURCES.get("Sénégal", []))
-    cm = " ".join(main.LOCAL_JOB_SOURCES.get("Cameroun", []))
+    ci = " ".join(recherche.LOCAL_JOB_SOURCES.get("Côte d'Ivoire", []))
+    sn = " ".join(recherche.LOCAL_JOB_SOURCES.get("Sénégal", []))
+    cm = " ".join(recherche.LOCAL_JOB_SOURCES.get("Cameroun", []))
     assert "novajobs.ci" in ci and "emploi.gouv.sn" in sn and "emploi.cm" in cm
 
 def test_opp_sites_lot2_dans_requete_v323():
@@ -4359,7 +4360,7 @@ def test_opp_sites_lot2_dans_requete_v323():
     qs = main._build_osint_queries(terms, "étudier", "bourse", "Afrique", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "heysuccess.com" in blob   # entré dans le top-7 ciblé
-    assert "2ie-edu.org" in main._AFRICA_OPP_SITES
+    assert "2ie-edu.org" in recherche._AFRICA_OPP_SITES
 
 def test_remote_sources_elargies_v323():
     terms = {"domaine": "data", "keywords": ["data"], "mots_list": []}

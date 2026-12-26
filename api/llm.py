@@ -15,6 +15,7 @@ from fastapi import HTTPException
 import fond
 from http_client import http
 from db import cache
+from dates import _MOIS_FR
 from lecture_cv import FORME_PROFIL
 
 logger = logging.getLogger("forge-nex")
@@ -354,8 +355,6 @@ async def _lire(quoi: str, modeles: tuple, consigne: str, octets: bytes, mime: s
     return ""
 
 
-_MOIS_FR = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet",
-            "août", "septembre", "octobre", "novembre", "décembre")
 
 
 def bloc_date() -> str:

@@ -18,6 +18,7 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import recherche
 import main
 
 DEMANDE_REELLE = ("J'ai quelqu'un qui a des notions en devops qui quitte Lomé pour "
@@ -85,8 +86,8 @@ RIEN_A_EN_TIRER = [
 
 
 def test_le_sujet_est_extrait_de_phrases_reelles():
-    faux = [(p, main._sujet_de_la_demande(p)[0], att) for p, att in SUJETS
-            if main.rt._plie(main._sujet_de_la_demande(p)[0]) != main.rt._plie(att)]
+    faux = [(p, recherche._sujet_de_la_demande(p)[0], att) for p, att in SUJETS
+            if main.rt._plie(recherche._sujet_de_la_demande(p)[0]) != main.rt._plie(att)]
     assert not faux, faux
 
 
@@ -94,25 +95,25 @@ def test_une_phrase_qui_ne_dit_rien_laisse_la_main_au_profil():
     """L'erreur chère ici serait d'inventer un sujet à partir de mots d'encadrement et de
     chercher « quelqu'un » ou « actuellement ». Mesuré : c'est arrivé deux fois pendant
     l'écriture — « J'ai » (élision non coupée) puis « quelqu'un » (apostrophe interne)."""
-    restes = [p for p in RIEN_A_EN_TIRER if main._sujet_de_la_demande(p)[0]]
+    restes = [p for p in RIEN_A_EN_TIRER if recherche._sujet_de_la_demande(p)[0]]
     assert not restes, restes
 
 
 def test_lelision_francaise_est_coupee():
     """« J'ai » devenait le sujet de la recherche. Une lettre et une apostrophe."""
-    assert main._sujet_de_la_demande("J'ai un ami plombier")[0] == "plombier"
-    assert main._sujet_de_la_demande("qu'est-ce qu'il faut pour la menuiserie ?")[0] == "menuiserie"
+    assert recherche._sujet_de_la_demande("J'ai un ami plombier")[0] == "plombier"
+    assert recherche._sujet_de_la_demande("qu'est-ce qu'il faut pour la menuiserie ?")[0] == "menuiserie"
     # Et le trait d'union d'un vrai mot composé n'est JAMAIS coupé.
-    assert main._sujet_de_la_demande("je suis aide-soignante")[0] == "aide-soignante"
+    assert recherche._sujet_de_la_demande("je suis aide-soignante")[0] == "aide-soignante"
 
 
 def test_un_type_nest_pas_un_sujet():
     """« formation », « bourse », « stage » disent le FORMAT, pas ce qu'on veut faire.
     `_requested_type` les lit déjà, séparément. Sans ça, « une formation en couture »
     cherchait « formation » et non « couture »."""
-    assert main._sujet_de_la_demande("je veux une formation en couture")[0] == "couture"
-    assert main._sujet_de_la_demande("une bourse en agronomie")[0] == "agronomie"
-    assert main._sujet_de_la_demande("un stage en comptabilité")[0] == "comptabilité"
+    assert recherche._sujet_de_la_demande("je veux une formation en couture")[0] == "couture"
+    assert recherche._sujet_de_la_demande("une bourse en agronomie")[0] == "agronomie"
+    assert recherche._sujet_de_la_demande("un stage en comptabilité")[0] == "comptabilité"
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════

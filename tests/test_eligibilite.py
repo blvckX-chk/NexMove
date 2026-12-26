@@ -25,6 +25,7 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import annonces
 import main   # le chemin sys.path doit être posé avant cet import (E402 n'est pas activé)
 
 
@@ -102,7 +103,7 @@ def test_le_commonwealth_est_une_appartenance_et_non_une_exclusion():
     assert main._restriction_de_nationalite(offre, "Bénin")
     for membre in ("Ghana", "Nigeria", "Kenya", "Inde"):
         assert not main._restriction_de_nationalite(offre, membre), membre
-        assert main.so.iso_du_nom(membre) in main._COMMONWEALTH
+        assert main.so.iso_du_nom(membre) in annonces._COMMONWEALTH
 
 
 def test_le_filtre_sabstient_quand_il_ne_peut_pas_savoir():

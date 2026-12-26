@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field, field_validator
 # interne à ces documents la remplace là-bas ; ici, il ne changerait que ce que `main` appelle lui-même.
 from documents import (
     _anonymize_profil, _BOX_GLYPHS, _condense_profil, _CV_ACCENTS, _cv_depuis_description,
-    _CV_LAYOUTS, _CV_TEMPLATES, _DOCX_OK, _MOIS_FR, _ocr_available,
+    _CV_LAYOUTS, _CV_TEMPLATES, _DOCX_OK, _ocr_available,
     _resolve_cv_template, _sanitize_doc_text, _slug, _tool_add_file, _tool_clear,
     _tool_files, build_cv_docx, build_cv_pdf, build_letter_docx, build_letter_pdf,
     assembler_pdf, compress_image, compress_pdf, en_zip, extract_text_docx, extract_text_image, extract_text_pdf,
@@ -44,10 +44,18 @@ import catalogue                # les sources, et la raison de chaque refus
 import collecte                 # lire une source ; ranger se décide ici
 import journal
 import lecture_cv
+from annonces import (SEUIL_RECOUPEMENT, _DELAI_LECTURE_PAGE, _NEG_TRIGGERS, _PLACEHOLDER_RE, _alertes_match, _date_de_la_page, _domain, _est_page_de_liste, _etat_de_lannonce, _geo_terms_in,
+                      _mentionne_le_sujet, _opp_quality_ok, _ouvertes_a, _parse_pays_prefs, _rank_urgent,
+                      _requested_type, _restriction_de_nationalite, _result_pays_exclu, _sans_sites_morts,
+                      _type_label, _url_specificity, fusionner_doublons, signaux_arnaque_offre)
 from coordonnees import CONSIGNE as COORDONNEES_CONSIGNE, Masque
-from dates import (_annee_courante, _annee_scolaire, _deadline_days_left, _deadline_is_past, _echeance_de_loffre,
-                   _echeance_du_corps)
+from dates import (_MOIS_FR, _annee_courante, _annee_scolaire, _date_fr_courte, _deadline_is_past, _echeance_de_loffre, _echeance_du_corps)
 from lecture_cv import _cv_brief, _looks_like_diploma, _looks_like_opportunity, _sort_formations
+from recherche import (_METIERS_ET_DOMAINES, _REMOTE_KW, _TIER_CONC, _TIER_QUERIES, _TYPES_PAR_BESOIN, _ZONE_CAD,
+                       _ZONE_EURO, _ZONE_FCFA, _build_osint_queries, _candidat, _faits_officiels, _fenetre,
+                       _is_remote_profil, _is_travail, _langues_du_profil, _local_sources_txt, _pays_from_nat,
+                       _portails_de_repli, _profil_search_terms, _residence, _sujets_formation,
+                       _vise_international)
 from texte import _coupe_lisible, _looks_truncated, _md_clean, _trim_to_sentence
 
 logger = journal.installer()
@@ -692,20 +700,6 @@ def _scrub_outbound(text: str) -> str:
     cleaned = re.sub(r"\(\s*\)", "", cleaned)
     logger.warning("[sortie] placeholder neutralisé dans un message sortant")
     return cleaned.strip()
-
-def _is_travail(objectif) -> bool:
-    return any(k in str(objectif or "").lower() for k in ("travail", "emploi", "job", "poste", "stage"))
-
-def _alertes_match(opp: dict, alertes) -> str:
-    """Renvoie le 1er mot-clé d'alerte présent dans l'offre, sinon ''."""
-    if not alertes:
-        return ""
-    txt = (str(opp.get("titre", "")) + " " + str(opp.get("raison", "")) + " "
-           + str(opp.get("organisation", "")) + " " + str(opp.get("type", ""))).lower()
-    for a in alertes:
-        if a and str(a).lower() in txt:
-            return a
-    return ""
 
 def _valid_id(x) -> bool:
     """Un identifiant Telegram/chat est-il exploitable ? (rejette 0, vide, 'undefined', 'null'…)."""
@@ -2291,69 +2285,6 @@ def _prix_du_sujet_en_cours(session: dict, low: str) -> bool:
     avant = [str(h.get("content", "")).lower() for h in (session.get("historique") or []) if h.get("role") == "user"]
     return any(_CHOSE_PAYANTE_RE.search(x) for x in [x for x in avant if x.strip() != low.strip()][-3:])
 
-# ─────────────────────────────────────────────────────────────────────────────
-# TABLE D'INTENTIONS (source de vérité unique) — routage NL DÉTERMINISTE des commandes
-# critiques, pour ne plus dépendre du LLM (passage systématique v3.65). Chaque entrée :
-#   name, trigger (re), cmd, takes_target (bool), lead (re à retirer pour extraire la cible), exclude (re)
-# Ordre = priorité : le PLUS SPÉCIFIQUE d'abord (simulation avant entretien, chances avant postuler…).
-# Les tests (matrice test_nl_intents) verrouillent positifs ET négatifs.
-# ─────────────────────────────────────────────────────────────────────────────
-# ── Lexique des métiers et domaines ──────────────────────────────────────────────────────
-# Né d'une régression, le 12/12/2026. Pour router « travail de sécurité » et « poste de
-# magasinier », j'avais accepté la forme « <mot ambigu> de <quelque chose> ». Un test écrit
-# bien avant l'a refusée sur-le-champ : « poste de télé » partait en recherche d'emploi.
-# Le discriminant n'est pas grammatical, il est SÉMANTIQUE — « sécurité » est un domaine,
-# « télé » est un objet. D'où cette liste, volontairement large sur les filières manuelles,
-# agricoles, sanitaires et administratives : c'est là que sont la plupart des gens, et le
-# produit était jusqu'ici beaucoup trop centré sur les métiers de bureau et l'informatique.
-#
-# Elle ne décide jamais seule : elle sert à CONFIRMER une tournure déjà ambiguë. Un domaine
-# absent de la liste ne bloque rien — la phrase est simplement traitée comme avant.
-_METIERS_ET_DOMAINES = frozenset("""
-sante santé soin soins infirmier infirmiere infirmière aide-soignant aide-soignante soignant
-medecin médecin pharmacie pharmacien laborantin laboratoire sage-femme sagefemme kine
-kinesitherapeute dentaire dentiste ambulancier hopital hôpital clinique secourisme
-droit juridique juriste avocat notaire huissier greffe justice contentieux fiscalite fiscalité
-comptabilite comptabilité comptable gestion finance financier audit paie fiscal tresorerie
-banque bancaire microfinance assurance credit crédit guichet caisse caissier caissiere
-btp batiment bâtiment maconnerie maçonnerie macon maçon coffrage ferraillage carrelage carreleur
-peinture plomberie plombier electricite électricité electricien électricien menuiserie
-menuisier soudure soudeur metallerie serrurerie charpente couverture topographie geometre
-géomètre genie génie travaux chantier conducteur
-mecanique mécanique mecanicien mécanicien automobile moto tolerie tôlerie carrosserie
-frigoriste climatisation froid maintenance industriel industrielle usinage chaudronnerie
-agriculture agricole agriculteur agricultrice agronomie agronome elevage élevage eleveur éleveur
-eleveuse éleveuse volaille aviculture aviculteur pisciculture piscicultrice
-peche pêche pecheur pêcheur pecheuse pêcheuse maraicher maraîcher maraichere maraîchère
-maraichage maraîchage semence irrigation agroalimentaire agro transformation
-veterinaire vétérinaire foresterie environnement assainissement eau
-logistique transport transporteur transporteuse chauffeur chauffeuse conduite magasinier
-magasiniere magasinière magasinage stock entrepot entrepôt
-approvisionnement achat achats douane transit dedouanement dédouanement fret manutention
-commerce vente vendeur vendeuse commercial marchandisage caisse boutique distribution
-marketing communication publicite publicité relation clientele clientèle
-hotellerie hôtellerie restauration restaurateur restauratrice cuisine cuisinier cuisiniere
-cuisinière patisserie pâtisserie patissier pâtissier patissiere pâtissière boulangerie
-boulanger boulangere boulangère
-serveur serveuse reception réception tourisme guide evenementiel événementiel traiteur
-couture couturier couturiere couturière mode stylisme styliste modelisme
-broderie brodeur brodeuse textile tissage tisserand teinture teinturier teinturiere
-teinturière maroquinerie maroquinier
-coiffure coiffeur coiffeuse esthetique esthétique beaute beauté cosmetique cosmétique
-manucure barbier
-securite sécurité surveillance gardiennage protection incendie
-enseignement education éducation enseignant professeur instituteur pedagogie pédagogie
-formation alphabetisation alphabétisation animation
-social humanitaire travailleur assistant psychologie psychologue sociologie
-administration secretariat secrétariat secretaire secrétaire bureautique archivage
-ressources humaines rh recrutement administratif
-journalisme presse redaction rédaction medias médias audiovisuel montage photographie
-photographe graphisme design imprimerie serigraphie sérigraphie
-art artisanat musique danse theatre théâtre culture sport coaching
-energie énergie solaire petrole pétrole mines mine geologie géologie
-telecom télécom reseau réseau electronique électronique
-""".split())
-
 _PREP = r"(?:aux|au|pour|chez|sur|dans|des|du|[àa]|en|de|l[ea']?s?)"   # multi-car d'abord (sinon « au » -> « u »)
 _ENTR = r"l['’\s]\s*entretien|entretien"   # « l'entretien », « l entretien » ou « entretien »
 _NL_INTENTS = [
@@ -3106,29 +3037,6 @@ PREF_CHOICES = {f: c for f, (_q, c) in PREF_FIELDS.items() if c}
 
 _CONFIRM_KB = [("✅ Oui, c'est bon", "onb:oui"), ("🔄 Recommencer", "onb:non")]
 
-# Indices d'une cible de mobilité internationale (=> nationalité/passeport + certifs pertinents).
-_INTL_HINTS = ("france", "canada", "belg", "allemag", "suisse", "luxembourg", "pays-bas",
-               "europe", "usa", "état-unis", "etats-unis", "états unis", "etats unis",
-               "royaume", " uk", "angleterre", "étrang", "etrang", "international", "monde",
-               "ailleurs", "expat", "dubai", "émirat", "emirat", "qatar", "maroc", "tunisie",
-               "algér", "alger", "afrique du sud", "sénégal", "senegal", "côte d'ivoire",
-               "cote d'ivoire", "abidjan", "portugal", "espagne", "italie", "chine", "japon",
-               "australie", "turquie", "russie", "inde")
-
-def _vise_international(prefs: dict) -> bool:
-    """L'utilisateur vise-t-il (aussi) l'étranger ? Si les pays ne sont pas encore connus,
-    on renvoie True (on ne prive pas l'utilisateur d'une question tant qu'on ne sait pas)."""
-    pays = str(prefs.get("pays_cibles", "")).lower().strip()
-    if not pays:
-        return True
-    if any(k in pays for k in ("tous", "peu importe", "partout", "n'importe", "monde")):
-        return True
-    return any(h in pays for h in _INTL_HINTS)
-
-_REMOTE_KW = ("télétravail", "teletravail", "télé-travail", "remote", "à distance", "a distance",
-              "en ligne", "freelance", "free-lance", "free lance", "distanciel", "en remote",
-              "home office", "nomade")
-
 def _is_remote(session: dict, prefs: dict) -> bool:
     """Détecte une intention de TÉLÉTRAVAIL/freelance (depuis les préférences OU les derniers messages).
     Dans ce cas, les questions de mobilité (nationalité, visa, certifs de langue, financement) n'ont pas
@@ -3138,13 +3046,6 @@ def _is_remote(session: dict, prefs: dict) -> bool:
     blob = " ".join([str(prefs.get("objectif", "")), str(prefs.get("mots_cles", "")),
                      str(prefs.get("pays_cibles", "")), str(prefs.get("type_emploi", "")),
                      _recent_user_text(session, 6)]).lower()
-    return any(k in blob for k in _REMOTE_KW)
-
-def _is_remote_profil(prefs: dict, cible: str = "") -> bool:
-    """Variante sans session (pour run_osint) : télétravail détecté depuis les préférences + la cible."""
-    blob = " ".join([str(prefs.get("objectif", "")), str(prefs.get("mots_cles", "")),
-                     str(prefs.get("type_emploi", "")), str(prefs.get("pays_cibles", "")),
-                     str(cible or "")]).lower()
     return any(k in blob for k in _REMOTE_KW)
 
 # Pourquoi on pose chaque question (réponse honnête quand l'utilisateur demande « à quoi ça sert ? »).
@@ -4103,28 +4004,6 @@ def _push(session, role, content):
 # d'appel aient à y penser (voir le commentaire de `set_echeance_fn` dans db.py).
 opp_store.set_echeance_fn(_echeance_de_loffre)
 
-
-def _rank_urgent(opps: list) -> list:
-    """Reclasse pour l'URGENCE : les opportunités à deadline PROCHE (datable, 0-30 j) d'abord,
-    puis par score ; le reste garde l'ordre par score. Les non-datables ne sont pas pénalisées entre elles."""
-    today = datetime.now(timezone.utc).date()
-    def _key(o):
-        dl = _deadline_days_left(f"{o.get('deadline','')} {o.get('titre','')}", today)
-        proche = 0 if (dl is not None and dl <= 30) else 1
-        return (proche, -(o.get("score_composite", 0) or 0), dl if dl is not None else 9999)
-    return sorted(opps or [], key=_key)
-
-def _type_label(typ):
-    tp = str(typ or "").lower()
-    if "bourse" in tp or "scholarship" in tp:
-        return "🎓 BOURSE"
-    if "fellowship" in tp:
-        return "🔬 FELLOWSHIP"
-    if any(k in tp for k in ("formation", "étude", "etude", "master", "licence", "programme", "doctorat", "phd", "universit")):
-        return "📚 FORMATION"
-    if any(k in tp for k in ("emploi", "job", "poste", "stage", "cdi", "cdd")):
-        return "💼 EMPLOI"
-    return "🌍 OPPORTUNITÉ"
 
 # ── #5 Confiance calibrée : tout jugement à enjeu porte un niveau de confiance,
 #    une fourchette réaliste et un cadre honnête (jamais de fausse certitude). ──
@@ -7264,27 +7143,6 @@ def _sonde_apres(session: dict, t: str, low: str):
     return sonde
 
 
-# ── « Ailleurs » ne veut pas dire « la France » ──────────────────────────────────────────
-# Trouvé le 13/12/2026 en relisant ce qu'on DIT au modèle, commande par commande — ce
-# qu'aucun outil d'analyse ne regarde. Trois commandes supposaient en dur que la personne
-# est ÉTUDIANTE et qu'elle part en FRANCE :
-#   · /logement : ville par défaut « France », requête contenant CROUS, résidence
-#     universitaire et garant Visale — trois dispositifs français réservés aux étudiants ;
-#   · /budget : ville par défaut « France », budget demandé EN EUROS, et rappel des
-#     « ressources à justifier pour le visa/Campus France » ;
-#   · /dossier : invite « conseiller en candidatures internationales (Campus France) ».
-# Quelqu'un qui déménage à Cotonou pour un poste de magasinier recevait donc des conseils
-# sur le CROUS et un budget en euros. C'est la même faute que l'invite de /formations qui
-# nommait Coursera : le modèle suivait la consigne, la consigne était fausse.
-_ZONE_FCFA = ("benin", "togo", "niger", "burkina", "mali", "senegal", "ivoire", "cotonou",
-              "porto-novo", "parakou", "abidjan", "dakar", "lome", "ouagadougou", "bamako",
-              "niamey", "guinee-bissau", "bissau")
-_ZONE_CAD = ("canada", "quebec", "montreal", "toronto", "ottawa")
-_ZONE_EURO = ("france", "belgique", "allemagne", "espagne", "italie", "portugal", "irlande",
-              "pays-bas", "autriche", "grece", "finlande", "paris", "lyon", "marseille",
-              "toulouse", "bruxelles", "berlin", "madrid")
-
-
 def _cadre_destination(profil: dict, ville_donnee: str = "") -> dict:
     """Rend le cadrage à employer : destination, monnaie, et si l'angle étudiant a un sens.
 
@@ -7314,282 +7172,6 @@ def _cadre_destination(profil: dict, ville_donnee: str = "") -> dict:
         monnaie = "la monnaie locale"
     return {"ville": ville, "ou": ville or "la ville visée", "etudiant": etudiant,
             "monnaie": monnaie}
-
-
-# ══════════════════════════════════════════════════════════════════════════════════════════
-# RECOUPEMENT ENTRE SOURCES · posé le 13/12/2026
-#
-# Le problème : la même offre publiée sur trois sites donnait trois lignes. Le
-# dédoublonnage se faisait par URL — trois URL différentes pour une même opportunité
-# passaient toutes les trois.
-#
-# Le principe, et c'est un choix de fond : une offre vue sur PLUSIEURS sources est à la fois
-# UNE seule ligne ET un signal de crédibilité. On ne jette pas l'information, on la
-# transforme en « vu sur 4 sources ».
-#
-# Aucun modèle de langage : la décision est déterministe, testable et gratuite.
-#
-# MESURÉ sur 285 offres réelles collectées depuis les 23 sources actives, le 13/12/2026 :
-#   seuil 0,60 → 10 groupes, dont plusieurs FAUX (« International Youth Math Challenge »
-#                rapproché de « Third Youth Human Rights Challenge »)
-#   seuil 0,75 →  4 groupes, TOUS vrais — dont un programme vu sur 4 sites
-#   seuil 0,80 →  4 groupes (identique : rien entre les deux)
-# D'où 0,75. Au-dessus on ne gagne rien, en dessous on fusionne du bruit.
-# ══════════════════════════════════════════════════════════════════════════════════════════
-# Le bruit des annonces : il dit comment l'annonce est écrite, pas de quel poste il s'agit.
-# « AVIS DE RECRUTEMENT : 02 Comptables (H/F) — URGENT » et « Comptable » sont le même poste.
-_BRUIT = re.compile(
-    r"\b(urgent+e?s?|h\s*/\s*f|f\s*/\s*h|m\s*/\s*f|w\s*/\s*m|cdi|cdd|freelance"
-    r"|temps\s+(plein|partiel)|offres?\s+d'?emplois?|avis\s+de\s+recrutement"
-    r"|appel\s+a\s+candidatures?|recrutements?|recrute(?:nt|ment)?|embauche"
-    r"|poste[s]?\s+(?:de|a\s+pourvoir)|nous\s+recrutons|job|emploi|vacancy|vacancies"
-    r"|\d{1,3}\s*\(?\d*\)?\s*(?:postes?|places?)|\bnew\b|\bexclusif\b|\bniveau\b"
-    # Ajouté le 13/12/2026, après la question : « le recoupement est-il adapté à tous les
-    # domaines ? ». Mesuré : la liste avait été écrite pour les offres d'EMPLOI. Sur une
-    # bourse, « Fully Funded DAAD Scholarship 2027 | Apply Now | Deadline soon » gardait
-    # fully, funded, apply, now, deadline, soon, scholarship — sept mots de présentation
-    # pour un seul mot utile (daad). Sur une formation, « FORMATION CERTIFIANTE » gardait
-    # ses deux mots de catégorie. Le bruit n'est pas le même selon le domaine ; il fallait
-    # donc le dire pour chacun.
-    r"|fully\s+funded|partially\s+funded|fully|funded|apply\s+now|apply|deadline|soon"
-    r"|scholarships?|bourses?|fellowships?|grants?|awards?|programs?|programmes?"
-    r"|opportunit(?:y|ies|e|es)|candidatures?|inscriptions?|ouvertes?|open\s+call"
-    r"|formations?\s+(?:certifiante|qualifiante|professionnelle)s?|formations?|certifiantes?"
-    r"|cours|stages?|seminaires?|webinaires?|ateliers?|training|course|intake"
-    r"|\bgratuit\w*\b|\bfree\b|\bonline\b|\ben\s+ligne\b)\b")
-_PONCT = re.compile(r"[^a-z0-9àâäéèêëïîôöùûüç ]+")
-_VIDES = {"de", "du", "des", "le", "la", "les", "un", "une", "et", "en", "au", "aux", "a",
-          "pour", "chez", "dans", "sur", "par", "avec", "son", "sa", "ses", "the", "of",
-          "and", "for", "to", "in", "at", "on", "bj", "ci", "sn"}
-
-
-def _jetons_titre(titre: str) -> set:
-    """Réduit un titre à ce qui le DISTINGUE : ni le bruit, ni les mots vides."""
-    t = rt._plie(titre)
-    t = _BRUIT.sub(" ", t)
-    t = _PONCT.sub(" ", t)
-    # Un « s » ou un « x » final ne change pas le métier : « chargés de suivi » et « chargé
-    # de suivi » désignent le même poste. On ne replie qu'à partir de 5 lettres, pour ne pas
-    # confondre « cours » et « cour », ni « taux » et « tau ».
-    def _sing(m):
-        return m[:-1] if len(m) >= 5 and m[-1] in "sx" else m
-    return {_sing(m) for m in t.split() if len(m) >= 3 and m not in _VIDES}
-
-
-def _domaine(url: str) -> str:
-    m = re.match(r"https?://(?:www\.)?([^/]+)", str(url or ""))
-    return m.group(1).lower() if m else ""
-
-
-def _poids_rarete(opps: list) -> dict:
-    """Le poids d'un mot est sa RARETÉ dans le lot qu'on compare (une IDF).
-
-    C'est ce qui sépare un vrai doublon d'une ressemblance de surface. Mesuré le 13/12/2026
-    sur 285 offres réelles : « Challenge 2026 » rapproche « International Youth Math
-    Challenge » de « Third Youth Human Rights Challenge », qui n'ont rien à voir — parce que
-    « challenge », « 2026 » et « youth » reviennent partout. « TechLeaders » ou « OHCHR »
-    n'apparaissent que dans leur propre annonce : les voir des deux côtés ne doit pas peser
-    pareil.
-
-    Le lot sert de corpus à lui-même : aucune donnée externe, aucun entraînement, rien à
-    tenir à jour.
-    """
-    import math
-    n = max(1, len(opps))
-    df = {}
-    for o in opps:
-        for j in _jetons_titre(o.get("titre", "")):
-            df[j] = df.get(j, 0) + 1
-    return {j: math.log(1 + n / c) for j, c in df.items()}
-
-
-def _proximite_offres(a: dict, b: dict, w: dict | None = None) -> float:
-    """0 à 1. Combine deux mesures, parce qu'elles ratent des cas différents.
-
-    · Jaccard : part de jetons communs sur l'ensemble. Sévère quand un titre est beaucoup
-      plus long que l'autre.
-    · Inclusion : part du PLUS COURT des deux qui se retrouve dans l'autre. Attrape
-      « Comptable » vs « Comptable junior chez Finance Plus », que Jaccard note 0,33.
-
-    L'inclusion est permissive, donc elle exige au moins 3 jetons porteurs : sans ça,
-    « Chauffeur » et « Chauffeur de direction à Abidjan » fusionneraient avec un seul mot
-    commun — et deux annonces courtes sans rapport aussi.
-    """
-    ja, jb = _jetons_titre(a.get("titre", "")), _jetons_titre(b.get("titre", ""))
-    if not ja or not jb:
-        return 0.0
-    if w is None:                       # sans poids : chaque mot compte pour un
-        w = {}
-    def p(ens):
-        return sum(w.get(j, 1.0) for j in ens) or 1e-9
-    inter = ja & jb
-    # Il faut AU MOINS DEUX mots distinctifs en commun. Un seul ne suffit jamais, même si
-    # les titres sont identiques : « Comptable » publié par deux sites, ce sont presque
-    # toujours deux employeurs, donc deux postes. Les fusionner afficherait « vu sur 2
-    # sources » — une corroboration qu'on ne peut pas prouver, et le signal de crédibilité
-    # perdrait tout son sens. On fusionne sur ce qui DISTINGUE, pas sur ce qui est commun.
-    if len(inter) < 2:
-        return 0.0
-    jaccard = p(inter) / p(ja | jb)
-    inclusion = (p(inter) / min(p(ja), p(jb))) if min(len(ja), len(jb)) >= 3 else 0.0
-    return max(jaccard, inclusion)
-
-
-# Le seuil est mesuré, pas choisi : voir la campagne de mesure plus bas.
-SEUIL_RECOUPEMENT = 0.75
-
-
-def _rang(o: dict) -> tuple:
-    """Lequel des doublons garder. L'ordre répond à l'exigence du Propriétaire : le PROFIL
-    décide d'abord. On garde l'offre la mieux notée pour CETTE personne, puis la source la
-    plus officielle, puis la fiche la plus complète."""
-    # Une seule définition d'« officiel », celle du registre. Celle d'ici comptait tout « .org »
-    # pour officiel : n'importe qui en achète un.
-    officiel = 1 if so.est_officiel(o.get("url", "")) else 0
-    return (int(o.get("score", 0) or 0), officiel, len(str(o.get("resume", "") or "")),
-            1 if o.get("deadline") else 0)
-
-
-def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT,
-                       journal: bool = False) -> list:
-    """Regroupe les offres identiques venues de sources différentes.
-
-    Rend la liste réduite, chaque entrée gagnant `vu_sur` (nombre de sources distinctes) et
-    `sources` (leurs domaines). Deux offres du MÊME domaine ne sont jamais fusionnées : un
-    site qui publie deux annonces proches publie généralement deux postes différents.
-    """
-    n = len(opps)
-    w = _poids_rarete(opps)
-    parent = list(range(n))
-    _proches: dict = {}
-
-    def trouve(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    from itertools import combinations
-    for i, j in combinations(range(n), 2):
-        if _domaine(opps[i].get("url", "")) == _domaine(opps[j].get("url", "")):
-            continue
-        # Un emploi et une formation ne sont JAMAIS la même chose, même si les titres se
-        # ressemblent. Mesuré le 13/12/2026 : « Directeur des Ressources Humaines H/F »
-        # (offre, Libreville) fusionnait avec « GESTION DES RESSOURCES HUMAINES »
-        # (formation, Abidjan). Un garde-fou gratuit, qui protège aussi aux seuils bas.
-        ti = str(opps[i].get("type", "") or "").lower()
-        tj = str(opps[j].get("type", "") or "").lower()
-        if ti and tj and ti != tj:
-            continue
-        _p = _proximite_offres(opps[i], opps[j], w)
-        if _p >= seuil:
-            ri, rj = trouve(i), trouve(j)
-            if ri != rj:
-                parent[rj] = ri
-            # On garde la proximité la plus BASSE du groupe : c'est le maillon faible, celui
-            # qui dira si le seuil est au bon endroit. Une fusion à 0,98 ne prouve rien ;
-            # une fusion à 0,76 est le cas qu'il faut relire.
-            _proches[trouve(i)] = min(_proches.get(trouve(i), 1.0), _p)
-
-    groupes = {}
-    for i in range(n):
-        groupes.setdefault(trouve(i), []).append(i)
-
-    sortie = []
-    for membres in groupes.values():
-        garde = max((opps[i] for i in membres), key=_rang)
-        doms = sorted({_domaine(opps[i].get("url", "")) for i in membres} - {""})
-        o = dict(garde)
-        if len(doms) > 1:
-            o["vu_sur"] = len(doms)
-            o["sources"] = doms
-            # JOURNAL : on enregistre la décision pour pouvoir la relire. Pas d'ajustement
-            # automatique du seuil — un système qui se re-règle seul en production dérive en
-            # silence. C'est le Propriétaire qui tranche, sur `/recoupements`, avec sous les
-            # yeux la proximité la plus basse du groupe. Aucune donnée personnelle : des
-            # titres d'offres publiques et des noms de domaines, jamais qui a cherché.
-            if journal:
-                try:
-                    racine = next(iter(membres))
-                    opp_store.add_recoupement({
-                        "ts": datetime.now(timezone.utc).isoformat(),
-                        "garde": str(garde.get("titre", ""))[:140],
-                        "fusionnes": " | ".join(str(opps[i].get("titre", ""))[:90]
-                                                for i in membres if opps[i] is not garde),
-                        "domaines": ", ".join(doms),
-                        "proximite": _proches.get(racine, 0.0) or _proches.get(trouve(racine), 0.0),
-                        "seuil": seuil, "n": len(doms)})
-                except Exception as e:
-                    logger.warning(f"[recoupement] journal : {e}")
-        sortie.append((min(membres), o))
-    return [o for _, o in sorted(sortie)]
-
-
-# ══════════════════════════════════════════════════════════════════════════════════════════
-# SIGNAUX D'ARNAQUE DANS UNE ANNONCE · posé le 14/12/2026
-#
-# Le détecteur existant (orientation.detecte_arnaque) est écrit pour un RÉCIT à la première
-# personne : « on me demande 25 000 F », « je dois verser avant le visa ». C'est la bonne
-# forme quand quelqu'un raconte ce qui lui arrive — et c'est la protection la plus utile du
-# produit. Mais il ne regardait QUE les messages reçus, jamais les offres qu'on renvoie.
-#
-# Une annonce ne parle pas à la première personne. Elle écrit « frais de dossier :
-# 15 000 F », « aucune expérience exigée, 300 000 F/mois », « contactez-nous sur WhatsApp ».
-# D'où ces signaux-ci, qui lisent ce qu'on s'apprête à MONTRER.
-#
-# PRINCIPE : on avertit, on ne cache pas. Un concours public a de vrais frais d'inscription ;
-# une annonce avec frais n'est pas forcément une arnaque. Masquer l'offre priverait quelqu'un
-# d'une vraie opportunité ; l'afficher sans rien dire le laisse sans défense. On montre, et
-# on dit quoi vérifier.
-#
-# MESURÉ le 14/12/2026 : 4 arnaques écrites sur 4 détectées, 0 faux positif sur 4 annonces
-# légitimes (dont un concours des douanes avec frais au Trésor public), et ZÉRO alerte sur
-# les 285 offres réelles du catalogue — nos sources sont curées, c'est le résultat attendu.
-# Un détecteur qui s'allumerait sur une offre sur deux apprendrait à ignorer l'alerte.
-# Sa vraie valeur est sur les liens que les gens COLLENT, là où les arnaques arrivent.
-# ══════════════════════════════════════════════════════════════════════════════════════════
-_MONTANT = r"(?:\d[\d\s.,]{2,}\s*(?:f\s*cfa|fcfa|francs?|xof|f\b)|\d+\s*(?:mille|millions?))"
-
-# Chaque signal porte son libellé : ce qu'on dira à la personne, pas un code interne.
-_SIGNAUX = [
-    ("frais pour candidater",
-     re.compile(rf"\b(?:frais|cout|montant|somme)\s+(?:de\s+)?(?:dossier|traitement|"
-                rf"candidature|participation|inscription\s+obligatoire|enregistrement)\b"
-                rf"|\b(?:payer|verser|regler|envoyer)\s+[^.?!]{{0,40}}{_MONTANT}"
-                rf"|{_MONTANT}[^.?!]{{0,30}}\b(?:avant|pour)\s+(?:le\s+)?(?:depot|traitement|entretien)\b")),
-    ("promesse de gain sans condition",
-     re.compile(rf"\b(?:aucune?|sans)\s+(?:experience|diplome|qualification|condition)\b"
-                rf"[^.?!]{{0,60}}{_MONTANT}"
-                rf"|{_MONTANT}\s*(?:/|par\s+)(?:jour|semaine)\b"
-                rf"|\bgagnez\s+[^.?!]{{0,30}}{_MONTANT}")),
-    ("emploi garanti",
-     re.compile(r"\b(?:emploi|travail|poste|visa|contrat)\s+(?:garanti|assure|100\s*%)\b"
-                r"|\brecrutement\s+(?:immediat|garanti)\s+sans\s+(?:entretien|test|selection)\b")),
-    ("contact personnel seulement",
-     re.compile(r"\b(?:contactez|ecrivez|appelez)[^.?!]{0,30}\b(?:whatsapp|telegram)\b"
-                r"[^.?!]{0,40}\b(?:\+?\d[\d\s.-]{7,})"
-                r"|\bwhatsapp\s*:?\s*\+?\d[\d\s.-]{7,}")),
-]
-
-# Les frais OFFICIELS existent vraiment : concours de la fonction publique, Campus France,
-# centres de visa. Les confondre avec une arnaque ferait rater de vraies opportunités, et
-# décrédibiliserait l'alerte le jour où elle compte.
-_LEGITIME = re.compile(
-    r"\b(?:campus\s*france|fonction\s+publique|concours\s+(?:direct|national|de\s+recrutement)"
-    r"|frais\s+de\s+(?:scolarite|concours|visa)|tls\s*contact|vfs|capago|timbre\s+fiscal"
-    r"|tresor\s+public|quittance|recu\s+officiel|gouv\.bj|\.gouv\.|\.gov\.)\b")
-
-
-def signaux_arnaque_offre(opp: dict) -> list:
-    """Rend la liste des signaux relevés dans une annonce, vide si rien.
-
-    On lit le titre, le résumé et la raison : tout ce qu'on s'apprête à MONTRER.
-    """
-    txt = rt._plie(" ".join(str(opp.get(k, "") or "") for k in
-                         ("titre", "resume", "raison", "description")))
-    if not txt or _LEGITIME.search(txt):
-        return []
-    return [nom for nom, motif in _SIGNAUX if motif.search(txt)]
 
 
 # Le message pré-rempli des liens /wa/ (voir web/_redirects) : « Bonjour NexMove 👋 (réf. src_…) ».
@@ -12417,11 +11999,6 @@ JSON: {{"intro":"","points":[{{"titre":"","detail":"","lien":""}}],"checklist":[
         msg += "\n" + cta
     return msg
 
-# Marqueurs de « trou » laissés par le LLM dans un document (placeholders non remplis).
-_PLACEHOLDER_RE = re.compile(
-    r"\[(?:[^\]]{0,40})\]|\{\{[^}]*\}\}|<[^>]{0,40}>|\bXXX+\b|\b(?:votre entreprise|nom du poste|insérer|à compléter|lorem ipsum)\b",
-    re.IGNORECASE)
-
 # Tournures d'IA / clichés creux qu'une BONNE lettre n'utilise pas (le prompt les interdit ;
 # ici on VÉRIFIE leur absence pour déclencher une relance si le modèle a triché).
 _LETTER_CLICHES = (
@@ -12838,229 +12415,6 @@ async def generate_documents(request: GenerateDocumentsRequest, _auth: bool = De
             "lettre_pdf_base64": pdf_to_b64(lm_buf), "lettre_filename": f"LM_{nom}.pdf",
             "generated_at": datetime.now(timezone.utc).isoformat()}
 
-# --- Préférences géographiques : distinguer les pays VISÉS des pays EXCLUS -----
-# Avant, « oublie la France » était pris à l'envers (le mot « france » était capté
-# comme cible par simple sous-chaîne). On reconnaît désormais la NÉGATION.
-# alias (ce que la personne tape) -> forme canonique
-_GEO_ALIASES = {
-    "france": "france", "benin": "benin", "bénin": "benin",
-    "canada": "canada", "allemagne": "allemagne", "germany": "allemagne",
-    "belgique": "belgique", "suisse": "suisse", "luxembourg": "luxembourg",
-    "maroc": "maroc", "tunisie": "tunisie", "algerie": "algerie", "algérie": "algerie",
-    "senegal": "senegal", "sénégal": "senegal", "togo": "togo", "ghana": "ghana",
-    "cote d'ivoire": "cote d'ivoire", "côte d'ivoire": "cote d'ivoire",
-    "ivoire": "cote d'ivoire", "nigeria": "nigeria", "nigéria": "nigeria",
-    "usa": "usa", "etats-unis": "usa", "états-unis": "usa", "amerique": "amerique",
-    "amérique": "amerique", "europe": "europe", "afrique": "afrique", "asie": "asie",
-    "royaume-uni": "royaume-uni", "angleterre": "royaume-uni", "uk": "royaume-uni",
-    "espagne": "espagne", "italie": "italie", "portugal": "portugal",
-    "pays-bas": "pays-bas", "hollande": "pays-bas", "bresil": "bresil", "brésil": "bresil",
-    "turquie": "turquie", "georgie": "georgie", "géorgie": "georgie",
-    "cedeao": "cedeao", "cédéao": "cedeao",
-}
-# Tous les autres pays, tirés du registre (23/12/2026). Avant, « oublie le Japon » n'excluait
-# rien : la table n'en connaissait que vingt. Les formes canoniques ci-dessus ne bougent pas,
-# elles sont déjà enregistrées dans des profils.
-for _iso in so.PAYS:
-    _noms = {a for x in so.alias_du_pays(_iso) for a in (x, so.plie(x))}
-    _canon = next((_GEO_ALIASES[a] for a in sorted(_noms) if a in _GEO_ALIASES), so.plie(so.nom_pays(_iso)))
-    for _a in _noms:
-        _GEO_ALIASES.setdefault(_a, _canon)
-# canonique -> alias à détecter dans un texte (pour filtrer les résultats)
-_GEO_CANON_ALIASES: dict = {}
-for _a, _c in _GEO_ALIASES.items():
-    _GEO_CANON_ALIASES.setdefault(_c, set()).add(_a)
-# déclencheurs de négation : ce qui SUIT est exclu (« oublie X », « sans X », « sauf X »…)
-_NEG_TRIGGERS = ("oubli", "sauf", "exclu", "hormis", "hors ", "à part", "a part",
-                 "autre que", "autres que", "sans ", "pas de ", "pas la ", "pas le ",
-                 "pas en ", "pas au ", "pas aux ", "évit", "evit", " ni ")
-_WORD_EDGE = "a-zàâäéèêëïîôöùûüç0-9"
-# Le plus long d'abord, et chaque lettre lue une seule fois : « Guinée-Bissau » n'est pas la
-# Guinée, « RD Congo » n'est pas le Congo.
-_GEO_RE = re.compile(rf"(?<![{_WORD_EDGE}])(" + "|".join(
-    re.escape(a) for a in sorted(_GEO_ALIASES, key=len, reverse=True)) + rf")(?![{_WORD_EDGE}])")
-
-def _geo_terms_in(text: str) -> set:
-    """Formes canoniques des lieux reconnus présents dans `text` (frontières de mot)."""
-    return {_GEO_ALIASES[m.group(1)] for m in _GEO_RE.finditer((text or "").lower())}
-
-def _parse_pays_prefs(text: str):
-    """Sépare les lieux VISÉS des lieux EXCLUS dans une phrase libre.
-    « en Afrique ou Europe, oublie la France et le Bénin »
-      -> inclus={afrique, europe}, exclus={france, benin}.
-    Retourne (inclus:set, exclus:set) en formes canoniques."""
-    low = (text or "").lower()
-    if not low.strip():
-        return set(), set()
-    neg_pos = min((low.find(t) for t in _NEG_TRIGGERS if t in low), default=-1)
-    if neg_pos < 0:
-        return _geo_terms_in(low), set()
-    inclus = _geo_terms_in(low[:neg_pos])
-    exclus = _geo_terms_in(low[neg_pos:])
-    inclus -= exclus   # un lieu explicitement exclu ne peut pas rester visé
-    return inclus, exclus
-
-def _result_pays_exclu(src: dict, exclus: set) -> bool:
-    """Vrai si un résultat web porte clairement sur un pays EXCLU (titre/url/extrait)."""
-    if not exclus:
-        return False
-    hay = f" {(src.get('title','') or '').lower()} {(src.get('url','') or '').lower()} " \
-          f"{(src.get('content','') or '')[:160].lower()} "
-    for canon in exclus:
-        for alias in _GEO_CANON_ALIASES.get(canon, {canon}):
-            if re.search(rf"(?<![{_WORD_EDGE}]){re.escape(alias)}(?![{_WORD_EDGE}])", hay):
-                return True
-    return False
-
-# ── ÉLIGIBILITÉ PAR NATIONALITÉ, posée le 20/12/2026 ──────────────────────────────────────
-# LE DÉFAUT. `nationalite` était demandée à l'utilisateur pendant l'onboarding et n'agissait
-# NULLE PART : treize occurrences dans le code, toutes dans la collecte, un schéma JSON, un
-# récapitulatif ou une chaîne de prompt. Aucune dans un tri ni dans un score. Pendant ce temps
-# `pays_exclus` — ce que l'utilisateur ne VEUT pas — était, lui, filtré de façon déterministe
-# par `_result_pays_exclu`. Autrement dit : on respectait rigoureusement « pas la France » et
-# pas du tout « je suis béninois, cette bourse est réservée aux Indiens ».
-#
-# CE QUE ÇA COÛTAIT, MESURÉ. 30 sources actives échantillonnées, 242 titres lus le 19/12 :
-# 14 titres (5,8 %) excluent explicitement un candidat béninois — « Commonwealth Youth Awards »
-# (le Bénin n'est pas membre du Commonwealth), « ELEVATE UNNATI Startup Grant (India) »,
-# « Essay Competition For Nigerians », « Bursary for South African Students ». Et c'est un
-# PLANCHER : on ne lit ici que le titre, l'URL et le début de l'extrait, alors qu'une
-# restriction de nationalité vit le plus souvent dans le corps de l'annonce.
-# `scripts/sonde-eligibilite.py` reproduit ce chiffre.
-#
-# POURQUOI ON EXCLUT ICI, ALORS QU'AILLEURS ON PRÉFÈRE AVERTIR. Une offre réservée à une autre
-# nationalité n'est pas « moins pertinente », elle est IMPOSSIBLE. La proposer, c'est faire
-# postuler dans le vide — le même tort que la source gelée de la v4.54. On exclut donc, mais
-# seulement sur des marques EXPLICITES, et jamais sans avoir cherché une marque d'inclusion.
-#
-# TROIS GARDE-FOUS, parce qu'une exclusion à tort cache une vraie opportunité :
-#   1. UNE MARQUE D'INCLUSION BAT UNE MARQUE DE RESTRICTION. « Scholarships for African
-#      Students, including Benin » contient « African » : on garde, quoi qu'il y ait d'autre.
-#   2. ON S'ABSTIENT QUAND ON NE SAIT PAS. Nationalité illisible, pays du candidat inconnu de
-#      nos tables : on ne filtre rien. On ne condamne pas une offre sur une mesure qu'on n'a
-#      pas pu faire — même règle que `flux_gele`.
-#   3. ON NE VIDE JAMAIS LE POOL. L'appelant garde la liste d'origine si le filtre a tout pris.
-
-# Pays membres du Commonwealth : « Commonwealth » n'est PAS une exclusion en soi — un Ghanéen
-# ou un Nigérian y est éligible, un Béninois non. Les 56 membres, depuis le 23/12/2026 : la
-# liste n'en portait que 19, et « Nigeria » y était écrit autrement que dans la table des
-# nationalités (« Nigéria »). Un Nigérian se voyait donc retirer les offres « for Nigerians ».
-# La comparaison se fait désormais sur le CODE du pays, jamais sur son orthographe.
-_COMMONWEALTH = frozenset(so.iso_du_nom(p) for p in (
-    "Afrique du Sud", "Botswana", "Cameroun", "Eswatini", "Gabon", "Gambie", "Ghana", "Kenya",
-    "Lesotho", "Malawi", "Maurice", "Mozambique", "Namibie", "Nigeria", "Ouganda", "Rwanda",
-    "Seychelles", "Sierra Leone", "Tanzanie", "Togo", "Zambie", "Bangladesh", "Brunei", "Inde",
-    "Malaisie", "Maldives", "Pakistan", "Singapour", "Sri Lanka", "Antigua-et-Barbuda", "Bahamas",
-    "Barbade", "Belize", "Canada", "Dominique", "Grenade", "Guyana", "Jamaïque", "Sainte-Lucie",
-    "Saint-Christophe-et-Niévès", "Saint-Vincent-et-les-Grenadines", "Trinité-et-Tobago", "Chypre",
-    "Malte", "Royaume-Uni", "Australie", "Fidji", "Kiribati", "Nauru", "Nouvelle-Zélande",
-    "Papouasie-Nouvelle-Guinée", "Samoa", "Îles Salomon", "Tonga", "Tuvalu", "Vanuatu",
-))
-
-# Ce que `so.pays_reserves` ne peut pas lire : un pays entre parenthèses, un groupe de pays.
-# Les nationalités, elles, viennent du registre. Jusqu'à la v4.74, cinq d'entre elles étaient aussi
-# écrites ici, chacune avec son motif : la même règle à deux endroits.
-# Les motifs sont volontairement étroits : on préfère laisser passer une offre restreinte
-# (l'utilisateur le verra sur la page) que bloquer une offre ouverte (il ne la verra jamais).
-_RESTRICTIONS_NATIONALITE: list[tuple[str, frozenset]] = [
-    (r"\(\s*india\s*\)", frozenset({"in"})), (r"\(\s*nigeria\s*\)", frozenset({"ng"})),
-    (r"\(\s*ghana\s*\)", frozenset({"gh"})), (r"\(\s*kenya\s*\)", frozenset({"ke"})),
-    (r"\bfor\s+(us|u\.s\.|american)\s+(students?|citizens?)\b|\bus\s+citizens\b", frozenset({"us"})),
-    (r"\beu\s+(nationals?|citizens?|students?)\b|\beuropean\s+union\s+nationals?\b", so.UNION_EUROPEENNE),
-    (r"\bcommonwealth\b", _COMMONWEALTH),
-]
-_UNE_RESTRICTION = re.compile("|".join(m for m, _ in _RESTRICTIONS_NATIONALITE))
-
-# Une marque d'INCLUSION : si elle est là, on ne filtre pas, quelle que soit la restriction
-# trouvée à côté. Le Bénin est africain, francophone, et pays en développement ; ces mots
-# ouvrent donc l'offre à un candidat béninois même si le titre nomme un autre pays ailleurs.
-# FUITE CORRIGÉE le 20/12/2026, trouvée en mesurant ce garde-fou contre lui-même : `\bafrican?\b`
-# matche « South African ». Trois offres sud-africaines étaient donc ÉPARGNÉES par la règle
-# d'inclusion alors qu'elles sont fermées à un Béninois (« Bursary for South African Students »).
-# Un garde-fou qui protège l'offre qu'il devait écarter est pire qu'une absence de garde-fou :
-# il donne la mesure pour faite. Les deux regards arrière sont de largeur fixe, seule forme que
-# le module `re` accepte.
-# RÉSERVE ÉCRITE : « East African », « Southern African » et « North African » excluent eux aussi
-# un Béninois (le Bénin est en Afrique de l'Ouest) et ne sont PAS traités. Les écrire
-# demanderait d'énumérer les pays de chaque région, et une liste fausse exclurait à tort —
-# on s'abstient plutôt que de deviner. À reprendre avec la liste sous la main.
-_INCLUSION_LARGE = (
-    r"\bworldwide\b|"
-    r"\bdeveloping\s+countr|\bsub-?saharan\b|\bfrancophon|\bwest\s+africa|\bafrique\b(?!\s+du\s+sud)|"
-    r"\bouverte?s?\s+a\s+tous\b|(?<!south )(?<!south-)\bafrican?\b|"
-    + so.OUVERT_A_TOUS
-)
-_UN_TITRE_ET_SON_SITE = re.compile(r"\s+[|–—-]\s+([^|–—]{3,60})$")
-
-
-def _sans_nom_du_site(titre: str, url: str) -> str:
-    """« Scholarships for Kenyans | Opportunities For Africans » : le nom du SITE n'ouvre rien à personne."""
-    m = _UN_TITRE_ET_SON_SITE.search(titre)
-    lettres = re.sub(r"[^a-z0-9]", "", so.plie(m.group(1))) if m else ""
-    return titre[:m.start()] if lettres and lettres in re.sub(r"[^a-z0-9]", "", _domain(url)) else titre
-
-
-def _restriction_de_nationalite(src: dict, pays_candidat: str) -> str:
-    """Nom de la restriction qui ferme cette offre au candidat, ou "" si elle lui reste ouverte.
-
-    Retourne "" (= on garde) dans TOUS les cas douteux : pays du candidat inconnu, marque
-    d'inclusion présente, aucune restriction explicite trouvée. Voir le bloc au-dessus.
-    """
-    # .strip() : « "   " » passait pour un pays connu et le filtre se mettait à exclure sur un
-    # champ vide. Trouvé par un test le 20/12/2026.
-    if not (pays_candidat or "").strip():
-        return ""                       # règle 2 : on ne sait pas, on ne filtre pas
-    iso = so.iso_du_nom(pays_candidat)
-    if not iso:
-        return ""                       # règle 2 encore : un pays illisible n'est pas une preuve
-    url, extrait = str(src.get("url") or ""), str(src.get("content") or src.get("resume") or "")
-    titre = _sans_nom_du_site(str(src.get("title") or src.get("titre") or ""), url)
-    hay = so.plie(f"{titre} | {url} | {extrait[:200]}")
-    # Les restrictions d'abord : elles sont rares, et la règle 1 n'a rien à dire sans elles. Dans
-    # l'autre ordre, trier six mille annonces coûtait deux fois plus cher.
-    ferme = ""
-    if _UNE_RESTRICTION.search(hay):
-        for motif, admis in _RESTRICTIONS_NATIONALITE:
-            if iso not in admis and (m := re.search(motif, hay)) and not so.RE_PAS_UNE_CONDITION.search(
-                    hay[max(0, m.start() - 70):m.end() + 60]):
-                ferme = _dit_ferme(admis, m.group(0))
-                break
-    if not ferme:
-        nommes, vu = so.pays_reserves(hay)
-        if not nommes and len(extrait) > 200:
-            hay = so.plie(extrait)      # la condition est souvent écrite plus bas
-            nommes, vu = so.pays_exiges(hay, corps=True)
-        if nommes and iso not in nommes:
-            ferme = _dit_ferme(nommes, vu)
-    return "" if ferme and re.search(_INCLUSION_LARGE, hay) else ferme      # règle 1
-
-
-def _dit_ferme(isos, vu: str) -> str:
-    # Le FRAGMENT qui a mordu fait partie du retour : sans lui, ni le journal de production ni la
-    # sonde ne peuvent dire POURQUOI une offre a été écartée, et on se retrouve à deviner si le
-    # filtre a vu « for South Africans » (une nationalité) ou « in South Africa » (un lieu, qui
-    # n'exclut personne). Posé le 20/12/2026 après avoir perdu du temps sur exactement cette question.
-    quoi = so.nom_pays(next(iter(isos))) if len(isos) == 1 else "un autre groupe de pays"
-    return f"{quoi} · sur « {vu.strip()} »"
-
-
-def _ouvertes_a(resultats: list, iso: str) -> list:
-    """Retire ce que la nationalité ferme. Une seule règle pour toutes les listes.
-
-    Elle ne vivait que dans la recherche d'offres : `/formations` et les conseils sur les écoles
-    servaient encore des programmes réservés à d'autres (24/12/2026). Si TOUT est fermé, on montre
-    quand même, en le disant : la personne peut vérifier, une liste vide clôt la conversation."""
-    nation = so.nom_pays(iso)
-    juges = [(r, _restriction_de_nationalite(r, nation)) for r in resultats or []]
-    gardes = [r for r, motif in juges if not motif]
-    if not gardes:
-        return [{**r, "_a_verifier": "Réservé à d'autres nationalités, d'après l'annonce : vérifie avant de postuler."}
-                for r, _ in juges]
-    for r, motif in [j for j in juges if j[1]][:5]:
-        logger.info(f"[eligibilite] écartée ({motif} ≠ {nation}) : {str(r.get('title') or r.get('titre') or '')[:70]}")
-    return gardes
-
-
 async def tavily_search(query: str, max_results: int = 7) -> list:
     if not TAVILY_API_KEY:
         return []
@@ -13192,52 +12546,6 @@ async def fetch_url_text(url: str) -> dict:
             logger.warning(f"[lien] parse {_domain(cur)}: {type(e).__name__}")
             return {"ok": False, "reason": "illisible"}
     return {"ok": False, "reason": "trop de redirections"}
-
-_DATE_DE_PAGE = re.compile(
-    r"""(?:article:(?:published|modified)_time["']\s+content=|"date(?:Published|Modified)"\s*:)\s*["'](20\d\d-\d\d-\d\d)""")
-
-
-def _date_de_la_page(html: str) -> str:
-    """Dernière date que la page déclare pour elle-même (publication ou mise à jour), "" sinon."""
-    return max(_DATE_DE_PAGE.findall(html or ""), default="")
-
-
-# ══ UN APPEL CLOS N'EST PAS UNE OPPORTUNITÉ (v4.71) ═════════════════════════════════════════
-# Le 24/12/2026, `/formations cybersécurité` a proposé deux appels d'avril 2025, dont un présenté
-# comme « ouvert ». La recherche web ne donne qu'un extrait, sans date : il faut ouvrir la page.
-_APPEL = re.compile(
-    r"appels?\s+(?:à|a|aux?)\s+(?:candidature|projet|participa)|candidatures?\b|recrut(?:e|ement)\b|"
-    r"call\s+for\s+(?:applic|partic|propos)|\bapply\b|\bappli?cations?\s+open|inscriptions?\s+ouvertes?", re.I)
-_PAGE_ANCIENNE = 180          # jours : au-delà, un appel est clos et le reste demande vérification
-_DELAI_LECTURE_PAGE = 6.0     # secondes, pour toutes les pages à la fois : la personne attend
-
-
-def _etat_de_lannonce(titre: str, extrait: str, page: dict, jour: date) -> str:
-    """"clos", "" (rien à signaler), ou la phrase à montrer quand on ne peut pas trancher.
-
-    « Clos » demande une preuve : une date limite passée, ou un appel à candidatures vieux de six
-    mois. Une école garde la même page pendant des années : son âge seul n'efface rien.
-    """
-    appel = bool(_APPEL.search(titre or ""))
-    try:
-        ecrit_le = date.fromisoformat(page.get("date") or "")
-    except ValueError:
-        ecrit_le = None
-    lu = f"{extrait or ''}\n{page.get('corps') or ''}"
-    fin = _echeance_du_corps(titre, lu, ecrit_le)
-    if (fin and fin < jour.isoformat()) or (appel and _deadline_is_past(titre, jour)):
-        return "clos"
-    if fin:
-        return ""
-    if ecrit_le and (jour - ecrit_le).days > _PAGE_ANCIENNE:
-        return "clos" if appel else (
-            f"Page datée du {_date_fr_courte(ecrit_le.isoformat())} : vérifie que c'est encore ouvert.")
-    if appel and not page.get("ok"):
-        return "Je n'ai pas pu ouvrir la page : vérifie que l'appel est encore ouvert."
-    if appel and not ecrit_le:
-        return "Date limite non trouvée : vérifie que l'appel est encore ouvert."
-    return ""
-
 
 async def _sans_les_clos(resultats: list, iso: str = "") -> list:
     """Retire les annonces closes et pose `_a_verifier` sur celles qu'on ne peut pas trancher.
@@ -13728,10 +13036,6 @@ async def ingest_structured() -> int:
     total += await ingest_euraxess()
     return total
 
-def _domain(url):
-    d = re.sub(r"^https?://(www\.)?", "", str(url or "")).split("/")[0]
-    return d[:40]
-
 # ══ VÉRIFICATION DES LIENS PRODUITS PAR L'IA (v4.06) ════════════════════════════════════════
 # Le modèle reçoit des sources web et doit en reprendre les URL. Rien ne l'y obligeait : une
 # consigne dans l'invite n'est pas un garde-fou. Un lien plausible mais inventé envoyé à
@@ -13802,50 +13106,6 @@ def _domaines_des_sources(grounded) -> set:
             out.add(d)
     return out
 
-# ── Ne jamais envoyer quelqu'un vers une porte fermée ────────────────────────────────────
-# Constat du 12/12/2026, capture du Propriétaire : le « Conseil » du modèle disait « Explore
-# les sites JobBénin, Emploibenin.com et ReliefWeb ». Or jobbenin.com et emploibenin.com
-# sont EXACTEMENT les deux sites mesurés la veille comme inutilisables (403 pour l'un, liste
-# rendue en JavaScript pour l'autre). Les liens sont vérifiés depuis longtemps ; les noms de
-# sites cités EN CLAIR, eux, ne l'étaient pas — ils passaient donc tels quels.
-#
-# Cette liste est le reflet des refus mesurés au-dessus de SOURCE_CATALOG. Quand un site
-# redevient exploitable, on le retire des DEUX endroits.
-_SITES_MORTS = (
-    # Raison CORRIGÉE le 18/12/2026 : ce n'était pas le JavaScript. Ouvert dans un navigateur
-    # sans tête, le site se rend entièrement — 66 liens — et ne contient AUCUNE offre, dans
-    # aucune catégorie. Il répond en plus 403 à toute lecture automatique depuis ce jour-là.
-    "jobbenin",          # site vivant qui ne publie aucune offre · http 403
-    "emploibenin.com",   # http 403
-    # « jobivoire » RETIRÉ le 18/12/2026, des deux endroits comme le dit la note ci-dessus :
-    # il est désormais déclaré au catalogue, par son plan du site. C'était un refus exact sur
-    # sa page de liste, levé par une mesure — pas par un oubli.
-    "anpe.bj",           # http 503
-    "emploibougebenin",  # pas d'offre individuelle
-    "optioncarriere",    # pas d'offre individuelle
-    "beninformations",   # pas d'offre individuelle
-)
-# Attention en relisant : « emploisbenin.bj » et « jobsbenin.org » sont VIVANTS et déclarés
-# dans le catalogue. Le pli ci-dessous ne les attrape pas (« emploisbenin » ne contient pas
-# « emploibenin », « jobsbenin » ne contient pas « jobbenin ») — c'est volontaire et vérifié
-# par un test.
-
-
-def _sans_sites_morts(texte: str) -> str:
-    """Retire les PHRASES qui recommandent un site mesuré comme inutilisable.
-
-    On coupe la phrase entière, pas seulement le nom : « Explore les sites X, Y et Z »
-    amputé de X donnerait une phrase bancale. Si tout tombe, on rend '' et l'appelant
-    n'affiche aucun conseil — mieux vaut rien qu'une mauvaise adresse.
-    """
-    t = str(texte or "").strip()
-    if not t:
-        return ""
-    phrases = re.split(r"(?<=[.!?])\s+", t)
-    gardees = [ph for ph in phrases
-               if not any(m in rt._plie(ph).replace(" ", "") for m in _SITES_MORTS)]
-    return " ".join(gardees).strip()
-
 def _lien_verifie(url: str, grounded=None, urls_sources=None) -> str:
     """Renvoie un lien sûr, ou '' s'il n'est pas vérifiable. Ne renvoie JAMAIS un chemin inventé."""
     url = str(url or "").strip().strip(".,;)")
@@ -13893,246 +13153,6 @@ def _offer_link(lien: str, channel: str = "telegram") -> str:
         return f"👉 [Voir l'offre]({lien})"
     return f"👉 {lien}"
 
-# ══════════════════════════════════════════════════════════════════════════════════════════
-# UNE PAGE DE LISTE N'EST PAS UNE OFFRE · posé le 16/12/2026
-#
-# Le même échange a montré ceci, noté 73/100 et présenté comme une opportunité :
-#   « Bourses d'études et opportunités au Bénin | Page 2 sur 117 | Greatyop »
-# et ceci, noté 81/100 : « Offres d'emploi au Bénin - JOBS BÉNIN » — l'accueil d'un job board.
-#
-# C'est le piège que j'avais relevé en sondant les 28 sites : les liens extraits étaient des
-# CATÉGORIES, pas des offres. Il revenait ici par un autre chemin — la recherche web.
-#
-# Ce qu'une page de liste fait vivre à la personne : elle lit « 81/100 · correspond à ton
-# profil », elle clique, et elle tombe sur un moteur de recherche. On lui a fait croire qu'on
-# avait trouvé quelque chose pour elle. C'est pire que de ne rien trouver.
-#
-# On NE SUPPRIME PAS : on arrête de mentir sur ce que c'est. La page reste utile à explorer,
-# elle est juste annoncée pour ce qu'elle est, et elle ne porte plus de note de correspondance
-# — on ne peut pas noter l'adéquation d'un sommaire à un profil.
-# ══════════════════════════════════════════════════════════════════════════════════════════
-_PAGINATION_RE = re.compile(r"\bpage\s*\d+\s*(?:sur|/|of|de)\s*\d+\b|\bpage\s*\d+\s*$", re.I)
-# Un seul segment, générique : c'est une rubrique, pas une annonce.
-_RUBRIQUES = frozenset("""
-offre offres emploi emplois job jobs recrutement recrutements annonce annonces
-bourse bourses scholarship scholarships opportunite opportunites opportunity opportunities
-formation formations stage stages concours categorie categories category tag tags
-search recherche rechercher resultats results accueil home index actualites news blog
-""".split())
-
-
-def _mentionne_le_sujet(sujet: str, mots_cles, titre: str, contenu: str = "") -> bool:
-    """Ce résultat parle-t-il de ce qu'on a demandé ?
-
-    Posé le 16/12/2026, sur le constat du Propriétaire : « le score note la qualité de la
-    source, pas l'adéquation à la demande — donc il rassure à tort ». Un poste de
-    dessinateur-projeteur BIM affiché 76/100 pour une demande devops, c'est un chiffre qui
-    ment, et il ment dans le sens le plus coûteux : il rassure.
-
-    On ne jette rien. On retire seulement le droit de porter une note de correspondance à ce
-    qui ne mentionne pas le sujet. Un résultat sans note reste visible ; un résultat noté 76
-    dit « j'ai vérifié que ça te va », et ce n'était pas vrai.
-
-    Volontairement LEXICAL, et c'est un choix assumé : on peut le mesurer ici, sans clé ni
-    modèle. Un intitulé hors lexique (« Ingénieur Cloud & CI/CD » pour du devops) perd sa note :
-    mieux vaut une note en moins sur un bon résultat qu'une fausse promesse sur un mauvais.
-
-    Depuis la v4.74 il lit les deux langues, avec le lexique qui trie déjà le pool : « Logistics
-    Assistant » portait la mention « ne parle pas de logistique ».
-    """
-    mots = pertinence.termes([sujet, *(mots_cles or [])])
-    if any(m.force(so.plie(titre), so.plie(contenu)) >= 0.45 for m in mots):
-        return True
-    def _nu(x):
-        return re.sub(r"[^a-z0-9]+", "", rt._plie(str(x or "")))
-    # `_nu` retire déjà tout ce qui n'est pas alphanumérique : pas de séparateur à ajouter.
-    foin = _nu(titre) + _nu(contenu)
-    for mot in [sujet] + list(mots_cles or []):
-        m = _nu(mot)
-        if len(m) >= 4 and m in foin:
-            return True
-    return False
-
-
-def _est_page_de_liste(titre: str, url: str) -> bool:
-    """Vrai si ce lien est un SOMMAIRE (accueil, rubrique, pagination) et non une annonce.
-
-    Trois signes, chacun constaté sur un cas réel du 16/12/2026 :
-      · le titre annonce une pagination (« Page 2 sur 117 ») ;
-      · l'URL porte /page/2 ;
-      · le chemin est vide (accueil) ou tient en un seul segment générique sans identifiant.
-
-    Conservateur : au moindre identifiant (un nombre, une suite de mots) on considère que
-    c'est une offre. Se tromper dans ce sens ne coûte qu'une mention en moins ; se tromper
-    dans l'autre fait cliquer quelqu'un sur un moteur de recherche en lui promettant un poste.
-    """
-    t = str(titre or "")
-    if _PAGINATION_RE.search(t):
-        return True
-    try:
-        chemin = urlparse(str(url or "")).path
-    except Exception:
-        chemin = str(url or "")
-    segs = [x for x in chemin.split("/") if x]
-    if any(re.fullmatch(r"page", x, re.I) for x in segs):
-        return True
-    if not segs:                       # racine du site : un accueil n'est jamais une offre
-        return True
-    if len(segs) == 1:
-        seul = rt._plie(re.sub(r"\.(html?|php|aspx?)$", "", segs[0]))
-        # « /offres » est une rubrique ; « /offre-de-stage-logistique-2026 » est une annonce.
-        if seul in _RUBRIQUES or (seul.isalpha() and len(seul) <= 12 and "-" not in segs[0]):
-            return True
-    return False
-
-
-def _url_specificity(url: str) -> int:
-    """Heuristique : plus une URL a de segments de chemin et de chiffres (id d'offre),
-    plus elle est 'spécifique' (une offre précise) plutôt qu'une page de recherche."""
-    try:
-        path = urlparse(url).path
-    except Exception:
-        path = str(url or "")
-    segs = [s for s in path.split("/") if s]
-    score = len(segs) * 2 + sum(1 for s in segs if any(c.isdigit() for c in s)) * 3
-    if any(k in url.lower() for k in ("/search", "?q=", "/recherche", "/jobs?", "/emploi-", "/offres?")):
-        score -= 4   # ressemble à une page de recherche générique
-    return score
-
-# Indicatif téléphonique -> pays : le numéro WhatsApp révèle où vit la personne, sans rien lui
-# demander. Tiré du registre depuis le 23/12/2026 (l'ancienne table rangeait la Guinée-Bissau
-# en Guinée et la RD Congo au Congo). « 1 » est partagé par toute l'Amérique du Nord : on garde
-# le Canada, première destination de notre public, et on le sait approximatif.
-_PHONE_CC = {**{p["indicatif"]: p["nom"] for p in so.PAYS.values() if p["indicatif"]}, "1": "Canada"}
-
-def _pays_from_phone(number: str) -> str:
-    """Déduit le pays à partir d'un numéro international (ex. WhatsApp 22962… -> Bénin), ou de
-    l'identifiant que WhatsApp donne quand le numéro est caché (« BJ.1349… »)."""
-    if m := re.match(r"([A-Z]{2})\.", str(number or "")):
-        return so.nom_pays(m[1].lower())
-    d = re.sub(r"\D", "", str(number or ""))
-    if d.startswith("00"):
-        d = d[2:]
-    for ln in (3, 2, 1):
-        if len(d) > ln and d[:ln] in _PHONE_CC:
-            return _PHONE_CC[d[:ln]]
-    return ""
-
-def _pays_from_nat(nat: str) -> str:
-    """« béninoise », « je suis togolais » -> nom du pays, "" si illisible."""
-    return so.nom_pays(so.iso_nationalite(nat))
-
-
-def _residence(profil: dict, user_id: str = "", channel: str = "") -> str:
-    """Code ISO du pays où la personne VIT, "" si rien ne le dit.
-
-    Du plus sûr au moins sûr : l'indicatif de son numéro, l'adresse de son CV, le téléphone de
-    son CV. La nationalité n'y est pas : un Camerounais de Dakar cherche d'abord à Dakar.
-    """
-    ident = (profil or {}).get("identite") or {}
-    ident = ident if isinstance(ident, dict) else {}
-    # L'identifiant Messenger est un numéro interne de Facebook, pas un téléphone : lu comme un
-    # indicatif, il plaçait la personne en Inde ou au Congo, et triait ses bourses là-dessus.
-    vit = so.iso_du_nom(_pays_from_phone(user_id)) if channel == "whatsapp" else ""
-    if not vit:
-        vit = (so.pays_dans(str(ident.get("localisation") or ""), phrase=False) or [""])[0]
-    tel = str(ident.get("telephone") or "").strip()
-    if not vit and tel.startswith(("+", "00")):          # sans indicatif, un numéro ne dit rien
-        vit = so.iso_du_nom(_pays_from_phone(tel))
-    return vit
-
-
-def _candidat(profil: dict, user_id: str = "", channel: str = "", demande: str = "") -> dict:
-    """Ce que le profil PROUVE, sous la forme que les règles d'accès attendent.
-
-    Un champ absent reste absent : les règles s'abstiennent au lieu de supposer. Jusqu'à la
-    v4.65, une personne qui n'avait rien dit était comptée béninoise : une Haïtienne sur
-    Telegram perdait les bourses ouvertes à Haïti et recevait celles réservées au Bénin.
-    """
-    prefs = (profil or {}).get("preferences") or {}
-    vit = _residence(profil, user_id, channel)
-    iso = so.iso_nationalite(prefs.get("nationalite") or "") or vit
-    niveau = so.plie(prefs.get("niveau") or "")
-    diplomes = " ".join(str(f.get("diplome") or "") for f in (profil or {}).get("formation") or []
-                        if isinstance(f, dict))
-    return {"iso": iso, "residence": vit or iso,
-            "niveaux": so.niveaux_vises(f"{diplomes} {niveau}", demande),
-            "annees_max": 2 if "debut" in niveau else 7 if "intermed" in niveau else None}
-
-
-def _langues_du_profil(profil: dict) -> set:
-    prefs = (profil or {}).get("preferences") or {}
-    langues = ((profil or {}).get("identite") or {}).get("langues") or ""
-    return pertinence.langues_lues(prefs.get("langues_opportunite") or "", str(langues))
-
-# Portails d'emploi LOCAUX réels (vérifiés) par pays · pour ancrer la veille locale sans flux RSS.
-# Complétable via env LOCAL_SOURCES_EXTRA_<PAYS> (ex. LOCAL_SOURCES_EXTRA_BENIN=site1.com,site2.com).
-LOCAL_JOB_SOURCES = {
-    "Bénin": ["emploibenin.com", "jobbenin.com", "offresdemplois.bj", "talentsplusafrique.com",
-              "afriqueemplois.com/bj", "goafricaonline.com/bj/emploi", "bj.coinafrique.com",
-              "emploibougebenin.com", "emploi.bsmgroupe.com", "setondji.org", "cadreannonces.com",
-              "matchworks.app", "beninformations.bj", "optioncarriere.bj", "jobartis.com",
-              "emploi-pipeline.gouv.bj", "gouv.bj (offres publiques)"],
-    "Côte d'Ivoire": ["emploi.ci", "educarriere.ci", "emploi.educarriere.ci", "novojob.com",
-                      "novajobs.ci", "toumodi-jobs.com", "goafricaonline.com/ci/emploi"],
-    "Sénégal": ["emploisenegal.com", "novojob.com", "senjob.com", "emploi.educarriere.sn",
-                "emploi.gouv.sn", "goafricaonline.com/sn/emploi"],
-    "Togo": ["emploitogo.info", "togocarriere.com"],
-    "Burkina Faso": ["emploiburkina.com", "burkinajob.com"],
-    "Cameroun": ["minajobs.net", "emploicamer.net", "jobinfocamer.com", "emploi.cm",
-                 "jobinfocameroun.com", "recrutement.cameroun247.com"],
-    "Mali": ["malipages.com", "novojob.com"],
-    "Niger": ["nigeremploi.com"],
-    # Voisins (diaspora / mobilité régionale)
-    "Ghana": ["jobberman.com.gh", "ghanajob.com"],
-    "Nigéria": ["jobberman.com", "myjobmag.com", "hotnigerianjobs.com"],
-}
-# Sources régionales / panafricaines + grandes plateformes (servent tous les pays d'Afrique de l'Ouest).
-_REGIONAL_JOB_SOURCES = ["Jooble (fr.jooble.org)", "Novojob", "Talent2Africa", "AfricaWork",
-                         "ReliefWeb (ONG/humanitaire)", "emploihumanitaire.org", "humanitairehub.com",
-                         "pageshumanitaires.com", "Emploi.org", "goafricaonline.com",
-                         "Indeed (fr.indeed.com)", "LinkedIn (linkedin.com/jobs)", "Jobberman", "Glassdoor"]
-
-# Portails d'OPPORTUNITÉS / BOURSES panafricains & francophones (agrégateurs réels, ciblés via site:).
-# Comblent l'angle mort des bourses LOCALES (au-delà de Campus France / DAAD / Erasmus).
-_AFRICA_OPP_SITES = ["greatyop.com", "opportunitiesforafricans.com", "opportunitiesforyouths.com",
-                     "opportunitydesk.org", "afterschoolafrica.com", "youthop.com", "heysuccess.com",
-                     "campusbourses.campusfrance.org", "leboursier.net", "scholarshipsforafricans.com",
-                     "bourses-etudes-africains.info", "opportunitiescircle.com", "fundsforngos.org",
-                     "2ie-edu.org", "mladiinfo.eu", "campusfrance.org"]
-_AFRICA_OPP_LABELS = ["GreatYop", "Opportunities For Africans", "Opportunity Desk",
-                      "After School Africa", "Youth Opportunities", "CampusBourses (Campus France)",
-                      "Le Boursier", "Scholarships For Africans"]
-
-_ACCENTS = str.maketrans("àâäéèêëïîôöùûüçÀÂÄÉÈÊËÏÎÔÖÙÛÜÇ", "aaaeeeeiioouuucAAAEEEEIIOOUUUC")
-
-def _env_key(pays: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]", "_", str(pays or "").translate(_ACCENTS)).upper()
-
-def _sites_locaux(pays: str) -> list:
-    """Sites d'emploi d'un pays : la table vérifiée à la main, sinon ses portails d'État et les
-    sites du catalogue qui le servent. Dix pays avaient une réponse ; tous les autres, aucune."""
-    if pays in LOCAL_JOB_SOURCES:
-        return list(LOCAL_JOB_SOURCES[pays])
-    iso = so.iso_du_nom(pays)
-    if not iso:
-        return []
-    urls = [s["url"] for s in catalogue.SOURCE_CATALOG if s.get("pays") == iso and s["type"] == "emploi"] \
-        + [p["url"] for p in so.portails(iso, "emploi")]
-    return list(dict.fromkeys(_domain(u) for u in urls))
-
-
-def _local_sources_txt(pays: str) -> str:
-    """Snippet de prompt : liste des portails locaux réels à privilégier pour la veille locale."""
-    locales = _sites_locaux(pays)
-    extra = os.getenv("LOCAL_SOURCES_EXTRA_" + _env_key(pays), "")
-    locales += [s.strip() for s in extra.split(",") if s.strip()]
-    src = locales + _REGIONAL_JOB_SOURCES
-    if not src:
-        return ""
-    return ("PORTAILS LOCAUX RÉELS à privilégier (cite des offres concrètes issues de ces sources quand "
-            "c'est pertinent, avec le lien du portail) : " + ", ".join(src) + ".\n")
-
 _STOP_SIG = {"pour", "avec", "dans", "les", "des", "une", "chez", "sur", "the", "and",
              "for", "master", "bourse", "offre", "emploi", "stage", "junior", "senior"}
 
@@ -14168,291 +13188,6 @@ def _attach_feedback(session, opps, hors_sujet: bool = False):
         session["last_offers"] = lo
         session["_feedback_kb"] = kb
 
-# Portails RÉELS, utilisés UNIQUEMENT en repli quand la recherche ne rend rien.
-# Objectif : ne jamais inventer d'opportunité, orienter vers une source officielle.
-# Depuis le 23/12/2026 ils dépendent du PAYS demandé. Avant, « bourse en Turquie » et « bourse au
-# Japon » recevaient la même liste (France, Allemagne, Royaume-Uni), et la liste des emplois,
-# annoncée « officielle », se composait de LinkedIn, Indeed et Jobberman.
-def _portail(p: dict, typ: str) -> dict:
-    return {"titre": p["titre"], "url": p["url"], "type": typ, "organisation": _domain(p["url"]),
-            "confiance": "officiel", "score_composite": 0, "_portail": True,
-            "raison": "Portail officiel à consulter directement."}
-
-
-_REAL_SCHOLARSHIP_PORTALS = [
-    *[_portail(p, "bourse") for p in reversed(so.portails("fr", "etudes"))],
-    {**_portail({"titre": "Erasmus Mundus · masters conjoints (bourse complète)",
-                 "url": "https://www.eacea.ec.europa.eu/scholarships/erasmus-mundus-catalogue_en"}, "bourse")},
-    *[_portail(p, "bourse") for i in ("de", "ca") for p in so.portails(i, "etudes")],
-]
-_REAL_JOB_PORTALS = [
-    _portail({"titre": "ReliefWeb Jobs (ONG et humanitaire, ONU)", "url": "https://reliefweb.int/jobs"}, "emploi"),
-    *[_portail(o, "emploi") for o in so.ORGANISMES if o["besoin"] == "emploi"],
-]
-
-
-def _portails_de_repli(bourse: bool, vises: list, residence: str, limite: int = 6) -> list:
-    """Portails du pays demandé, puis du pays où la personne vit, puis les généraux."""
-    besoin, typ = ("etudes", "bourse") if bourse else ("emploi", "emploi")
-    out = []
-    for iso in list(vises)[:3] + ([residence] if residence and residence not in vises else []):
-        out += [_portail(p, typ) for p in so.portails(iso, besoin)[:3]]
-    if bourse:
-        out += [_portail(o, typ) for o in so.ORGANISMES if o["besoin"] == "etudes"][:0 if vises else 2]
-    vus, uniques = set(), []
-    for p in out + (_REAL_SCHOLARSHIP_PORTALS if bourse else _REAL_JOB_PORTALS):
-        if p["url"] not in vus:
-            vus.add(p["url"]); uniques.append(p)
-    return [dict(p) for p in uniques[:limite]]
-
-# Nombre de requêtes web PARALLÈLES par tier (free 2, premium 3, pro 4, vip 5, admin = max).
-_TIER_QUERIES = {"free": 2, "premium": 3, "pro": 4, "vip": 5, "admin": 8}
-_TIER_CONC = {"free": 2, "premium": 3, "pro": 4, "vip": 6, "admin": 8}
-
-# ══════════════════════════════════════════════════════════════════════════════════════════
-# CE QUE LA PERSONNE DEMANDE DOIT PILOTER LA RECHERCHE · posé le 16/12/2026
-#
-# Défaut constaté en production, sur un vrai besoin. Le Propriétaire a écrit :
-#   « J'ai quelqu'un qui a des notions en DEVOPS qui quitte Lomé pour s'installer à Cotonou,
-#     quelles opportunités il peut avoir actuellement ? »
-# Le bot a renvoyé une page d'accueil de job board, une offre de dessinateur BIM, et la
-# « page 2 sur 117 » d'un site de bourses — notées 81, 76 et 73 sur 100.
-#
-# La cause, reproduite : `_profil_search_terms` ne lisait QUE le profil enregistré. La phrase
-# tapée servait au pays, au type et au télétravail — jamais au SUJET. Profil vide, le domaine
-# tombait sur la chaîne littérale « opportunités », et la requête envoyée au web était :
-#       « opportunités Bénin 2026 candidature »
-# Les trois résultats sont exactement ce que cette requête retourne. Le mot « devops » n'a
-# jamais été cherché. Le bot l'a d'ailleurs reconnu quand on l'a interrogé — mais APRÈS, et
-# seulement parce qu'on lui a demandé.
-#
-# Ce qu'on en retient, et qui dépasse ce cas : quand quelqu'un prend la peine d'écrire ce
-# qu'il veut, c'est CE QU'IL ÉCRIT qui compte, pas ce qu'on sait déjà de lui. Un profil
-# enregistré décrit son passé ; sa phrase décrit son besoin d'aujourd'hui — et parfois le
-# besoin de quelqu'un d'autre.
-# ══════════════════════════════════════════════════════════════════════════════════════════
-
-# Mots qui ENCADRENT une demande sans jamais la décrire : on les retire avant de chercher le
-# sujet. Liste bâtie sur des phrases réelles, pas sur une intuition de grammaire.
-_CADRE_DEMANDE = frozenset("""
-quel quels quelle quelles quoi comment pourquoi combien ou est-ce esce
-j ai jai nous on tu te toi il elle lui ils elles se me moi mon ma mes son sa ses leur leurs
-ton ta tes notre nos votre vos ce cet cette ces un une des du de la le les d l au aux
-quelquun quelque personne gens ami amie amis copain copine frere soeur cousin cousine
-collegue connaissance voisin fils fille femme mari epoux epouse parent parents
-notion notions connaissance connaissances niveau base bases peu bases rudiments
-avoir eu peut peux peuvent veut veux veulent souhaite souhaites cherche cherches cherchent
-chercher trouver trouve besoin aimerait aimerais voudrais voudrait doit dois
-quitte quitter part partir partent installe installer installant deplace demenage
-vient venir arrive arriver reste rester vit habite habiter aller travailler travaille bosser vivre
-montre montrer envoie envoyer donne donner prends prendre dire dit dis vite rapidement urgent urgence asap
-recrute recruter ans age mois jour jours semaine chaque quand nouvelle nouvelles nouveau nouveaux autres rien
-looking for the and with from want need job please am
-est sont etre etait suis es sommes etes fait faire fais font
-actuellement maintenant aujourdhui bientot moment present deja encore toujours
-opportunite opportunites offre offres emploi emplois job jobs poste postes travail boulot
-formation formations bourse bourses stage stages concours alternance apprentissage
-possibilite possibilites chose choses truc trucs
-pour avec sans dans sur sous vers chez par en et ou mais donc or ni car que qui dont si
-plus moins tres bien mal bon bonne grand petit autre autres meme
-merci stp svp salut bonjour bonsoir coucou hello
-""".split())
-
-# Les lieux sont traités par la logique « pays » : ils ne doivent pas devenir le SUJET.
-_LIEUX_CONNUS = frozenset(list(_ZONE_FCFA) + list(_ZONE_CAD) + list(_ZONE_EURO))
-
-
-def _sujet_de_la_demande(texte: str) -> tuple:
-    """Extrait (domaine, mots-clés) de la PHRASE tapée. Rend ('', []) si elle ne dit rien.
-
-    Règle : on retire l'encadrement (qui parle, pour qui, quand, où) et il reste le sujet.
-    Un métier connu l'emporte comme domaine ; sinon c'est le premier mot porteur restant.
-
-    Conservateur par construction : quand rien de sûr ne reste, on rend ('', []) et l'appelant
-    retombe sur le profil. On ne remplace jamais une information par une devinette.
-    """
-    brut = str(texte or "")
-    if not brut.strip():
-        return "", []
-    mots = []
-    for m in re.split(r"[^0-9A-Za-zÀ-ÿ+#'\-]+", so.retire_lieux(brut)):
-        # Élision : « j'ai » -> « ai », « s'installer » -> « installer », « qu'il » -> « il ».
-        # Sans ça, « J'ai » survivait en un seul mot, échappait à la liste d'encadrement, et
-        # devenait le SUJET de la recherche. Constaté en mesurant, le 16/12/2026.
-        m = re.sub(r"^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|quoiqu)'", "", m, flags=re.I)
-        m = m.strip("'-")
-        if len(m) < 3:
-            continue
-        plie = rt._plie(m)
-        # « quelqu'un » n'est pas une élision (« qu' » n'est pas en tête) : il traverse le
-        # découpage entier. On compare donc sans apostrophe, la liste étant écrite ainsi.
-        plie_cmp = plie.replace("'", "")
-        if not plie or plie_cmp in _CADRE_DEMANDE or plie_cmp in _LIEUX_CONNUS:
-            continue
-        if plie.isdigit():
-            continue
-        if plie_cmp not in [rt._plie(x).replace("'", "") for x in mots]:
-            mots.append(m)
-    # L'expression entière d'abord : « sage femme » se cherchait « sage » et ramenait un logiciel de
-    # comptabilité, « public health » se cherchait « public » (conversations rejouées, 24/12/2026).
-    dits = [x.strip() for x in accueil.lire(brut).get("domaine", "").split(",") if x.strip()]
-    if dits:
-        deja = " ".join(rt._plie(d) for d in dits)
-        return dits[0], (dits + [m for m in mots if rt._plie(m) not in deja])[:6]
-    if not mots:
-        return "", []
-    # Un métier reconnu passe devant : c'est le mot qui décrit le mieux ce qu'on cherche.
-    metier = next((m for m in mots if rt._plie(m) in _METIERS_ET_DOMAINES), "")
-    domaine = metier or mots[0]
-    # Le domaine en tête, puis le reste : la requête la plus utile commence par le sujet.
-    kws = [domaine] + [m for m in mots if m != domaine]
-    return domaine, kws[:6]
-
-
-def _profil_search_terms(profil: dict, demande: str = "") -> dict:
-    """Dérive les termes de recherche. La PHRASE TAPÉE l'emporte sur le profil enregistré.
-
-    Pourquoi dans cet ordre : le profil décrit le passé de la personne, sa phrase décrit son
-    besoin d'aujourd'hui — et parfois celui de quelqu'un d'autre (« j'ai un ami qui… »). Quand
-    elle a pris la peine d'écrire ce qu'elle veut, chercher autre chose est une faute.
-    Voir le bloc au-dessus : le 16/12/2026, « devops » n'est jamais entré dans la recherche.
-    """
-    _dom_dem, _kw_dem = _sujet_de_la_demande(demande)
-    if _dom_dem:
-        return {"domaine": _dom_dem, "keywords": _kw_dem, "mots_list": _kw_dem,
-                "_source": "demande"}
-    prefs = (profil.get("preferences") or {})
-    mots = prefs.get("mots_cles") or ""
-    mots_list = [m.strip() for m in re.split(r"[,/;]| et ", mots) if m.strip()] \
-        if mots and mots.lower() not in ("tous", "aucun", "aucune", "-", "") else []
-    exp = profil.get("experience") or []
-    last_poste = (exp[0].get("poste", "") if exp and isinstance(exp[0], dict) else "")
-    comp = (profil.get("competences", {}).get("techniques", []) +
-            profil.get("competences", {}).get("securite", []))[:6]
-    form_dom = next((f.get("domaine", "") for f in (profil.get("formation") or []) if f.get("domaine")), "")
-    # Priorité : mots-clés visés > dernier poste > domaine de formation > résumé.
-    domaine = (mots_list[0] if mots_list else "") or last_poste or form_dom \
-        or (str(profil.get("resume_profil", ""))[:50]) or "opportunités"
-    # RECONVERSION CONFIRMÉE (la personne a répondu à la question d'orientation) : on NE rajoute PAS
-    # les compétences/poste de l'ancien domaine — sinon on ressort des offres du passé (ex. profil dev
-    # qui vise la finance → pas d'offres de développeur). On se fie au flag EXPLICITE, pas à une
-    # heuristique de tokens (qui confondrait un simple écart de vocabulaire avec une reconversion).
-    reconv = bool(mots_list) and bool((profil.get("profil_plus") or {}).get("reconversion_active"))
-    if reconv:
-        kw = list(dict.fromkeys([m for m in mots_list if m.strip()]))[:6]
-    else:
-        kw = []
-        for x in (mots_list + [last_poste, form_dom] + list(comp)):
-            x = (x or "").strip()
-            if x and x.lower() not in [k.lower() for k in kw]:
-                kw.append(x)
-    return {"domaine": domaine, "keywords": kw[:6], "mots_list": mots_list,
-            "_source": "profil"}
-
-def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
-                         local_pays: str, type_emploi: str, veut_local: bool, remote: bool = False,
-                         officiels: list | None = None) -> list:
-    """Construit une liste ORDONNÉE de requêtes complémentaires (angles différents).
-    Les comptes gratuits en prennent les 2 premières (les plus utiles), les premium plus."""
-    domaine = terms["domaine"]; kws = terms["keywords"]; year = datetime.now(timezone.utc).year
-    z = zone or ""
-    Q = []
-    if remote:
-        # Télétravail : SANS pays, sur les job boards remote + freelance (portée mondiale).
-        Q.append(f"{domaine} emploi télétravail OR remote OR freelance à distance {year}")
-        Q.append(f"remote {domaine} jobs site:remoteok.com OR site:remotive.com OR site:weworkremotely.com "
-                 f"OR site:jobicy.com OR site:remote.co OR site:wellfound.com")
-        Q.append(f"{domaine} freelance mission à distance site:upwork.com OR site:malt.fr OR site:freelancer.com")
-        if len(kws) > 1:
-            Q.append(f"{kws[1]} remote OR télétravail {year}")
-        Q.append(f"{domaine} emploi francophone télétravail OR remote {year}")
-        if len(kws) > 2:
-            Q.append(f"{kws[2]} remote freelance")
-        seen = set(); out = []
-        for q in Q:
-            q = re.sub(r"\s+", " ", q).strip()
-            if q and q.lower() not in seen:
-                seen.add(q.lower()); out.append(q)
-        return out
-    Q.append(f"{type_mot} {domaine} {type_emploi} {z} {year} candidature")
-    _is_job = (type_mot == "emploi" or objectif in ("travailler", "tous", "tout", ""))
-    if _is_job:
-        # LinkedIn est mal indexé par les moteurs (anti-robots) : beaucoup d'offres n'y sont pas
-        # récupérables. On combine LinkedIn avec des AGRÉGATEURS bien indexés qui re-listent les mêmes
-        # annonces (Jooble, Indeed, Glassdoor, goafricaonline) → couverture nettement plus large.
-        # Placée AVANT la requête locale pour que les comptes gratuits (2 requêtes) en bénéficient.
-        Q.append(f"{domaine} {z} {type_emploi} emploi recrutement "
-                 f"site:linkedin.com/jobs OR site:fr.indeed.com OR site:fr.jooble.org "
-                 f"OR site:glassdoor.com OR site:goafricaonline.com")
-    if officiels:
-        # Les portails d'État du pays demandé. Pour une bourse, tout de suite : c'est là qu'elle
-        # se publie. Pour un emploi, après les agrégateurs, qui indexent bien mieux les postes.
-        _off = f"{'scholarship OR bourse' if not _is_job else 'emploi OR job'} {domaine} {z} " + \
-               " OR ".join(f"site:{d}" for d in officiels[:4])
-        Q.insert(len(Q) if _is_job else 1, _off)
-    if veut_local and local_pays:
-        locs = " OR ".join(p.split()[0] for p in _sites_locaux(local_pays)[:3])
-        Q.append(f"{type_mot} {domaine} {local_pays} {locs}")
-    if type_mot != "emploi" or objectif in ("tous", "tout", ""):
-        Q.append(f"bourse {domaine} {z} site:campusfrance.org OR DAAD OR Erasmus Mundus OR Chevening")
-        # Portails d'opportunités panafricains (comble les bourses/opportunités LOCALES).
-        _sites = " OR ".join(f"site:{s}" for s in _AFRICA_OPP_SITES[:7])
-        Q.append(f"bourse OR opportunité OR fellowship {domaine} Afrique {year} {_sites}")
-    if _is_job:
-        # Angle ONG / développement / ONU — très présent au Bénin et en Afrique de l'Ouest,
-        # sur des agrégateurs BIEN indexés (contrairement à LinkedIn).
-        Q.append(f"{domaine} {z} emploi OR stage site:reliefweb.int OR site:unjobs.org "
-                 f"OR site:devex.com OR site:impactpool.org OR site:ngojobsonline.com")
-    if len(kws) > 1:
-        Q.append(f"{type_mot} {kws[1]} {z} {year}")
-    Q.append(f"{domaine} {type_mot} télétravail OR remote OR international {year}")
-    if len(kws) > 2:
-        Q.append(f"{type_mot} {kws[2]} {z}")
-    if type_mot == "emploi":
-        Q.append(f"stage OR alternance {domaine} {z} {year}")
-    seen = set(); out = []
-    for q in Q:
-        q = re.sub(r"\s+", " ", q).strip()
-        if q and q.lower() not in seen:
-            seen.add(q.lower()); out.append(q)
-    return out
-
-# Ce qu'on sert à qui demande… Filtré AVANT la coupe, dans la base (23/12/2026) : après, les
-# dix places pouvaient partir au mauvais type et la personne ne recevait rien.
-# SÉPARATION DU 19/12/2026 : « ong » est un emploi (un poste dans une ONG). « financement »
-# (subvention de PROJET) et « benevolat » n'en sont pas, et ne sont pas non plus des bourses
-# d'ÉTUDES : quelqu'un qui demandait un emploi recevait des appels à projets.
-_TYPES_PAR_BESOIN = {
-    "formation": ("formation",),
-    "emploi": ("emploi", "stage", "ong", "both"),
-    "bourse": ("bourse", "fellowship", "both"),
-    "financement": ("financement", "fellowship", "concours"),
-}
-
-
-_FORME_FORMATION = re.compile(
-    r"\b(?:gratuit\w*|payant\w*|sans\s+payer|pas\s+ch[eè]re?s?|free|en\s+ligne|online|[aà]\s+distance|moocs?|"
-    r"certifi\w+|formations?|cours|apprendre|courtes?|rapides?)\b", re.I)
-
-
-def _sujets_formation(domaine: str) -> list:
-    """Le métier seul, sans la forme du cours ni le lieu : « gratuite en hacking » donne « hacking »,
-    « soudure à Cotonou » donne « soudure ».
-
-    Gardé, « gratuite » ramènerait tout résumé qui dit « gratuit ». Gardé, « Cotonou » faisait
-    passer la demande pour un lieu, et le pool rendait n'importe quoi. Rien d'utile : liste vide.
-    """
-    out = []
-    for b in re.split(r"[,;/·\n]+", domaine or ""):
-        b = re.sub(r"\s+", " ", _FORME_FORMATION.sub(" ", b)).strip()
-        tete, *suite = re.split(r"\s+(?=(?:à|a|au|aux|en|dans)\s)", b)
-        b = " ".join([tete, *(x for x in suite if not so.pays_dans(x))])
-        b = re.sub(r"^(?:(?:en|de|du|des|la|le|les|à|au|sur|pour)\s+|[ld]['’])+", "", b, flags=re.I).strip()
-        if pertinence.termes([b]):
-            out.append(b)
-    return out
-
-
 def _feed_candidates(kws: list, type_mot: str, prefer_scope, **profil) -> list:
     """Annonces du pool pour CETTE personne, au format des résultats web.
 
@@ -14467,35 +13202,6 @@ def _feed_candidates(kws: list, type_mot: str, prefer_scope, **profil) -> list:
     return [{**s, "title": s.get("titre", ""), "content": (s.get("resume") or "")[:300], "_feed": True}
             for s in srcs
             if s.get("url") and (not types or (s.get("type") or "both") in types)]
-
-
-def _faits_officiels(s: dict, iso: str) -> str:
-    """Ce que la source affirme, pour le sélecteur : des faits, pas une impression."""
-    bouts = []
-    if s.get("officiel"):
-        bouts.append(f"OFFICIEL {s.get('organisme') or ''}".strip())
-    if s.get("pays"):
-        bouts.append(f"lieu {so.nom_pays(s['pays'])}")
-    if s.get("deadline_iso"):
-        bouts.append(f"clôture {s['deadline_iso']}")
-    if iso and iso in str(s.get("eligibles") or "").split(","):
-        bouts.append("nationalité du candidat admise")
-    return f" [{' · '.join(bouts)}]" if bouts else ""
-
-
-def _fenetre(grounded: list, taille: int, reserve: int = 4) -> list:
-    """Les `taille` premiers, avec au moins `reserve` annonces du pool si elles existent.
-
-    Le web rend seize résultats et passe devant : sans places réservées, l'annonce datée et
-    vérifiée du pool n'arrivait jamais devant le sélecteur.
-    """
-    tete, reste = grounded[:taille], [s for s in grounded[taille:] if s.get("_feed")]
-    manque = min(reserve - sum(1 for s in tete if s.get("_feed")), len(reste))
-    if manque <= 0:
-        return tete
-    web = [s for s in tete if not s.get("_feed")]
-    sortent = {id(s) for s in web[-manque:]}
-    return [s for s in tete if id(s) not in sortent] + reste[:len(sortent)]
 
 
 async def _qc_review_offers(profil_txt: str, domaine: str, opps: list, want_type: str, today: str):
@@ -14547,45 +13253,6 @@ async def _qc_review_offers(profil_txt: str, domaine: str, opps: list, want_type
         logger.info(f"[qc-review] {len(opps) - len(kept)} offre(s) écartée(s) à la relecture")
     conseil = str(r.get("conseil", "") or "").strip()
     return kept, (conseil or None)
-
-def _opp_quality_ok(opp: dict) -> bool:
-    """QC de sortie d'une offre : titre réel, URL http valide, pas de placeholder."""
-    titre = str(opp.get("titre", "") or "").strip()
-    url = str(opp.get("url", "") or opp.get("portail_officiel", "") or "").strip()
-    if len(titre) < 4:
-        return False
-    if not url.startswith(("http://", "https://")):
-        return False
-    if _PLACEHOLDER_RE.search(titre):
-        return False
-    return True
-
-_EMPLOI_KW = ("emploi", "job", "travail", "poste", "stage", "alternance", "recrut", "cdd", "cdi",
-              "temps partiel", "temps plein", "freelance", "mission", "boulot", "embauche")
-_BOURSE_KW = ("bourse", "scholarship", "étude", "etude", "master", "licence", "doctorat", "phd",
-              "fellowship", "campus", "universit", "formation", "financement d'étude")
-
-def _requested_type(cible: str, objectif: str) -> str:
-    """Déduit le TYPE demandé (emploi / bourse) à partir de la demande et de l'objectif, pour
-    filtrer la sortie. Retourne 'emploi', 'bourse' ou '' (indifférent).
-
-    La DEMANDE DU MOMENT prime sur l'objectif mémorisé (retour terrain du 08/12/2026 : quelqu'un
-    qui avait répondu « étudier » à l'inscription et qui écrivait « je cherche du travail en Grèce
-    dans l'informatique » recevait Campus France, DAAD et Erasmus). Une préférence posée une fois
-    ne doit pas contredire une phrase écrite à l'instant. L'objectif ne tranche que si la demande
-    ne dit rien, ou si elle dit les deux."""
-    dem = (cible or "").lower()
-    obj = (objectif or "").lower()
-    e_dem = any(k in dem for k in _EMPLOI_KW)
-    b_dem = any(k in dem for k in _BOURSE_KW)
-    if e_dem != b_dem:
-        return "emploi" if e_dem else "bourse"
-    # La demande est muette ou ambiguë : l'objectif enregistré tranche.
-    e_obj = obj in ("travailler",) or any(k in obj for k in _EMPLOI_KW)
-    b_obj = obj in ("étudier", "etudier", "bourse", "fellowship") or any(k in obj for k in _BOURSE_KW)
-    if e_obj != b_obj:
-        return "emploi" if e_obj else "bourse"
-    return ""
 
 async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_urls=None, alertes=None,
                     tier: str = "free", n_queries: int | None = None, channel: str = "telegram",
@@ -14944,7 +13611,7 @@ JSON: {{"opportunites":[{{"index":0,"type":"emploi|bourse|fellowship|formation",
     # moins d'offres, et aucune en double. Voir le bloc mesuré en tête de fichier.
     try:
         _avant = len(opps)
-        opps = fusionner_doublons(opps, journal=True)
+        opps = fusionner_doublons(opps, journal=opp_store.add_recoupement)
         if _avant != len(opps):
             logger.info("[recoupement] %d offres → %d lignes", _avant, len(opps))
     except Exception as e:
@@ -15192,15 +13859,6 @@ def _banniere_hote_refuse(url: str) -> str:
 BANNIERE_FILE_MAX = int(os.getenv("BANNIERE_FILE_MAX", "8"))
 BANNIERE_MARGE_JOURS = int(os.getenv("BANNIERE_MARGE_JOURS", "10"))
 BANNIERE_VALIDATION = _env_bool("BANNIERE_VALIDATION", True)
-
-
-def _date_fr_courte(iso: str) -> str:
-    """« 2027-03-11 » → « 11 mars 2027 ». Chaîne vide si la date est illisible."""
-    try:
-        d = date.fromisoformat(str(iso)[:10])
-        return f"{d.day} {_MOIS_FR[d.month - 1]} {d.year}"
-    except Exception:
-        return ""
 
 
 def _banniere_phrase(pays: str, titre: str, fin_iso: str, ouverture_iso: str = "") -> str:

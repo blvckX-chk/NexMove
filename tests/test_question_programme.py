@@ -25,6 +25,7 @@ RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import catalogue
+import annonces
 import main
 
 
@@ -144,7 +145,7 @@ def test_les_sites_morts_du_filtre_sont_ceux_refuses_au_catalogue():
     """Les deux listes doivent rester d'accord : un site qui redevient exploitable se retire
     des deux endroits, et ce test le rappellera si on n'en fait qu'un."""
     urls = " ".join(s["url"] for s in catalogue.SOURCE_CATALOG)
-    for mort in main._SITES_MORTS:
+    for mort in annonces._SITES_MORTS:
         assert mort not in urls, f"{mort} est déconseillé ET déclaré comme source"
 
 

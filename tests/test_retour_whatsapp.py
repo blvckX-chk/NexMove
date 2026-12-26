@@ -18,6 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 
 import channels
 import db
+import recherche
 import main
 
 ADMIN, RECRUTEUR = "990000", "2290000009"
@@ -434,7 +435,7 @@ def test_on_repond_a_la_bonne_adresse(monkeypatch, adresse, champ):
 
 
 def test_le_pays_se_lit_aussi_dans_lidentifiant():
-    assert main._pays_from_phone(IDENT) == "Bénin" and main._pays_from_phone("22962000000") == "Bénin"
+    assert recherche._pays_from_phone(IDENT) == "Bénin" and recherche._pays_from_phone("22962000000") == "Bénin"
     assert main._residence({}, "SN.1349120865", "whatsapp") == "sn"
 
 
