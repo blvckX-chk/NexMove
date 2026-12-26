@@ -375,7 +375,7 @@ _RE_ECARTE = re.compile(
     r"(?:(?:aller|partir|travailler|etudier|vivre|m'installer|chercher|interesse\w*\s+par|go|work|study|live)\s+)?"
     + _ARTICLE + "$")
 _RE_ECARTE_APRES = re.compile(r"\s+ne\s+m'?\s*(?:interesse\w*|attire\w*|tente\w*)\s+(?:pas|plus)\b")
-_RE_NOUBLIE_PAS = re.compile(r"\boublie[rsz]?\s+(?:surtout\s+)?pas\b|\bpas\s+oublier\b")     # « n'oublie pas le Canada »
+_RE_NOUBLIE_PAS = re.compile(r"\boublie[rsz]?\s+(?:surtout\s+)?pas\b|\bpas\s+oublier\b|\bwhy\s+not\b")     # « n'oublie pas le Canada », « why not Canada »
 # « oublie la France et le Bénin » : la suite de la liste. Une virgule ne suffit pas quand la phrase repart :
 # « oublie la France, le Canada m'intéresse ».
 _RE_SUITE = re.compile(r"\s*(?:,|/|et|ou|ni|and|or)\s*(?:ni\s+)?" + _ARTICLE)

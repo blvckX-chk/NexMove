@@ -136,3 +136,8 @@ def _sanitize_doc_text(s: str) -> str:
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = re.sub(r" +([,.;:!?])", r"\1", cleaned)
     return cleaned.strip()
+
+
+def apostrophes_droites(texte) -> str:
+    """« n’ai » → « n'ai » : les règles de lecture ne connaissent que l'apostrophe du clavier d'ordinateur."""
+    return re.sub("[\u2018\u2019\u02bc\u00b4]", "'", str(texte or ""))

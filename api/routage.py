@@ -155,6 +155,9 @@ CHAINE: tuple[Etape, ...] = (
     Etape("simulation", lambda e: e.sim and _libre(e)),
     # Peut décliner : une réponse longue ou un changement de sujet fait sortir du test.
     Etape("test_orientation", lambda e: e.orient_test and _libre(e)),
+    # v4.91 : « t'as pas mis mon nom au complet », puis le nom, partaient au conseiller, qui n'écrit rien dans le
+    # profil. Avant les retours : c'est une plainte, mais une plainte qu'on sait réparer tout de suite.
+    Etape("nom_a_corriger", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode, "nom_a_corriger"),
     # Après un 👎, la phrase suivante EST le retour, quelle qu'elle soit.
     Etape("precision_retour", lambda e: e.precision_retour and _libre(e) and e.longueur > 3),
     # « ça marche pas » est une information sur le produit, pas une demande à router. Hors
@@ -212,6 +215,9 @@ CHAINE_APRES: tuple[Etape, ...] = (
     # qu'on vient de faire. Sans verbe ni métier, ces mots partaient tous au conseiller, qui n'a pas
     # le droit de nommer une offre. Avant le pré-onboarding : la suite vaut avec ou sans profil.
     Etape("suite_recherche", lambda e: _libre(e) and not e.sim, "suite_recherche"),
+    # v4.91 : « plutôt à Dakar », « non, un stage » changent UN point de la recherche qu'on vient de faire. Avant le
+    # pré-onboarding et les mots-clés : « et au Canada ? » y ouvrait une fiche sur l'immigration.
+    Etape("reprise_recherche", lambda e: _libre(e) and not e.sim, "reprise_recherche"),
     Etape("pre_onboarding", lambda e: not e.onboarding_complete),
     # Effets de bord seuls (préférences de forme, urgence, humeur, contraintes). Après le
     # pré-onboarding : on ne profile pas quelqu'un dont on n'a pas encore le profil.
@@ -331,6 +337,56 @@ def suite_recherche(texte: str):
         if motif.match(p):
             return genre, 0
     return ("alertes", 0) if _RE_ALERTES.search(p) else None
+
+
+# ── « C'est quoi un CDD ? » (v4.91) ─────────────────────────────────────────────────────────────
+_TERME = (r"(?:(?:un|une|le|la|les|l'|d'|de|du|a|an|the)\s*)*(?:contrats?\s+(?:de\s+|en\s+|a\s+|d')?)?"
+          r"(?:cdd|cdi|stages?|alternances?|apprentissage|bourses?|interim|freelance|fellowships?|internships?|scholarships?|volontariat|embauche|recrutement|emploi)"
+          r"(?:\s+(?:academique|professionnel|remunere|d'etudes?|d'excellence|d'essai))?")
+_TERMES = _TERME + r"(?:\s+(?:et|ou|and|or)\s+" + _TERME + r")?"
+_RE_DEFINITION = re.compile(
+    r"(?:et\s+)?(?:(?:(?:c'?\s?est|ca\s+(?:veut\s+dire|signifie)|sa\s+veut\s+dire)\s+quoi|c\s+quoi|qu'est[- ]ce\s+qu(?:e\s+|')(?:c'est\s+qu(?:e\s+|'))?|"
+    r"que\s+(?:veut\s+dire|signifie)|(?:la\s+)?definition|(?:(?:quelle|c'est\s+quoi)\s+(?:est\s+)?(?:la\s+)?)?difference\s+entre|what(?:'s|\s+is|\s+does)|explique[sz]?(?:[ -]moi)?)\s*" + _TERMES +
+    r"(?:\s+mean)?|" + _TERMES + r"\s+(?:c'?\s?est|ca\s+veut\s+dire)\s+quoi)")
+
+
+def demande_un_sens(texte: str) -> bool:
+    """« C'est quoi un CDD ? » veut une explication. Le mot « CDD » lançait une recherche d'offres."""
+    p = re.sub(r"\s+", " ", re.sub(r"[?!.,«»\"]", " ", _plie(str(texte or "").replace("’", "'")))).strip()
+    return bool(_RE_DEFINITION.fullmatch(p))
+
+
+# ── Un nom faux ou incomplet (v4.91) ────────────────────────────────────────────────────────────
+_RE_NOM_FAUX = re.compile(
+    r"\b(?:mon|le|mes)\s+(?:nom|prenom)s?\b.{0,40}\b(?:complet|complete|incomplet|entier|mal|faux|manque|coupe|erreur|autrement|corrige\w*|change\w*|pas\s+(?:le\s+)?bon|pas\s+(?:juste|correct|bien))\b|"
+    r"\b(?:pas\s+(?:bien\s+)?(?:mis|ecrit|note|repris)|manque|oublie|trompe|corrige[rsz]?|change[rsz]?|modifie[rsz]?|complete[rsz]?|ajoute[rsz]?|erreur)\b.{0,20}"
+    r"\b(?:mon|mes|tout\s+mon)\s+(?:(?:deuxieme|second|autre|vrai|2e)s?\s+)?(?:nom|prenom)s?\b")
+_NOM_AUTRE_SUJET = re.compile(r"\b(?:apparai\w*|montre\w*|publi\w*|cache\w*|anonym\w*|pourquoi|domaine|entreprise|quelqu'un|frere|soeur|fils|fille|ami)\b")
+_MOT_DE_NOM = re.compile(r"[^\W\d_]+(?:['.-][^\W\d_]+)*[.]?")
+_PAS_UN_NOM = frozenset("""bonjour bonsoir salut merci oui non ok daccord cv emploi stage bourse travail aide stop menu nom prenom je tu il elle on nous
+vous c'est est suis veux cherche pas plus pour avec dans mon ma mes le la les un une des et ou mais quoi comment pourquoi rien tout
+hello corrige corriger mets ajoute laisse annule annuler plutot attends voila super nul faux bien voici""".split())
+
+
+def nom_faux(texte: str) -> bool:
+    """« T'as pas mis mon nom au complet », « il manque mon prénom » : le nom est à refaire, sans être redonné."""
+    p = _plie(str(texte or "").replace("’", "'"))
+    return len(p.split()) <= 16 and bool(_RE_NOM_FAUX.search(p)) and not _NOM_AUTRE_SUJET.search(p)
+
+
+def nom_seul(texte: str, connu: str = "", attendu: bool = False) -> str:
+    """Un nom d'au moins deux mots, envoyé tel quel, ou "". Sans qu'on l'ait demandé, il doit compléter le nom connu."""
+    brut = re.sub(r"\s+", " ", str(texte or "").replace("’", "'")).strip(" .,!")
+    mots = brut.split(" ")
+    if not brut or len(brut) > 90 or not 2 <= len(mots) <= 8 \
+            or not all(_MOT_DE_NOM.fullmatch(m) for m in mots) or {_plie(m) for m in mots} & _PAS_UN_NOM:
+        return ""
+    if not attendu:
+        avant = {_plie(m) for m in str(connu or "").split()}
+        if not avant & {_plie(m) for m in mots} or len(mots) <= len(avant):
+            return ""
+    # La casse de la personne se garde (« N'Dah », « Jean-Paul ») ; seul un mot tout en minuscules prend sa majuscule.
+    return " ".join(m if m != m.lower() else "-".join(b[:1].upper() + b[1:] for b in m.split("-")) for m in mots)
 
 
 # ── Détecteurs purs qui vivaient au milieu de la chaîne ─────────────────────────────────────────

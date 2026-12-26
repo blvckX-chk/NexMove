@@ -653,7 +653,6 @@ def ecarter_pays(prefs: dict, exclus: set, rouverts=frozenset()) -> None:
         prefs["pays_cibles"] = ", ".join(gardes)
 
 
-_DEBUTANT = re.compile(r"\bsans\s+(?:aucune\s+)?experience\b|\bdebutante?s?\b|\bpremier\s+emploi\b|\bentry\s+level\b")
 _SANS_SUJET = "opportunités"
 
 
@@ -686,7 +685,7 @@ def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = 
     if dits.get("vit"):                      # « on est au Togo » : l'indicatif du parent ne décide plus
         local = so.nom_pays(dits["vit"])
         candidat = {**candidat, "iso": dits["vit"], "residence": dits["vit"]}
-    if _DEBUTANT.search(so.plie(cible)):
+    if accueil.DEBUTANT.search(so.plie(cible)):
         candidat = {**candidat, "annees_max": 2}
     local_iso, vague = so.iso_du_nom(local), not pays_eff or pays_eff.lower() in ("tous", "local", "sur place", "mon pays")
     veut_local = bool(vague or "afrique" in pays_eff.lower()

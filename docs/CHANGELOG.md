@@ -2,6 +2,42 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.91 — Le bot suit le fil
+
+Partie de vrais messages lus dans `/misses` le 26/12, puis de 60 suites de recherche rejouées de bout en bout, avec et sans
+inscription, IA en panne.
+
+**Changer un seul point d'une recherche.** Après « emploi comptable au Bénin », on peut écrire « et au Canada ? », « non, un
+stage », « pour mon frère en fait », « pas le Bénin », « sans expérience », « la même chose en Allemagne », « tu n'as pas
+compris, chauffeur poids lourd » : le reste de la demande tient. Trois suites sur onze y arrivaient chez une personne inscrite.
+« Et au Canada ? » ouvrait une fiche sur l'immigration, « encore » cherchait autre chose. Le bot reprend la recherche des
+trente dernières minutes, tant qu'on en parle encore : après « le visa pour la France », « et au Canada ? » parle de visa.
+Une phrase qui dit autre chose (« combien je peux gagner ? », « mon cv est prêt ») ne relance rien.
+
+**L'apostrophe des téléphones.** Beaucoup de claviers tapent « ’ » au lieu de « ' ». « Je n’ai pas de cv » et « je veux parler à
+quelqu’un » n'étaient pas compris : 21 des 89 phrases à apostrophe des jeux de test changeaient de sens. Corrigé à l'entrée, une
+seule fois.
+
+**« T'as pas mis mon nom au complet ».** Le bot répondait « Bonne question ! » et ne corrigeait rien. Il demande le nom, le
+corrige, et renvoie le CV s'il l'avait créé lui-même. Le nom complet envoyé seul suffit aussi. « Tu t'es trompé sur mon nom »
+renommait la personne « Tu T'es Trompé Sur ».
+
+**Les questions sur les filières** (« j'aimerais comprendre toutes les filières après une licence en santé publique ») reçoivent
+une réponse d'orientation. Elles recevaient « c'est noté ».
+
+**Aussi :**
+- « c'est quoi un CDD ? » lançait une recherche d'offres ; le conseiller explique ;
+- « je cherche un stage en droit au Togo », chez une personne inscrite, ne cherchait que « droit » ;
+- « je suis en licence », dit après une liste, relançait la même recherche et en brûlait une de la journée ;
+- « santé **publi**que » ressemblait à « publier une offre » : chaque message d'un étudiant en santé publique payait un appel
+  au modèle ;
+- un CV créé mais non parti était annoncé « généré ci-dessus » ;
+- IA en panne, « explique-moi le visa » recevait la présentation de NexMove.
+
+**Ce qui reste.** Sans l'IA, « et le salaire ? », « à temps partiel » ou « et sans IELTS ? » ne reçoivent pas de vraie réponse : la
+recherche ne sait pas filtrer là-dessus. La règle est mesurée sur des phrases écrites pour l'essai ; `/misses` dira ce que les
+gens écrivent vraiment.
+
 ## v4.90 — La recherche comprend « oublie la France », et répond même quand l'IA est en panne
 
 `run_osint` faisait 519 lignes. La recherche se lit maintenant en étapes : comprendre, écarter, choisir, rédiger

@@ -56,7 +56,7 @@ from recherche import (_METIERS_ET_DOMAINES, _REMOTE_KW, _TIER_CONC, _TIER_QUERI
                        _ZONE_EURO, _ZONE_FCFA, _candidat, _fenetre,
                        _is_remote_profil, _is_travail, _langues_du_profil, _residence, _sujets_formation,
                        _vise_international)
-from texte import _BOX_GLYPHS, _coupe_lisible, _looks_truncated, _md_clean, _trim_to_sentence
+from texte import _BOX_GLYPHS, _coupe_lisible, _looks_truncated, _md_clean, _trim_to_sentence, apostrophes_droites
 
 logger = journal.installer()
 
@@ -77,7 +77,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.90"
+VERSION         = "4.91"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -1833,7 +1833,7 @@ def _feedback_nudge(session: dict) -> str:
     return ""
 
 _NOM_CORR_RES = [
-    re.compile(r"^\s*(?:mon|le)\s+(?:vrai\s+)?nom\s*(?:c'?est|c’est|est|=|:)\s*(?P<n>.+?)\s*[.!]?\s*$", re.I),
+    re.compile(r"^\s*(?:mon|le)\s+(?:vrai\s+)?nom(?:\s+(?:complet|entier))?\s*(?:c'?est|c’est|est|=|:|s'[ée]crit(?:\s+comme\s+[çc]a)?\s*:?)\s*(?P<n>.+?)\s*[.!]?\s*$", re.I),
     re.compile(r"^\s*nom\s+(?:c'?est|c’est|est)\s+(?P<n>.+?)\s*[.!]?\s*$", re.I),
     re.compile(r"^\s*(?:je\s+m'?appelle|je\s+m’appelle|moi\s+c'?est)\s+(?P<n>.+?)\s*[.!]?\s*$", re.I),
     re.compile(r"^\s*(?P<n>.+?)\s*,?\s*(?:c'?est\s+|c’est\s+)?(?:le|mon)\s+(?:vrai\s+)?nom\s*[.!]?\s*$", re.I),
@@ -1841,7 +1841,9 @@ _NOM_CORR_RES = [
 
 _NOM_STOP = {"c'est", "cest", "est", "le", "la", "mon", "ma", "ton", "ta", "votre", "faux", "quoi", "quel",
              "quelle", "comment", "pourquoi", "change", "changer", "modifie", "modifier", "corrige",
-             "corriger", "mets", "mettre", "ajoute", "ajouter", "pas", "bon", "mauvais", "erreur", "vrai"}
+             "corriger", "mets", "mettre", "ajoute", "ajouter", "pas", "bon", "mauvais", "erreur", "vrai", "autrement", "avec", "comme", "incomplet", "complet", "coupé", "mal",
+             # « tu t'es trompé sur mon nom » renommait la personne « Tu T'es Trompé Sur ».
+             "je", "tu", "il", "elle", "on", "vous", "et", "un", "une", "sur", "dans", "cherche", "veux", "suis", "as", "a", "voici", "voilà"}
 
 def _extract_name_correction(t: str) -> str:
     """Capte une correction de nom en langage libre : « Dupont marie le nom », « le nom c'est X »,
@@ -1856,11 +1858,11 @@ def _extract_name_correction(t: str) -> str:
         n = re.sub(r"[^A-Za-zÀ-ÿ'’\- ]", " ", m.group("n"))
         n = re.sub(r"\s+", " ", n).strip(" -'’")
         mots = n.split()
-        if not (1 <= len(mots) <= 5) or len(n) < 2:
+        if not (1 <= len(mots) <= 7) or len(n) < 2:
             return ""
         if {w.lower().strip("'’") for w in mots} & _NOM_STOP:
             return ""                     # « corrige le nom », « quel est le nom »… : pas un nom
-        return " ".join(w if w.isupper() else w.capitalize() for w in mots)
+        return " ".join(w if w != w.lower() else "-".join(b.capitalize() for b in w.split("-")) for w in mots)
     return ""
 
 def _sauver_profil(session: dict) -> None:
@@ -1870,6 +1872,50 @@ def _sauver_profil(session: dict) -> None:
         profile_store.save(session.get("user_id"), session)
     except Exception as e:
         logger.warning(f"[profil] copie récupérable non mise à jour : {e}")
+
+
+def _nom_a_corriger(session: dict, t: str):
+    """("demander", "") pour « il manque mon prénom », ("noter", nom) quand le nom arrive, ou None."""
+    attendu = bool(session.get("attend_nom"))
+    if _extract_name_correction(t):
+        return ("noter", _extract_name_correction(t)) if attendu else None      # les étapes d'après s'en chargent
+    if rt.nom_faux(t):
+        return "demander", ""
+    connu = str(((session.get("profil") or {}).get("identite") or {}).get("nom") or "")
+    n = rt.nom_seul(t, connu)
+    if n or not attendu:
+        return ("noter", n) if n else None
+    # On vient de le lui demander : un nom sans rapport avec l'ancien passe aussi, sauf si la phrase dit autre chose
+    # (« comptable senior », « plutôt au Togo »).
+    n = rt.nom_seul(t, connu, attendu=True)
+    if n and not accueil.lire(t) and not _free_text_to_command(t.lower(), t):
+        return "noter", n
+    session.pop("attend_nom", None)
+    return None
+
+
+async def _ai_nom_a_corriger(session: dict, t: str, low: str, now: str, valeur):
+    quoi, nom = valeur
+    _push(session, "user", t)
+    if quoi == "demander":
+        session["attend_nom"] = True
+        try:
+            await _enregistre_retour(session, t, "négatif", repere=" · nom")
+        except Exception as e:
+            logger.warning(f"[nom] retour non noté : {e}")
+        msg = "Tu as raison, je corrige. *Écris-moi ton nom complet*, comme il doit apparaître sur ton CV et tes lettres."
+    else:
+        session.pop("attend_nom", None)
+        session.setdefault("profil", {}).setdefault("identite", {})["nom"] = nom
+        _sauver_profil(session)
+        msg = f"✅ C'est corrigé\u00a0: *{_md_clean(nom)}*."
+        if session.get("cv_cree") and await _envoyer_cv_cree(session):
+            msg += " Je t'ai renvoyé ton CV avec le bon nom."
+        if session.get("etape") == "CV_RECU":
+            msg += "\n\nLe reste est bon\u00a0? Confirme 👇 (ou réponds *Oui*)."
+            session["_kb_options"] = [("✅ C'est correct", "onb:oui"), ("🔄 Recommencer", "onb:reset")]
+    _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
 
 def _apply_name_correction(session: dict, t: str) -> str:
@@ -2745,7 +2791,7 @@ def _free_text_to_command(low: str, t: str) -> str:
     # /creercv, et le bot lançait la création d'un CV au lieu de répondre à la question posée.
     # On la laisse au conseiller, qui explique. Volontairement limité aux tournures NÉGATIVES :
     # « tu peux me créer un CV ? » reste une vraie demande d'action.
-    if _QUESTION_LIMITE_RE.search(low or ""):
+    if _QUESTION_LIMITE_RE.search(low or "") or rt.demande_un_sens(t):
         return ""
     # Une question SUR un programme nommé veut une RÉPONSE, pas une liste. Voir _nom_programme.
     _np = _nom_programme(t)
@@ -3323,6 +3369,9 @@ _ROUTE_INTENTS = ("recruteur_offre", "recherche_opportunite", "question_info",
 # payer aucun candidat, parce que la posture candidat les exclut juste après.
 _HINTS_RECRUTEUR = ("recrut", "embauch", "candidat", "diffus", "publi", "annonce", "pourvoir",
                     "poste", "entreprise", "société", "societe")
+# « santé publique », « fonction publique », « travaux publics », « République » contiennent « publi » : chaque étudiant en
+# santé publique payait un appel au modèle, à chaque message (26/12/2026).
+_PUBLIC_RE = re.compile(r"\b(?:r[ée])?publi(?:cs?|ques?|cit[ée]s?|citaires?)\b")
 
 # Posture candidat : la personne parle de SON dossier ou cherche pour elle. Les possessifs
 # comptent autant que les verbes (« mes candidatures », « mon cv »), et c'est ce qui manquait.
@@ -3371,7 +3420,7 @@ def _recruteur_indice(t: str) -> str:
     if _is_recruiter_intent(t):
         return "regex"
     tl = (t or "").strip().lower()
-    if len(tl) < 6 or len(tl) > 300 or not any(h in tl for h in _HINTS_RECRUTEUR):
+    if len(tl) < 6 or len(tl) > 300 or not any(h in _PUBLIC_RE.sub(" ", tl) for h in _HINTS_RECRUTEUR):
         return ""
     if _POSTURE_CANDIDAT_RE.search(tl):
         return ""
@@ -4325,9 +4374,15 @@ def _is_pitch_question(low: str) -> bool:
     return any(k in low for k in (
         "à quoi tu sers", "a quoi tu sers", "quoi tu sers", "à quoi ça sert", "a quoi ca sert",
         "que fais-tu", "que fais tu", "tu fais quoi", "qu'est-ce que tu fais", "quest ce que tu fais",
-        "c'est quoi", "cest quoi", "qui es-tu", "qui es tu", "qui est tu", "t'es qui", "tes qui",
-        "comment ça marche", "comment ca marche", "comment tu marches", "explique", "présente",
-        "presente", "tu peux faire quoi", "tu sais faire quoi", "ton rôle", "ton role"))
+        "qui es-tu", "qui es tu", "qui est tu", "t'es qui", "tes qui",
+        "comment ça marche", "comment ca marche", "comment tu marches", "présente-toi", "presente-toi", "présente toi", "presente toi",
+        "tu peux faire quoi", "tu sais faire quoi", "ton rôle", "ton role")) or bool(_PITCH_RE.search(low))
+
+
+# « c'est quoi un CDD ? » et « explique-moi le visa » recevaient la présentation de NexMove dès que l'IA était en panne :
+# le mot suffisait. Il faut que la question porte sur NexMove, ou sur rien d'autre (26/12/2026).
+_NOUS = r"(?:[çc]a|nexmove|nex\s*move|toi|tu\s+fais|ce\s+(?:bot|truc|service|num[ée]ro|chat|site)|cette\s+(?:appli\w*|page)|le\s+(?:bot|principe|concept)|ton\s+(?:service|but|travail))"
+_PITCH_RE = re.compile(rf"^(?:bonjour|bonsoir|salut|bjr|slt|et)?[\s,!.]*(?:{_NOUS}[\s,]*)?(?:c'?\s?est\s+quoi|explique[rsz]?(?:[ -]moi)?)(?:\s+{_NOUS})?(?:\s+(?:exactement|au\s+juste|en\s+fait|stp|svp))?[\s?!.]*$", re.I)
 
 def _wants_no_cv(low: str) -> bool:
     """L'utilisateur signale qu'il n'a pas de CV / veut en créer un."""
@@ -4396,6 +4451,19 @@ async def _cvbuild_start(session: dict, force_scratch: bool = False) -> tuple[st
     _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
     return msg, session
 
+async def _envoyer_cv_cree(session: dict) -> bool:
+    """Le CV des cinq questions, au nom du profil. Rejoué quand le nom vient d'être corrigé."""
+    profil = session.get("profil") or {}
+    comp, nom = profil.get("competences") or {}, (profil.get("identite") or {}).get("nom") or "Candidat"
+    try:
+        comps = ((comp.get("techniques") or []) + (comp.get("outils") or []))[:14]
+        cv_buf = await asyncio.to_thread(build_cv_pdf, profil, "CV", profil.get("resume_profil", ""), comps, "ats", watermark=not _is_premium(session))
+        return bool(await deliver_file(session, f"CV_ats_{_slug(nom)}.pdf", cv_buf.getvalue(), "📄 Voici ton CV (format *ATS*, lisible par les robots de tri)"))
+    except Exception as e:
+        logger.error(f"[cvbuild] pdf: {e}")
+        return False
+
+
 async def _cvbuild_finish(session: dict) -> tuple[str, dict]:
     data = session.get("cvbuild_data", {}) or {}
     raw = "\n".join(f"{k}: {v}" for k, v in data.items())
@@ -4426,13 +4494,10 @@ async def _cvbuild_finish(session: dict) -> tuple[str, dict]:
     _quota_bump(session, "cv")
     session["etape"] = "CV_RECU"
     nom = (profil.get("identite") or {}).get("nom") or data.get("nom") or "Candidat"
-    try:
-        comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("outils", []))[:14]
-        cv_buf = await asyncio.to_thread(build_cv_pdf, profil, "CV", profil.get("resume_profil", ""), comps, "ats", watermark=not _is_premium(session))
-        await deliver_file(session, f"CV_ats_{_slug(nom)}.pdf", cv_buf.getvalue(), "📄 Voici ton CV (format *ATS*, lisible par les robots de tri)")
-    except Exception as e:
-        logger.error(f"[cvbuild] pdf: {e}")
-    recap = (f"✅ *Profil créé* pour *{_md_clean(nom)}* · CV *ATS* généré ci-dessus.\n"
+    session["cv_cree"] = True
+    parti = await _envoyer_cv_cree(session)
+    recap = (f"✅ *Profil créé* pour *{_md_clean(nom)}*" + (" · CV *ATS* généré ci-dessus.\n" if parti else
+                                                          ".\n😕 Ton CV n'est pas parti\u00a0: tape /cv pour le recevoir.\n") +
              "🎨 Tu veux aussi une *version graphique* (pour un envoi direct au recruteur) ? Tape `/cv graphique` ou `/cv deux`.\n\n"
              "On continue avec tes préférences ? Réponds *Oui* 👇 (ou envoie un vrai CV pour l'affiner).")
     session["_kb_options"] = [("✅ Oui, continuer", "onb:oui"), ("🎨 CV graphique", "act:cv_graphique"), ("🔄 Recommencer", "onb:reset")]
@@ -5903,6 +5968,7 @@ _AIGUILLAGES = {
     "test_orientation": _ai_test_orientation,
     "precision_retour": _ai_precision_retour,
     "retour_spontane": _ai_retour_spontane,
+    "nom_a_corriger": _ai_nom_a_corriger,
     "admin_codes": _ai_admin_codes,
     "admin_nl": _ai_admin_nl,
     "version": _ai_version,
@@ -5944,9 +6010,12 @@ def _sonde_routage(session: dict, t: str, low: str):
         "arnaque": lambda: ori.detecte_arnaque(t),
         "offre": _offre,
         "lien": _lien,
+        "nom_a_corriger": lambda: _nom_a_corriger(session, t),
         # « n'importe quoi », en réponse à « dans quel métier ? », n'est pas une plainte.
         "retour_spontane": lambda: ("" if (_att := (session.get("accueil") or {}).get("attend"))
-                                    and accueil.lire(t, _att).get("sans_avis") else rt.retour_dit(t)),
+                                    and accueil.lire(t, _att).get("sans_avis") else (_r := rt.retour_dit(t)) and
+                                    # « t'as rien compris, je veux un stage » : la demande est dedans, on la sert.
+                                    ("" if _reprise_recherche(session, t) else _r)),
         "admin_codes_suivi": lambda: _codes_followup(low),
         "admin_commande": lambda: _admin_nl_route(low, t),
         "version": lambda: _is_version_query(low),
@@ -6616,6 +6685,63 @@ async def _accueil_garder(session: dict, now: str) -> tuple:
 _RIEN_A_MONTRER = ("Pour te montrer des offres, dis-moi deux choses\u00a0: le *métier ou le domaine*, et le *pays* "
                    "si tu en vises un.\n_ex\u00a0: comptable à Lomé, ou bourse en agronomie._")
 
+_REPRISE_MIN = 30              # au-delà, « et au Canada ? » ne parle plus de la recherche d'avant
+
+
+def _noter_recherche(session: dict, cible: str, msg: str) -> None:
+    """Garde de quoi reprendre cette recherche en changeant un point. Ce que la demande ne dit pas vient du profil."""
+    du_profil = _faits_du_profil(session)
+    faits = accueil.lire(cible) if cible else du_profil
+    if faits and not faits.get("objectif") and du_profil["objectif"]:
+        faits["objectif"] = du_profil["objectif"]        # « /mobilite Canada », chez qui cherche une bourse
+    session["recherche"] = {"faits": faits, "le": datetime.now(timezone.utc).isoformat(), "debut": str(msg)[:60]}
+    if not session.get("onboarding_complete"):
+        # « je suis en licence », dit après la liste, ne la relance pas : même recherche, une de moins pour la journée.
+        _accueil(session)["derniere"] = accueil.commande(faits, _accueil_pays_connu(session))
+
+
+def _recherche_en_cours(session: dict) -> dict:
+    """Les faits de la dernière recherche, tant qu'on en parle encore. {} si elle est loin."""
+    r = session.get("recherche") or {}
+    if not r or r.get("le", "") < (datetime.now(timezone.utc) - timedelta(minutes=_REPRISE_MIN)).isoformat():
+        return {}
+    fil = [(h.get("role"), str(h.get("content") or "")) for h in session.get("historique") or []]
+    i = max((k for k, (role, dit) in enumerate(fil) if role == "assistant" and dit.startswith(r["debut"])), default=-1)
+    # Un « merci » ou « c'est quoi un CDD ? » entre les deux ne ferme pas la recherche. Un autre pays, si : après « le
+    # visa pour la France », « et au Canada ? » parle de visa.
+    apres = fil[i + 1:]
+    if i < 0 or sum(role == "assistant" for role, _ in apres) > 2 or any(role == "user" and so.pays_dans(dit) for role, dit in apres):
+        return {}
+    return r["faits"]
+
+
+def _reprise_recherche(session: dict, t: str) -> dict:
+    """Les faits de la recherche en cours, un point changé par `t`. {} si `t` dit autre chose."""
+    faits = _recherche_en_cours(session)
+    if not faits:
+        return {}
+    if not session.get("onboarding_complete") and _accueil(session).get("attend"):
+        return {}                            # « Canada » répond à la question qu'on vient de poser
+    return accueil.reprise(faits, t, _pour_un_tiers(t))
+
+
+async def _ap_reprise_recherche(session: dict, t: str, low: str, now: str, valeur):
+    cmd = accueil.phrase_de_recherche(valeur, _accueil_pays_connu(session))
+    if not cmd:
+        return None
+    if session.get("onboarding_complete"):
+        msg, session = await process_text_message(session, cmd)
+    else:
+        a = _accueil(session)
+        a.pop("en_attente", None)
+        _accueil_retenir(session, t)
+        a["dits"] = {**a["dits"], **valeur, **({"tiers": True} if valeur.get("tiers") else {})}
+        msg, session = await _accueil_agir(session, cmd, now, t)
+    if session.get("recherche"):             # la commande relue perdrait « sauf », « pour mon frère »
+        session["recherche"]["faits"] = valeur
+    return msg, session
+
+
 async def _ap_suite_recherche(session: dict, t: str, low: str, now: str, valeur):
     """« montre », « la 2e m'intéresse », « préviens-moi » : la suite de ce qu'on vient de faire."""
     genre, rang = valeur
@@ -6628,7 +6754,12 @@ async def _ap_suite_recherche(session: dict, t: str, low: str, now: str, valeur)
 
     if genre == "voir":
         if inscrit:
-            return await process_text_message(session, "/veille")
+            # « encore », après « emploi comptable au Togo », rendait des offres du profil : une autre recherche.
+            faits = _recherche_en_cours(session)
+            msg, session = await process_text_message(session, (faits and accueil.phrase_de_recherche(faits)) or "/veille")
+            if faits:
+                session.get("recherche", {})["faits"] = faits
+            return msg, session
         cmd = _accueil_commande(session) or _accueil_par_defaut(session)
         if cmd:
             a.pop("en_attente", None)
@@ -6899,11 +7030,17 @@ async def _ap_changement_cible(session: dict, t: str, low: str, now: str, valeur
         logger.warning(f"[coherence] switch: {e}")
     _push(session, "user", t)
     ack = f"👍 Ok, je recentre ta recherche sur *{_md_clean(dom)}*."
-    _rq = _reconv_ask_if_needed(session, f"/mobilite {dom}")
+    # « je cherche un stage en droit au Togo » ne cherchait que « droit » : le stage et le Togo étaient dits, et perdus.
+    dits = accueil.lire(t)
+    cible = accueil.phrase_de_recherche({"objectif": _objectif_cle(prefs.get("objectif")) or "emploi", **dits, "domaine": dom}) \
+        if dits.get("objectif") or dits.get("pays") or dits.get("zone") or dits.get("distance") else ""
+    if not cible.startswith("/mobilite"):
+        cible = f"/mobilite {dom}"
+    _rq = _reconv_ask_if_needed(session, cible)
     if _rq:
         _push(session, "assistant", ack + "\n\n" + _rq); session["derniere_activite"] = now
         return ack + "\n\n" + _rq, session
-    _msg, session = await process_text_message(session, f"/mobilite {dom}")
+    _msg, session = await process_text_message(session, cible)
     out = (ack + "\n\n" + (_msg or "")).strip()
     session["derniere_activite"] = now
     return out, session
@@ -7105,6 +7242,7 @@ _APRES_COMMANDES = {
     "suivi_document": _ap_suivi_document,
     "questionnaires": _ap_questionnaires,
     "suite_recherche": _ap_suite_recherche,
+    "reprise_recherche": _ap_reprise_recherche,
     "pre_onboarding": _ap_pre_onboarding,
     "captures_profil": _ap_captures_profil,
     "edition_profil": _ap_edition_profil,
@@ -7125,6 +7263,7 @@ def _sonde_apres(session: dict, t: str, low: str):
     calculs = {
         "reparation": lambda: bool(_REPAIR_RE.match(low)),
         "suite_recherche": lambda: rt.suite_recherche(t),
+        "reprise_recherche": lambda: _reprise_recherche(session, t),
         "link_followup": lambda: _link_followup(low, session),
         "avis_multi": lambda: _offers_feedback_multi(t, session),
         "avis_offres": lambda: _offers_feedback_nl(low, session),
@@ -9894,6 +10033,7 @@ async def _cmd_mobilite(session: dict, t: str, low: str, now: str) -> Optional[t
                 seen.add(u)
         session["seen_urls"] = list(seen)[-60:]
         _attach_feedback(session, opps, hors_sujet=bool(res.get("_rien_sur_le_sujet")))
+        _noter_recherche(session, cible, msg)
     except Exception as e:
         logger.error(f"Erreur mobilite: {e}")
         msg = "😕 L'analyse mobilité a échoué, réessaie dans un instant."
@@ -10297,6 +10437,7 @@ async def _cmd_veille(session: dict, t: str, low: str, now: str) -> Optional[tup
             msg += f"\n\n🆕 {new} nouvelle(s) opportunité(s) ajoutée(s) à ta veille."
             _attach_feedback(session, res.get("opportunites", []),
                              hors_sujet=bool(res.get("_rien_sur_le_sujet")))
+            _noter_recherche(session, "", msg)
         except Exception as e:
             logger.error(f"Erreur veille: {e}")
             msg = "😕 La veille a échoué, réessaie dans un instant."
@@ -10592,7 +10733,9 @@ _COMMANDES = {
 
 
 async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
-    t = (text or "").strip()
+    # Beaucoup de téléphones tapent l'apostrophe courbe. « Je n’ai pas de cv » n'était pas compris : 21 des 89 phrases à
+    # apostrophe des jeux de test changeaient de lecture avec elle (26/12/2026). Une fois ici, et nulle part ailleurs.
+    t = apostrophes_droites(text).strip()
     # Arrivée par un lien de campagne WhatsApp (/wa/<code> sur la vitrine). Le message
     # pré-rempli était « /start src_dec_wa_2212 » : une commande que la personne voit et
     # doit envoyer elle-même, qui a l'air d'un code et la fait hésiter (relevé le 22/12/2026).
@@ -10647,6 +10790,9 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
         for _flag in ("awaiting_delete_confirm", "reconv_pending", "clarify_pending", "objectif_clarify_pending", "awaiting_domain", "doc_correct_pending"):
             if session.get(_flag):
                 session[_flag] = False
+        session.pop("attend_nom", None)
+        if low.split()[0] not in ("/mobilite", "/veille"):
+            session.pop("recherche", None)   # après une fiche visa, « et au Canada ? » parle de visa
 
     # Aiguillage du texte libre : l'ORDRE est dans api/routage.py, qui dit pourquoi chaque étape
     # est à sa place. Ici on exécute. Un gestionnaire qui rend None décline : on reprend à
@@ -11560,6 +11706,7 @@ async def _adopter_le_cv(session: dict, profil: dict, octets: bytes, nom: str, t
     elif dits and not dits.get("tiers"):
         profil["preferences"] = {**(profil.get("preferences") or {}), **_accueil_prefs(dits)}
     session["profil"], session["cv_parsed"] = profil, True
+    session.pop("cv_cree", None)             # son CV à elle : on ne le remplace pas par un autre si le nom change
     _remember_doc(session, "cv", texte or _cv_brief(profil), caption=legende or "", summary=message, owner="self")
     session["last_cv_filename"], session["last_cv_size"] = (nom or "").strip().lower(), len(octets)
     session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
