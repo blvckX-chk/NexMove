@@ -302,6 +302,7 @@ def test_la_collecte_garde_une_offre_que_google_na_pas_notee(monkeypatch):
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [s])
     monkeypatch.setattr(main.opp_store, "search_sources", lambda *a, **k: [
         {"titre": t, "url": f"https://exemple.org/{t}", "type": "emploi"} for t in ("sans-note", "loin", "proche")])
-    monkeypatch.setattr(main.opp_store, "add", lambda uid, o: gardees.append((o["titre"], o["score_composite"])) or True)
+    monkeypatch.setattr(main.opp_store, "add", lambda uid, o, pour="": gardees.append((o["titre"], o["score_composite"])) or True)
     asyncio.run(main.collect(_auth=True))
-    assert gardees == [("sans-note", 62), ("proche", 94)]
+    # Le rang d'abord, le sens ensuite : sans note, l'offre garde la place que le métier et le pays lui ont donnée.
+    assert gardees == [("sans-note", 75), ("proche", 84)]

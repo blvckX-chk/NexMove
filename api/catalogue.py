@@ -327,7 +327,7 @@ SOURCE_CATALOG = [
     {"url": "https://www.concoursn.com/feed/",                  "type": "emploi", "scope": "both"},
     # TanitJobs (Tunisie) : francophone, postes nommés en clair (« Coordinateur Logistique
     # Export », « Directeur Comptable »). Maghreb, donc scope "both" et pas "local".
-    {"url": "https://www.tanitjobs.com/rss",                    "type": "emploi", "scope": "both"},
+    {"url": "https://www.tanitjobs.com/rss",                    "type": "emploi", "scope": "both", "pays_defaut": "tn"},
     # ── 5) Blogs d'opportunités · les RUBRIQUES, mesurées une par une ─────────────────────
     # Un flux de rubrique n'est utile que s'il sert autre chose que le flux général. On a donc
     # comparé les URL, rubrique par rubrique, et on n'a gardé que ce qui apporte :
@@ -434,11 +434,11 @@ SOURCE_CATALOG = [
     # et c'est lui qui l'a rattrapé : la première version ne l'était pas et aurait happé les
     # sous-pages. Vérifié après correction : les mêmes 17 offres, aucune perte. Exiger en plus
     # l'identifiant numérique final ferait tomber à 10 : plusieurs offres n'en portent pas.
-    {"url": "https://minajobs.net/emplois",                    "type": "emploi", "scope": "both",
+    {"url": "https://minajobs.net/emplois",                    "type": "emploi", "scope": "both", "pays_defaut": "cm",
      "kind": "html", "motif": r"/emploi[s]?/[a-z0-9][a-z0-9-]{8,}$"},
     # Jobberman (Nigeria) : /feed répond 404, la page de liste est rendue par le serveur.
     # 16 offres, intitulés nets (« Customer Support & Software Implementation Officer »).
-    {"url": "https://www.jobberman.com/jobs",                  "type": "emploi", "scope": "both",
+    {"url": "https://www.jobberman.com/jobs",                  "type": "emploi", "scope": "both", "pays_defaut": "ng",
      "kind": "html", "motif": r"/listings/[a-z0-9][a-z0-9-]{8,}$"},
 
     # ══ ÉLARGISSEMENT DU 19/12/2026 · LES RUBRIQUES ════════════════════════════════════════

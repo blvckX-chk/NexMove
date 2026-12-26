@@ -320,6 +320,8 @@ def _regex_de(noms) -> re.Pattern:
         re.escape(a) for a in sorted(noms, key=len, reverse=True)) + r")(?![a-z0-9]|-[a-z])")
 
 
+_BENIN_CITY = re.compile(r"\bbenin(?:\s+city\b|\s*,\s*(?:edo|nigeria)\b)")
+_SANS_APOSTROPHE = {re.sub(r"[^a-z]+", " ", k).strip(): v for k, v in _VERS_ISO.items() if len(k) > 3}
 _RE_PAYS, _RE_LIEUX = _regex_de(_VERS_ISO), _regex_de(_LIEUX)
 
 
@@ -347,10 +349,17 @@ def retire_lieux(texte: str) -> str:
 _AMBIGUS_DANS_UNE_PHRASE = {"jordan", "chad", "georgia"}
 
 
+def iso_dans_une_adresse(nom: str) -> str:
+    """Code ISO si `nom` est EXACTEMENT un pays (« cote d ivoire », « egypt », comme les adresses l'écrivent), "" sinon."""
+    p = plie(nom).strip()
+    return _VERS_ISO.get(p) or _SANS_APOSTROPHE.get(p, "")
+
+
 def pays_dans(texte: str, phrase: bool = True) -> list:
     """Codes ISO des pays nommés dans `texte`, dans l'ordre où ils apparaissent."""
     vus = []
-    for m in (_RE_PAYS if phrase else _RE_LIEUX).finditer(plie(texte)):
+    # Benin City est au Nigeria. Un poste d'Ekpoma (« Benin, Nigeria ») arrivait à Cotonou comme une offre du pays.
+    for m in (_RE_PAYS if phrase else _RE_LIEUX).finditer(_BENIN_CITY.sub("nigeria", plie(texte))):
         if phrase and m.group(1) in _AMBIGUS_DANS_UNE_PHRASE:
             continue
         iso = _LIEUX[m.group(1)]
@@ -998,6 +1007,8 @@ def refus(offre: dict, candidat: dict) -> str:
         return f"pas de visa de travail ({nom_pays(lieu)})"
     if iso and lieu and lieu != iso and reserve_aux_nationaux(titre, resume, org):
         return f"réservé aux ressortissants ({nom_pays(lieu)})"
+    if iso and not lieu and org and reserve_aux_nationaux(titre, resume, org):
+        return "réservé aux ressortissants d'un pays que l'annonce ne dit pas"
     if chez_lui and org and lieu and lieu not in chez_lui and _RE_LOCAUX.search(f"{titre} | {resume[:120]}"):
         return f"recrutement sur place ({nom_pays(lieu)})"
     dits, vises = {x for x in str(offre.get("niveaux") or "").split(",") if x}, candidat.get("niveaux") or set()

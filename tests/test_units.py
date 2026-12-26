@@ -1038,7 +1038,7 @@ def test_prefill_prefs_from_cv():
     filled = main._prefill_prefs_from_cv(s)
     prefs = s["profil"]["preferences"]
     assert "mots_cles" in filled and "langues_opportunite" in filled
-    assert "Python" in prefs["mots_cles"] and "Informatique" in prefs["mots_cles"]
+    assert prefs["mots_cles"] == "Informatique"        # le domaine ; Python et Git restent des compétences (26/12/2026)
     assert prefs["langues_opportunite"] == "les deux"
     # le plan d'onboarding saute les champs déjà pré-remplis
     plan = main._build_pref_plan(prefs)
@@ -1615,10 +1615,10 @@ def test_digest_filtre_offres_perimees(monkeypatch):
     async def fake_deliver(session, text, **kw): sent["msg"] = text; return True
     purged = {"ids": None}
     sess = {"user_id": "dg1", "chat_id": "229", "notif": {"enabled": True, "freq": "quotidien"}}
-    # (id,titre,orga,type,url,financement,deadline,score,raison)
+    # (id,titre,orga,type,url,financement,deadline,score,raison,pays,pour)
     rows = [
-        (1, "Bourse PÉRIMÉE", "Org A", "bourse", "http://a", "", "Programme 2023-2024", 90, "x"),
-        (2, "Offre VALIDE", "Org B", "emploi", "http://b", "", "2027-12-31", 80, "y"),
+        (1, "Bourse PÉRIMÉE", "Org A", "bourse", "http://a", "", "Programme 2023-2024", 90, "x", "", ""),
+        (2, "Offre VALIDE", "Org B", "emploi", "http://b", "", "2027-12-31", 80, "y", "Bénin", ""),
     ]
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [sess])
     monkeypatch.setattr(main.opp_store, "pending", lambda uid, ms=60: rows)
@@ -1635,7 +1635,7 @@ def test_digest_tout_perime_pas_d_envoi(monkeypatch):
     sent = {"n": 0}
     async def fake_deliver(session, text, **kw): sent["n"] += 1; return True
     sess = {"user_id": "dg2", "chat_id": "229", "notif": {"enabled": True, "freq": "quotidien"}}
-    rows = [(1, "Vieux", "A", "bourse", "http://a", "", "2022-2023", 90, "x")]
+    rows = [(1, "Vieux", "A", "bourse", "http://a", "", "2022-2023", 90, "x", "", "")]
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [sess])
     monkeypatch.setattr(main.opp_store, "pending", lambda uid, ms=60: rows)
     monkeypatch.setattr(main.opp_store, "mark_notified", lambda ids: None)
@@ -2120,8 +2120,13 @@ def test_feedback_nl_enregistre_vote(monkeypatch):
     s = {"user_id": "fb", "chat_id": "1", "onboarding_complete": True, "etape": "ACTIF", "historique": [],
          "cv_parsed": True, "profil": {"identite": {"nom": "T"}, "preferences": {"objectif": "travailler"}},
          "last_offers": [{"sig": "a"}, {"sig": "b"}]}
+    # Sans raison donnée, on la demande et on ne vote pas : chez un comptable, trois « ça ne correspond pas » dits de
+    # postes trop loin finissaient par écarter tous les postes de comptable (26/12/2026).
     msg, s = _run(main.process_text_message(s, "pas pour moi"))
-    assert votes == [("a", -1), ("b", -1)] and "Compris" in msg
+    assert votes == [] and "Qu'est-ce qui ne va pas" in msg
+    s["historique"] = []; s["offres_le"] = main.datetime.now(main.timezone.utc).isoformat()
+    _run(main.process_text_message(s, "c'est pas mon métier"))
+    assert votes == [("a", -1), ("b", -1)]
 
 # ── v3.62 : code premium collé — plus d'activation à l'aveugle d'une liste/question ──
 def test_liste_codes_question_ne_sactive_pas_admin(monkeypatch):
@@ -3403,7 +3408,7 @@ def test_prefill_niveau_depuis_cv():
     filled = main._prefill_prefs_from_cv(sess)
     prefs = sess["profil"]["preferences"]
     assert "niveau" in filled and prefs["niveau"] == "confirmé"
-    assert "mots_cles" in filled and "Python" in prefs["mots_cles"]
+    assert "mots_cles" in filled and prefs["mots_cles"] == "Dev, Informatique"
     assert prefs.get("langues_opportunite") == "les deux"
 
 def test_cv_brief_resume():

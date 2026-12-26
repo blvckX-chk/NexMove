@@ -2,6 +2,50 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.91.1 — Des offres du matin qui correspondent, et une plainte qui est entendue
+
+Partie d'un vrai message reçu le 26/12 au matin sur WhatsApp : « Les offres ne correspondent pas ». La personne avait raison.
+
+**Le métier, enfin le bon.** Après un CV, le bot prenait les cinq premières compétences pour le métier : un aide comptable devenait
+« Excel, Word, PowerPoint, Sage, saisie », et « Excel » lui valait « LEAD (Learn, Excel, Achieve) Field Engineer ». Il prend
+maintenant le dernier poste et les études ; les compétences départagent deux offres, elles n'en font entrer aucune. Les profils
+déjà enregistrés sont refaits à la collecte suivante. Un domaine que la personne a dit ne bouge pas.
+
+**Le bon pays.** 1 726 postes sur 5 386 n'avaient aucun pays, et passaient donc pour ouverts à qui avait répondu « Bénin ». Le pays
+était souvent écrit ailleurs : dans un champ (« Country: Kenya »), dans l'adresse (`/cote-d-ivoire/`), ou sous-entendu par le site
+(tanitjobs est tunisien). « Benin City » est au Nigeria. Quand le pays reste inconnu, le message le dit : « pays à vérifier ».
+Un poste situé hors des pays visés ne part plus le matin.
+
+**Le bon tri.** Un envoi que personne n'a demandé ne contient que le métier de la personne, plus ses voisins : `/veille` les montre
+encore quand la réponse est maigre. « Gestion » n'est plus un mot vide, un « Business Developer » n'est plus un développeur, un
+« Community Manager » n'est plus un ingénieur réseaux, et la rubrique « Banque, microfinance, assurance » d'un site n'est plus
+une offre. Une offre déjà montrée ne revient pas. La note « 62/100 » disparaît du message : personne ne l'avait calculée.
+
+| 150 envois rejoués (50 métiers, Bénin, Côte d'Ivoire et Togo) sur 6 070 vraies annonces | v4.91 | v4.91.1 |
+|---|---|---|
+| Offres dans un autre pays que celui demandé | 56 % | 0 % |
+| Offres dans le pays demandé | 15 % | 42 % |
+| Personnes sans offre ce jour-là | 14 | 64 |
+
+La dernière ligne est le prix des deux premières : le bot se tait plutôt que d'envoyer à côté. Surtout la santé, les métiers manuels
+et le Togo.
+
+**Une plainte relance la recherche.** « Les offres ne correspondent pas » recevait « tu as une capture ? », puis, le lendemain, les
+mêmes offres. Le bot rappelle sur quoi il avait cherché et demande ce qui cloche. « Plutôt logistique », « au Togo », « un stage »
+relancent la recherche tout de suite et corrigent les offres du matin. « C'est pas mon domaine, je fais de la logistique » suffit en
+une phrase. Qui se plaint une deuxième fois en trois jours reçoit une autre réponse. L'alerte de l'administrateur contient les
+critères et la liste des offres.
+
+**Se sentir écouté.** « Le bot est nul », « tu réponds à côté », « je perds mon temps », « je suis déçu » recevaient une phrase toute faite et
+ne prévenaient personne. Le bot s'excuse, montre ce qu'il a retenu de la personne et l'invite à le corriger. « Je suis découragé »,
+« j'ai postulé partout et rien » ne sont pas traités comme une panne : un mot, puis une seule chose à faire. « Je ne reçois plus
+d'offres » a une vraie réponse. « Aucune offre ne m'intéresse » recevait « 👍 Noté, merci ! ».
+
+**Répondre à l'envoi du matin** : « la 1re m'intéresse », « non, au Togo ». Le bot oubliait ce qu'il venait d'envoyer.
+
+**Ce qui reste.** 1 530 postes n'ont toujours pas de pays, surtout du télétravail et le Golfe. « C'est long », « laisse tomber »,
+« personne ne me répond » vont au modèle : trop de sens possibles pour une règle. Aucun de ces essais n'a appelé un vrai modèle ni WhatsApp.
+
 ## v4.91 — Le bot suit le fil
 
 Partie de vrais messages lus dans `/misses` le 26/12, puis de 60 suites de recherche rejouées de bout en bout, avec et sans

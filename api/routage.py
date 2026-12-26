@@ -160,6 +160,10 @@ CHAINE: tuple[Etape, ...] = (
     Etape("nom_a_corriger", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode, "nom_a_corriger"),
     # Après un 👎, la phrase suivante EST le retour, quelle qu'elle soit.
     Etape("precision_retour", lambda e: e.precision_retour and _libre(e) and e.longueur > 3),
+    # v4.91.1 : « les offres ne correspondent pas » se répare. Traitée comme une panne, la phrase recevait « envoie une
+    # capture », et la recherche restait la même.
+    Etape("offres_refusees", lambda e: (_libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode
+                                        and e.etape not in ETAPES_GUIDEES and not e.relit_le_cv), "offres_refusees"),
     # « ça marche pas » est une information sur le produit, pas une demande à router. Hors
     # parcours guidés et hors test, pour ne pas intercepter une réponse attendue.
     Etape("retour_spontane",
@@ -527,7 +531,7 @@ _CIBLES = (
 _PANNES = (
     r"(ne\s+|n'\s*)?((s'?)?(ouvre|affiche|lance)|marche|fonctionne|passe|r[ée]ponds?|d[ée]marre|"
     r"charge|sort|donne|vient|arrive|va|lit|lis|voit|prend|accepte|re[çc]oit|trouve|"
-    r"r[ée]agit|bouge|sert|servent)\s+(rien|pas)|"
+    r"r[ée]agit|bouge|sert|servent|re[çc]ois)\s+(rien|pas|plus\s+rien)|"
     r"n'?(est|a)\s+pas\s+(pass[ée]|march[ée]|fonctionn[ée]|ouvert|arriv[ée]|envoy[ée]|re[çc]u|lu|"
     r"charg[ée]|affich[ée]|enregistr[ée])|"
     r"(marche|fonctionne|passe|r[ée]pond|s'?ouvre|s'?affiche|d[ée]marre|avance)\s+plus|"
@@ -552,14 +556,15 @@ _PANNE_FORTE = (
 # fréquente d'un conseiller IA, et la plus utile à enregistrer.
 _A_COTE = (
     r"hors\s+sujet|rien\s+[àa]\s+voir|(ne\s+)?correspond\w*\s+(pas|plus)|"
-    r"pourquoi\s+(tu|est[- ]ce\s+que\s+tu)\s+(me\s+)?(dis|donnes|r[ée]ponds|envoies|proposes)\s+[cç]a|"
+    r"pourquoi\s+(tu|est[- ]ce\s+que\s+tu)\s+(me\s+|m'\s*)?(dis|donnes|r[ée]ponds|envoies|proposes)\s+[cç]a|"
     r"alors\s+que\s+(non|si|c'?est\s+(pas|faux)|j'?ai)|"
     r"pas\s+ce\s+que\s+j\S*\s+(ai\s+)?(demand\w+|dit|voulu|cherch\w+)|c'?est\s+pas\s+[cç]a|"
     r"(tu\s+)?t'?es\s+tromp[ée]|tu\s+te\s+trompes|(tu\s+as|t'?as)\s+invent[ée]|"
     r"n'?existe\s+pas|existe\s+pas|faux|fausse|"
     r"(la\s+)?m[êe]me\s+(chose|question|r[ée]ponse)\s+(deux\s+fois|[àa]\s+chaque\s+fois|encore)|"
     r"tu\s+(me\s+|m'?)?(r[ée]p[èe]tes|redemandes|reposes|redis)|"
-    r"tu\s+(ne\s+)?(comprends|captes|m'?[ée]coutes)\s+pas|rien\s+compris|"
+    r"(tu|vous)\s+(ne\s+|n')?(comprend\w*|capte\w*|m'?[ée]coute\w*)\s+(pas|rien|jamais)|rien\s+compris|"
+    r"(tu|vous|il|bot)\s+(me\s+)?r[ée]pond\w*\s+([àa]\s+c[ôo]t[ée]|mal\b)|"
     r"je\s+(ne\s+)?comprends\s+pas\s+(ta|ton|ce\s+que\s+tu|pourquoi\s+tu|la\s+r[ée]ponse)|"
     r"pas\s+clair|bizarre|incoh[ée]rent|n'?importe\s+quoi|[àa]\s+c[ôo]t[ée]\s+de\s+la\s+plaque|"
     r"il\s+manque|tu\s+as\s+oubli[ée]|t'?as\s+oubli[ée]|tu\s+oublies|"
@@ -582,6 +587,30 @@ _A_COTE = (
     r"incomplet\w*|tronqu[ée]\w*|[àa]\s+moiti[ée]|la\s+moiti[ée]\s+(de|du|des)|"
     r"(il\s+)?(en\s+)?manque\s+(une|un|des|la|le|les|mon|ma|mes)"
 )
+
+# Reproche : ni une panne, ni une réponse fausse, une déception. Dix-sept messages de ce genre sur vingt-cinq ne
+# laissaient aucune trace et recevaient, sans IA, « Je suis là pour t'aider » (26/12/2026).
+_REPROCHE = (
+    r"(bot|robot|nexmove|service|appli\w*|syst[èe]me)\s+(n'?est|est|c'?est)\s+(pas\s+(bon|top|terrible|utile)|(vraiment\s+|trop\s+)?(nul(?:le)?|inutile|mauvais\w*|naze|b[êe]te|d[ée]cevant\w*))|"
+    r"(tu|vous)\s+(es|[êe]tes)\s+(vraiment\s+|trop\s+)?(nuls?|inutiles?|naze|b[êe]te|des?\s+\w*arnaqu\w+)|t'?es\s+(nul|inutile|naze|b[êe]te)|"
+    r"(tu|[çc]a|vous)\s+(ne\s+)?(m'?aides?|m'?aidez|sers|sert|servez)\s+([àa]\s+rien|pas|en\s+rien)|"
+    r"(je\s+)?perds?\s+mon\s+temps|c'?est\s+(une\s+)?perte\s+de\s+temps|merci\s+pour\s+rien"
+)
+# Ceux-là disent aussi bien un examen raté qu'un bot raté : on ne les prend que seuls.
+_REPROCHE_SEUL = re.compile(
+    r"\s*(?:(?:je\s+suis|chui)\s+(?:tr[èe]s\s+|vraiment\s+|trop\s+|un\s+peu\s+)?d[ée][çc]ue?|j'?en\s+ai\s+marre(?:\s+de\s+(?:toi|[çc]a|ce\s+bot))?|"
+    r"c'?est\s+(?:vraiment\s+|trop\s+)?(?:nul|inutile|d[ée]cevant))\s*[.!…]*\s*", re.I)
+
+# La fatigue de chercher n'est pas un reproche. La détresse, elle, est lue avant (orientation.py).
+_DECOURAGE = re.compile(
+    r"\bd[ée]courag[ée]e?\b|\bd[ée]moralis[ée]e?\b|\bperds?\s+(?:espoir|courage)\b|"
+    r"\b(?:postul|candidat|envoy)\w*.{0,30}\b(?:partout|\d+|plein|beaucoup|plusieurs|tant)\b.{0,40}\b(?:rien|aucune?\s+r[ée]ponse|pas\s+de\s+r[ée]ponse|sans\s+r[ée]ponse)\b|"
+    r"\bfait\s+(?:des|\d+|une?|deux|trois|quatre|cinq|six|plusieurs|longtemps)\s*(?:mois|ans?|ann[ée]es?|semaines?)?\s*que\s+je\s+cherche\b", re.I)
+
+
+def decourage(texte: str) -> bool:
+    return len(texte or "") <= 300 and not _RE_CIBLE_BOT.search(texte or "") and bool(_DECOURAGE.search(texte or ""))
+
 
 # Signalement explicite : suffit seul, sans cible.
 _SIGNALEMENT = (
@@ -650,6 +679,8 @@ _RE_CIBLE = re.compile(rf"\b({_CIBLES})\b", re.I)
 _RE_PANNE = re.compile(rf"\b({_PANNES})", re.I)
 _RE_PANNE_FORTE = re.compile(rf"\b({_PANNE_FORTE})", re.I)
 _RE_A_COTE = re.compile(rf"\b({_A_COTE})", re.I)
+_RE_REPROCHE = re.compile(rf"\b({_REPROCHE})", re.I)
+_RE_CIBLE_BOT = re.compile(r"\b(?:tu|toi|bot|nexmove)\b", re.I)
 _RE_SIGNALEMENT = re.compile(rf"\b({_SIGNALEMENT})", re.I)
 _RE_BIEN = re.compile(rf"\b({_BIEN})", re.I)
 _RE_BIEN_FAIBLE = re.compile(rf"\b({_BIEN_FAIBLE})", re.I)
@@ -659,6 +690,16 @@ _RE_DEMANDE = re.compile(_DEMANDE, re.I)
 # « toujours rien ». Au-delà, le mot de panne est probablement dans un récit (« le concours est
 # bloqué pour les étrangers »), et on se tait.
 PANNE_SEULE_MOTS = 6
+
+
+def genre_de_reproche(texte: str) -> str:
+    """« reproche », « a_cote », « flou » ou « panne » : à qui dit « tu ne comprends rien », demander une capture d'écran agace."""
+    t = texte or ""
+    if _RE_REPROCHE.search(t) or _REPROCHE_SEUL.fullmatch(t.strip()):
+        return "reproche"
+    if re.search(r"\bj\w*[\s']+(?:n'?)?(?:ai\s+(?:pas|rien)\s+compris|(?:ne\s+)?comprends?\s+(?:pas|rien))|\bpas\s+clair", t, re.I):
+        return "flou"
+    return "a_cote" if _RE_A_COTE.search(t) else "panne"
 
 
 def retour_dit(texte: str) -> str:
@@ -675,7 +716,8 @@ def retour_dit(texte: str) -> str:
     cible = bool(_RE_CIBLE.search(t))
     hors = bool(_RE_HORS_PRODUIT.search(t))
     if not hors:
-        if _RE_SIGNALEMENT.search(t) or _RE_A_COTE.search(t) or _RE_PANNE_FORTE.search(t):
+        if (_RE_SIGNALEMENT.search(t) or _RE_A_COTE.search(t) or _RE_PANNE_FORTE.search(t)
+                or _RE_REPROCHE.search(t) or _REPROCHE_SEUL.fullmatch(t)):
             return "négatif"
         if _RE_PANNE.search(t) and (cible or len(re.findall(r"[\w']+", t)) <= PANNE_SEULE_MOTS):
             return "négatif"

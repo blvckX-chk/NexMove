@@ -77,7 +77,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.91"
+VERSION         = "4.91.1"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -991,7 +991,7 @@ def _rapport_testeurs(jours: int = 7) -> str:
             lignes = corps.split("\n↳ juste après : ")
             out.append(f"- **{qui}** · {quand} — « {lignes[0][:400]} »")
             if len(lignes) > 1:
-                out.append(f"  - _le bot venait de répondre :_ {lignes[1][:220]}")
+                out.append(f"  - _le bot venait de répondre :_ {lignes[1][:560]}")
         if len(items) > 25:
             out.append(f"- _… et {len(items) - 25} autres_")
         out.append("")
@@ -2225,10 +2225,12 @@ def _offers_feedback_nl(low: str, session: dict) -> str:
     low = (low or "").strip()
     if len(low) > 40:
         return ""
+    if low.startswith("👍"):
+        return "up"
     if _FB_DOWN_RE.search(low):   # le négatif d'abord (« pas intéressé » contient « intéress »)
         return "down"
-    if _FB_UP_RE.search(low):
-        return "up"
+    if _FB_UP_RE.search(low):     # « aucune offre ne m'intéresse » recevait « 👍 Noté, merci ! »
+        return "down" if re.search(r"\b(?:pas(?!\s+mal)|aucune?s?|rien|plus|jamais|peu)\b", low) else "up"
     return ""
 
 # Avis PAR OFFRE en une seule réponse (retour terrain : « on doit pouvoir noter chaque offre »).
@@ -3542,22 +3544,13 @@ def _prefill_prefs_from_cv(session: dict) -> list[str]:
     """Déduit certaines préférences du CV analysé (compétences, domaine, langues) pour SAUTER les
     questions correspondantes à l'onboarding. Renvoie la liste des champs pré-remplis."""
     profil = session.get("profil", {}) or {}
-    comp = profil.get("competences", {}) or {}
     prefs = profil.get("preferences", {}) or {}
     filled = []
-    # mots_cles <- compétences techniques/outils + domaine de la formation la plus récente
-    if not prefs.get("mots_cles"):
-        kws = []
-        for k in ("techniques", "outils"):
-            kws += [c for c in (comp.get(k) or []) if isinstance(c, str) and c.strip()]
-        form = profil.get("formation") or []
-        dom = (form[0].get("domaine") if form and isinstance(form[0], dict) else "") or ""
-        if dom:
-            kws.append(dom)
-        kws = [k.strip() for k in kws if k and len(k.strip()) > 1][:5]
-        if kws:
-            prefs["mots_cles"] = ", ".join(dict.fromkeys(kws))   # dédup, ordre conservé
-            filled.append("mots_cles")
+    # mots_cles <- le dernier poste et le domaine d'études ; à défaut seulement, les compétences. Jusqu'au 26/12/2026,
+    # c'était l'inverse : un aide comptable devenait « Excel, Word, PowerPoint, Sage, saisie », et ses offres avec lui.
+    if not prefs.get("mots_cles") and (metier := rc.metier_et_atouts(profil)[0]):
+        prefs["mots_cles"] = ", ".join(m[:60] for m in metier[:5])
+        filled.append("mots_cles")
     # niveau <- niveau_global du CV (junior/mid/senior -> débutant/intermédiaire/confirmé)
     if not prefs.get("niveau"):
         niv = str(profil.get("niveau_global", "") or "").lower()
@@ -3583,6 +3576,21 @@ def _prefill_prefs_from_cv(session: dict) -> list[str]:
         profil["preferences"] = prefs
         session["profil"] = profil
     return filled
+
+def _refaire_la_devinette(session: dict) -> bool:
+    """Les profils remplis par l'ancienne règle portent encore « Excel, Word… » comme métier. On remplace NOTRE devinette
+    par la nouvelle ; un domaine que la personne a dit ne ressemble pas à la devinette, et ne bouge pas."""
+    profil = session.get("profil") or {}
+    prefs = profil.get("preferences") or {}
+    ecrit = str(prefs.get("mots_cles") or "")
+    if not ecrit or ecrit != rc.devinette_du_cv(profil):
+        return False
+    nouveau = ", ".join(m[:60] for m in rc.metier_et_atouts(profil)[0][:5])
+    if not nouveau or nouveau == ecrit:
+        return False
+    prefs["mots_cles"] = nouveau
+    return True
+
 
 def _ask_pref(session: dict, field: str) -> str:
     """Renvoie l'intitulé de la question `field` et arme les boutons de choix (si fermée)."""
@@ -3724,11 +3732,14 @@ def _dom_tokens(s: str) -> set:
             if len(w) > 2 and w not in _DOMAIN_STOP}
 
 def _cv_domaine_txt(profil: dict) -> str:
-    forms = profil.get("formation") or []
+    """Le métier d'aujourd'hui, en vrac : études, dernier poste, compétences. Le poste compte : sans lui, une caissière
+    dont le CV ne dit que « Excel, accueil » semblait changer de métier dès qu'elle visait la caisse."""
+    forms, exp = profil.get("formation") or [], profil.get("experience") or []
+    poste = str(exp[0].get("poste") or "") if exp and isinstance(exp[0], dict) else ""
     dom = (forms[0].get("domaine") or forms[0].get("diplome") if forms and isinstance(forms[0], dict) else "") or ""
     comp = profil.get("competences", {}) or {}
     skills = " ".join([str(x) for x in (comp.get("techniques", []) or [])][:6])
-    return f"{dom} {skills}".strip()
+    return f"{dom} {poste} {skills}".strip()
 
 _DIPLOME_MOTS = ("licence", "master", "bac", "baccalauréat", "baccalaureat", "bts", "dut", "doctorat",
                  "ingénieur", "ingenieur", "diplôme", "diplome", "certificat", "formation")
@@ -5755,7 +5766,7 @@ async def _ai_precision_retour(session: dict, t: str, low: str, now: str, valeur
     session["derniere_activite"] = now
     return msg, session
 
-async def _enregistre_retour(session: dict, t: str, ton: str, repere: str = "") -> None:
+async def _enregistre_retour(session: dict, t: str, ton: str, repere: str = "", sur_les_offres: bool = False) -> None:
     """Enregistre un retour et le transmet à l'admin, avec la réponse qui le précédait.
 
     Un seul chemin pour les deux détections : les familles de mots (déterministes) et le
@@ -5763,10 +5774,12 @@ async def _enregistre_retour(session: dict, t: str, ton: str, repere: str = "") 
     retour repéré par le modèle n'aurait ni la même trace ni la même notification.
     """
     dernier = _derniere_reponse(session)
+    offres = _offres_en_cause(session) if (_offres_recentes if sur_les_offres else _offres_sous_les_yeux)(session) else ""
     try:
         opp_store.add_contact(session.get("user_id"), session.get("username", ""),
                               f"[RETOUR-{ton.upper()}{repere}] {t[:400]}"
-                              + (f"\n↳ juste après : {dernier[:160]}" if dernier else ""), True)
+                              + (f"\n↳ juste après : {dernier[:160]}" if dernier else "")
+                              + (f" · {offres[:400]}" if offres else ""), True)
         opp_store.bump_counter("retour_" + ton)
     except Exception as e:
         logger.warning(f"[retour] {e}")
@@ -5778,18 +5791,34 @@ async def _enregistre_retour(session: dict, t: str, ton: str, repere: str = "") 
                                f"`{session.get('user_id')}` · {session.get('channel', '?')}"
                                + (" · *testeur*" if _est_testeur(session) else "")
                                + f"\n\n« {_md_clean(t)[:400]} »"
-                               + (f"\n\n_Juste après :_ {_md_clean(dernier)[:200]}" if dernier else ""))
+                               + (f"\n\n_Le bot venait d'écrire :_ {_md_clean(dernier)[:200]}" if dernier else "")
+                               + (f"\n\n🔎 {_md_clean(offres)}" if offres else ""))
         except Exception as e:
             logger.warning(f"[retour] transmission : {e}")
 
+
+def _offres_en_cause(session: dict) -> str:
+    """Ce qu'on avait cherché et montré. « Les offres ne correspondent pas », reçu sans les offres, ne dit pas quoi
+    corriger (26/12/2026)."""
+    return (f"Recherche : {accueil.en_bref(_criteres_des_offres(session)) or 'aucun critère'}. Offres : "
+            + " ; ".join(f"{i}. {o.get('nom') or o.get('titre')}"[:90] for i, o in enumerate(session["last_offers"], 1)))
+
 async def _ai_retour_spontane(session: dict, t: str, low: str, now: str, valeur):
     _ton = valeur
+    faits = _criteres_des_offres(session) if session.get("onboarding_complete") else {}
+    bref = _md_clean(accueil.en_bref(faits, _accueil_pays_connu(session))) if faits else ""
+    if _ton == "découragé":                  # ce n'est pas du bot qu'elle parle : rien à enregistrer
+        msg = accueil.reponse_au_decouragement(bref)
+        if bref:
+            _ouvrir_reprise(session, faits, msg, "plainte")
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
     await _enregistre_retour(session, t, _ton)
     if _ton == "négatif":
-        # On ne se défend pas, on ne noie pas : on demande la seule chose qui manque.
-        msg = ("🙏 *Merci de me le dire.* C'est noté et transmis.\n\n"
-               "Pour que ce soit réparable : qu'est-ce que tu attendais à la place ? "
-               "Une phrase suffit. Et si tu as une capture, envoie-la.")
+        genre = rt.genre_de_reproche(t)
+        msg = accueil.reponse_a_un_reproche(genre, bref)
+        if bref and genre != "panne":        # « non, je cherche en logistique » : la réponse corrige et relance
+            _ouvrir_reprise(session, faits, msg, "plainte")
     else:
         msg = ("🙏 *Merci, ça fait plaisir et c'est noté.*\n\n"
                "Si une chose devait être meilleure, ce serait quoi ? C'est ce genre de "
@@ -5967,6 +5996,7 @@ _AIGUILLAGES = {
     "simulation": _ai_simulation,
     "test_orientation": _ai_test_orientation,
     "precision_retour": _ai_precision_retour,
+    "offres_refusees": lambda *a: _ai_offres_refusees(*a),       # définie plus bas
     "retour_spontane": _ai_retour_spontane,
     "nom_a_corriger": _ai_nom_a_corriger,
     "admin_codes": _ai_admin_codes,
@@ -6011,9 +6041,11 @@ def _sonde_routage(session: dict, t: str, low: str):
         "offre": _offre,
         "lien": _lien,
         "nom_a_corriger": lambda: _nom_a_corriger(session, t),
+        "offres_refusees": lambda: _offres_refusees(session, t),
         # « n'importe quoi », en réponse à « dans quel métier ? », n'est pas une plainte.
         "retour_spontane": lambda: ("" if (_att := (session.get("accueil") or {}).get("attend"))
-                                    and accueil.lire(t, _att).get("sans_avis") else (_r := rt.retour_dit(t)) and
+                                    and accueil.lire(t, _att).get("sans_avis") else
+                                    (_r := rt.retour_dit(t) or ("découragé" if rt.decourage(t) and not accueil.lire(t).get("domaine") else "")) and
                                     # « t'as rien compris, je veux un stage » : la demande est dedans, on la sert.
                                     ("" if _reprise_recherche(session, t) else _r)),
         "admin_codes_suivi": lambda: _codes_followup(low),
@@ -6167,7 +6199,7 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
             res = await run_osint(session.get("profil", {}) or {}, "", session.get("user_id"), tier=_user_tier(session), channel=session.get("channel","telegram"), session=session)
             opps = res.get("opportunites", []) or []
             for o in opps:
-                opp_store.add(session.get("user_id"), o)
+                opp_store.add(session.get("user_id"), o, montree=True)
             if opps:
                 session["cv_preview_offers"] = opps[:6]   # réutilisées à la fin (pas de 2e recherche)
                 # On mémorise le DOMAINE au moment du calcul : si l'utilisateur change de cible pendant
@@ -6390,7 +6422,7 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
                     res = await run_osint(session.get("profil", {}) or {}, "", session.get("user_id"), tier=_user_tier(session), channel=session.get("channel","telegram"), session=session)
                     top = res.get("opportunites", [])[:3]
                     for o in res.get("opportunites", []):
-                        opp_store.add(session.get("user_id"), o)
+                        opp_store.add(session.get("user_id"), o, montree=True)
                 if top:
                     msg += _render_scored_offers(top, 3, session.get("channel", "telegram"))
                     _attach_feedback(session, top)
@@ -6659,8 +6691,9 @@ def _objectif_cle(objectif) -> str:
 
 def _faits_du_profil(session: dict) -> dict:
     """Les faits utiles à la « suite », lus dans le profil final (CV et corrections compris)."""
-    prefs = (session.get("profil") or {}).get("preferences") or {}
-    return {"objectif": _objectif_cle(prefs.get("objectif")), "domaine": str(prefs.get("mots_cles") or ""),
+    profil = session.get("profil") or {}
+    prefs = profil.get("preferences") or {}
+    return {"objectif": _objectif_cle(prefs.get("objectif")), "domaine": ", ".join(rc.metier_et_atouts(profil)[0][:3]),
             "pays": so.destinations(str(prefs.get("pays_cibles") or ""))}
 
 def _suite_du_profil(session: dict) -> str:
@@ -6688,13 +6721,20 @@ _RIEN_A_MONTRER = ("Pour te montrer des offres, dis-moi deux choses\u00a0: le *m
 _REPRISE_MIN = 30              # au-delà, « et au Canada ? » ne parle plus de la recherche d'avant
 
 
+def _ouvrir_reprise(session: dict, faits: dict, msg: str, suite: str = "") -> None:
+    """Ce qu'on vient d'écrire porte sur cette recherche : la phrase d'après peut la corriger.
+    `suite` : « matin » (offres envoyées sans qu'on les demande) ou « plainte » (on vient de demander quoi changer)."""
+    session["recherche"] = {"faits": faits, "le": datetime.now(timezone.utc).isoformat(), "debut": str(msg)[:60],
+                            **({"suite": suite} if suite else {})}
+
+
 def _noter_recherche(session: dict, cible: str, msg: str) -> None:
     """Garde de quoi reprendre cette recherche en changeant un point. Ce que la demande ne dit pas vient du profil."""
     du_profil = _faits_du_profil(session)
     faits = accueil.lire(cible) if cible else du_profil
     if faits and not faits.get("objectif") and du_profil["objectif"]:
         faits["objectif"] = du_profil["objectif"]        # « /mobilite Canada », chez qui cherche une bourse
-    session["recherche"] = {"faits": faits, "le": datetime.now(timezone.utc).isoformat(), "debut": str(msg)[:60]}
+    _ouvrir_reprise(session, faits, msg)
     if not session.get("onboarding_complete"):
         # « je suis en licence », dit après la liste, ne la relance pas : même recherche, une de moins pour la journée.
         _accueil(session)["derniere"] = accueil.commande(faits, _accueil_pays_connu(session))
@@ -6703,7 +6743,9 @@ def _noter_recherche(session: dict, cible: str, msg: str) -> None:
 def _recherche_en_cours(session: dict) -> dict:
     """Les faits de la dernière recherche, tant qu'on en parle encore. {} si elle est loin."""
     r = session.get("recherche") or {}
-    if not r or r.get("le", "") < (datetime.now(timezone.utc) - timedelta(minutes=_REPRISE_MIN)).isoformat():
+    # Aux offres du matin, et à « qu'est-ce qui ne va pas ? », on répond souvent des heures plus tard.
+    delai = timedelta(hours=24) if r.get("suite") else timedelta(minutes=_REPRISE_MIN)
+    if not r or r.get("le", "") < (datetime.now(timezone.utc) - delai).isoformat():
         return {}
     fil = [(h.get("role"), str(h.get("content") or "")) for h in session.get("historique") or []]
     i = max((k for k, (role, dit) in enumerate(fil) if role == "assistant" and dit.startswith(r["debut"])), default=-1)
@@ -6722,15 +6764,120 @@ def _reprise_recherche(session: dict, t: str) -> dict:
         return {}
     if not session.get("onboarding_complete") and _accueil(session).get("attend"):
         return {}                            # « Canada » répond à la question qu'on vient de poser
-    return accueil.reprise(faits, t, _pour_un_tiers(t))
+    lire = accueil.correction if session["recherche"].get("suite") == "plainte" else accueil.reprise
+    return lire(faits, t, _pour_un_tiers(t))
+
+
+_CORRIGE = re.compile(r"^\W*(?:non|plut[oô]t|pas\b|en\s+fait|finalement|je\s+(?:cherche|veux|voudrais|pr[ée]f[èe]re|suis|vise))", re.I)
+
+
+def _retenir_la_correction(session: dict, t: str, faits: dict) -> str:
+    """Quelqu'un corrige ses offres : le profil suit, sinon les mêmes reviennent demain matin. Rend la phrase qui le dit.
+
+    Seulement après une plainte, ou une correction des offres du matin : « et au Canada ? » explore, et ne change pas ce
+    que la personne vise. Jamais pour quelqu'un d'autre."""
+    r = session.get("recherche") or {}
+    if not session.get("onboarding_complete") or faits.get("tiers") or not (
+            r.get("suite") == "plainte" or r.get("suite") == "matin" and _CORRIGE.search(t)):
+        return ""
+    avant, prefs = r.get("faits") or {}, (session.setdefault("profil", {})).setdefault("preferences", {})
+    if (dom := faits.get("domaine")) and dom != avant.get("domaine"):
+        _viser_un_autre_domaine(session, dom)
+    if faits.get("pays") and faits["pays"] != avant.get("pays"):
+        prefs["pays_cibles"] = ", ".join(so.nom_pays(x) for x in faits["pays"])
+    but = {"emploi": "travailler", "stage": "stage", "bourse": "bourse", "étudier": "étudier"}.get(faits.get("objectif"))
+    if but and faits["objectif"] != avant.get("objectif"):
+        prefs["objectif"] = but
+    if faits.get("debutant"):
+        prefs["niveau"] = "débutant"
+    return f"✅ *C'est noté, pour les offres du matin aussi*\u00a0: {_md_clean(accueil.en_bref(faits, _accueil_pays_connu(session)))}.\n\n"
+
+
+def _viser_un_autre_domaine(session: dict, dom: str) -> None:
+    """Le domaine visé change : la reconversion se réévalue, une clarification redevient possible."""
+    profil = session.setdefault("profil", {})
+    profil.setdefault("preferences", {})["mots_cles"] = dom
+    session.pop("reconv_ack", None); session["clarify_done"] = True
+    session.pop("objectif_clarify_done", None)
+    (profil.get("profil_plus") or profil.setdefault("profil_plus", {})).pop("reconversion_active", None)
+
+
+# ── « Les offres ne correspondent pas » (v4.91.1) ─────────────────────────────────────────────
+def _offres_recentes(session: dict) -> bool:
+    return bool(session.get("last_offers")) and \
+        (session.get("offres_le") or "") > (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()
+
+
+def _offres_sous_les_yeux(session: dict) -> bool:
+    """Des offres viennent d'être montrées ou envoyées : au plus deux de nos réponses depuis."""
+    vues = session.get("offres_le") or ""
+    return bool(vues and session.get("last_offers")) and sum(
+        h.get("role") == "assistant" and str(h.get("ts") or "") > vues for h in session.get("historique") or []) <= 3
+
+
+def _offres_refusees(session: dict, t: str):
+    """(raison, correction dite dans la même phrase) ou None. « Oublie la France, je veux le Canada » est une correction
+    de la recherche en cours, pas une plainte : l'étape d'après s'en charge."""
+    raison, reste = accueil.offres_refusees(t, _offres_sous_les_yeux(session))
+    return (raison, reste) if raison and not _reprise_recherche(session, t) else None
+
+
+def _criteres_des_offres(session: dict) -> dict:
+    """Sur quoi portaient les offres dont on parle : la dernière recherche, sinon ce que le profil vise."""
+    faits = (session.get("recherche") or {}).get("faits") if _offres_recentes(session) else None
+    return faits or _faits_du_profil(session)
+
+
+def _deja_dit(session: dict) -> bool:
+    """La personne s'est-elle déjà plainte de ses offres ces trois derniers jours ? Répéter la même question à quelqu'un
+    qui répète sa plainte, c'est lui montrer qu'on ne l'écoute pas."""
+    ici = datetime.now(timezone.utc)
+    avant, session["plainte_le"] = session.get("plainte_le") or "", ici.isoformat()
+    return avant > (ici - timedelta(days=3)).isoformat()
+
+
+def _demander_quoi_changer(session: dict, raison: str) -> str:
+    faits = _criteres_des_offres(session)
+    msg = accueil.que_changer(raison, _md_clean(accueil.en_bref(faits, _accueil_pays_connu(session))), _deja_dit(session))
+    _ouvrir_reprise(session, faits, msg, "plainte")
+    return msg
+
+
+async def _ai_offres_refusees(session: dict, t: str, low: str, now: str, valeur):
+    """On dit sur quoi on avait cherché, on demande la seule chose qui manque, et la réponse relance la recherche."""
+    raison, reste = valeur
+    if not _is_admin(session):
+        await _enregistre_retour(session, t, "négatif", sur_les_offres=True)
+    if raison == "metier" and _offres_sous_les_yeux(session):
+        for o in session.get("last_offers") or []:           # ces métiers-là, et eux seuls, sont refusés
+            if o.get("sig"):
+                opp_store.add_feedback(session.get("user_id"), o["sig"], -1)
+    if raison == "rien_recu" and session.get("onboarding_complete") and not _get_notif(session).get("enabled", True):
+        msg = "🙏 *Merci de me le dire.* Tes offres du matin sont coupées. Tape */rappels on* et elles reviennent."
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    if raison in ("lien", "perime"):
+        msg = ("🙏 *Désolé pour cette perte de temps.* C'est transmis à l'équipe, avec la liste des offres.\n\n"
+               + ("Je peux en chercher d'autres\u00a0: tape /veille." if session.get("onboarding_complete") else
+                  "Dis-moi un métier et un pays, et j'en cherche d'autres."))
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
+    msg = _demander_quoi_changer(session, raison)
+    corrige = accueil.correction(session["recherche"]["faits"], reste) if reste else {}
+    if corrige and (rendu := await _ap_reprise_recherche(session, reste, reste.lower(), now, corrige)):
+        return rendu
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
 
 async def _ap_reprise_recherche(session: dict, t: str, low: str, now: str, valeur):
     cmd = accueil.phrase_de_recherche(valeur, _accueil_pays_connu(session))
     if not cmd:
         return None
+    retenu = _retenir_la_correction(session, t, valeur)
     if session.get("onboarding_complete"):
         msg, session = await process_text_message(session, cmd)
+        msg = retenu + msg
     else:
         a = _accueil(session)
         a.pop("en_attente", None)
@@ -7013,17 +7160,12 @@ async def _ap_changement_cible(session: dict, t: str, low: str, now: str, valeur
     profil = session.get("profil", {}) or {}
     prefs = profil.get("preferences", {}) or {}
     dom = _sw["domaine"]
-    prefs["mots_cles"] = dom
     if _sw["objectif"] in ("travailler", "étudier", "bourse", "télétravail", "tous"):
         prefs["objectif"] = _sw["objectif"]
     profil["preferences"] = prefs
-    # Nouvelle cible -> on ré-évalue la reconversion (on oublie l'ancien acquittement + flag).
-    session.pop("reconv_ack", None); session["clarify_done"] = True
-    (profil.get("profil_plus") or profil.setdefault("profil_plus", {})).pop("reconversion_active", None)
     session["profil"] = profil
-    # Cohérence CONTINUE (v3.73) : nouvelle cible -> on ré-évalue objectif↔aspiration (corrige/flag),
-    # et on ré-autorise une clarification si ce nouveau but est ambigu.
-    session.pop("objectif_clarify_done", None)
+    _viser_un_autre_domaine(session, dom)
+    # Cohérence CONTINUE (v3.73) : nouvelle cible -> on ré-évalue objectif↔aspiration (corrige/flag).
     try:
         _reconcile_objectif(session)
     except Exception as e:
@@ -7106,17 +7248,17 @@ async def _ap_avis_par_offre(session: dict, t: str, low: str, now: str, valeur):
     return msg, session
 
 async def _ap_avis_offres(session: dict, t: str, low: str, now: str, valeur):
-    _fb = valeur
-    vote = 1 if _fb == "up" else -1
-    try:
-        for o in (session.get("last_offers") or []):
-            if o.get("sig"):
-                opp_store.add_feedback(session.get("user_id"), o["sig"], vote)
-    except Exception as e:
-        logger.warning(f"[fb-nl] {e}")
+    # Un « non » sans raison ne vote pas : dit de postes trop loin, il finissait par écarter le métier lui-même.
+    if valeur == "up":
+        try:
+            for o in (session.get("last_offers") or []):
+                if o.get("sig"):
+                    opp_store.add_feedback(session.get("user_id"), o["sig"], 1)
+        except Exception as e:
+            logger.warning(f"[fb-nl] {e}")
     _push(session, "user", t)
-    msg = ("👍 Noté, merci ! J'affinerai dans ce sens.\n👉 Pour candidater à l'une d'elles : `/postuler <titre>`." if vote > 0
-           else "👎 Compris, j'en tiendrai compte pour mieux cibler. Tu peux préciser un domaine : /mobilite <domaine>.")
+    msg = ("👍 Noté, merci ! J'affinerai dans ce sens.\n👉 Pour candidater à l'une d'elles : `/postuler <titre>`." if valeur == "up"
+           else _demander_quoi_changer(session, "tout"))
     _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -10431,7 +10573,7 @@ async def _cmd_veille(session: dict, t: str, low: str, now: str) -> Optional[tup
             session["_veille_at"] = time.time(); _quota_bump(session, "veille")
             new = 0
             for opp in res.get("opportunites", []):
-                if opp_store.add(session.get("user_id"), opp):
+                if opp_store.add(session.get("user_id"), opp, montree=True):
                     new += 1
             msg = res.get("message") or "Aucune opportunité trouvée pour l'instant."
             msg += f"\n\n🆕 {new} nouvelle(s) opportunité(s) ajoutée(s) à ta veille."
@@ -12002,14 +12144,16 @@ async def _au_retour(user_id, recu: str) -> None:
     jour = datetime.now(timezone.utc).date()
     textes = [g["texte"] for g in s.get("a_remettre") or []
               if (not g["fin"] or g["fin"] >= jour.isoformat()) and (not g["offre"] or _accepte_offres(s))]
-    rappels, offres, ids = [], "", []
+    rappels, offres, ids, montrees = [], "", [], []
     if s.get("retour_du"):
         rappels = [r for r in _rappels_dus(jour, user_id)] if _accepte_messages(s) else []
-        offres, ids = _digest(s, jour) if _accepte_offres(s) else ("", [])
+        offres, ids, montrees = _digest(s, jour) if _accepte_offres(s) else ("", [], [])
     textes += [r[3] for r in rappels] + ([offres] if offres else [])
     if textes and not await deliver_text(s, "📬 *Pendant ton absence*\n\n" + "\n\n━━━━━━━━━━━━━━━━━━\n\n".join(textes)):
         return
     opp_store.mark_notified(ids)
+    if offres:
+        _offres_envoyees(s, offres, montrees)
     for cid, _uid, palier, _texte in rappels:
         opp_store.mark_reminder(cid, palier)
     s.pop("a_remettre", None); s.pop("retour_du", None)
@@ -13006,7 +13150,7 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
     try:
         opp_store.add(uid, {"titre": titre, "organisation": orga, "type": r.get("type", ""),
                             "url": page["url"], "deadline": dl, "score_composite": int(r.get("score_composite", 0) or 0),
-                            "raison": raison})
+                            "raison": raison}, montree=True)
     except Exception as e:
         logger.warning(f"[lien] offre non suivie : {e}")
     _push(session, "user", url); _push(session, "assistant", msg)
@@ -13094,7 +13238,7 @@ async def ingest_feeds() -> int:
                                                       for u in catalogue.SOURCE_FEEDS]):
         lues[meta["url"]] = len(offres)
         total += await _range_au_pool([collecte._enrichit(it, meta) for it in offres
-                                       if not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))])
+                                       if not pertinence.pas_une_offre(it.get("titre", ""), it.get("url", "")) and not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))])
     surveillance.noter_sources("catalogue", lues)
     return total
 
@@ -13327,8 +13471,8 @@ def _attach_feedback(session, opps, hors_sujet: bool = False):
         kb.append((f"👍 {i+1}", f"fb:u:{i}"))
         kb.append((f"👎 {i+1}", f"fb:d:{i}"))
     if lo:
-        session["last_offers"] = lo
-        session["_feedback_kb"] = kb
+        session["last_offers"], session["_feedback_kb"] = lo, kb
+        session["offres_le"] = datetime.now(timezone.utc).isoformat()
 
 def _feed_candidates(kws: list, type_mot: str, prefer_scope, **profil) -> list:
     """Annonces du pool pour CETTE personne, au format des résultats web.
@@ -13419,7 +13563,7 @@ async def _sources_du_pool(dem: rc.Demande, vues: set) -> list:
     fraction de seconde, et les autres conversations n'ont pas à attendre."""
     return await asyncio.to_thread(_feed_candidates, dem.mots + [dem.domaine], dem.type_mot, dem.portee, vises=dem.vises_large,
                                    candidat=dem.candidat, langues=dem.langues, garde=rc.garde(dem, vues),
-                                   a_distance=dem.a_distance)
+                                   a_distance=dem.a_distance, atouts=dem.atouts)
 
 
 async def _ouvertes_et_proches(dem: rc.Demande, sources: list, taille: int) -> list:
@@ -13826,23 +13970,22 @@ async def collect(_auth: bool = Depends(verify_api_key)):
     async def _one(s):
         async with sem:
             n = 0
+            if _refaire_la_devinette(s):              # `s` pour cette tournée, la session fraîche pour la suite
+                await _maj_session(s.get("user_id"), _refaire_la_devinette)
             profil = s.get("profil", {}) or {}
-            prefs = profil.get("preferences", {}) or {}
+            prefs, pour = profil.get("preferences", {}) or {}, rc.empreinte(profil)
             if COLLECT_OSINT_PER_USER:
                 try:
                     res = await run_osint(profil, "", s.get("user_id"), alertes=s.get("alertes", []),
                                           tier=_user_tier(s), n_queries=1, channel=s.get("channel") or "telegram")
                     for opp in res.get("opportunites", []):
-                        if opp_store.add(s.get("user_id"), opp):
+                        if opp_store.add(s.get("user_id"), opp, pour=pour):
                             n += 1
                 except Exception as e:
                     logger.error(f"[collect] osint user={s.get('user_id')}: {e}")
             try:
-                kws = []
-                # Coupé sur les séparateurs, pas sur les espaces : « génie civil » est UN métier.
-                # Objectif et pays n'y sont plus : ils passent par le type et les pays visés.
-                kws += [m.strip() for m in re.split(r"[,;/·\n]+", str(prefs.get("mots_cles") or "")) if m.strip()]
-                kws += (profil.get("competences", {}).get("techniques", []))[:6]
+                # La même règle que /veille : le métier choisit, les compétences départagent.
+                metier, atouts = rc.metier_et_atouts(profil)
                 # Filtrage adaptatif : privilégie le périmètre visé (local si job local, sinon intl).
                 _inc, _exc = _parse_pays_prefs(str(prefs.get("pays_cibles") or ""))
                 _exc |= {str(x).lower() for x in (prefs.get("pays_exclus") or [])}
@@ -13851,14 +13994,18 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                 _pays_c = so.nom_pays(_cand["iso"])
                 prefer = "local" if (_cand["residence"] or _cand["iso"]) and _is_travail(prefs.get("objectif")) \
                     and not _vise_international(prefs) else None
-                def _garde(o, _exc=_exc, _exc_iso=_exc_iso, _pays_c=_pays_c):
+                vises = so.zone_visee(" ".join(sorted(_inc)) or str(prefs.get("pays_cibles") or "")) - _exc_iso
+                # Personne n'a rien demandé ce matin : une offre hors des pays visés, ou déjà montrée, ne part pas. Qui
+                # avait répondu « Bénin » recevait des postes d'hôpitaux anglais (26/12/2026).
+                vues = _mem_seen(s)
+                def _garde(o, _exc=_exc, _exc_iso=_exc_iso, _pays_c=_pays_c, _vises=vises, _vues=vues):
                     vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
-                    return (o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)
+                    return ((not _vises or not o.get("pays") or o["pays"] in _vises) and o.get("url") not in _vues
+                            and o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)
                             and not _restriction_de_nationalite(vue, _pays_c))
                 srcs = await asyncio.to_thread(
-                    opp_store.search_sources, kws, prefer_scope=prefer, types=_TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or "")),
-                    vises=so.zone_visee(" ".join(sorted(_inc)) or str(prefs.get("pays_cibles") or "")) - _exc_iso,
-                    candidat=_cand, langues=_langues_du_profil(profil), garde=_garde,
+                    opp_store.search_sources, metier, atouts=atouts, voisins=False, prefer_scope=prefer, types=_TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or "")),
+                    vises=vises, candidat=_cand, langues=_langues_du_profil(profil), garde=_garde,
                     a_distance=_is_remote_profil(prefs, ""))
                 comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
                 # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux
@@ -13871,12 +14018,11 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                 sims = await semantic_scores(profil_txt, srcs, lambda x: f"{x.get('titre','')} {(x.get('resume') or '')[:300]}") if srcs else None
                 for i, src in enumerate(srcs):
                     sim = sims[i] if sims else None
-                    if sim is not None:
-                        if sim < 0.5:   # trop éloigné du profil → on n'inonde pas l'utilisateur
-                            continue
-                        score = int(round(45 + sim * 55))
-                    else:
-                        score = 62
+                    if sim is not None and sim < 0.5:   # trop éloigné du profil → on n'inonde pas l'utilisateur
+                        continue
+                    # Le rang, pas une note : il ordonne l'envoi et ne s'affiche jamais. Sans IA, chaque offre recevait 62,
+                    # montré « 62/100 », et l'ordre du classement (le métier, puis le pays) était perdu.
+                    score = 75 - i if sim is None else round((120 - i + sim * 55) / 2)
                     styp = src.get("type", "bourse")
                     orga = src.get("organisme") or ("Offre d'emploi" if styp == "emploi" else "Source vérifiée")
                     opp = {"titre": src["titre"], "organisation": orga, "type": styp,
@@ -13886,8 +14032,9 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                     delta = opp_store.feedback_delta(s.get("user_id"), _offer_signal(opp))
                     if delta <= -20:      # l'utilisateur a rejeté ce type d'offres à répétition
                         continue
-                    opp["score_composite"] = max(0, min(100, score + delta))
-                    if opp_store.add(s.get("user_id"), opp):
+                    # Un seul 👎 passait l'offre sous 60, donc hors de tout envoi : il la recule, trois l'écartent.
+                    opp["score_composite"] = max(60, min(100, score + delta))
+                    if opp_store.add(s.get("user_id"), opp, pour=pour):
                         n += 1
             except Exception as e:
                 logger.error(f"[collect] sources user={s.get('user_id')}: {e}")
@@ -13919,10 +14066,12 @@ async def notify(_auth: bool = Depends(verify_api_key)):
                     attendent += 1
                     await _attendre_le_retour(s)
                 continue
-            msg, ids = _digest(s, jour)
+            msg, ids, offres = _digest(s, jour)
             if msg and not await _pousser(s, msg):
                 continue
             opp_store.mark_notified(ids)
+            if msg:
+                await _maj_session(uid, lambda x, m=msg, o=offres: _offres_envoyees(x, m, o))
             notified += bool(msg)
         except Exception as e:                            # un profil abîmé ne prive pas les suivants
             logger.warning(f"[notify] {uid}: {e}")
@@ -13948,38 +14097,62 @@ async def _attendre_le_retour(s: dict) -> None:
         await _maj_session(s.get("user_id"), lambda x: x.__setitem__("retour_du", True))
 
 
-def _digest(s: dict, jour) -> tuple[str, list]:
-    """Les meilleures offres en attente pour cette personne, et les identifiants à marquer comme servis.
+def _lieu_du_matin(titre: str, raison: str, typ: str, pays: str) -> str:
+    """Le pays, ou l'aveu qu'on ne le connaît pas : se taire laissait croire que le poste était dans le pays demandé."""
+    if pays:
+        return f" · {_md_clean(pays)}"
+    if typ not in ("emploi", "stage", "ong"):
+        return ""
+    loin = re.search(r"\bremote\b|t[ée]l[ée]travail|[àa] distance", f"{titre} {raison}", re.I)
+    return " · à distance, pays à vérifier" if loin else " · pays à vérifier"
+
+
+def _digest(s: dict, jour) -> tuple[str, list, list]:
+    """Les meilleures offres en attente pour cette personne, les identifiants à marquer comme servis, et ces offres.
     Le texte est vide quand il n'y a rien à montrer."""
-    lignes, ids = [], []
-    for (oid, titre, orga, typ, url, fin, deadline, sc, raison) in opp_store.pending(s.get("user_id"), 60):
+    lignes, ids, offres = [], [], []
+    profil = s.get("profil") or {}
+    metier, pour = rc.metier_et_atouts(profil)[0], rc.empreinte(profil)
+    for (oid, titre, orga, typ, url, fin, deadline, sc, raison, pays, choisie_pour) in opp_store.pending(s.get("user_id"), 60):
         # QUALITÉ DIGEST : on n'envoie JAMAIS une offre dont la DEADLINE est passée
         # (plainte testeur n°1 : « bourse déjà clôturée »). On la marque quand même notifiée
         # pour ne pas la re-proposer, mais on ne l'affiche pas.
         ids.append(oid)
         if deadline and _deadline_is_past(deadline, jour):
             continue
-        em = "🔥" if sc >= 75 else "✅"
-        ligne = f"{_type_label(typ)}  {em}\n   *{_md_clean(titre)[:60]}*\n   🏢 {_md_clean(orga)} · 📊 {sc}/100"
+        # Choisie pour d'autres critères : la personne a changé de métier ou de pays depuis. Celles d'avant la v4.91.1
+        # n'ont pas d'empreinte : on ne garde que celles qui parlent bien de son métier.
+        if choisie_pour != pour if choisie_pour else metier and not pertinence.parle_de(titre, raison, metier):
+            continue
+        ligne = f"*{len(lignes) + 1}. {_md_clean(titre)[:60]}*\n   {_type_label(typ)} · {_md_clean(orga)}" + _lieu_du_matin(titre, raison, typ, pays)
         _lk = _offer_link(_short(str(url)) if url else "", s.get("channel", "telegram"))
         if _lk:
             ligne += "\n   " + _lk
         if deadline:
             ligne += "\n   📅 " + _md_clean(deadline)
         lignes.append(ligne)
+        offres.append({"titre": titre, "organisation": orga, "type": typ, "url": url})
         if len(lignes) >= 5:
             break
     if not lignes:
-        return "", ids                  # tout était périmé : pas de digest vide
-    st = opp_store.user_stats(s.get("user_id"))
-    entete = f"🔔 *Tes meilleures offres du jour* ({len(lignes)} sélectionnées pour ton profil)\n"
-    if st["recent"]:
-        entete += f"📈 {st['recent']} nouvelles cette semaine · {st['total']} au total dans ta veille\n"
-    msg = (entete + "━━━━━━━━━━━━━━━━━━\n\n"
+        return "", ids, []              # tout était périmé, ou hors sujet : pas de digest vide
+    bref = accueil.en_bref(_faits_du_profil(s))
+    # Pas de note : personne n'a jugé ces offres une par une. On dit sur quoi on a cherché, la personne juge.
+    msg = ("🔔 *Tes offres du jour*" + (f"\n🔎 {_md_clean(bref)}" if bref else "") + "\n━━━━━━━━━━━━━━━━━━\n\n"
            + "\n\n".join(lignes)
-           + "\n\n_/postuler <titre> pour ton CV + lettre · 👍/👎 pour affiner · /stop pour ne plus en recevoir._")
+           + "\n\n_Ça ne te correspond pas\u00a0? Dis-moi quoi changer\u00a0: «\u00a0plutôt logistique\u00a0», «\u00a0au Togo\u00a0», «\u00a0un stage\u00a0»._"
+           + "\n_/postuler <titre> pour ton CV et ta lettre · /stop pour ne plus en recevoir._")
     up = _upsell_line(s, "generic")
-    return msg + ("\n\n" + up if up else ""), ids
+    return msg + ("\n\n" + up if up else ""), ids, offres
+
+
+def _offres_envoyees(s: dict, msg: str, offres: list) -> None:
+    """La personne répondra peut-être à cet envoi : « la 2e m'intéresse », « plutôt logistique ». Le bot l'avait déjà
+    oublié, et un 👎 tapé à la main notait les offres d'une vieille recherche."""
+    _attach_feedback(s, offres)
+    s.pop("_feedback_kb", None)              # les boutons iraient sous notre prochain message, pas sous celui-ci
+    _push(s, "assistant", msg)
+    _ouvrir_reprise(s, _faits_du_profil(s), msg, "matin")
 
 
 def _rappels_dus(jour, user_id=None) -> list:

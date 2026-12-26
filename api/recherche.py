@@ -3,6 +3,7 @@
 Puis ce qu'on fait des résultats : écarter, choisir, rédiger. Aucun appel réseau, aucun modèle d'IA, aucune session :
 interroger le web, la base et l'IA se fait dans `main.run_osint`.
 """
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -428,6 +429,65 @@ def _sujet_de_la_demande(texte: str) -> tuple:
     return domaine, kws[:6]
 
 
+# Un logiciel de bureau n'est le métier de personne. Seuls mots connus d'un CV, ils ne font pas une recherche.
+_BUREAUTIQUE = frozenset("excel word powerpoint outlook access office internet windows".split())
+
+
+def devinette_du_cv(profil: dict) -> str:
+    """Ce que le bot écrivait lui-même dans `mots_cles` après un CV, jusqu'à la v4.91 : les cinq premières compétences,
+    le domaine d'études en dernier. Sert à reconnaître une devinette, pour ne plus la prendre pour un souhait."""
+    comp, forme = profil.get("competences") or {}, profil.get("formation") or []
+    mots = [c for k in ("techniques", "outils") for c in (comp.get(k) or []) if isinstance(c, str) and c.strip()]
+    if forme and isinstance(forme[0], dict) and forme[0].get("domaine"):
+        mots.append(str(forme[0]["domaine"]))
+    return ", ".join(dict.fromkeys([m.strip() for m in mots if len(m.strip()) > 1][:5]))
+
+
+def _separe(mots_cles: str) -> list:
+    """« comptabilité, audit et fiscalité » → trois sujets ; « suivi et évaluation », que le lexique connaît, un seul."""
+    out = []
+    for bout in re.split(r"[,;/·\n]+", str(mots_cles or "")):
+        out += [bout] if pertinence.est_un_metier(bout.strip()) else re.split(r"\s+et\s+", bout)
+    return [b.strip() for b in out if b.strip() and b.strip().lower() not in ("tous", "aucun", "aucune", "-")]
+
+
+def metier_et_atouts(profil: dict) -> tuple:
+    """(ce que la personne cherche, ce qu'elle sait faire). Le premier choisit les offres, le second les départage.
+
+    Le métier : ce qu'elle a DIT viser ; sinon son dernier poste et ses études ; sinon, faute de mieux, ses compétences.
+    Une seule règle pour la recherche à la demande et pour les offres du matin : chacune avait la sienne, et toutes deux
+    comptaient « Excel » comme un métier. Un chauffeur recevait des postes d'ingénieur mécanique (26/12/2026)."""
+    prefs, comp = profil.get("preferences") or {}, profil.get("competences") or {}
+    dits = [] if (ecrit := str(prefs.get("mots_cles") or "").strip()) and ecrit == devinette_du_cv(profil) else _separe(ecrit)
+    exp, forme = profil.get("experience") or [], profil.get("formation") or []
+    poste = str(exp[0].get("poste") or "").strip() if exp and isinstance(exp[0], dict) else ""
+    etudes = next((str(f["domaine"]).strip() for f in forme if isinstance(f, dict) and f.get("domaine")), "")
+    parcours = [etudes, poste] if _cherche_des_etudes(prefs.get("objectif")) else [poste, etudes]
+    savoirs = [str(c).strip() for k in ("techniques", "securite", "outils") for c in comp.get(k) or [] if str(c).strip()]
+    if (profil.get("profil_plus") or {}).get("reconversion_active") and dits:
+        return _uniques(dits), []            # reconversion confirmée : rien de l'ancien métier, même pour départager
+    for metier in (dits, parcours, [s for s in savoirs if s.lower() not in _BUREAUTIQUE]):
+        # « Stagiaire » ou « tous » ne disent aucun métier : pris au mot, ils laissaient passer toutes les offres.
+        if metier := [m for m in _uniques(metier) if pertinence.termes([m])]:
+            return metier[:6], [x for x in _uniques([*parcours, *savoirs]) if x not in metier][:8]
+    return [], []
+
+
+def empreinte(profil: dict) -> str:
+    """Les critères de cette personne, en douze signes : de quoi savoir s'ils ont changé, sans les recopier ailleurs."""
+    prefs = profil.get("preferences") or {}
+    dits = [*metier_et_atouts(profil)[0], _requested_type("", str(prefs.get("objectif") or "")), str(prefs.get("pays_cibles") or "")]
+    return hashlib.sha1("|".join(map(so.plie, dits)).encode(), usedforsecurity=False).hexdigest()[:12]
+
+
+def _cherche_des_etudes(objectif) -> bool:
+    return _requested_type("", str(objectif or "")) == "bourse"
+
+
+def _uniques(mots) -> list:
+    return list({so.plie(m): m for m in reversed([m for m in mots if m])}.values())[::-1]
+
+
 def _profil_search_terms(profil: dict, demande: str = "") -> dict:
     """Dérive les termes de recherche. La PHRASE TAPÉE l'emporte sur le profil enregistré.
 
@@ -440,32 +500,10 @@ def _profil_search_terms(profil: dict, demande: str = "") -> dict:
     if _dom_dem:
         return {"domaine": _dom_dem, "keywords": _kw_dem, "mots_list": _kw_dem,
                 "_source": "demande"}
-    prefs = (profil.get("preferences") or {})
-    mots = prefs.get("mots_cles") or ""
-    mots_list = [m.strip() for m in re.split(r"[,/;]| et ", mots) if m.strip()] \
-        if mots and mots.lower() not in ("tous", "aucun", "aucune", "-", "") else []
-    exp = profil.get("experience") or []
-    last_poste = (exp[0].get("poste", "") if exp and isinstance(exp[0], dict) else "")
-    comp = (profil.get("competences", {}).get("techniques", []) +
-            profil.get("competences", {}).get("securite", []))[:6]
-    form_dom = next((f.get("domaine", "") for f in (profil.get("formation") or []) if f.get("domaine")), "")
-    # Priorité : mots-clés visés > dernier poste > domaine de formation > résumé.
-    domaine = (mots_list[0] if mots_list else "") or last_poste or form_dom \
-        or (str(profil.get("resume_profil", ""))[:50]) or "opportunités"
-    # RECONVERSION CONFIRMÉE (la personne a répondu à la question d'orientation) : on NE rajoute PAS
-    # les compétences/poste de l'ancien domaine — sinon on ressort des offres du passé (ex. profil dev
-    # qui vise la finance → pas d'offres de développeur). On se fie au flag EXPLICITE, pas à une
-    # heuristique de tokens (qui confondrait un simple écart de vocabulaire avec une reconversion).
-    reconv = bool(mots_list) and bool((profil.get("profil_plus") or {}).get("reconversion_active"))
-    if reconv:
-        kw = list(dict.fromkeys([m for m in mots_list if m.strip()]))[:6]
-    else:
-        kw = []
-        for x in (mots_list + [last_poste, form_dom] + list(comp)):
-            x = (x or "").strip()
-            if x and x.lower() not in [k.lower() for k in kw]:
-                kw.append(x)
-    return {"domaine": domaine, "keywords": kw[:6], "mots_list": mots_list,
+    metier, atouts = metier_et_atouts(profil)
+    domaine = metier[0] if metier else str(profil.get("resume_profil") or "")[:50] or _SANS_SUJET
+    # `keywords` élargit les requêtes du web, que l'on trie ensuite ; `metier` seul choisit les annonces.
+    return {"domaine": domaine, "keywords": (metier + atouts)[:6], "mots_list": metier, "atouts": atouts,
             "_source": "profil"}
 
 def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
@@ -611,7 +649,8 @@ class Demande:
     """Ce qu'on a compris d'une recherche. Chaque étape la lit, aucune ne la modifie."""
     cible: str                  # la phrase, ou ce que le profil vise
     domaine: str
-    mots: list                  # mots-clés, le plus utile d'abord
+    mots: list                  # métiers ou sujets, le plus utile d'abord : eux seuls choisissent une annonce
+    atouts: list                # compétences du CV : elles départagent, elles ne choisissent pas
     themes: list                # thèmes à couvrir quand on part du profil
     dite: bool                  # vient de la phrase, et non du profil
     tiers: bool                 # pour quelqu'un d'autre : le profil est celui du demandeur
@@ -715,7 +754,8 @@ def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = 
     titre = " ou ".join(ensemble) if len(ensemble) > 1 and domaine in ensemble else domaine
     titre = _md_clean(noms if titre == _SANS_SUJET and noms else titre)[:40]
     return Demande(
-        cible=cible or f"{domaine} {pays_eff}".strip(), domaine=domaine, mots=termes["keywords"], themes=termes["mots_list"],
+        cible=cible or f"{domaine} {pays_eff}".strip(), domaine=domaine, mots=termes["mots_list"],
+        atouts=termes.get("atouts", []), themes=termes["mots_list"],
         dite=dite, tiers=pour_un_tiers, objectif=objectif, type_voulu=type_voulu, type_mot=type_mot,
         type_emploi=prefs.get("type_emploi") or "", a_distance=a_distance, vises=vises, vises_large=vises_large,
         exclus=exclus, exclus_iso=exclus_iso, zone=zone, lieu=lieu, local=local, veut_local=veut_local, portee=portee, candidat=candidat,
@@ -738,7 +778,7 @@ def _profil_en_une_ligne(profil: dict) -> str:
 
 def requetes(dem: Demande, combien: int) -> list:
     officiels = [_domain(p["url"]) for i in dem.vises[:2] for p in so.portails(i, dem.besoin)]
-    sujet = {"domaine": "" if dem.domaine == _SANS_SUJET else dem.domaine, "keywords": dem.mots}
+    sujet = {"domaine": "" if dem.domaine == _SANS_SUJET else dem.domaine, "keywords": dem.mots + dem.atouts}
     return _build_osint_queries(sujet, dem.objectif, dem.type_mot, dem.zone, dem.local, dem.type_emploi, dem.veut_local,
                                 dem.a_distance, officiels=list(dict.fromkeys(officiels)))[:combien]
 
