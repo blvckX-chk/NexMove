@@ -120,6 +120,10 @@ _CONTENU = re.compile(r"request\.text|transcript|filename|\bfn\b|_nom2|(?<!type_
                       r"contr\[|\bpp\.get|content'|profil'|raw_text|cv_text|\bmsg\b|\btexte?\b")
 _PERMIS = re.compile(r"len\([\w.]+\)|(r|up)\.text\[:\d+\]")       # une longueur ; le motif d'un refus chez un prestataire
 
+# Dans `main.py`, `nom` est celui d'une personne. Trois lignes l'écrivaient à chaque CV reçu (26/12/2026) ; les
+# autres modules appellent ainsi une tâche, un modèle ou une source.
+_DE_LA_PERSONNE = {"nom", "nom_aff", "qui", "dit", "legende", "caption"}
+
 
 def test_aucune_ligne_du_journal_ne_cite_ce_que_la_personne_ecrit():
     """Lit tous les appels au journal. `len(texte)` est permis, `texte` ne l'est pas."""
@@ -133,7 +137,7 @@ def test_aucune_ligne_du_journal_ne_cite_ce_que_la_personne_ecrit():
             valeurs = [ast.unparse(v.value) for a in x.args for v in ast.walk(a) if isinstance(v, ast.FormattedValue)]
             valeurs += [ast.unparse(a) for a in x.args[1:]]
             fautes += [f"{f.name}:{x.lineno} {v}" for v in valeurs
-                       if _CONTENU.search(v) and not _PERMIS.fullmatch(v)
+                       if (_CONTENU.search(v) or (f.name == "main.py" and v.split("!")[0] in _DE_LA_PERSONNE)) and not _PERMIS.fullmatch(v)
                        and (f.name, v) != ("pannes.py", "texte")]                    # une alerte technique
     assert vus > 250 and fautes == []
 

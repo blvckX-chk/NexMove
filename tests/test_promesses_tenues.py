@@ -30,8 +30,13 @@ sur deux est un test qui rassure.
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+import main
 
 API = Path(__file__).resolve().parents[1] / "api"
 
@@ -54,7 +59,8 @@ PROMESSES_INTERDITES = [
 # `send_message` est la fonction de transport brute : elle sert aussi à prévenir l'administrateur,
 # et ces alertes-là n'ont pas à être polies. On les écarte explicitement plus bas, jamais en
 # silence — et un test vérifie que cette exclusion ne finit pas par tout avaler.
-PORTES_UTILISATEUR = ("deliver_text", "deliver_menu", "deliver_feedback", "send_message")
+# `Illisible` et `EnvoiRate` portent un texte écrit pour la personne (v4.88) ; `_err` le compose.
+PORTES_UTILISATEUR = ("deliver_text", "deliver_menu", "deliver_feedback", "send_message", "Illisible", "EnvoiRate", "_err")
 
 
 def _vise_ladministrateur(appel: ast.Call, fonction_englobante: str) -> bool:
@@ -142,17 +148,24 @@ def test_aucun_message_ne_promet_une_action_quon_ne_fait_pas():
           "plus qu'un refus clair.")
 
 
-def test_lanalyse_de_cv_reessaie_avant_dabandonner():
+def test_lanalyse_de_cv_reessaie_avant_dabandonner(monkeypatch):
     """Une surcharge de fournisseur dure quelques secondes : abandonner au premier échec, c'est
     renvoyer la personne faire le travail à notre place."""
-    src = (API / "main.py").read_text(encoding="utf-8")
-    debut = src.index("async def process_cv(")
-    fin = src.index("\nasync def ", debut + 10)
-    corps = src[debut:fin]
-    assert corps.count("build_profile_consensus(") >= 2, (
-        "`process_cv` n'appelle `build_profile_consensus` qu'une fois : il n'y a pas de second "
-        "essai, et le premier échec de la chaîne LLM renvoie la personne faire le travail.")
-    assert "CV_ANALYSE_RETRY_PAUSE_S" in corps, (
+    essais, pauses = [], []
+
+    async def _consensus(*a, **k):
+        essais.append(1)
+        if len(essais) == 1:
+            raise RuntimeError("503")
+        return {"identite": {"nom": "Marie Dupont"}}
+
+    async def _dort(duree):
+        pauses.append(duree)
+    monkeypatch.setattr(main, "build_profile_consensus", _consensus)
+    monkeypatch.setattr(main.asyncio, "sleep", _dort)
+    profil = asyncio.run(main._profil_du_document({}, b"", "cv.pdf", "Marie Dupont, comptable à Cotonou", None))
+    assert profil["identite"]["nom"] == "Marie Dupont" and len(essais) == 2
+    assert pauses == [main.CV_ANALYSE_RETRY_PAUSE_S] and pauses[0] > 0, (
         "le second essai doit laisser retomber la surcharge avant de relancer")
 
 

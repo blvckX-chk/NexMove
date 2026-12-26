@@ -43,13 +43,12 @@ from documents import (
 import catalogue                # les sources, et la raison de chaque refus
 import collecte                 # lire une source ; ranger se décide ici
 import journal
+import lecture_cv
 from coordonnees import CONSIGNE as COORDONNEES_CONSIGNE, Masque
 from dates import (_annee_courante, _annee_scolaire, _deadline_days_left, _deadline_is_past, _echeance_de_loffre,
                    _echeance_du_corps)
-from lecture_cv import (_clean_formations_vs_name, _cv_brief, _looks_like_diploma, _looks_like_opportunity,
-                        _looks_like_template_name, _name_from_filename, _profil_looks_truncated, _reconcile_cv_name,
-                        _render_formation_recap, _sort_formations)
-from texte import (_coupe_lisible, _looks_truncated, _md_clean, _tidy_frag, _trim_to_sentence)
+from lecture_cv import _cv_brief, _looks_like_diploma, _looks_like_opportunity, _sort_formations
+from texte import _coupe_lisible, _looks_truncated, _md_clean, _trim_to_sentence
 
 logger = journal.installer()
 
@@ -70,7 +69,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.88"
+VERSION         = "4.89"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -1255,19 +1254,34 @@ def _credit_balance(session: dict) -> int:
         return 0
 
 def _quota_or_credit(session: dict, feature: str, limit: int) -> tuple[bool, bool, int]:
-    """(autorisé, crédit_utilisé, restant_gratuit). Si la limite gratuite est atteinte mais que
-    l'utilisateur a des crédits fongibles, on en consomme 1 pour autoriser l'action."""
+    """(autorisé, à_crédit, restant_gratuit). « À crédit » : la limite du jour est atteinte et la personne a des crédits.
+
+    Rien n'est pris ici. Jusqu'au 26/12/2026 le crédit partait avant le travail, et ne revenait jamais : un
+    fichier abîmé, une page injoignable ou une IA en panne coûtaient autant qu'une réponse. `_paye` s'en
+    charge, une fois le résultat obtenu."""
     ok, restant = _quota_check(session, feature, limit)
     if ok:
         return True, False, restant
-    if _credit_balance(session) > 0:
-        session["credits"] = _credit_balance(session) - 1
-        return True, True, 0
-    return False, False, 0
+    return _credit_balance(session) > 0, _credit_balance(session) > 0, 0
 
-def _credit_note(session: dict, used_credit: bool) -> str:
-    return (f"\n\n🎟️ _1 crédit utilisé · il te reste {_credit_balance(session)} crédit·s._"
-            if used_credit else "")
+def _paye(session: dict, feature: str, a_credit: bool) -> None:
+    """L'action a abouti : un crédit, ou une utilisation gratuite du jour."""
+    if a_credit:
+        session["credits"] = max(0, _credit_balance(session) - 1)
+    else:
+        _quota_bump(session, feature)
+
+def _solde(session: dict, a_credit: bool, avant: int, une: str, des: str) -> str:
+    """Ce qu'il reste après cette action. Muet pour un abonné, qui n'a pas de limite : on lui annonçait
+    « il te reste 999 analyses »."""
+    if a_credit:
+        n = _credit_balance(session)
+        return f"\n\n🎟️ _1 crédit utilisé · il t'en reste {n}._"
+    if _is_premium(session):
+        return ""
+    n = max(0, avant - 1)
+    return (f"\n\n_Il te reste {n} {une if n == 1 else des} aujourd'hui · sans limite avec /offres._" if n else
+            f"\n\n_C'était la dernière {une} du jour · sans limite avec /offres._")
 
 def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
     """Sélectionne les destinataires d'une diffusion admin selon le profil.
@@ -7745,11 +7759,11 @@ async def _cmd_simulation(session: dict, t: str, low: str, now: str) -> Optional
                + "\n🎟️ Ou utilise des *crédits* : /credits.")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-    _quota_bump(session, "sim")
     parts = t.split(maxsplit=1)
     arg = parts[1].strip() if len(parts) > 1 else ""
     _push(session, "user", t)
     msg, session = await _simulation_start(session, arg)
+    _paye(session, "sim", used_credit)
     _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -8006,7 +8020,6 @@ async def _cmd_compatibilite(session: dict, t: str, low: str, now: str) -> Optio
                   f"RÉSUMÉ: {profil.get('resume_profil','')[:200]}\nPOSTE VISÉ: {cible}\n"
                   'JSON: {"global":0,"competences":[{"nom":"","pct":0}],"manquantes":[""],"verdict":"","conseil":""}')
         r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
-        _quota_bump(session, "score")
         g = int(r.get("global", 0) or 0)
         lab = "Excellent" if g >= 80 else ("Bon" if g >= 60 else ("Moyen" if g >= 40 else "Faible"))
         msg = f"🧩 *Compatibilité :* {_md_clean(cible)[:55]}\n🎯 *{g}/100* · _{lab}_\n"
@@ -8021,10 +8034,8 @@ async def _cmd_compatibilite(session: dict, t: str, low: str, now: str) -> Optio
         if r.get("conseil"):
             msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n"
         msg += "\n▶️ /postuler <cible> (CV + lettre adaptés) · /formations <domaine> (combler les manques)."
-        if used_credit:
-            msg += _credit_note(session, True)
-        elif not _is_premium(session):
-            msg += f"\n_(Gratuit : {max(reste-1,0)} analyse·s restante·s aujourd'hui · illimité en Premium : /offres.)_"
+        _paye(session, "score", used_credit)
+        msg += _solde(session, used_credit, reste, "analyse de compatibilité gratuite", "analyses de compatibilité gratuites")
     except Exception as e:
         logger.error(f"compatibilite: {e}"); msg = _err("analyser ça", e, ["Tu peux aussi me coller le *texte* de l'annonce, je l'analyse directement."])
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -8066,7 +8077,6 @@ async def _cmd_chances(session: dict, t: str, low: str, now: str) -> Optional[tu
                   'JSON: {"score":0,"fourchette":"X-Y","confiance":"haute|moyenne|faible","verdict":"",'
                   '"forces":["",""],"manques":["",""],"actions":["",""],"plan_b":{"cible":"","pourquoi":""},"conseil":""}')
         r = await call_groq(system, prompt, temperature=0.2, max_tokens=900)
-        _quota_bump(session, "score")
         _focus_touch(session, cible, "chances")
         _mem_add_event(session, "chances", cible[:40])
         sc = int(r.get("score", 0) or 0)
@@ -8099,10 +8109,8 @@ async def _cmd_chances(session: dict, t: str, low: str, now: str) -> Optional[tu
             msg += f"\n💡 {_md_clean(r['conseil'])}\n"
         msg += "\n" + _HEDGE_SCORE + "\n"
         msg += "\n▶️ Prépare : /dossier <cible> · /postuler <cible> · /formations <domaine>."
-        if used_credit:
-            msg += _credit_note(session, True)
-        elif not _is_premium(session):
-            msg += f"\n_(Score gratuit : {max(reste-1,0)} restant·s aujourd'hui · illimité en Premium : /offres.)_"
+        _paye(session, "score", used_credit)
+        msg += _solde(session, used_credit, reste, "estimation gratuite", "estimations gratuites")
     except Exception as e:
         logger.error(f"chances: {e}"); msg = _err("faire cette estimation", e, None)
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -10509,10 +10517,6 @@ async def _cmd_comment_postuler(session: dict, t: str, low: str, now: str) -> Op
                       '"etapes":["étape 1","étape 2","étape 3"],"conseil":"un conseil clé"}')
             try:
                 r = masque.rendre(await call_groq(system, prompt, temperature=0.3, max_tokens=900))
-                if used_credit:
-                    pass
-                else:
-                    _quota_bump(session, "apply")
                 _focus_touch(session, cible, "postuler")
                 mode = str(r.get("mode", "") or "").lower()
                 mode_lbl = {"email": "📧 Candidature par e-mail", "formulaire": "📝 Formulaire en ligne",
@@ -10547,9 +10551,8 @@ async def _cmd_comment_postuler(session: dict, t: str, low: str, now: str) -> Op
                 if conseil:
                     msg += f"\n\n💡 {_md_clean(conseil)}"
                 msg += f"\n\n▶️ *Génère tes documents :* /postuler {cible[:40]}"
-                if reste:
-                    msg += f"\n_Il te reste {reste} guide(s) gratuit(s) aujourd'hui._"
-                msg += _credit_note(session, used_credit)
+                _paye(session, "apply", used_credit)
+                msg += _solde(session, used_credit, reste, "préparation gratuite", "préparations gratuites")
             except Exception as e:
                 logger.error(f"commentpostuler: {e}")
                 msg = "😕 Je n'ai pas pu préparer le guide, réessaie dans un instant."
@@ -11742,358 +11745,319 @@ async def _outil_document(session: dict, mode: str, octets: bytes, nom: str, cib
             f"`/decouper {len(pages) + 1}-{total}`, puis relance /enimages." if total > len(pages) else ""), []
 
 
-async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
-    uid = session.get("user_id")
-    set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
-    # Signalement de bug : une capture arrive après /bug (mode armé) ou avec une légende « bug ».
-    _cap_low = (caption or "").strip().lower()
-    if session.get("bug_mode") or _cap_low.startswith(("/bug", "/probleme", "/problème", "/signaler", "bug")):
+async def _fichier_attendu(session: dict, octets: bytes, nom: str, legende: str) -> bool:
+    """Le fichier répond-il à quelque chose de demandé juste avant : une capture, une question, un outil ?"""
+    uid, dit = session.get("user_id"), (legende or "").strip().lower()
+    if session.get("bug_mode") or dit.startswith(("/bug", "/probleme", "/problème", "/signaler", "bug")):
         session["bug_mode"] = False
-        await _process_bug_screenshot(session, pdf_bytes, filename, caption)
-        return
-    # Mode /guide : la capture d'écran est analysée par la vision (pas comme un CV).
+        await _process_bug_screenshot(session, octets, nom, legende)
+        return True
     if session.get("guide_mode"):
-        await _process_guide_screenshot(session, pdf_bytes, filename)
-        return
-    # Analyse d'IMAGE À LA DEMANDE (vision générale) : la légende dit « analyse cette capture / conversation,
-    # comprends le contexte… » -> on lit l'image et on répond, au lieu de la refuser comme « pas un CV ».
-    if mime_image(pdf_bytes, filename) and _wants_image_analysis(_cap_low):
-        await _process_general_screenshot(session, pdf_bytes, filename, caption)
-        return
-    # Boîte à outils : assembler, découper, alléger… Le fichier suit l'outil demandé juste avant.
-    mode, target_kb = session.get("tool_mode"), session.pop("compress_target", 0)
+        await _process_guide_screenshot(session, octets, nom)
+        return True
+    # « Analyse cette capture » : on répond à la question, au lieu de refuser l'image comme « pas un CV ».
+    if mime_image(octets, nom) and _wants_image_analysis(dit):
+        await _process_general_screenshot(session, octets, nom, legende)
+        return True
+    mode, cible = session.get("tool_mode"), session.pop("compress_target", 0)
     if mode == "imgcompress":
-        target_kb = session.pop("imgcompress_target", 300)
-    if (mode or target_kb) and (not pdf_bytes or len(pdf_bytes) > 25 * 1024 * 1024):
+        cible = session.pop("imgcompress_target", 300)
+    if not (mode or cible):
+        return False
+    if not octets or len(octets) > 25 * 1024 * 1024:
         await deliver_text(session, "❌ Fichier vide ou trop lourd (max 25 Mo).")
-        return
+        return True
     if mode in ("merge", "img2pdf"):
         recus = len(_tool_files(uid))
         suite = f"J'ai toujours {recus} fichier{'s' if recus > 1 else ''}. Envoie le suivant, ou tape /terminer." if recus \
             else "Envoie le suivant, ou tape /annuler."
         try:
-            await asyncio.to_thread(verifier_fichier, pdf_bytes, filename)
+            await asyncio.to_thread(verifier_fichier, octets, nom)
         except Illisible as e:
             await deliver_text(session, f"⚠️ Je n'ai pas ajouté ce fichier. {e}\n\n{suite}")
-            return
-        quoi = nature(pdf_bytes, filename)
-        n = await asyncio.to_thread(_tool_add_file, uid, pdf_bytes, "pdf" if quoi == "pdf" else "img")
+            return True
+        quoi = nature(octets, nom)
+        n = await asyncio.to_thread(_tool_add_file, uid, octets, "pdf" if quoi == "pdf" else "img")
         if n < 0:
             await deliver_text(session, f"⚠️ C'est plein ({TAMPON_FICHIERS} fichiers ou 45 Mo au plus). Tape /terminer pour "
                                         "générer le PDF, ou /annuler.")
         else:
             await deliver_text(session, f"📎 {'PDF' if quoi == 'pdf' else 'Image'} n°{n} ajouté{'' if quoi == 'pdf' else 'e'}. "
                                         "Envoie le suivant, ou tape /terminer pour générer le PDF.")
-        return
-    if mode or target_kb:
-        session["tool_mode"] = None
-        boutons: list = []
+        return True
+    session["tool_mode"] = None
+    boutons: list = []
+    try:
+        msg, boutons = await _outil_document(session, mode, octets, nom, cible)
+    except Exception as e:
+        msg = _err("traiter ce fichier", e, ["Vérifie qu'il s'ouvre bien chez toi, puis renvoie-le."], f"outil {mode or 'compresser'}")
+    session_manager.set(uid, session)
+    if msg:
+        await deliver_text(session, msg, options=boutons or None)
+    return True
+
+
+# Les noms que les téléphones et les messageries donnent tout seuls : deux CV différents les partagent.
+_NOMS_DE_FICHIER_COMMUNS = {"cv.pdf", "cv.jpg", "cv.jpeg", "cv.png", "image.jpg", "image.jpeg", "image.png",
+                            "document.pdf", "photo.jpg", "file.pdf", "scan.pdf", ""}
+_MESSAGE_RECENT_MIN = 15
+
+
+def _deja_analyse(session: dict, octets: bytes, nom: str) -> bool:
+    """Le même fichier, renvoyé : le relire coûterait une analyse et relancerait l'accueil."""
+    nom = (nom or "").strip().lower()
+    return bool(session.get("cv_parsed") and nom not in _NOMS_DE_FICHIER_COMMUNS
+                and nom == (session.get("last_cv_filename") or "").lower() and len(octets) == session.get("last_cv_size"))
+
+
+def _document_dun_tiers(session: dict, legende: str) -> str:
+    """Ce que la personne a dit du document quand il n'est pas à elle, "" quand il est à elle.
+
+    La légende parle en premier. Sans légende, c'est le message écrit juste avant qui compte : « regarde le CV
+    de mon frère », puis le fichier. Ce CV-là remplaçait le profil de la personne."""
+    if (legende or "").strip():
+        return legende if _doc_owner(legende) == "tiers" else ""
+    dernier = next((h for h in reversed(session.get("historique") or []) if h.get("role") == "user"), None)
+    if not dernier or not _pour_un_tiers(str(dernier.get("content") or "")):
+        return ""
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(dernier["ts"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    return str(dernier["content"]) if age < timedelta(minutes=_MESSAGE_RECENT_MIN) else ""
+
+
+async def _lire_document(octets: bytes, nom: str, quoi: str) -> tuple:
+    """(texte, profil lu par la vision). Lève `Illisible` quand on n'en tire rien."""
+    if quoi == "image" and (profil := await analyze_cv_image_vision(octets, mime_image(octets, nom))):
+        return "", profil             # la vision lit mieux une photo que l'OCR, et rend le profil d'un coup
+    lire = {"pdf": extract_text_pdf, "word": extract_text_docx, "image": extract_text_image}[quoi]
+    try:
+        texte = await asyncio.to_thread(lire, octets)
+    except Illisible:
+        raise
+    except Exception as e:
+        logger.error(f"[cv] extraction ({quoi}) : {type(e).__name__} {e}")
+        texte = ""
+    if len((texte or "").strip()) >= 50:
+        return texte, None
+    if quoi == "word":
+        raise Illisible("Ce document Word semble vide. Renvoie-le, ou exporte-le en PDF.")
+    if not _ocr_available():
+        raise Illisible("Je ne peux pas lire les photos ni les scans pour l'instant. Envoie ton CV en PDF ou en Word, "
+                        "avec du texte sélectionnable.")
+    raise Illisible("Je n'arrive pas à lire cette image. Reprends la photo *plus nette* (bonne lumière, cadrée sur le CV), "
+                    "ou envoie un PDF ou un Word." if quoi == "image" else
+                    "Je n'arrive pas à lire ce PDF, même en le traitant comme un scan. Envoie-le en meilleure qualité, "
+                    "ou en Word.")
+
+
+async def _relire_pour_un_tiers(session: dict, octets: bytes, nom: str, quoi: str, dit: str, legende: str) -> bool:
+    """Le CV d'un proche ou d'un candidat : on le relit et on conseille, sans toucher au profil de qui écrit (v3.91).
+
+    Une photo se lit en texte ici. La vision rendait un profil sans texte, et cette étape était sautée : la photo
+    du CV d'une fille remplaçait le profil de son père."""
+    texte = ""
+    if quoi == "image":
         try:
-            msg, boutons = await _outil_document(session, mode, pdf_bytes, filename, target_kb)
+            texte = await extract_text_vision(octets, mime_image(octets, nom)) or ""
         except Exception as e:
-            msg = _err("traiter ce fichier", e, ["Vérifie qu'il s'ouvre bien chez toi, puis renvoie-le."], f"outil {mode or 'compresser'}")
-        session_manager.set(uid, session)
-        if msg:
-            await deliver_text(session, msg, options=boutons or None)
+            logger.warning(f"[cv] texte d'une photo non lu par la vision : {type(e).__name__}")
+    if len(texte.strip()) < 50:
+        texte, vu = await _lire_document(octets, nom, quoi)
+        texte = texte or _cv_brief(vu)
+    _remember_doc(session, "cv", texte, caption=dit, owner="tiers")
+    _push(session, "user", f"[document envoyé] {legende}".strip())
+    rep = await _answer_doc_followup(session, dit)
+    session["last_doc"]["summary"] = rep[:2500]
+    if not legende:                   # déduit du message d'avant : la personne doit pouvoir dire non
+        rep += "\n\n_Je l'ai lu comme le CV de quelqu'un d'autre, et ton profil n'a pas bougé. Si c'est le tien, renvoie-le avec la légende « mon cv »._"
+    _push(session, "assistant", rep)
+    session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
+    session_manager.set(session.get("user_id"), session)
+    logger.info(f"[cv] {session.get('channel')} CV d'un tiers relu (profil NON modifié)")
+    await deliver_text(session, rep)
+    return True
+
+
+async def _profil_du_document(session: dict, octets: bytes, nom: str, texte: str, vu: Optional[dict]) -> dict:
+    """Le profil lu par l'IA, {} si elle n'a rien rendu d'exploitable. Lève si elle ne répond pas du tout."""
+    lu, masque = texte[:lecture_cv.CARACTERES_LUS], Masque()
+    systeme, demande = lecture_cv.consigne(CONSEILLER_PERSONA, f"{masque.cacher(lu)}{COORDONNEES_CONSIGNE}")
+    if vu:
+        profil = vu
+    else:
+        avant = session.get("profil") or {}
+        connu = (avant.get("identite") or {}).get("nom") or avant.get("formation") or avant.get("experience")
+        if connu and (avant.get("_meta") or {}).get("source_hash") == profile_source_hash(lu):
+            logger.info("[cv] source identique -> profil gardé (pas de ré-extraction)")
+            return avant
+
+        async def _demande() -> dict:
+            return masque.completer(masque.rendre(await build_profile_consensus(
+                systeme, demande, source_text=lu, temperature=0.1, max_tokens=3500)))
+        try:
+            profil = await _demande()
+        except Exception as e:
+            # `call_groq` lève quand TOUS les fournisseurs tombent en même temps, ce qui dure quelques
+            # secondes. Deux échecs d'affilée, eux, ne sont plus un incident passager.
+            logger.warning(f"[cv] analyse LLM échouée, second essai dans {CV_ANALYSE_RETRY_PAUSE_S} s : {e}")
+            await asyncio.sleep(CV_ANALYSE_RETRY_PAUSE_S)
+            profil = await _demande()
+            logger.info("[cv] analyse LLM réussie au second essai")
+    if not isinstance(profil, dict) or not profil:
+        return {}
+    if lecture_cv._profil_looks_truncated(profil):       # coupé par la limite de tokens : une relance, plus large
+        logger.info("[cv] analyse tronquée détectée -> relance avec plus de marge")
+        try:
+            encore = await analyze_cv_image_vision(octets, mime_image(octets, nom), max_tokens=6000) if vu else \
+                masque.completer(masque.rendre(await call_groq(systeme, demande, temperature=0.1, max_tokens=6000)))
+            if isinstance(encore, dict) and encore and not lecture_cv._profil_looks_truncated(encore):
+                return encore
+        except Exception as e:
+            logger.warning(f"[cv] relance analyse: {e}")
+    return profil
+
+
+_MOTS_DOFFRE = ("offre", "annonce", "postuler", "candidat", "recrut", "emploi", "ce poste", "cette offre", "job", "boulot")
+
+
+async def _pas_un_cv(session: dict, profil: dict, octets: bytes, nom: str, quoi: str, texte: str, legende: str) -> bool:
+    """Annonce, diplôme ou autre chose. Vrai si la personne a reçu une analyse."""
+    lu = texte
+    if not lu and quoi == "image":                       # lue par la vision, qui ne rend pas le texte
+        try:
+            lu = await asyncio.to_thread(extract_text_image, octets)
+        except Exception:
+            lu = ""
+    # Ce que la personne dit de l'image compte plus que ce qu'on a su y lire : « je peux postuler à cette
+    # offre ? » sous une affiche « UMO RECRUTE » que l'OCR ne déchiffre pas.
+    parle_dune_offre = any(m in f"{legende or ''} {_recent_user_text(session, 3)}".lower() for m in _MOTS_DOFFRE)
+    if quoi == "image" and (not lu or not _looks_like_opportunity(lu) or parle_dune_offre):
+        try:
+            lu = f"{lu}\n{await extract_text_vision(octets, mime_image(octets, nom)) or ''}".strip()
+        except Exception as e:
+            logger.warning(f"[multimodal] vision : {type(e).__name__}")
+    rep = ""
+    if lu and (_looks_like_opportunity(lu) or parle_dune_offre):
+        rep = await _analyze_opportunity_text(session, lu, source="ta photo" if quoi == "image" else "ton document")
+    if not rep and lu and _looks_like_diploma(lu):
+        rep = await _summarize_academic_doc(session, lu)
+    if rep:
+        _push(session, "assistant", rep)
+        session_manager.set(session.get("user_id"), session)
+        await deliver_text(session, rep)
+        logger.info(f"[multimodal] annonce ou document académique lu ({quoi})")
+        return True
+    raison = str(profil.get("raison_rejet") or "")
+    if parle_dune_offre or any(m in raison.lower() for m in ("offre", "emploi", "recrut", "annonce", "poste")):
+        # On ne dit surtout pas « ce n'est pas un CV » à qui montre une offre : on donne le chemin sûr.
+        await deliver_text(session, "📸 Je vois que c'est une *offre*, mais je ne lis pas assez bien ce "
+                           + ("visuel" if quoi == "image" else "document") + " pour te répondre sans rien inventer.\n\n"
+                           "👉 Pour savoir si tu peux postuler, et comment :\n"
+                           "• *copie-colle le texte* de l'annonce, ou\n"
+                           "• *colle son lien*.\n\n"
+                           "_Une photo bien cadrée *sur le texte* marche aussi._")
+        logger.info("[multimodal] offre probable non lisible -> guidage texte/lien")
+        _log_miss(session, (legende or "offre image non lisible"), "offre_illisible")
+        return False
+    raison = raison or "il ne ressemble pas à un CV"
+    await deliver_text(session, f"🤔 {raison[:1].upper()}{raison[1:]}.\n\n"
+                       "• Pour démarrer : envoie ton *CV* (PDF, Word ou image).\n"
+                       "• Si c'est une *offre/annonce* : renvoie une photo *nette*, ou colle le *lien* / le *texte* et je l'analyse.")
+    logger.info(f"[cv] {session.get('channel')} document non-CV (ni annonce exploitable)")
+    _log_miss(session, (legende or nom or "document image/doc rejeté"), "doc_rejet")
+    return False
+
+
+async def _adopter_le_cv(session: dict, profil: dict, octets: bytes, nom: str, texte: str, legende: str) -> bool:
+    """Le CV est celui de la personne : il devient son profil, et elle vérifie ce qu'on a lu."""
+    lecture_cv.ranger(profil, nom, texte)
+    message = lecture_cv.recapitulatif(profil)
+    # Un nouveau CV ne refait pas l'accueil et ne touche pas à ce que la personne cherche : l'analyse d'un
+    # document ne fait que supposer, elle, elle l'a dit.
+    deja_la, dits = bool(session.get("onboarding_complete")), _accueil(session)["dits"]
+    voulu = (session.get("profil") or {}).get("preferences") or {}
+    if deja_la and voulu:
+        profil["preferences"] = {**(profil.get("preferences") or {}), **voulu}
+    elif dits and not dits.get("tiers"):
+        profil["preferences"] = {**(profil.get("preferences") or {}), **_accueil_prefs(dits)}
+    session["profil"], session["cv_parsed"] = profil, True
+    _remember_doc(session, "cv", texte or _cv_brief(profil), caption=legende or "", summary=message, owner="self")
+    session["last_cv_filename"], session["last_cv_size"] = (nom or "").strip().lower(), len(octets)
+    session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
+    session["etape"], boutons = "ACTIF", None
+    if deja_la:
+        message += ("\n\n🔄 *CV mis à jour* · tes préférences de recherche sont *conservées*.\n"
+                    "👉 `/cv` pour le récupérer · `/postuler <poste>` · `/veille` pour de nouvelles offres.")
+    else:
+        message += ("\nCes informations sont-elles correctes ? Confirme ci-dessous 👇 (ou réponds *Oui*).\n"
+                    "_Une erreur ? Écris-la simplement, ex. « mon nom s'écrit autrement » "
+                    "ou « je suis en licence 3, pas en master »._")
+        session["etape"], boutons = "CV_RECU", [("✅ C'est correct", "onb:oui"), ("🔄 Recommencer", "onb:reset")]
+    _push(session, "assistant", message)
+    session_manager.set(session.get("user_id"), session)
+    logger.info(f"[cv] {session.get('channel')} -> {session['etape']} (CV {'mis à jour' if deja_la else 'reçu'})")
+    await deliver_text(session, message, options=boutons, with_menu=deja_la)
+    return True
+
+
+async def _analyser_document(session: dict, octets: bytes, nom: str, quoi: str, legende: str) -> bool:
+    """Vrai si la personne a reçu une analyse : c'est ce qui se paie."""
+    if dit := _document_dun_tiers(session, legende):
+        return await _relire_pour_un_tiers(session, octets, nom, quoi, dit, legende)
+    texte, vu = await _lire_document(octets, nom, quoi)
+    try:
+        profil = await _profil_du_document(session, octets, nom, texte, vu)
+    except Exception as e:
+        # Ne rien promettre qu'on ne fera pas : ce message a dit un jour « je m'en occupe dès que possible »,
+        # et personne ne s'en occupait (20/12/2026).
+        logger.error(f"[cv] analyse LLM échouée deux fois: {e}")
+        await deliver_text(session, "⏳ Mes modèles d'analyse ne répondent pas en ce moment. Ton CV n'a pas été analysé, et "
+                                    "je ne l'ai pas gardé : renvoie-le dans quelques minutes.")
+        return False
+    if not profil:
+        await deliver_text(session, "😕 Je n'ai pas réussi à lire ce CV. Renvoie-le (PDF avec texte sélectionnable) ou réessaie dans un instant.")
+        return False
+    if not lecture_cv.est_un_cv(profil):
+        return await _pas_un_cv(session, profil, octets, nom, quoi, texte, legende)
+    return await _adopter_le_cv(session, profil, octets, nom, texte, legende)
+
+
+async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
+    """Un fichier vient d'arriver : réponse à une demande, CV, annonce ou diplôme."""
+    set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
+    if await _fichier_attendu(session, pdf_bytes, filename, caption):
         return
     if not pdf_bytes or len(pdf_bytes) > 20 * 1024 * 1024:
         await deliver_text(session, "❌ Fichier illisible ou trop lourd (max 20 Mo).")
         return
-    # RE-UPLOAD DU MÊME CV (v3.59) : s'il est déjà analysé et qu'on renvoie le MÊME fichier, inutile de
-    # le ré-analyser (ça brûlait un quota et relançait la boucle « donne-moi tes infos »). On le dit.
-    # QC : on exige nom NON générique + MÊME taille d'octets (sinon 2 CV différents nommés « cv.pdf »
-    # sur WhatsApp seraient confondus et le 2e, légitime, serait rejeté à tort).
-    _fn_now = (filename or "").strip().lower()
-    _GENERIC_FN = {"cv.pdf", "cv.jpg", "cv.jpeg", "cv.png", "image.jpg", "image.jpeg", "image.png",
-                   "document.pdf", "photo.jpg", "file.pdf", "scan.pdf", ""}
-    if (session.get("cv_parsed") and _fn_now and _fn_now not in _GENERIC_FN
-            and _fn_now == (session.get("last_cv_filename") or "").lower()
-            and len(pdf_bytes) == session.get("last_cv_size")):
-        nom = _md_clean(((session.get("profil") or {}).get("identite") or {}).get("nom") or "ton profil")
-        await deliver_text(session, f"✅ J'ai *déjà* ce CV analysé (pour *{nom}*) — pas besoin de le renvoyer.\n\n"
+    if _deja_analyse(session, pdf_bytes, filename) and not _document_dun_tiers(session, caption):
+        qui = _md_clean(((session.get("profil") or {}).get("identite") or {}).get("nom") or "ton profil")
+        await deliver_text(session, f"✅ J'ai *déjà* ce CV analysé (pour *{qui}*) — pas besoin de le renvoyer.\n\n"
                            "👉 Tape `/cv` pour le récupérer, `/postuler <poste>` pour candidater, ou envoie un "
                            "CV *différent* pour mettre à jour ton profil.", with_menu=True)
         return
-    # Quota gratuit : l'analyse de CV (LLM/vision) est coûteuse ; l'admin est illimité.
-    ok, used_credit, _ = _quota_or_credit(session, "cv", FREE_CV_DAILY)
+    quoi = nature(pdf_bytes, filename)
+    if not quoi:
+        await deliver_text(session, "❌ Format non supporté. Envoie ton CV en *PDF*, *DOCX* ou *image* (JPG/PNG).")
+        return
+    ok, a_credit, _ = _quota_or_credit(session, "cv", FREE_CV_DAILY)
     if not ok:
         await deliver_text(session, _quota_exceeded_msg("l'analyse de CV") + "\n🎟️ Ou utilise des *crédits* : /credits.")
         return
-    if used_credit:
-        session_manager.set(uid, session)   # persiste le débit du crédit
-        await deliver_text(session, "🎟️ Limite gratuite atteinte · j'utilise *1 crédit* pour analyser ton CV.")
-    quoi = nature(pdf_bytes, filename)
-    is_pdf, is_docx, is_image = quoi == "pdf", quoi == "word", quoi == "image"
+    if a_credit:
+        await deliver_text(session, "🎟️ Limite gratuite du jour atteinte · cette analyse prendra *1 crédit*, si elle aboutit.")
     await _send_typing(session)   # latence perçue : l'analyse CV/vision prend quelques secondes
-    profil_from_vision = None
-    cv_text = ""
     try:
-        if is_pdf:
-            cv_text = await asyncio.to_thread(extract_text_pdf, pdf_bytes)
-        elif is_docx:
-            cv_text = await asyncio.to_thread(extract_text_docx, pdf_bytes)
-        elif is_image:
-            # 1) Vision Gemini (le mieux sur photos) · renvoie DIRECTEMENT le JSON profil
-            mime = mime_image(pdf_bytes, filename)
-            profil_from_vision = await analyze_cv_image_vision(pdf_bytes, mime)
-            if not profil_from_vision:
-                # 2) Repli OCR
-                cv_text = await asyncio.to_thread(extract_text_image, pdf_bytes)
-        else:
-            await deliver_text(session, "❌ Format non supporté. Envoie ton CV en *PDF*, *DOCX* ou *image* (JPG/PNG).")
-            return
+        servi = await _analyser_document(session, pdf_bytes, filename, quoi, caption)
     except Illisible as e:
         logger.info(f"[cv] {quoi} illisible : {e.__cause__!r}")
         await deliver_text(session, f"❌ {e}")
         return
-    except Exception as e:
-        logger.error(f"[cv] extraction : {e}")
-        cv_text = ""
-    if profil_from_vision is None and (not cv_text or len(cv_text.strip()) < 50):
-        if is_image and not _ocr_available():
-            await deliver_text(session, "❌ Image reçue mais l'OCR n'est pas disponible.\n\nEnvoie plutôt ton CV (PDF, Word ou image) ou DOCX.")
-        elif is_image:
-            await deliver_text(session, "❌ Je n'arrive pas à lire cette image. Prends une photo *plus nette* (bonne lumière, cadrée sur le CV), ou envoie un PDF/DOCX.")
-        elif is_docx:
-            await deliver_text(session, "❌ Le DOCX semble vide.\n\nRenvoie-le, ou exporte en PDF depuis Word.")
-        elif not _ocr_available():
-            await deliver_text(session, "❌ Ce PDF semble scanné (image) et l'OCR n'est pas disponible.\n\nEnvoie un PDF avec texte sélectionnable (Word/LibreOffice).")
-        else:
-            await deliver_text(session, "❌ Impossible de lire ce PDF, même après OCR.\n\nVérifie que le document est lisible (bonne qualité) ou envoie un PDF avec texte sélectionnable.")
-        return
-    # CV d'une AUTRE personne (« le CV de ma fille », « en tant que conseiller… ») : on le RELIT et on
-    # conseille, SANS écraser le profil de celle ou celui qui écrit (v3.91).
-    if caption and _doc_owner(caption) == "tiers" and cv_text and len(cv_text.strip()) >= 50:
-        _remember_doc(session, "cv", cv_text, caption=caption, owner="tiers")
-        _push(session, "user", f"[document envoyé] {caption}")
-        rep = await _answer_doc_followup(session, caption)
-        session["last_doc"]["summary"] = rep[:2500]
-        _push(session, "assistant", rep)
-        session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
+    if servi:
+        _paye(session, "cv", a_credit)
         session_manager.set(session.get("user_id"), session)
-        logger.info(f"[cv] {session.get('channel')} CV d'un tiers relu (profil NON modifié)")
-        await deliver_text(session, rep)
-        return
-    system = ("Tu es expert en analyse de CV ET " + CONSEILLER_PERSONA + " D'abord détermine si le document EST "
-              "un CV/résumé professionnel (identité + parcours/formation/expérience/compétences). Si ce n'est PAS "
-              "un CV (facture, article, cours, lettre, relevé, capture, texte quelconque), mets \"est_cv\": false "
-              "et laisse les autres champs vides. Sinon, remplis aussi un \"bilan\" d'orientation bref et "
-              "personnalisé (forces réelles, axes à renforcer, 2-3 pistes réalistes de destinations/programmes "
-              "adaptées au profil). "
-              "ATTENTION identite.nom = le VRAI nom de la personne (prénom + nom, en général l'en-tête le plus "
-              "visible du CV) — JAMAIS un titre de document, un nom de modèle/template ou de style de CV "
-              "(ex. « CV Moderne », « Français Simple Moderne », « Bleu », « Resume Template »), ni un intitulé "
-              "de poste, ni un nom de fichier. Si le vrai nom n'est pas clair, laisse identite.nom vide. "
-              "Réponds en JSON uniquement.")
-    masque = Masque()
-    prompt = f"""Analyse ce document:
-{{"est_cv":true,"raison_rejet":"","identite":{{"nom":"","email":"","telephone":"","localisation":"","linkedin":"","github":"","langues":[]}},"formation":[{{"diplome":"","domaine":"","etablissement":"","ville":"","pays":"","annee":""}}],"competences":{{"techniques":[],"securite":[],"outils":[],"frameworks":[],"soft_skills":[]}},"experience":[{{"poste":"","organisation":"","type":"","duree":"","date_debut":"","date_fin":"","localisation":"","missions":[]}}],"projets":[{{"nom":"","description":"","technologies":[],"url":""}}],"certifications":[],"preferences":{{"types_opportunite":["emploi","bourse","fellowship"],"niveau":"professionnel","langues_opportunite":["fr","en"],"delai_min_jours":14,"mots_cles":[],"geographie":[]}},"bilan":{{"forces":["..."],"axes":["..."],"pistes":["..."]}},"niveau_global":"junior|mid|senior","resume_profil":""}}
-Document: {masque.cacher(cv_text[:6000])}{COORDONNEES_CONSIGNE}"""
-    if profil_from_vision:
-        profil = profil_from_vision   # analyse vision directe (image) : pas de deuxième appel LLM
-    else:
-        # Idempotence : même CV renvoyé -> on ne relance pas le consensus (on garde le profil).
-        _src_hash = profile_source_hash(cv_text[:6000])
-        _prev = session.get("profil") or {}
-        _prev_ok = bool((_prev.get("identite") or {}).get("nom") or _prev.get("formation") or _prev.get("experience"))
-        if (_prev.get("_meta") or {}).get("source_hash") == _src_hash and _prev_ok:
-            logger.info("[cv] source identique -> profil gardé (pas de ré-extraction)")
-            profil = _prev
-        else:
-            try:
-                # Consensus multi-modèles pour la DÉFINITION du profil (panel+juge payant / vote gratuit).
-                profil = masque.completer(masque.rendre(await build_profile_consensus(
-                    system, prompt, source_text=cv_text[:6000], temperature=0.1, max_tokens=3500)))
-            except Exception as e:
-                # 20/12/2026 — un testeur a reçu ce message, et l'a publié en capture. Deux défauts,
-                # pas un :
-                #  1. on abandonnait au PREMIER échec. `call_groq` lève une 503 quand TOUS les
-                #     fournisseurs tombent en même temps, ce qui dure quelques secondes. On réessaie
-                #     une fois ; deux échecs d'affilée, eux, ne sont plus un incident passager.
-                #  2. le message promettait « je m'en occupe dès que possible » et le `return` juste
-                #     en dessous ne s'occupait de rien : rien n'était mis en file, le CV n'était pas
-                #     gardé, personne ne revenait. CONSEILLER_PERSONA interdit au modèle d'annoncer
-                #     une action au futur qu'il ne fait pas — « une promesse non tenue coûte plus
-                #     qu'un refus clair ». Un texte écrit en dur ne s'en dispense pas.
-                logger.warning(f"[cv] analyse LLM échouée, second essai dans {CV_ANALYSE_RETRY_PAUSE_S} s : {e}")
-                try:
-                    await asyncio.sleep(CV_ANALYSE_RETRY_PAUSE_S)
-                    profil = masque.completer(masque.rendre(await build_profile_consensus(
-                        system, prompt, source_text=cv_text[:6000], temperature=0.1, max_tokens=3500)))
-                    logger.info("[cv] analyse LLM réussie au second essai")
-                except Exception as e2:
-                    logger.error(f"[cv] analyse LLM échouée deux fois: {e2}")
-                    await deliver_text(session, "⏳ Mes modèles d'analyse ne répondent pas en ce moment. "
-                                                "Ton CV n'a pas été analysé, et je ne l'ai pas gardé : "
-                                                "renvoie-le dans quelques minutes.")
-                    return
-    if not isinstance(profil, dict) or not profil:
-        await deliver_text(session, "😕 Je n'ai pas réussi à lire ce CV. Renvoie-le (PDF avec texte sélectionnable) ou réessaie dans un instant.")
-        return
-    # Ceinture + bretelles : si l'analyse a été COUPÉE par la limite de tokens, on relance UNE fois
-    # avec beaucoup plus de marge (et on garde le meilleur résultat).
-    if _profil_looks_truncated(profil):
-        logger.info("[cv] analyse tronquée détectée -> relance avec plus de marge")
-        try:
-            if profil_from_vision:
-                retry = await analyze_cv_image_vision(pdf_bytes, mime, max_tokens=6000)
-            else:
-                retry = masque.completer(masque.rendre(
-                    await call_groq(system, prompt, temperature=0.1, max_tokens=6000)))
-            if isinstance(retry, dict) and retry and not _profil_looks_truncated(retry):
-                profil = retry
-        except Exception as e:
-            logger.warning(f"[cv] relance analyse: {e}")
-    # Rejet des documents qui ne sont pas des CV (retour testeurs)
-    ident = profil.get("identite", {}) or {}
-    a_du_contenu = bool(profil.get("formation") or profil.get("experience") or
-                        any((profil.get("competences", {}) or {}).values()))
-    if profil.get("est_cv") is False or not (ident.get("nom") or a_du_contenu):
-        # Multimodal : ce n'est pas un CV -> est-ce une ANNONCE d'opportunité (photo/scan) ? Si oui, on l'analyse.
-        opp_text = cv_text
-        if not opp_text and is_image:   # image lue par vision sans OCR -> on OCR pour lire l'annonce
-            try:
-                opp_text = await asyncio.to_thread(extract_text_image, pdf_bytes)
-            except Exception:
-                opp_text = ""
-        # Intention EXPLICITE de l'utilisateur : la légende/les derniers messages disent « offre »,
-        # « postuler », « annonce », « recrute »… -> on traite l'image comme une annonce, même si
-        # l'OCR est pauvre (cas de l'affiche « UMO RECRUTE » + légende « je peux postuler à cette offre »).
-        _hint_txt = ((caption or "") + " " + _recent_user_text(session, 3)).lower()
-        _offer_hint = any(w in _hint_txt for w in ("offre", "annonce", "postuler", "candidat", "recrut",
-                                                   "emploi", "ce poste", "cette offre", "job", "boulot"))
-        # Repli VISION : les annonces sont souvent des visuels stylisés (texte sur photo) que l'OCR
-        # rate. Si on n'a rien d'exploitable OU si l'utilisateur dit que c'est une offre, on fait lire
-        # l'image par la vision (Gemini).
-        if is_image and (not opp_text or not _looks_like_opportunity(opp_text) or _offer_hint):
-            try:
-                vtext = await extract_text_vision(pdf_bytes, mime)
-            except Exception:
-                vtext = ""
-            if vtext:
-                opp_text = (opp_text + "\n" + vtext).strip() if opp_text else vtext
-        if opp_text and (_looks_like_opportunity(opp_text) or _offer_hint):
-            analyse = await _analyze_opportunity_text(session, opp_text, source="ta photo")
-            if analyse:
-                if not used_credit:
-                    _quota_bump(session, "cv")   # analyse photo = vision/LLM coûteuse -> décomptée comme un CV
-                _push(session, "assistant", analyse)
-                session_manager.set(session.get("user_id"), session)
-                await deliver_text(session, analyse)
-                logger.info("[multimodal] annonce analysée depuis une image/scan")
-                return
-        # Document ACADÉMIQUE (diplôme, relevé, attestation) : on l'exploite au lieu de rejeter.
-        if opp_text and _looks_like_diploma(opp_text):
-            resume = await _summarize_academic_doc(session, opp_text)
-            if resume:
-                if not used_credit:
-                    _quota_bump(session, "cv")
-                _push(session, "assistant", resume)
-                session_manager.set(session.get("user_id"), session)
-                await deliver_text(session, resume)
-                logger.info("[multimodal] document académique lu depuis une image/scan")
-                return
-        _raison_low = str(profil.get("raison_rejet") or "").lower()
-        _is_offer_context = _offer_hint or any(w in _raison_low for w in ("offre", "emploi", "recrut", "annonce", "poste"))
-        if _is_offer_context:
-            # L'utilisateur envoie clairement une OFFRE, mais l'affiche est trop stylisée pour une
-            # lecture FIABLE. On ne dit SURTOUT pas « pas un CV » : on reconnaît l'offre et on donne
-            # le chemin fiable (texte/lien).
-            msg_off = ("📸 Je vois que c'est une *offre d'emploi* 👍 — mais cette image est un peu "
-                       "*stylisée* pour que je la lise de façon *fiable* (je préfère ne rien inventer).\n\n"
-                       "👉 *Pour que je l'analyse à fond* (es-tu éligible ? comment postuler ?) :\n"
-                       "• *copie-colle le texte* de l'annonce, ou\n"
-                       "• *colle son lien*.\n\n"
-                       "_Astuce : une photo bien cadrée *sur le texte* (pas le visuel) marche aussi._")
-            await deliver_text(session, msg_off)
-            logger.info("[multimodal] offre probable non lisible -> guidage texte/lien")
-            _log_miss(session, (caption or "offre image non lisible"), "offre_illisible")
-            return
-        raison = profil.get("raison_rejet") or "il ne ressemble pas à un CV"
-        await deliver_text(session, f"🤔 {raison.capitalize()}.\n\n"
-                           "• Pour démarrer : envoie ton *CV* (PDF, Word ou image).\n"
-                           "• Si c'est une *offre/annonce* : renvoie une photo *nette*, ou colle le *lien* / le *texte* et je l'analyse.")
-        logger.info(f"[cv] {session.get('channel')} document non-CV (ni annonce exploitable)")
-        _log_miss(session, (caption or filename or "document image/doc rejeté"), "doc_rejet")
-        return
-    # Diplôme principal en premier (le plus élevé/récent) · sinon le bot retenait la licence au lieu du master
-    profil["formation"] = _sort_formations(profil.get("formation"))
-    nom = (profil.get("identite", {}).get("nom") or "").strip()
-    # On rejette aussi un nom qui est en réalité un nom de MODÈLE/STYLE (ex. « Français Simple
-    # Moderne » venant d'un template Canva), pas un vrai nom de personne.
-    if not nom or nom.upper() in ("N/A", "NA", "-", "—") or _looks_like_template_name(nom):
-        if nom and _looks_like_template_name(nom):
-            logger.info(f"[cv] nom de template ignoré : {nom!r}")
-            profil.setdefault("identite", {})["nom"] = ""   # on n'affiche pas le nom du modèle
-        # Repli : deviner le nom depuis le nom de fichier (filtré des mots de template).
-        devine = _name_from_filename(filename)
-        nom = devine or "—"
-        if devine:
-            profil.setdefault("identite", {})["nom"] = devine   # persister pour lettres/dossiers
-    # Recoupement du nom (retour terrain : une adresse du CV prise pour le nom, deux fois).
-    if nom and nom != "—":
-        _nom2, _fixed = _reconcile_cv_name(nom, filename, cv_text)
-        if _fixed:
-            logger.info("[cv] nom lu par l'IA incohérent avec le fichier et le CV : remplacé")
-            nom = _nom2
-            profil.setdefault("identite", {})["nom"] = nom
-    # Le nom pris à tort pour un établissement (« Logistique · NOM PRÉNOM ») est retiré.
-    profil["formation"] = _clean_formations_vs_name(profil.get("formation"), nom if nom != "—" else "")
-    formation_txt = _render_formation_recap(profil.get("formation", []) or [])
-    _comp = profil.get("competences", {}) or {}
-    skills = list(_comp.get("techniques", []) or []) + list(_comp.get("securite", []) or [])
-    if not skills:   # repli : l'IA range parfois tout ailleurs (outils, transversales…)
-        for _k, _v in _comp.items():
-            if isinstance(_v, list) and _k not in ("langues",):
-                skills += [x for x in _v if isinstance(x, str)]
-    skills = [s for s in skills if str(s).strip()][:5]
-    nom_aff = nom if nom and nom != "—" else "_(je n'ai pas trouvé ton nom — dis-le-moi)_"
-    message = f"✅ *CV analysé avec succès !*\n\n👤 *Nom :* {nom_aff}\n🎓 *Formations détectées :*\n{formation_txt}\n"
-    if skills:   # plus de ligne « Compétences : » vide
-        message += f"💻 *Compétences :* {', '.join(skills)}\n"
-    bilan = profil.get("bilan", {}) or {}
-    if bilan.get("forces"):
-        message += "\n💪 *Tes atouts :* " + _tidy_frag(", ".join(bilan["forces"][:3])) + "\n"
-    if bilan.get("axes"):
-        message += "📈 *À renforcer :* " + _tidy_frag(", ".join(bilan["axes"][:3])) + "\n"
-    if bilan.get("pistes"):
-        message += "🎯 *Pistes réalistes pour toi :*\n" + "\n".join(f"• {_tidy_frag(p)}" for p in bilan["pistes"][:3]) + "\n"
-    # MISE À JOUR DE CV (v3.61) : si l'utilisateur est DÉJÀ onboardé et envoie un nouveau CV, on NE
-    # refait PAS tout l'onboarding et on PRÉSERVE ses préférences de recherche (objectif, pays, mots-clés)
-    # au lieu de les écraser par les défauts de l'analyse — sinon un simple « CV v2 » cassait son profil.
-    _prev = session.get("profil") or {}
-    _was_onboarded = bool(session.get("onboarding_complete"))
-    _prev_prefs = _prev.get("preferences") or {}
-    if _was_onboarded and _prev_prefs:
-        profil["preferences"] = {**(profil.get("preferences") or {}), **_prev_prefs}   # l'existant gagne
-    elif (_dits := _accueil(session)["dits"]) and not _dits.get("tiers"):
-        # Dit avant le CV : la personne l'a écrit elle-même, l'analyse du document ne fait que supposer.
-        profil["preferences"] = {**(profil.get("preferences") or {}), **_accueil_prefs(_dits)}
-    session["profil"] = profil
-    session["cv_parsed"] = True
-    _remember_doc(session, "cv", cv_text or _cv_brief(profil), caption=caption or "", summary=message, owner="self")
-    session["last_cv_filename"] = (filename or "").strip().lower()   # anti re-analyse du MÊME fichier
-    session["last_cv_size"] = len(pdf_bytes) if pdf_bytes else 0      # + taille (évite les faux positifs)
-    _quota_bump(session, "cv")   # analyse réussie -> décompte le quota (admin exclu)
-    session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
-    if _was_onboarded:
-        # Profil existant : on reste ACTIF, on confirme la mise à jour, préférences conservées.
-        session["etape"] = "ACTIF"
-        message += ("\n\n🔄 *CV mis à jour* · tes préférences de recherche sont *conservées*.\n"
-                    "👉 `/cv` pour le récupérer · `/postuler <poste>` · `/veille` pour de nouvelles offres.")
-        _push(session, "assistant", message)
-        session_manager.set(session.get("user_id"), session)
-        logger.info(f"[cv] {session.get('channel')} {nom} -> MAJ (onboardé, prefs conservées)")
-        await deliver_text(session, message, with_menu=True)
-        return
-    message += ("\nCes informations sont-elles correctes ? Confirme ci-dessous 👇 (ou réponds *Oui*).\n"
-                "_Une erreur ? Écris-la simplement, ex. « mon nom s'écrit autrement » "
-                "ou « je suis en licence 3, pas en master »._")
-    session["etape"] = "CV_RECU"
-    _push(session, "assistant", message)
-    session_manager.set(session.get("user_id"), session)
-    logger.info(f"[cv] {session.get('channel')} {nom} -> CV_RECU")
-    await deliver_text(session, message, options=[("✅ C'est correct", "onb:oui"), ("🔄 Recommencer", "onb:reset")])
 
 def _extract_incoming(channel, raw):
     text, callback, doc = None, None, None
@@ -12127,7 +12091,7 @@ def _extract_incoming(channel, raw):
             callback = br.get("id")
         elif t == "document":
             d = raw.get("document", {})
-            doc = {"id": d.get("id"), "filename": d.get("filename", "cv.pdf")}
+            doc = {"id": d.get("id"), "filename": d.get("filename") or "cv.pdf", "caption": d.get("caption") or ""}
         elif t == "image":
             # Photo directe (WhatsApp) · traitée comme un CV en image via vision Gemini
             im = raw.get("image", {})
@@ -12152,12 +12116,14 @@ def _extract_incoming(channel, raw):
             if msg.get("quick_reply"):
                 callback = msg["quick_reply"].get("payload")
             elif msg.get("attachments"):
+                # Une photo de CV envoyée sur Messenger partait dans le vide : seul « file » était lu.
                 for a in msg["attachments"]:
-                    if a.get("type") == "file":
-                        doc = {"url": a.get("payload", {}).get("url"), "filename": "cv.pdf"}
+                    if a.get("type") in ("file", "image") and (a.get("payload") or {}).get("url"):
+                        doc = {"url": a["payload"]["url"], "filename": "cv.pdf" if a["type"] == "file" else "cv.jpg",
+                               "caption": msg.get("text") or ""}
                         break
                 if not doc:
-                    text = ""
+                    text = "__wa_unsupported__"
             elif "text" in msg:
                 text = msg.get("text", "")
     return text, callback, doc
@@ -12386,7 +12352,9 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
         return
     if text is not None:
         if text == "__wa_unsupported__":
-            await deliver_text(session, "🎙️ Je ne traite pas encore les messages audio/vidéo/sticker. Écris-moi en *texte* ou envoie ton CV en *PDF/Word/image*.")
+            vocal = "" if channel == "messenger" else ", envoie un *vocal*"
+            await deliver_text(session, f"Je ne sais pas lire ce type de message. Écris-moi{vocal}, ou envoie ton CV en *PDF*, "
+                                        "en *Word* ou en *photo*.")
             return
         if not check_rate_limit(user_id):
             await deliver_text(session, "⚠️ Trop de messages. Attends une minute.")
@@ -13445,8 +13413,6 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
     await deliver_text(session, "🔎 J'analyse ce lien…")
     page = await fetch_url_text(url)
     if not page.get("ok"):
-        if not used_credit:
-            pass  # on ne décompte pas un échec
         raison = {"injoignable": "je n'arrive pas à ouvrir ce lien", "format non lisible": "ce lien n'est pas une page lisible",
                   "illisible": "je n'arrive pas à lire cette page"}.get(page.get("reason"), "lien illisible")
         msg = (f"😕 {raison}. Vérifie qu'il s'ouvre dans un navigateur, ou copie-colle le *texte* de l'annonce et je l'analyse."
@@ -13492,8 +13458,7 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         msg = _err("analyser ça", e, ["Tu peux aussi me coller le *texte* de l'annonce, je l'analyse directement."])
         _push(session, "user", url); _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
         return msg, session
-    if not used_credit:
-        _quota_bump(session, "lien")
+    _paye(session, "lien", used_credit)
     _page_blob = f"{page.get('title','')} {page.get('text','')}"
     # Cas PORTAIL : la page liste plusieurs opportunités -> résumé utile + guidage (pas de rejet).
     if isinstance(r, dict) and (str(r.get("type", "")).lower() == "portail" or (r.get("exemples") and not r.get("deadline"))):
@@ -13586,9 +13551,7 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
     session["_kb_options"] = [("🧭 Comment postuler", "act:lien_postuler"),
                               ("🎯 Mes chances", "act:lien_chances"),
                               ("🗂️ Suivre", "act:lien_suivre")]
-    if reste:
-        msg += f"\n_Il te reste {reste} analyse(s) de lien gratuite(s) aujourd'hui._"
-    msg += _credit_note(session, used_credit)
+    msg += _solde(session, used_credit, reste, "analyse de lien gratuite", "analyses de lien gratuites")
     # Enregistre comme opportunité suivie (pour la veille/stats).
     try:
         opp_store.add(uid, {"titre": titre, "organisation": orga, "type": r.get("type", ""),
@@ -13746,14 +13709,14 @@ async def ingest_structured() -> int:
     total, lues = 0, {}
     for fetch in (collecte.fetch_arbeitnow, collecte.fetch_remoteok, collecte.fetch_remotive, collecte.fetch_jobicy, collecte.fetch_himalayas,
                   collecte.fetch_themuse, collecte.fetch_reliefweb, collecte.fetch_reliefweb_formations, collecte.fetch_employeurs):
-        nom, offres = getattr(fetch, "__name__", "?").removeprefix("fetch_"), []
+        source, offres = getattr(fetch, "__name__", "?").removeprefix("fetch_"), []
         try:
             offres = await fetch()
             total += await _range_au_pool(offres)
         except Exception as e:
-            logger.error(f"ingest {nom}: {e}")
-        if collecte.RELIEFWEB_APPNAME or not nom.startswith("reliefweb"):    # sans clé, ce silence est voulu
-            lues[nom] = len(offres)
+            logger.error(f"ingest {source}: {e}")
+        if collecte.RELIEFWEB_APPNAME or not source.startswith("reliefweb"):    # sans clé, ce silence est voulu
+            lues[source] = len(offres)
     surveillance.noter_sources("api", lues)
     if collecte.ADZUNA_APP_ID and collecte.ADZUNA_APP_KEY:
         queries = _collect_user_queries()          # requêtes adaptées aux mots-clés réels

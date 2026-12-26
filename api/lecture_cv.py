@@ -5,7 +5,7 @@ qu'on en garde se décident dans `main.py`.
 """
 import re
 
-from texte import _TRAIL_STOP, _looks_truncated, _md_clean
+from texte import _TRAIL_STOP, _looks_truncated, _md_clean, _tidy_frag
 
 
 _NIVEAU_RANK = [
@@ -63,14 +63,20 @@ def _looks_like_template_name(nom: str) -> bool:
     return len(signifiants) == 0
 
 
-def _name_from_filename(filename: str) -> str:
+def _name_from_filename(filename: str, texte: str = "") -> str:
     """Devine un nom à partir du nom de fichier du CV · repli quand l'OCR/LLM ne trouve pas le nom
-    (ex. « CV_Judicael.pdf » -> « Judicael », « cv-jean-dupont.pdf » -> « Jean Dupont »)."""
+    (ex. « CV_Judicael.pdf » -> « Judicael », « cv-jean-dupont.pdf » -> « Jean Dupont »).
+
+    « CV de Marie.pdf » donnait « De Marie ». Le « de » du début tombe, sauf si le CV l'écrit lui-même
+    devant ce nom : « de Souza » est un nom de famille courant au Bénin."""
     base = (filename or "").rsplit("/", 1)[-1].rsplit(".", 1)[0]
     base = re.sub(r"[_\-.+]+", " ", base)
     base = re.sub(r"\d+", " ", base)
     mots = [m for m in base.split()
             if len(m) > 1 and m.lower() not in _CV_FILENAME_NOISE and re.search(r"[A-Za-zÀ-ÿ]", m)]
+    while mots and mots[0].lower() in ("de", "du", "des", "la", "le") and not (
+            len(mots) > 1 and re.search(rf"\b{re.escape(mots[0])}\s+{re.escape(mots[1])}\b", texte or "", re.I)):
+        mots.pop(0)
     if not mots:
         return ""
     return " ".join(m.capitalize() for m in mots[:3]).strip()
@@ -88,7 +94,7 @@ def _reconcile_cv_name(nom: str, filename: str, cv_text: str):
     Retour terrain : nom de fichier « CV Prénom NOM.pdf » -> l'IA a sorti un autre nom (une
     adresse lue dans le CV), deux fois de suite. Si le nom du fichier est CONFIRMÉ par le contenu du CV et ne
     partage aucun mot avec le nom extrait, c'est lui le bon. Retourne (nom, corrigé: bool)."""
-    devine = _name_from_filename(filename)
+    devine = _name_from_filename(filename, cv_text)
     if not devine or _looks_like_template_name(devine):
         return nom, False
     dt, nt = _name_tokens(devine), _name_tokens(nom)
@@ -235,3 +241,80 @@ def _looks_like_opportunity(text: str) -> bool:
     if any(s in low for s in _OPP_STRONG):
         return True
     return sum(1 for c in _OPP_CUES if c in low) >= 2
+
+
+# ── Du document au profil ───────────────────────────────────────────────────────────────────
+
+# Quatre pages environ. À 6 000 caractères, la fin d'un CV de deux pages bien remplies n'était pas lue :
+# les certifications et les langues, le plus souvent. Et un CV complété à la fin passait pour le même.
+CARACTERES_LUS = 12000
+
+# La même forme pour un texte et pour une photo (`llm.analyze_cv_image_vision`) : le reste du bot lit ces champs.
+FORME_PROFIL = (
+    '{"est_cv":true,"raison_rejet":"","identite":{"nom":"","email":"","telephone":"","localisation":"","linkedin":"",'
+    '"github":"","langues":[]},"formation":[{"diplome":"","domaine":"","etablissement":"","ville":"","pays":"",'
+    '"annee":""}],"competences":{"techniques":[],"securite":[],"outils":[],"frameworks":[],"soft_skills":[]},'
+    '"experience":[{"poste":"","organisation":"","type":"","duree":"","date_debut":"","date_fin":"","localisation":"",'
+    '"missions":[]}],"projets":[{"nom":"","description":"","technologies":[],"url":""}],"certifications":[],'
+    '"preferences":{"types_opportunite":["emploi","bourse","fellowship"],"niveau":"professionnel",'
+    '"langues_opportunite":["fr","en"],"delai_min_jours":14,"mots_cles":[],"geographie":[]},'
+    '"bilan":{"forces":["..."],"axes":["..."],"pistes":["..."]},"niveau_global":"junior|mid|senior","resume_profil":""}')
+
+
+def consigne(persona: str, document: str) -> tuple:
+    """(consigne, demande) pour le modèle qui lit le document. Il dit d'abord si c'est un CV."""
+    systeme = ("Tu es expert en analyse de CV ET " + persona + " D'abord détermine si le document EST "
+               "un CV/résumé professionnel (identité + parcours/formation/expérience/compétences). Si ce n'est PAS "
+               "un CV (facture, article, cours, lettre, relevé, capture, texte quelconque), mets \"est_cv\": false "
+               "et laisse les autres champs vides. Sinon, remplis aussi un \"bilan\" d'orientation bref et "
+               "personnalisé (forces réelles, axes à renforcer, 2-3 pistes réalistes de destinations/programmes "
+               "adaptées au profil). "
+               "ATTENTION identite.nom = le VRAI nom de la personne (prénom + nom, en général l'en-tête le plus "
+               "visible du CV) — JAMAIS un titre de document, un nom de modèle/template ou de style de CV "
+               "(ex. « CV Moderne », « Français Simple Moderne », « Bleu », « Resume Template »), ni un intitulé "
+               "de poste, ni un nom de fichier. Si le vrai nom n'est pas clair, laisse identite.nom vide. "
+               "Réponds en JSON uniquement.")
+    return systeme, f"Analyse ce document:\n{FORME_PROFIL}\nDocument: {document}"
+
+
+def est_un_cv(profil: dict) -> bool:
+    identite = profil.get("identite") or {}
+    contenu = profil.get("formation") or profil.get("experience") or any((profil.get("competences") or {}).values())
+    return profil.get("est_cv") is not False and bool(identite.get("nom") or contenu)
+
+
+def ranger(profil: dict, fichier: str, texte: str) -> str:
+    """Remet le profil d'aplomb et rend le nom, "" si on ne l'a pas trouvé.
+
+    Le diplôme principal d'abord : le bot retenait la licence au lieu du master. Un nom qui est celui du modèle
+    de CV (« Français Simple Moderne », sur Canva) ne vaut rien ; celui du fichier, confirmé par le CV, oui."""
+    profil["formation"] = _sort_formations(profil.get("formation"))
+    nom = ((profil.get("identite") or {}).get("nom") or "").strip()
+    if nom.upper() in ("N/A", "NA", "-", "—") or _looks_like_template_name(nom):
+        nom = ""
+    nom = _reconcile_cv_name(nom, fichier, texte)[0] if nom else _name_from_filename(fichier, texte)
+    profil["identite"] = {**(profil.get("identite") or {}), "nom": nom}
+    profil["formation"] = _clean_formations_vs_name(profil["formation"], nom)
+    return nom
+
+
+def recapitulatif(profil: dict) -> str:
+    """Ce qu'on a lu, montré à la personne pour qu'elle corrige."""
+    nom = profil["identite"]["nom"] or "_(je n'ai pas trouvé ton nom — dis-le-moi)_"
+    comp = profil.get("competences") or {}
+    metier = list(comp.get("techniques") or []) + list(comp.get("securite") or [])
+    if not metier:                    # l'IA range parfois tout ailleurs (outils, transversales…)
+        metier = [x for k, v in comp.items() if isinstance(v, list) and k != "langues" for x in v if isinstance(x, str)]
+    metier = [x for x in metier if str(x).strip()][:5]
+    message = (f"✅ *CV analysé avec succès !*\n\n👤 *Nom :* {nom}\n🎓 *Formations détectées :*\n"
+               f"{_render_formation_recap(profil.get('formation') or [])}\n")
+    if metier:
+        message += f"💻 *Compétences :* {', '.join(metier)}\n"
+    bilan = profil.get("bilan") or {}
+    if bilan.get("forces"):
+        message += "\n💪 *Tes atouts :* " + _tidy_frag(", ".join(bilan["forces"][:3])) + "\n"
+    if bilan.get("axes"):
+        message += "📈 *À renforcer :* " + _tidy_frag(", ".join(bilan["axes"][:3])) + "\n"
+    if bilan.get("pistes"):
+        message += "🎯 *Pistes réalistes pour toi :*\n" + "\n".join(f"• {_tidy_frag(p)}" for p in bilan["pistes"][:3]) + "\n"
+    return message

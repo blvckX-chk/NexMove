@@ -15,6 +15,7 @@ from fastapi import HTTPException
 import fond
 from http_client import http
 from db import cache
+from lecture_cv import FORME_PROFIL
 
 logger = logging.getLogger("forge-nex")
 
@@ -816,14 +817,7 @@ async def analyze_cv_image_vision(img_bytes: bytes, mime: str = "image/jpeg", ma
               "un nom de modèle/template ou de style (« CV Moderne », « Français Simple Moderne », « Bleu »), "
               "ni un titre de document, ni un intitulé de poste. Si tu n'es pas sûr du nom réel, laisse-le vide. "
               "Réponds en JSON strict, uniquement le JSON.")
-    schema = ('{"est_cv":true,"raison_rejet":"","identite":{"nom":"","email":"","telephone":"","localisation":"","linkedin":"","github":"","langues":[]},'
-              '"formation":[{"diplome":"","domaine":"","etablissement":"","ville":"","pays":"","annee":""}],'
-              '"competences":{"techniques":[],"securite":[],"outils":[],"frameworks":[],"soft_skills":[]},'
-              '"experience":[{"poste":"","organisation":"","type":"","duree":"","date_debut":"","date_fin":"","localisation":"","missions":[]}],'
-              '"projets":[{"nom":"","description":"","technologies":[],"url":""}],"certifications":[],'
-              '"preferences":{"types_opportunite":["emploi","bourse","fellowship"],"niveau":"professionnel","langues_opportunite":["fr","en"],"delai_min_jours":14,"mots_cles":[],"geographie":[]},'
-              '"bilan":{"forces":["..."],"axes":["..."],"pistes":["..."]},"niveau_global":"junior|mid|senior","resume_profil":""}')
-    lu = await _lire("vision", (GEMINI_MODEL, GEMINI_VISION_MODEL), system + "\nSchéma attendu : " + schema,
+    lu = await _lire("vision", (GEMINI_MODEL, GEMINI_VISION_MODEL), system + "\nSchéma attendu : " + FORME_PROFIL,
                      img_bytes, mime, int(max_tokens), 0.1, json_mode=True)
     try:
         return (_llm_parse_json(lu) or {}) if lu else {}

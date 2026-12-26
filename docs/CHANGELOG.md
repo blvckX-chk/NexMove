@@ -2,6 +2,34 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.89 — La collecte lit de front, et un fichier reçu sait à qui il est
+
+**La collecte.**
+- 171 sources lues douze à la fois, une seule demande par site : 46 s, écriture en base comprise, au lieu de 231 s de
+  réponses attendues l'une après l'autre. Mémoire inchangée, et le bot répond pendant ce temps.
+- « **1er mars 2027 » était lu 31 mars** : faute de reconnaître « 1er », le lecteur prenait la fin du mois. Il comprend
+  maintenant toutes les écritures relevées dans 6 378 offres (« December 31st, 2026 », « 31 Mar 2027 », « 30-Nov-2025 »).
+  Sur ces offres, neuf étaient closes et encore servies. Une date mal lue à l'entrée se corrige au passage suivant.
+- Une source qui ne donne plus rien depuis quatre jours se voit dans `/stats` et dans le rapport du dimanche. Si la moitié
+  se taisent d'un coup, l'alerte part tout de suite.
+- Après une coupure, les quatre lecteurs réessaient une fois. Deux abandonnaient.
+
+**La réception d'un fichier.** `process_cv` faisait 404 lignes. Sa partie lecture est dans `lecture_cv.py` et `texte.py`,
+déplacée d'abord sans rien changer (45 réceptions rejouées), puis améliorée :
+- **la photo du CV d'un proche ne remplace plus le profil de qui l'envoie.** La légende compte pour une photo comme pour
+  un PDF, et le message écrit juste avant aussi (« regarde le CV de mon frère », puis le fichier) ;
+- **un crédit ne part qu'une fois le résultat rendu**, pour les six commandes qui en prennent. Un fichier abîmé, une page
+  injoignable ou une IA en panne coûtaient un crédit ;
+- une photo illisible ne part plus à l'IA avec un document vide, dont pouvait revenir un faux profil ;
+- un CV est lu jusqu'à 12 000 caractères (quatre pages environ) au lieu de 6 000, et un CV complété à la fin est relu ;
+- « CV de Marie.pdf » ne donne plus « De Marie » ;
+- le CV d'un tiers compte comme une analyse de CV du jour. Il ne comptait pour rien ;
+- un abonné ne lit plus « il te reste 999 analyses », et le compte affiché est celui d'après l'action.
+
+**Canaux.** WhatsApp : la légende d'un document est lue. Messenger : une photo de CV est lue, elle partait dans le vide.
+
+**Journaux.** Trois lignes écrivaient le nom de la personne à chaque CV. Elles ne le font plus, et un test le vérifie.
+
 ## v4.88 — Des documents lus en entier, et rendus sans les abîmer
 
 Première application de la règle du 26/12 : essayer sur des cas réels chaque fonction sortie de `main.py`. Les fonctions

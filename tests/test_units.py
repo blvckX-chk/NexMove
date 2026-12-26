@@ -13,6 +13,8 @@ import documents
 import catalogue
 import collecte
 import dates
+import lecture_cv
+import texte as texte_
 main = importlib.import_module("main")
 
 
@@ -233,17 +235,17 @@ def test_vise_international():
 
 # ------------------ Repli : deviner le nom depuis le nom de fichier du CV ------------------
 def test_name_from_filename_underscore():
-    assert main._name_from_filename("CV_Judicael.pdf") == "Judicael"
+    assert lecture_cv._name_from_filename("CV_Judicael.pdf") == "Judicael"
 
 def test_name_from_filename_tirets():
-    assert main._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
+    assert lecture_cv._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
 
 def test_name_from_filename_bruit_seul_donne_vide():
-    assert main._name_from_filename("cv.pdf") == ""
-    assert main._name_from_filename("mon_cv_final.pdf") == ""
+    assert lecture_cv._name_from_filename("cv.pdf") == ""
+    assert lecture_cv._name_from_filename("mon_cv_final.pdf") == ""
 
 def test_name_from_filename_chiffres_ignores():
-    assert main._name_from_filename("CV_Marie_2026_v2.pdf") == "Marie"
+    assert lecture_cv._name_from_filename("CV_Marie_2026_v2.pdf") == "Marie"
 
 
 # ------------------ Flux d'onboarding adaptatif (bout en bout, hors réseau) ------------------
@@ -1211,7 +1213,9 @@ def test_credit_balance_et_quota_or_credit(monkeypatch):
     monkeypatch.setattr(main, "_quota_check", lambda s, f, l: (False, 0))
     s = {"user_id": "c", "credits": 2}
     ok, used, _ = main._quota_or_credit(s, "cv", 8)
-    assert ok and used and s["credits"] == 1
+    assert ok and used and s["credits"] == 2, "rien n'est pris avant le résultat"
+    main._paye(s, "cv", used)
+    assert s["credits"] == 1
 
 def test_quota_or_credit_sans_credit(monkeypatch):
     monkeypatch.setattr(main, "_quota_check", lambda s, f, l: (False, 0))
@@ -1986,7 +1990,7 @@ def test_formation_sans_diplome_pas_de_separateur_orphelin():
     # « • · ESDAM » : diplôme vide ne doit pas laisser un « · » en tête.
     f = [{"diplome": "", "etablissement": "ESDAM", "annee": "2020"},
          {"diplome": "Baccalauréat", "etablissement": "Collège La Référence", "annee": "2018"}]
-    out = main._render_formation_recap(f)
+    out = lecture_cv._render_formation_recap(f)
     assert "· ESDAM" not in out and "ESDAM (2020)" in out
     assert "Baccalauréat · Collège La Référence (2018)" in out
 
@@ -3629,17 +3633,17 @@ def test_nudge_ignore_recruteur_avec_credits(monkeypatch):
 
 # ------------------ Nom de modèle de CV ≠ nom de la personne (v3.4.1) ------------------
 def test_looks_like_template_name():
-    assert main._looks_like_template_name("Français Simple Moderne") is True
-    assert main._looks_like_template_name("CV Moderne Bleu") is True
-    assert main._looks_like_template_name("Resume Template") is True
-    assert main._looks_like_template_name("Ganse Marthe") is False
-    assert main._looks_like_template_name("Jean Dupont") is False
-    assert main._looks_like_template_name("") is False
+    assert lecture_cv._looks_like_template_name("Français Simple Moderne") is True
+    assert lecture_cv._looks_like_template_name("CV Moderne Bleu") is True
+    assert lecture_cv._looks_like_template_name("Resume Template") is True
+    assert lecture_cv._looks_like_template_name("Ganse Marthe") is False
+    assert lecture_cv._looks_like_template_name("Jean Dupont") is False
+    assert lecture_cv._looks_like_template_name("") is False
 
 def test_name_from_filename_ignore_template():
-    assert main._name_from_filename("CV Français Simple Moderne Bleu.pdf") == ""
-    assert main._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
-    assert main._name_from_filename("CV_Judicael.pdf") == "Judicael"
+    assert lecture_cv._name_from_filename("CV Français Simple Moderne Bleu.pdf") == ""
+    assert lecture_cv._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
+    assert lecture_cv._name_from_filename("CV_Judicael.pdf") == "Judicael"
 
 # ------------------ Affichage propre du récap + variantes /supprimer (v3.4.2) ------------------
 def test_fmt_pref_listes_et_langues():
@@ -4215,22 +4219,22 @@ def test_generate_pack_injecte_l_offre(monkeypatch):
 
 # ------------------ Anti-troncature des fragments du bilan CV (v3.14) ------------------
 def test_tidy_frag():
-    assert main._tidy_frag("développement en Europe ou").endswith("Europe…")
-    assert main._tidy_frag("Expertise solide en agroécologie") == "Expertise solide en agroécologie"
-    assert main._tidy_frag("Phrase complète.") == "Phrase complète."
-    assert main._tidy_frag("Capacité à concevoir et animer des formations") == "Capacité à concevoir et animer des formations"
-    assert main._tidy_frag("un stage ou une mission à l'étranger de") .endswith("…")
-    assert main._tidy_frag("") == ""
+    assert texte_._tidy_frag("développement en Europe ou").endswith("Europe…")
+    assert texte_._tidy_frag("Expertise solide en agroécologie") == "Expertise solide en agroécologie"
+    assert texte_._tidy_frag("Phrase complète.") == "Phrase complète."
+    assert texte_._tidy_frag("Capacité à concevoir et animer des formations") == "Capacité à concevoir et animer des formations"
+    assert texte_._tidy_frag("un stage ou une mission à l'étranger de") .endswith("…")
+    assert texte_._tidy_frag("") == ""
 
 
 # ------------------ Ceinture+bretelles : détection d'une analyse CV tronquée (v3.15) ------------------
 def test_profil_looks_truncated():
-    assert main._profil_looks_truncated({"bilan": {"pistes": ["Postes en ONG en Europe ou"]}}) is True
-    assert main._profil_looks_truncated({"resume_profil": "Agronome spécialisé en agroécologie ("}) is True
-    assert main._profil_looks_truncated({"bilan": {"forces": ["Terrain", "Formation,"]}}) is True
-    assert main._profil_looks_truncated({"bilan": {"pistes": ["Chargé de projet ONG."]},
+    assert lecture_cv._profil_looks_truncated({"bilan": {"pistes": ["Postes en ONG en Europe ou"]}}) is True
+    assert lecture_cv._profil_looks_truncated({"resume_profil": "Agronome spécialisé en agroécologie ("}) is True
+    assert lecture_cv._profil_looks_truncated({"bilan": {"forces": ["Terrain", "Formation,"]}}) is True
+    assert lecture_cv._profil_looks_truncated({"bilan": {"pistes": ["Chargé de projet ONG."]},
                                          "resume_profil": "Agronome confirmé."}) is False
-    assert main._profil_looks_truncated({}) is False
+    assert lecture_cv._profil_looks_truncated({}) is False
 
 
 # ------------------ Garde-fou : pas de flag d'attente coincé (v3.17) ------------------
@@ -4435,12 +4439,12 @@ def test_retours_report_agrege_v387():
 # --- Retour terrain Messenger (v3.88) : nom, formations, troncature, corrections, gras ---
 def test_reconcile_cv_name_fichier_confirme_v388():
     txt = "PRENOMA NOMB\nLOGISTIQUE\nAdresse : Secteur 12, Rue Tartempion"
-    assert main._reconcile_cv_name("Rue Tartempion", "CV Prenoma NOMB.pdf", txt) == ("Prenoma Nomb", True)
-    assert main._reconcile_cv_name("Prenoma Nomb", "CV Prenoma NOMB.pdf", txt)[1] is False
-    assert main._reconcile_cv_name("Jean Dupont", "CV Prenoma NOMB.pdf", "Jean Dupont")[1] is False
+    assert lecture_cv._reconcile_cv_name("Rue Tartempion", "CV Prenoma NOMB.pdf", txt) == ("Prenoma Nomb", True)
+    assert lecture_cv._reconcile_cv_name("Prenoma Nomb", "CV Prenoma NOMB.pdf", txt)[1] is False
+    assert lecture_cv._reconcile_cv_name("Jean Dupont", "CV Prenoma NOMB.pdf", "Jean Dupont")[1] is False
 
 def test_clean_formations_vs_name_v388():
-    out = main._clean_formations_vs_name(
+    out = lecture_cv._clean_formations_vs_name(
         [{"diplome": "Logistique", "etablissement": "NOMB PRENOMA"}, {"diplome": "Licence", "etablissement": "Univ"}],
         "Prenoma Nomb")
     assert out[0]["etablissement"] == "" and out[1]["etablissement"] == "Univ"
