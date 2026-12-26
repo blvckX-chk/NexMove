@@ -83,7 +83,11 @@ def test_un_pays_ecarte_quitte_les_pays_vises():
 @pytest.mark.parametrize("phrase", ["oublie la France, je veux le Canada", "emploi sans expérience au Canada", "surtout pas la France",
                                     "je n'ai pas de visa pour la France", "offres d'emploi au Bénin", "bourses pour béninois",
                                     "je veux partir à l'étranger", "sans diplôme ni expérience", "un travail de nuit",
-                                    "je suis au chômage depuis deux ans", "n'importe quel boulot"])
+                                    "je suis au chômage depuis deux ans", "n'importe quel boulot",
+                                    "je recherche un emploi", "jrecherche un travail", "je suis à la recherche d'un travail",
+                                    "bjr jcherche un boulot à cotonou", "slt jveux une bourse", "jai besoin dun travail",
+                                    "bonjour monsieur je cherche un emploi svp", "avez vous des offres pour moi ?",
+                                    "je cherche un premier emploi", "un emploi à temps partiel", "travail en ligne payé"])
 def test_le_cadre_dune_phrase_nest_pas_le_metier(phrase):
     """« NexMove · oublie » : le bot cherchait des annonces d'« oublie » et d'« expérience »."""
     dem = rc.comprendre({}, phrase)
@@ -93,7 +97,10 @@ def test_le_cadre_dune_phrase_nest_pas_le_metier(phrase):
 
 @pytest.mark.parametrize("phrase, metier", [
     ("gardien de nuit", "gardien"), ("professeur d'anglais", "professeur"), ("aide soignante", "aide soignante"),
-    ("aide comptable", "comptable"), ("bourse pour béninois en agronomie", "agronomie"), ("traducteur allemand", "traducteur")])
+    ("aide comptable", "comptable"), ("bourse pour béninois en agronomie", "agronomie"), ("traducteur allemand", "traducteur"),
+    ("emploi dans la recherche", "recherche"), ("jrecherche emploi comptable", "comptable"),
+    ("recrutement gendarmerie", "gendarmerie"),
+    ("chargé de recrutement", "recrutement")])
 def test_retirer_le_cadre_garde_le_metier(phrase, metier):
     assert rc._sujet_de_la_demande(phrase)[0] == metier
 

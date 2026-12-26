@@ -13,7 +13,8 @@ d'abord sans rien changer (62 recherches rejouées sur 6 079 vraies offres, iden
   expérience** au Canada » aussi. Deux règles se contredisaient dans le code ; il n'en reste qu'une, qui comprend les
   listes, les régions, « évite », « autre que », « ne m'intéresse plus », « n'oublie pas », et l'anglais ;
 - un pays écarté quitte aussi les pays visés du profil. Laissé des deux côtés, il revenait à la recherche suivante ;
-- « oublie », « expérience », « étranger », « nuit », « béninois » ne deviennent plus le métier cherché ;
+- « je **recherche** un emploi » cherchait des postes de « recherche », « bonjour **monsieur** » des postes de « monsieur ».
+  « oublie », « expérience », « étranger », « bjr », « béninois » ne deviennent plus le métier non plus ;
 - « sans expérience », « débutant » ferment les postes qui demandent des années ;
 - ce qu'un proche refuse ne va plus dans le profil de qui demande pour lui.
 
@@ -33,6 +34,10 @@ d'abord sans rien changer (62 recherches rejouées sur 6 079 vraies offres, iden
   titre et le résumé étaient lus ;
 - les boutons 👍/👎 disparaissent quand rien ne répond à la demande. C'était décidé depuis la v4.46, le signal n'arrivait
   pas ; et une cinquième offre, jamais affichée, avait ses boutons.
+
+**Arrêter les messages.** « désabonnez-moi », « je veux arrêter les messages », « laisse-moi tranquille », « unsubscribe me »
+n'arrêtaient rien : la phrase partait chez le conseiller ou dans les retours, et les rappels continuaient. Elles coupent
+maintenant les envois automatiques, comme `/stop`. « Je veux arrêter mes études » reste une question d'orientation.
 
 **Écrire :** « 1er mars 2027 » au lieu de « 1 mars 2027 », partout. Un conseil qui cite un numéro interne est retiré en
 entier : il restait « Regarde l'. ».

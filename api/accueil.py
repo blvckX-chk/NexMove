@@ -28,8 +28,12 @@ plie = so.plie
 # bac » ne disaient rien (mesuré le 24/12/2026 : 37 faits lus sur 57).
 _ORAL = [(re.compile(m, re.I), r) for m, r in (
     (r"\b(?:chui|chuis|jsui|jsuis|je\s+sui)\b", "je suis"),
-    (r"\bj(?=(?:veu[xt]?|cherche?|fai[st]|voudrais?|habite|vis|travaille|aimerai\w*)\b)", "je "),
-    (r"\bje\s+(?:veu|vx)\b", "je veux"), (r"\bje\s+cherch\b", "je cherche"),
+    (r"\bj(?=(?:veu[xt]?|r?e?cherche?|fai[st]|voudrais?|habite|vis|travaille|aimerai\w*)\b)", "je "),
+    (r"\bje\s+(?:veu|vx)\b", "je veux"), (r"\bje\s+r?e?cherch\b", "je cherche"),
+    # Le verbe, pas le métier : « la recherche clinique » reste. « je recherche un emploi » cherchait un poste
+    # de « recherche » (26/12/2026).
+    (r"\bje\s+recherche\b", "je cherche"), (r"\b(?:a|à)\s+la\s+recherche\s+(?=d[e'u])", "cherche "),
+    (r"\brecherche\s+(?=(?:un|une|des|du|d')\b)", "cherche "), (r"\bd(?=une?\s)", "d'"),
     (r"\bjai\b", "j'ai"), (r"\bg(?=\s+(?:mon|un|une|le|la|pas|fini|eu|besoin|fait|perdu|deja|déjà)\b)", "j'ai"),
     (r"\bc\s+(?=(?:quoi|koi|pour|pr|ma|mon)\b)", "c'est "), (r"\bkoi\b", "quoi"), (r"\bpr\b", "pour"), (r"\bds\b", "dans"),
     (r"\btrava(?:ille?|il)\b(?=\s*$)", "travail"), (r"\btaf\b", "travail"),

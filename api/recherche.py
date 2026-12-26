@@ -355,6 +355,8 @@ vient venir arrive arriver reste rester vit habite habiter aller travailler trav
 montre montrer envoie envoyer donne donner prends prendre dire dit dis vite rapidement urgent urgence asap
 recrute recruter ans age mois jour jours semaine chaque quand nouvelle nouvelles nouveau nouveaux autres rien
 oublie oublies oublier oubliez sauf exclu exclus exclure excluant hormis hors evite eviter evitez seulement uniquement
+bjr bsr slt cc monsieur madame mme messieurs ya avez avons vous postuler postule envoyez
+premier premiere stable temps partiel plein ligne
 pas tout toute tous toutes importe pays etranger etrangers aide aider aidez diplome diplomes chomage depuis deux trois argent
 paye payee payer gagner vie nuit etudiant etudiante etudiants mieux suite prefere preferer changer metier metiers refuse refusee
 ete aime aimer pense penser crois sais savoir connais peur dur difficile vraiment beaucoup trop assez
@@ -387,8 +389,9 @@ def _sujet_de_la_demande(texte: str) -> tuple:
     Conservateur par construction : quand rien de sûr ne reste, on rend ('', []) et l'appelant
     retombe sur le profil. On ne remplace jamais une information par une devinette.
     """
-    brut = str(texte or "")
-    if not brut.strip():
+    # « recrutement gendarmerie » cherche la gendarmerie ; « chargé de recrutement » est un métier.
+    brut = re.sub(r"^recrutements?\s+(?=\w)", "", accueil.au_propre(texte), flags=re.I)
+    if not brut:
         return "", []
     mots = []
     for m in re.split(r"[^0-9A-Za-zÀ-ÿ+#'\-]+", so.retire_lieux(brut)):

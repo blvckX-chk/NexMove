@@ -290,12 +290,27 @@ _RE_REPRENDS = re.compile(_AMORCE + r"(?:tu\s+peux\s+)?(?:reprends?|reprendre|re
                           r"(?:\s+(?:les|mes|a\s+m'envoyer\s+(?:les|des))\s+(?:rappels|alertes|offres|notifications|messages))?" + _FIN_VOIR)
 # « arrête » ne s'entendait que tapé « arrêter » : celui qui voulait la paix recevait « merci de me
 # le dire, qu'est-ce que tu attendais ? », et les messages continuaient.
+_NOS_ENVOIS = r"(?:messages?|alertes?|rappels?|notifications?|sms)"
+_FIN_ARRET = r"(?:\s+(?:stp|svp|s'il\s+(?:te|vous)\s+plait|please|merci|maintenant))*$"
 _RE_ARRET = re.compile(_AMORCE + r"(?:(?:tu\s+peux|vous\s+pouvez|peux[ -]tu|il\s+faut)\s+)?(?:arrete[rsz]?|stoppe[rsz]?|stop)(?:\s+(?:ca|tout|maintenant|stp|svp|(?:de\s+)?(?:m'|me\s+)(?:ecrire|envoyer|contacter|deranger)\b.*|"
-                       r"(?:les|tes|ces|vos)\s+(?:messages|alertes|rappels|notifications|offres)))*$|" + _AMORCE + r"(?:ne\s+)?(?:m'|me\s+)(?:ecri[st]|ecrivez|envoie[sz]?|contacte[sz]?|derange[sz]?)\s+plus\b|"
+                       r"(?:les|tes|ces|vos)\s+(?:messages|alertes|rappels|notifications|offres)))*$|" + _AMORCE + r"(?:ne\s+)?(?:m'|me\s+)(?:ecri[st]|ecrivez|envoie[sz]?|envoyez|contacte[sz]?|derange[sz]?)\s+plus\b|"
                        # Sans « ne », « je veux plus d'offres » en demande DAVANTAGE. Il faut « ne », « recevoir » ou « tes ».
                        r"\bje\s+(?:ne\s+veux\s+plus\s+(?:de\s+|d')?|veux\s+plus\s+(?=recevoir|(?:de\s+)?(?:tes|vos)\b)(?:de\s+)?)"
                        r"(?:(?:rien\s+)?recevoir\s+)?(?:(?:de|des|vos|tes|les|ces|d')\s*)?(?:messages|rappels|notifications|alertes|offres|sms)\b|"
-                       r"\bje\s+(?:ne\s+)?veux\s+plus\s+(?:en\s+|rien\s+)?recevoir$")
+                       r"\bje\s+(?:ne\s+)?veux\s+plus\s+(?:en\s+|rien\s+)?recevoir$|"
+                       # « désabonnez-moi » et « je veux arrêter les messages » tombaient chez le conseiller, et les
+                       # messages continuaient (26/12/2026). Le mot dit NOS envois, ou la phrase s'arrête là : « je veux
+                       # me désinscrire de l'université » et « je veux arrêter mes études » parlent d'autre chose.
+                       + _AMORCE + r"(?:please\s+)?(?:(?:je\s+(?:veux|voudrais|souhaite|prefere)|comment(?:\s+(?:faire|je\s+fais))?(?:\s+pour)?|"
+                       r"(?:tu\s+peux|vous\s+pouvez|peux[ -]tu|pouvez[ -]vous))\s+)?(?:"
+                       r"(?:(?:que\s+)?(?:tu|vous)\s+)?(?:arret\w+|stopp\w+|coup(?:er?|ez)|desactive[rz]?)\s+(?:(?:avec|de\s+recevoir)\s+)?(?:les|tes|ces|vos)\s+" + _NOS_ENVOIS + r"|"
+                       r"(?:que\s+)?(?:tu|vous)\s+arret\w+\s+de\s+m'(?:ecrire|envoyer)\b.*|"
+                       r"(?:me\s+)?(?:desabonn|desinscri)\w+(?:[ -]moi)?(?:\s+(?:de\s+(?:nexmove|tes|vos|ces|la\s+liste)|des)(?:\s+" + _NOS_ENVOIS + r")?)?|"
+                       r"ne\s+plus\s+(?:rien\s+)?recevoir(?:\s+(?:de|des|vos|tes|ces|les)\s+" + _NOS_ENVOIS + r")?|"
+                       r"plus\s+(?:de|aucune?)\s+" + _NOS_ENVOIS + r"|laisse[sz]?[ -]moi\s+(?:tranquille|en\s+paix)|"
+                       r"(?:retire|enleve|supprime|sor)[rstz]*[ -](?:moi|mon\s+numero)\s+de\s+(?:la|ta|votre|vos|cette)\s+(?:liste|listes|diffusion)|"
+                       r"(?:stop|quit)\s+(?:messaging|texting|writing|contacting|sending)\b.*|(?:do\s+not|don'?t)\s+(?:message|text|write|contact)\s+me\b.*|"
+                       r"opt[ -]?out|unsubscribe(?:\s+me)?|remove\s+me(?:\s+from\s+.*)?)" + _FIN_ARRET)
 _RE_ZERO = re.compile(_AMORCE + r"(?:on\s+|je\s+veux\s+)?(?:recommence[rsz]?(?:\s+(?:tout|a\s+zero|depuis\s+le\s+debut))?|"
                       r"(?:reprend\w*|repart\w*|remet\w*\s+tout)\s+(?:a|de)\s+zero|annule[rsz]?\s+tout|oublie[rsz]?\s+tout|tout\s+recommencer|"
                       r"nouvelle\s+recherche|start\s+over)" + _FIN_VOIR)

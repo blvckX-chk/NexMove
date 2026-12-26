@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **2955**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **2993**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 85, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -594,10 +594,6 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne
   sait pas combien, faute de terrain.
-- **Six messages du jeu de routage sur 68 paient un appel au modèle** avant d'atteindre les
-  mots-clés gratuits (« je n'ai pas de cv », « mes candidatures »…) : l'étape recruteur demande
-  au routeur d'intention dès qu'un mot comme « candidat » ou « offre » apparaît. Mesuré, plafonné
-  dans `tests/test_chaine_routage.py`, pas encore corrigé.
 - Quotas et verrous par utilisateur vivent **en mémoire de chaque worker** (il y en a 2) : la
   limite réelle est donc le double de l'annoncée. Sans volume, c'est théorique.
 - La politique de confidentialité ne connaît pas les **durées de conservation** chez les

@@ -100,12 +100,16 @@ def test_whatsapp_le_dit_toujours():
 # ── 3. La suite d'une recherche ──────────────────────────────────────────────────────────────
 SUITES = {
     "voir": ["montre", "ok montre les offres", "montre-moi les offres stp", "d'autres offres ?", "y a rien d'autre ?", "plus récent",
-             "vas-y", "montre moi ce que tu as", "any other jobs?", "more"],
+             "plus d'offres stp", "vas-y", "montre moi ce que tu as", "any other jobs?", "more"],
     "choix": ["la 1ere m'interesse", "c bon je prends le 2", "la première", "l'offre 1", "la deuxième me plaît", "numéro 3", "the second one", "the first"],
     "piece": ["fais moi une lettre pour ça", "une lettre pour la 2", "je veux postuler à cette offre"],
     "alertes": ["préviens-moi", "envoie moi les nouvelles offres chaque jour", "préviens moi quand il y a une offre"],
     "stop": ["arrête", "arrete de m'écrire", "ne m'écris plus", "je ne veux plus recevoir de messages", "stop les messages",
-             "tu peux arrêter les messages", "je veux plus recevoir vos messages", "je ne veux plus rien recevoir"],
+             "tu peux arrêter les messages", "je veux plus recevoir vos messages", "je ne veux plus rien recevoir",
+             "je veux arrêter les messages", "désabonnez-moi", "désabonne moi stp", "je veux me désabonner", "plus de messages svp",
+             "laissez-moi tranquille", "ne m'envoyez plus rien", "arrête avec tes messages", "je souhaite ne plus recevoir de messages",
+             "comment arrêter les notifications ?", "retirez-moi de votre liste", "je voudrais que vous arrêtiez de m'écrire",
+             "stop messaging me", "please don't text me", "unsubscribe me"],
     "reprends": ["reprends", "réactive les alertes"], "zero": ["recommence", "annule tout", "on repart de zéro"]}
 
 
@@ -118,6 +122,8 @@ def test_suite_dune_recherche(genre, phrase):
     "je cherche un stage en marketing", "la première fois que je postule", "je suis en première", "en 3eme", "donne moi des conseils",
     "1 oui, 2 non", "2 ans", "la suite de mes études", "je veux reprendre mes études", "autre chose que la médecine", "3e année",
     "j'ai arrêté l'école", "j'ai arrêté en 3e", "je veux arrêter mes études", "je ne veux plus recevoir d'aide de mes parents",
+    "je veux me désinscrire de l'université", "comment me désinscrire de la fac", "je veux arrêter les cours",
+    "laisse moi réfléchir", "laisse-moi t'expliquer", "arrête de me proposer des bourses", "supprime mon numéro du CV",
     "je veux plus d'offres", "je veux plus de messages comme ça", "je ne veux plus de ce travail",
     "on m'a dit d'arrêter", "mon patron ne m'envoie plus en mission", "oui", "non", "ok merci"])
 def test_ce_qui_nest_pas_une_suite(phrase):
