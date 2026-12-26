@@ -41,11 +41,12 @@ travailleur social;travailleuse sociale;assistant* social*;social worker*;action
 comptab*;compta;accounts;account assistant*;accountant*;accounting|finance*;audit*;tresor*;fiscal*;budget*
 finance*;financier*;financial;tresor*;treasury|comptab*;accounting;accountant*;budget*;bank*;investment*
 audit*;controle interne;internal control|finance*;comptab*;accounting;compliance
-banque*;bancaire*;banking;microfinance|finance*;credit*
+banque*;bancaire*;banking;microfinance;analyste* credit;credit analyst*|finance*;credit*
 droit;juriste*;juridique*;avocat*;legal;lawyer*;law|justice;human rights;droits de l'homme
 ressources humaines;rh;human resources;hr;recruteur*;recruitment officer|administrati*;talent
 secretaire*;secretariat;assistant* de direction;assistant* administrati*;administrative assistant*;administrative associate*;executive assistant*|administrati*;office
 administrat*;administration publique;public administration|gouvernance;governance;office
+gestion;gestion d'entreprise*;gestion des entreprises;gestionnaire*;management;business administration;administration des affaires|comptab*;accountant*;financ*;administrati*;ressources humaines;office manager*
 macon*;ouvrier* du batiment;mason*;bricklay*|btp;batiment;construction;chantier*;civil works
 btp;batiment*;genie civil;travaux publics;construction;civil engineer*;site engineer*;civil works|chantier*;infrastructure*;architect*
 architect*;urbanis*;urban planning|construction;batiment;infrastructure*
@@ -69,7 +70,7 @@ chauffeur*;conducteur*;driver*|transport*;logisti*;fleet
 livreur*;livreuse*;coursier*;coursiere*;delivery driver*;delivery rider*;courier*|chauffeur*;transport*;logisti*
 taxi moto*;zemidjan*;moto taxi*|chauffeur*;livreur*;transport*
 manutentionnaire*;agent de quai;warehouse worker*;dock worker*|magasin*;logisti*;warehouse*
-caissier*;caissiere*;cashier*|vente*;vendeu*;retail
+caissier*;caissiere*;cashier*;employe de caisse;employee de caisse;employe(e) de caisse;agent* de caisse;hotesse* de caisse|vente*;vendeu*;retail
 serveuse*;serveur de restaurant;barman;barmaid;waiter*;waitress*|restaura*;hotel*;catering
 nounou*;garde d'enfant*;baby sitter*;babysitter*;nanny;auxiliaire de vie|menage;petite enfance
 carreleur*;carrelage;etancheur*;staffeur*;vitrier*;ferrailleur*|construction;batiment
@@ -166,6 +167,7 @@ licence doctorat bachelor fellowship universite pays recherche cherche trouver n
 junior senior debutant confirme experience professionnel professionnelle temps plein partiel
 teletravail remote distance urgent gestion charge responsable assistant agent technicien service
 mobilite programme candidature postuler entreprise secteur domaine
+stagiaire stagiaires benevole benevoles volontaire volontaires employe employee employes
 """.split())
 _VIDES = frozenset("de des du la le les l d et en a au aux un une pour avec dans sur ou the of and for in".split())
 
@@ -173,6 +175,24 @@ _VIDES = frozenset("de des du la le les l d et en a au aux un une pour avec dans
 _AUTRE_SECURITE = re.compile(
     r"\b(?:securite\s+(?:sociale|alimentaire|informatique|economique|juridique|sanitaire|routiere|des\s+(?:systemes|donnees))|"
     r"(?:cyber|food|social|information|network|data|it|health|energy|nutrition\s+and)[\s-]*security)\b")
+
+
+# « Business Developer », « développeur commercial » : des vendeurs, proposés à un développeur web (26/12/2026).
+_AUTRE_DEV = re.compile(r"\b(?:business|sales|commercial|property|real\s+estate|partnerships?|market)\s+(?:and\s+\w+\s+)?develop\w*|"
+                        r"\bdeveloppeu(?:r|se)s?\s+(?:d'affaires|commercial\w*)")
+
+
+# « Unité de gestion du projet », « gestion de stock » : le mot est partout, l'étude de gestion non.
+_AUTRE_GESTION = re.compile(r"\b(?:unite\s+de\s+)?gestion\s+(?:(?:de\s+la|de|du|des)\s+|d')(?!entreprise)\w+|"
+                            r"\b(?:information|project|programme|program|knowledge|data|supply\s+chain|disaster|water|product)\s+management\b")
+
+
+# « Réseaux sociaux », « réseau électrique » : pas des réseaux informatiques. « Tailor-made » : pas de la couture.
+_AUTRE_RESEAU = re.compile(r"\breseaux?\s+(?:sociaux|electriques?|routiers?|commercia\w+|de\s+(?:distribution|vente|transport)|d'agences?)\b|"
+                           r"\b(?:au|du)\s+reseau\b|\bsocial\s+networks?\b")
+_SUR_MESURE = re.compile(r"\btailor(?:ed|ing)?[- ](?:made|to|for)\b|\btailored\b")
+_MASQUES = (("securite", _AUTRE_SECURITE), ("developer*", _AUTRE_DEV), ("gestion", _AUTRE_GESTION), ("reseau*", _AUTRE_RESEAU),
+            ("tailor*", _SUR_MESURE))
 
 
 class Terme:
@@ -185,11 +205,12 @@ class Terme:
         # Le métier reconnu apporte ses équivalents français ET anglais. On retient les lignes
         # dont le mot EST le métier ; à défaut celles qu'il contient (« comptable junior »).
         entiers = [i for i, r in enumerate(_RECO) if r.fullmatch(self.mot)]
-        for i in entiers or [i for i, r in enumerate(_RECO) if r.search(self.mot)][:2]:
+        for i in entiers or [i for i, r in enumerate(_RECO) if (m := r.search(self.mot)) and m.group(0) not in _GENERIQUES][:2]:
             exacts += _GROUPES[i][0]
             larges += _GROUPES[i][1]
         # « sécurité sociale » et « Cyber Security Officer » étaient proposées à un gardien.
-        self.masque = _AUTRE_SECURITE if "securite" in exacts and not _AUTRE_SECURITE.search(self.mot) else None
+        self.masque = next((m for cle, m in _MASQUES
+                            if cle in exacts and not m.search(self.mot)), None)
         self.exact = _motif([self.mot])
         self.voisin = _motif(exacts) if exacts else None
         bouts = [w for w in re.split(r"[^a-z0-9+#]+", self.mot)
@@ -221,7 +242,8 @@ def termes(mots) -> list:
         if len(p) < 2 or p in vus or p in _VIDES:
             continue
         utiles = [w for w in re.split(r"[^a-z0-9+#&]+", p) if w and w not in _VIDES]
-        if not utiles or all(w in _GENERIQUES for w in utiles) or (so.pays_dans(p) and len(utiles) <= 3):
+        # « gestion », seul, est une étude très courante : pris pour un mot vide, il ramenait n'importe quelle offre du pays.
+        if not utiles or (all(w in _GENERIQUES for w in utiles) and not est_un_metier(p)) or (so.pays_dans(p) and len(utiles) <= 3):
             continue
         if len(p) == 2 and not any(r.fullmatch(p) for r in _RECO):
             continue
@@ -235,6 +257,17 @@ def termes(mots) -> list:
 _PAS_UN_SUJET = frozenset(("projet projets genre genres urgence urgences femme femmes donnees financer "
                            "finances financement financements economies achat achats climat qualite eau "
                            "froid art recherche recherches ai").split())
+
+
+def est_un_metier(mot: str) -> bool:
+    """Le lexique connaît-il ce mot, entier, comme un métier ou un domaine ?"""
+    return any(r.fullmatch(plie(mot)) for r in _RECO)
+
+
+def parle_de(titre: str, texte: str, mots) -> bool:
+    """Cette annonce parle-t-elle d'un de ces métiers ? Même seuil que `classe`."""
+    vu = _plis(str(titre or ""), str(texte or ""))
+    return any(t.force(*vu) >= _PLANCHER for t in termes(mots))
 
 
 def sujet(texte: str) -> str:
@@ -307,6 +340,9 @@ _APPUI = re.compile(r"\b(?:assistant|assistante|associate|driver|clerk|chauffeur
 _A_DISTANCE = ("weworkremotely.com", "jobicy.com", "remoteok.com", "remotive.com", "himalayas.app",
                "workingnomads.com", "arbeitnow.com")
 _POSTES = ("emploi", "stage", "ong")
+# « Recrutement multipostes », « recrute (02 postes) » : le titre ne nomme aucun poste, le métier est dans le texte.
+_TITRE_MUET = re.compile(r"\bmulti-?postes?\b|\bplusieurs (?:postes|profils|domaines)\b|\b\d+\s+(?:postes|profils)\b|"
+                         r"\brecrute(?:nt|ment)?\s*(?:$|[-(:0-9]|pour\b|dans\b)")
 _PAR_HOTE = 3          # sans plafond, un organisme qui publie 500 postes prend toute la réponse
 
 
@@ -324,9 +360,23 @@ def _plis(titre: str, resume: str) -> tuple:
     return (m.group(1), f"{m.group(2)} {r}") if m else (t, r)
 
 
+# Ce que des sites publient au milieu de leurs offres. « Banque, microfinance, assurance » est arrivé à une personne
+# comme une offre du jour : c'était un onglet du menu (26/12/2026).
+_PAS_UNE_OFFRE = re.compile(r"\b(?:list of successful candidates|successful candidates for|candidatures spontanees|"
+                            r"liste des (?:admis|candidats retenus)|tips for)\b")
+_ONGLETS = re.compile(r"minajobs\.net/emplois/(?:ong-nationale-internationale|nations-unies-organisations-internationales|"
+                      r"banque-assurance-finance|fonction-publique-concours|candidatures-spontanees|commercial-vente|"
+                      r"informatique-developpeur)/?$")
+
+
+def pas_une_offre(titre: str, url: str = "") -> bool:
+    return bool(_ONGLETS.search(str(url or "").lower()) or _PAS_UNE_OFFRE.search(plie(titre)))
+
+
 def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = None,
            vises=(), candidat: dict | None = None, langues=None, garde=None,
-           refuses: list | None = None, a_distance: bool = False) -> list:
+           refuses: list | None = None, a_distance: bool = False, atouts=(),
+           voisins: bool = True) -> list:
     """Les `limite` meilleures offres pour cette personne.
 
     offres    : dicts titre, url, resume, type, scope, officiel, pays, eligibles, niveaux…
@@ -334,10 +384,14 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
     candidat  : voir `sources_officielles.refus`
     garde     : filtre supplémentaire de l'appelant, vrai = on garde
     refuses   : si fourni, reçoit (offre, raison) pour le journal et les mesures
+    atouts    : compétences du CV. Elles départagent deux offres du métier, elles n'en font entrer aucune :
+                « Excel », compté comme un métier, envoyait à un infirmier « LEAD (Learn, Excel, Achieve…) Field
+                Engineer » (26/12/2026).
+    voisins   : faux = le métier seulement, jamais son domaine. Pour ce qu'on envoie sans qu'on nous l'ait demandé.
     """
     if not mots:
         return []
-    ts = termes(mots)
+    ts, plus = termes(mots), termes(atouts)
     vises, candidat = set(vises or ()), candidat or {}
     chez_lui = {x for x in (candidat.get("residence") or candidat.get("iso"),) if x}
     # Un seul motif pour écarter d'un coup les neuf offres sur dix qui ne parlent pas du sujet.
@@ -405,11 +459,18 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
                 base -= 0.45
         if o.get("eligibles") and candidat.get("iso"):
             base += 0.3                       # la liste officielle le nomme : c'est un vrai oui
+        if plus:
+            base += 0.15 * max(t.force(*_plis(str(o.get("titre") or ""), str(o.get("resume") or ""))) for t in plus)
         if ts and base < _NOTE_MIN:
             continue
         # Le métier d'abord, le domaine ensuite : aucun bonus de pays ne doit faire passer un
         # poste de comptable « à la Société de la Logistique » devant un poste de chauffeur.
         large = bool(ts) and max(f, default=0) <= _LARGE and not ouvert
+        # Le métier écrit dans le texte suffit chez soi quand le titre ne nomme aucun poste ; sinon il faut qu'il soit le poste.
+        # Une bourse, elle, dit ses domaines dans son texte : elle n'est pas concernée.
+        if large and not voisins and o.get("type") in _POSTES and not (
+                max(f) >= 0.45 and lieu and lieu in (vises or chez_lui) and _TITRE_MUET.search(plie(o.get("titre")))):
+            continue
         scores.append((large, -base, rang, o))
     scores.sort(key=lambda x: x[:3])
     out, par_hote, vus = [], {}, set()
@@ -418,6 +479,8 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
             break
         cle = (plie(o.get("titre")), o.get("pays") or "")
         if cle in vus:                        # le même poste publié deux fois, deux numéros
+            continue
+        if pas_une_offre(cle[0], o.get("url")):      # rangée avant qu'on sache la reconnaître
             continue
         vus.add(cle)
         hote = urlparse(str(o.get("url") or "")).netloc.lower().removeprefix("www.")

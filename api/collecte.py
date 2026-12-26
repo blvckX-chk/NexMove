@@ -539,6 +539,28 @@ async def lire_de_front(sources: list):
 _FAITS_DE_SOURCE = ("officiel", "national", "pays", "organisme", "eligibles", "tous_domaines")
 
 
+_RE_ROSTER = re.compile(r"\b(?:global|roster|worldwide|international internship)\b", re.I)
+
+
+def _pays_ecrit_ailleurs(it: dict, meta: dict) -> str:
+    """Le pays d'un poste, quand ni le titre ni le nom du site ne le disent.
+
+    1 726 postes sur 5 386 n'en avaient aucun (26/12/2026) : un poste de Tunis, d'Abidjan ou de Belgrade passait donc
+    pour ouvert à une personne qui avait répondu « Bénin ». Il était pourtant écrit : dans un champ (« Country: Kenya »),
+    dans l'adresse (« /cote-d-ivoire/ »), ou dans la phrase qui résume un poste de l'ONU.
+    """
+    resume, url = str(it.get("resume") or ""), str(it.get("url") or "")
+    if m := re.match(r"\s*(?:Country|Pays)\s*:\s*(.{3,60}?)(?:\s+Organi[sz]ation\b|\n|$)", resume):
+        return (so.pays_dans(m.group(1), phrase=False) or [""])[0]
+    for bout in unquote(urlparse(url).path).split("/"):
+        if bout and (iso := so.iso_dans_une_adresse(bout.replace("-", " "))):
+            return iso
+    if "unvacancies.org" in url:               # deux pays nommés : on ne choisit pas à la place de l'annonce
+        nommes = so.pays_dans(resume, phrase=False)
+        return nommes[0] if len(nommes) == 1 else ""
+    return "" if _RE_ROSTER.search(str(it.get("titre") or "")) else str(meta.get("pays_defaut") or "")
+
+
 def _enrichit(it: dict, meta: dict) -> dict:
     it.setdefault("type", meta.get("type", "bourse"))
     it.setdefault("scope", meta.get("scope", "both"))
@@ -557,7 +579,8 @@ def _enrichit(it: dict, meta: dict) -> dict:
     # Les organismes mettent la ville dans le titre ou dans l'adresse de l'annonce.
     lieu = f"{titre} | " + (unquote(urlparse(url).path).replace("-", " ") if it.get("officiel") else "")
     it["pays"] = ((so.pays_dans(lieu, phrase=False) or [""])[0]
-                  or (so.pays_du_site(url) if poste else so.iso_nationalite(titre) if it.get("officiel") else ""))
+                  or ((so.pays_du_site(url) or _pays_ecrit_ailleurs(it, meta)) if poste
+                      else so.iso_nationalite(titre) if it.get("officiel") else ""))
     return it
 
 # ---------- Sources d'emplois structurées (APIs open data) ----------

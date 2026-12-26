@@ -140,6 +140,10 @@ class OppStore:
             con.execute("ALTER TABLE offres ADD COLUMN deadline_iso TEXT DEFAULT ''")
         except sqlite3.OperationalError:      # colonne déjà là
             pass
+        try:                                  # pour quels critères cette offre a été choisie (v4.91.1)
+            con.execute("ALTER TABLE offres ADD COLUMN pour TEXT DEFAULT ''")
+        except sqlite3.OperationalError:      # colonne déjà là
+            pass
         # Lue pour chaque personne à chaque tournée. Sans index, toute la table était relue à chaque fois.
         con.execute("CREATE INDEX IF NOT EXISTS offres_en_attente ON offres(user_id, notified, score)")
         con.execute("""CREATE TABLE IF NOT EXISTS candidatures (
@@ -218,14 +222,16 @@ class OppStore:
         faits = [it.get(k) or (0 if k in ("officiel", "national", "tous_domaines") else "") for k in self._FAITS]
         con = sqlite3.connect(self._path, timeout=10)
         try:
-            deja = con.execute("SELECT vu_le,deadline_iso FROM sources_offres WHERE id=?", (oid,)).fetchone()
+            deja = con.execute("SELECT vu_le,deadline_iso,pays FROM sources_offres WHERE id=?", (oid,)).fetchone()
             if deja:
                 # Écrire à chaque passage coûterait une transaction par annonce et par collecte.
                 # Tous les trois jours suffit, sauf si la source a repoussé la clôture.
                 # Relue à chaque passage : une date mal comprise à l'entrée se corrige toute seule
                 # quand le lecteur de dates s'améliore. Avant, elle restait fausse jusqu'à la purge.
                 fin = self._echeance(it)
-                if (deja[0] or "") < (jour - timedelta(days=3)).isoformat() or (fin and fin != deja[1]):
+                # Même règle pour le pays : une annonce rangée sans pays le reçoit dès qu'on sait le lire.
+                if ((deja[0] or "") < (jour - timedelta(days=3)).isoformat() or (fin and fin != deja[1])
+                        or (it.get("pays") and not deja[2])):
                     con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, "
                                 + ", ".join(f"{k}=?" for k in self._FAITS) + " WHERE id=?",
                                 (jour.isoformat(), fin or deja[1] or "", *faits, oid))
@@ -352,20 +358,29 @@ class OppStore:
         con.commit(); con.close()
 
     # ---- offres (par utilisateur, notif digest) ----
-    def add(self, user_id, opp) -> bool:
+    def add(self, user_id, opp, pour: str = "", montree: bool = False) -> bool:
+        """Garde une offre pour cette personne. Vrai si elle est nouvelle.
+
+        `pour` : l'empreinte des critères du moment. Qui change de métier ne reçoit plus, le lendemain, les offres de
+        l'ancien. `montree` : elle vient de s'afficher, l'envoyer demain matin serait une redite."""
         url = opp.get("url") or opp.get("portail_officiel") or (str(opp.get("titre", "")) + str(opp.get("organisation", "")))
         oid = hashlib.sha1(f"{user_id}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         con = sqlite3.connect(self._path, timeout=10)
         try:
             if con.execute("SELECT 1 FROM offres WHERE id=?", (oid,)).fetchone():
-                return False
-            con.execute("""INSERT INTO offres(id,user_id,titre,organisation,type,url,pays,financement,deadline,deadline_iso,score,raison,statut,notified,created_at)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                if montree:
+                    con.execute("UPDATE offres SET notified=1 WHERE id=?", (oid,))
+                elif pour:                    # encore en attente, et choisie de nouveau : ses critères sont ceux d'aujourd'hui
+                    con.execute("UPDATE offres SET pour=?, score=? WHERE id=? AND notified=0",
+                                (pour, int(opp.get("score_composite", 0) or 0), oid))
+                con.commit(); return False
+            con.execute("""INSERT INTO offres(id,user_id,titre,organisation,type,url,pays,financement,deadline,deadline_iso,score,raison,statut,notified,created_at,pour)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (oid, str(user_id), opp.get("titre", ""), opp.get("organisation", ""), opp.get("type", ""),
                          url, opp.get("pays", ""), opp.get("financement", ""), opp.get("deadline", ""),
                          self._echeance(opp),
-                         int(opp.get("score_composite", 0) or 0), opp.get("raison", ""), "nouvelle", 0,
-                         datetime.now(timezone.utc).isoformat()))
+                         int(opp.get("score_composite", 0) or 0), opp.get("raison", ""), "nouvelle", int(montree),
+                         datetime.now(timezone.utc).isoformat(), pour))
             con.commit(); return True
         finally:
             con.close()
@@ -376,7 +391,7 @@ class OppStore:
         _auj = datetime.now(timezone.utc)
         # Depuis la v4.81, une offre attend parfois des semaines que la personne revienne sur WhatsApp.
         # Sans date limite connue, au-delà de 30 jours, on ne sait plus si elle est ouverte.
-        rows = con.execute("""SELECT id,titre,organisation,type,url,financement,deadline,score,raison
+        rows = con.execute("""SELECT id,titre,organisation,type,url,financement,deadline,score,raison,pays,pour
                               FROM offres WHERE user_id=? AND notified=0 AND score>=?
                                 AND (deadline_iso>=? OR ((deadline_iso IS NULL OR deadline_iso='') AND created_at>=?))
                               ORDER BY score DESC""",

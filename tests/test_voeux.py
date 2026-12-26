@@ -318,7 +318,7 @@ def test_tout_message_automatique_dit_comment_arreter(monde, monkeypatch):
     monde.ajoute(_membre("1"))
     fin = (monde.jour + timedelta(days=3)).strftime("%Y-%m-%d")
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [monde.sessions["1"]])
-    monkeypatch.setattr(main.opp_store, "pending", lambda *a: [(1, "Poste", "Orga", "emploi", "", "", "", 80, "")])
+    monkeypatch.setattr(main.opp_store, "pending", lambda *a: [(1, "Poste", "Orga", "emploi", "", "", "", 80, "", "", "")])
     monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [(1, "1", "Bourse", fin, "")])
     for nom in ("mark_reminder", "mark_notified"):
         monkeypatch.setattr(main.opp_store, nom, lambda *a: None)

@@ -624,6 +624,142 @@ def reprise(avant: dict, texte: str, tiers: bool = False) -> dict:
     return faits if faits != avant else {}
 
 
+# ── 5. « Les offres ne correspondent pas » ──────────────────────────────────────────────────
+# Reçu d'une vraie personne le 26/12/2026. Le bot remerciait, demandait une capture, et ne relançait rien ; et « aucune
+# offre ne m'intéresse » recevait « 👍 Noté, merci ! ».
+_L_OFFRE = r"(?:offres?|annonces?|postes?|resultats?|bourses?|stages?|emplois?|propositions?|opportunites?|formations?)"
+_CONVIENT = r"(?:correspond\w*|colle\w*|convien\w*|m'(?:interess|attir)\w*|me\s+(?:va|vont|plai\w*|parle\w*|convien\w*|correspond\w*|concern\w*))"
+_REFUS = tuple((raison, nommee, re.compile(motif)) for raison, nommee, motif in (
+    # (raison, faut-il que la phrase nomme les offres quand on ne vient pas d'en montrer ?, motif)
+    ("lien", False, r"\b(?:liens?|pages?)\b.{0,30}\b(?:marche|ouvre|fonctionne|mene|charge|passe|existe|affiche)\w*\s+(?:pas|plus|rien)\b|"
+                    r"\bliens?\s+(?:sont\s+|est\s+)?(?:morts?|casses?|mauvais|faux)\b|\bpages?\s+(?:introuvables?|blanches?|vides?)\b"),
+    ("perime", False, rf"\b(?:{_L_OFFRE}|elles?|ils?|la\s+\d\w*|toutes?|c')\b.{{0,25}}\b(?:(?:expire|perime|cloture|depasse|passe|ferme)e?s?|finies?|closes?)\b|"
+                      rf"\b{_L_OFFRE}\b.{{0,25}}\bplus\s+(?:disponibles?|valables?|ouvertes?|en\s+ligne|d'actualite)\b"),
+    ("niveau", True, r"\bpas\s+(?:assez\s+(?:de\s+|d')|le\s+(?:bon\s+)?|les\s+(?:bons\s+)?|ce\s+)(?:niveau|diplomes?|experience|qualifications?)\b|"
+                     r"\btrop\s+(?:d'(?:experience|annees)|de\s+(?:diplomes?|conditions)|haute?s?|elevee?s?|qualifiee?s?|exigean\w+|difficiles?)\b|"
+                     r"\bpas\s+(?:assez\s+)?(?:qualifiee?|diplomee?|experimentee?)\b|\bdemandent?\s+trop\b"),
+    ("pays", True, r"\btrop\s+loin\b|\bpas\s+(?:dans|de|a|pres\s+de)\s+(?:mon\s+pays|ma\s+ville|ma\s+zone|ma\s+region|chez\s+moi)\b|"
+                   r"\b(?:rien|aucune?|pas\s+d')\b.{0,30}\b(?:dans\s+mon\s+pays|ici|sur\s+place|chez\s+(?:moi|nous)|dans\s+ma\s+ville)\b"),
+    ("metier", True, r"\b(?:pas|hors)\s+(?:du\s+tout\s+)?(?:dans\s+|de\s+|a\s+|pour\s+|avec\s+|adaptee?s?\s+a\s+)?(?:mon|ma|mes)\s+(?:domaine|metier|secteur|branche|filiere|etudes|formation)\b|"
+                     r"\brien\s+a\s+voir\s+avec\s+(?:mon|ma|mes|ce\s+que\s+je)\b"),
+    ("rien_recu", False, rf"\brecoi[st]\s+(?:toujours\s+)?(?:pas|plus|aucune?)\s+(?:d'|de\s+|les\s+|mes\s+|tes\s+|vos\s+)?(?:nouvelles?\s+)?{_L_OFFRE}\b"),
+    ("tout", False, rf"\b(?:toujours|encore)\s+(?:les\s+|ces\s+)?memes\s+{_L_OFFRE}\b|"
+                    rf"\bpourquoi\s+(?:tu\s+m'envoies|vous\s+m'envoyez|je\s+recois)\s+(?:ces|ce\s+genre\s+d'|des)\s*{_L_OFFRE}\b"),
+    ("tout", True, r"\bpourquoi\s+(?:tu\s+m'envoies|vous\s+m'envoyez|je\s+recois)\s+(?:ca|cela)\b"),
+    ("tout", False, rf"\b{_L_OFFRE}\b.{{0,40}}(?:\bn[e']\s*)?\b{_CONVIENT}\s+(?:(?:toujours|encore|vraiment|vrmt)\s+)?(?:pas|plus|en\s+rien)\b|"
+                    rf"\b(?:aucune?|pas\s+une?\s+seule?)\s+(?:de\s+(?:ces|tes|vos)\s+)?{_L_OFFRE}\b.{{0,20}}\b(?:{_CONVIENT}|pour\s+moi|interessante?s?|bonne?s?)\b|\baucune?\s+ne\s+{_CONVIENT}\b|"
+                    rf"\b{_L_OFFRE}\b.{{0,20}}\b(?:pas|peu)\s+(?:du\s+tout\s+|tres\s+)?(?:pour\s+moi|adaptee?s?|pertinente?s?|interessante?s?|utiles?|bonne?s?|terribles?|top)\b"),
+    ("tout", True, rf"\b(?:ca|cela|elles?|ils?)\s+(?:ne\s+|n')?{_CONVIENT}\s+(?:(?:toujours|encore|vraiment|vrmt)\s+)?(?:pas|plus)\b|\bpas\s+(?:ce\s+que\s+(?:je|j')|pour\s+moi|adaptee?s?|pertinente?s?|interess\w+)|"
+                   r"\brien\s+(?:ne\s+m'interesse|d'interessant|pour\s+moi|qui\s+(?:me|m'))|\bhors\s+sujet\b|\ba\s+cote\s+de\s+la\s+plaque\b|\b(?:c'est|sont)\s+nulle?s?\b"),
+))
+_PAS_UN = re.compile(r"\bje\s+(?:ne\s+)?suis\s+pas\s+(?:une?\s+)?([\w\s'-]{3,40})")
+_TOUTES_LA = re.compile(rf"\b(?:tou(?:te)?s|que\s+des|encore\s+des)\b.{{0,20}}\b(?:au|aux|en|a)\b|\b(?:rien|aucune?|pas\s+d'?\s*{_L_OFFRE})\b.{{0,25}}\b(?:au|aux|en|a)\b")
+
+
+def offres_refusees(texte: str, sous_les_yeux: bool = False) -> tuple:
+    """(raison, le reste de la phrase) quand la personne dit que les offres ne lui vont pas ; ("", "") sinon.
+
+    Raisons : « metier », « pays », « niveau », « perime », « lien », « tout » (elle n'a pas dit pourquoi).
+    `sous_les_yeux` : des offres viennent de s'afficher. Sans cela, « trop loin » ou « pas mon domaine » parlent
+    peut-être d'autre chose, et seule une phrase qui nomme les offres compte."""
+    if sous_les_yeux and str(texte or "").strip().startswith("👎"):
+        return "tout", ""
+    texte = au_propre(texte).replace("œ", "oe").replace("Œ", "Oe")
+    p = plie(texte)
+    if not p or p.startswith("/") or len(p.split()) > 30 or len(p) != len(texte):
+        return "", ""
+    nommees = bool(re.search(rf"\b{_L_OFFRE}\b", p))
+    for raison, si_nommee, motif in _REFUS:
+        if (nommees or sous_les_yeux or not si_nommee) and (m := motif.search(p)):
+            if raison in ("lien", "perime") and not (nommees or sous_les_yeux):
+                continue                     # « mon lien ne marche pas » : une panne, pas une offre
+            return raison, _sans_la_plainte(texte, m)
+    if (nommees or sous_les_yeux) and so.pays_dans(p) and _TOUTES_LA.search(p):
+        return "pays", ""                    # « elles sont toutes au Canada », « il n'y a rien au Bénin »
+    if sous_les_yeux and (m := _PAS_UN.search(p)) and pertinence.sujet(m.group(1)):
+        return "metier", _sans_la_plainte(texte, m)
+    return "", ""
+
+
+def _sans_la_plainte(texte: str, m) -> str:
+    """« les offres ne correspondent pas, plutôt comptable » → « plutôt comptable » : la correction est souvent dite aussitôt."""
+    suite = re.split(r"[,;.!:\n]+|\b(?:mais|donc|parce\s+que|car|moi)\b|(?=\b(?:je\s+(?:cherche|veux|voudrais|suis|fais)|plut[oô]t)\b)",
+                     texte[m.end():], maxsplit=1)
+    return suite[1].strip(" ,;.!") if len(suite) > 1 else ""
+
+
+def correction(avant: dict, texte: str, tiers: bool = False) -> dict:
+    """La réponse à « qu'est-ce qui ne va pas ? ». Plus large que `reprise` : on vient de poser la question, « je suis
+    comptable » ou « je veux un stage en comptabilité à Lomé » y répondent."""
+    if faits := reprise(avant, texte, tiers):
+        return faits
+    p = plie(texte)
+    if not p or p.startswith("/") or "?" in p or len(p.split()) > 20:
+        return {}
+    neuf = {k: v for k, v in lire(texte).items() if k in ("objectif", "domaine", "pays", "zone", "distance", "vise", "sans_pays")}
+    if m := _PAS_UN.search(p):               # « je ne suis pas informaticien » ne demande pas de l'informatique
+        if neuf.get("domaine") and plie(neuf["domaine"]) in m.group(1):
+            neuf.pop("domaine")
+    faits = fusionner({k: v for k, v in (avant or {}).items() if k != "sans_pays"}, neuf) if neuf else {}
+    return faits if faits != (avant or {}) else {}
+
+
+_COMPRIS = {
+    "metier": "🙏 *Compris\u00a0: ce n'est pas ton métier.*",
+    "pays": "🙏 *Compris\u00a0: ce n'est pas le bon endroit pour toi.*",
+    "niveau": "🙏 *Compris\u00a0: elles demandent plus que ce que tu as aujourd'hui.*",
+    "rien_recu": "🙏 *Merci de me le dire.* Quand je ne trouve rien d'assez proche, je n'envoie rien. J'aurais dû te prévenir.",
+}
+
+
+def que_changer(raison: str, bref: str, encore: bool = False) -> str:
+    """Ce qu'on répond à cette plainte : ce qu'on a compris, sur quoi on avait cherché, et la seule question utile.
+    Chaque exemple est une phrase que `correction` sait suivre. `encore` : la personne l'avait déjà dit ces jours-ci."""
+    metier, lieu = "logistique" if "compta" in plie(bref) else "comptable", "au Bénin" if "togo" in plie(bref) else "au Togo"
+    sur = (f"Je cherche pour toi\u00a0: *{bref}*.\n\n" if raison == "rien_recu" else f"J'avais cherché\u00a0: *{bref}*.\n\n") if bref else ""
+    questions = {
+        "metier": "*Quel métier ou domaine veux-tu\u00a0?* Écris-le simplement, je relance tout de suite.",
+        "pays": "*Dans quel pays veux-tu chercher\u00a0?* Tu peux aussi répondre «\u00a0à distance\u00a0».",
+        "niveau": "Réponds «\u00a0sans expérience\u00a0» et je relance avec des offres ouvertes aux débutants. Ou donne-moi un autre métier.",
+        "rien_recu": f"*On élargit\u00a0?* Réponds «\u00a0{lieu}\u00a0», «\u00a0à distance\u00a0», ou donne-moi un métier proche du tien.",
+    }
+    debut = _COMPRIS.get(raison, "🙏 *Merci de me le dire, et désolé\u00a0: ces offres n'étaient pas pour toi.*")
+    if encore and raison not in ("rien_recu",):
+        debut = "🙏 *Tu me l'as déjà dit, et je n'ai pas encore visé juste. Désolé.*"
+    if encore and raison not in questions:
+        return (f"{debut}\n{sur}*Décris-moi le poste que tu veux, en une phrase*\u00a0: le métier, la ville ou le pays, stage ou emploi. "
+                f"Par exemple\u00a0: «\u00a0un stage de {metier} {lieu}\u00a0». Je cherche exactement ça.")
+    return f"{debut}\n{sur}" + questions.get(
+        raison, "*Qu'est-ce qui ne va pas\u00a0?* Réponds avec tes mots, je relance tout de suite\u00a0:\n"
+                f"• le *métier*\u00a0: «\u00a0plutôt {metier}\u00a0»\n"
+                f"• le *pays*\u00a0: «\u00a0{lieu}\u00a0», «\u00a0à distance\u00a0»\n"
+                "• le *type*\u00a0: «\u00a0un stage\u00a0», «\u00a0une bourse\u00a0»\n"
+                "• le *niveau*\u00a0: «\u00a0sans expérience\u00a0»")
+
+
+def reponse_a_un_reproche(genre: str, bref: str) -> str:
+    """« Tu ne comprends rien », « ça ne marche pas » : on ne se défend pas, on montre ce qu'on a retenu, on demande une chose."""
+    su = f"\n\nCe que j'ai retenu de toi\u00a0: *{bref}*. Si c'est faux, corrige-moi ici, je relance avec la bonne information." if bref else ""
+    if genre == "panne":
+        return ("🙏 *Désolé, ça n'aurait pas dû arriver.* C'est transmis à l'équipe.\n\n"
+                "*Qu'est-ce qui s'est passé\u00a0?* Une phrase suffit. Et si tu as une capture, envoie-la.")
+    if genre == "flou":
+        return "🙏 *Je me suis mal exprimé.* Quelle partie n'est pas claire\u00a0? Dis-le-moi, je l'explique autrement."
+    if genre == "a_cote":
+        return ("🙏 *Désolé, j'ai répondu à côté.* C'est transmis à l'équipe.\n\n"
+                "*Qu'est-ce que tu attendais à la place\u00a0?* Dis-le avec tes mots, je reprends de là." + su)
+    return ("🙏 *Je comprends, et je suis désolé.* C'est transmis à l'équipe.\n\n"
+            "*Qu'est-ce qui t'a le plus gêné\u00a0?* Une phrase suffit, je reprends de là." + su)
+
+
+def reponse_au_decouragement(bref: str) -> str:
+    return ("💛 *Chercher longtemps sans réponse, c'est dur. Et ça ne dit rien de ta valeur.*\n\n"
+            "On reprend par une seule chose, à toi de choisir\u00a0:\n"
+            "• *ton CV*\u00a0: envoie-le, et on le relit ensemble\n"
+            + (f"• *tes offres*\u00a0: je cherche «\u00a0{bref}\u00a0». Dis-moi ce qu'il faut changer" if bref else
+               "• *tes offres*\u00a0: dis-moi un métier et un pays, et je cherche"))
+
+
 def phrase_de_recherche(faits: dict, ici: str = "") -> str:
     """La commande d'une recherche reprise, avec ce que `commande` ne sait pas dire. "" si elle est trop vague."""
     cmd = commande({"objectif": "emploi", **faits}, ici)

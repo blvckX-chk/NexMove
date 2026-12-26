@@ -123,8 +123,9 @@ def test_un_retour_negatif_est_enregistre_avec_ce_qui_precede(monkeypatch):
                         lambda uid, un, txt, fwd: enregistres.append(txt))
     s = _sess(historique=[{"role": "assistant", "content": "🎓 Formations · 1. Hack The Box"}])
     msg, _ = _run(main.process_text_message(s, "ça marche pas"))
-    assert "Merci de me le dire" in msg
-    assert "qu'est-ce que tu attendais" in msg.lower()
+    # Une panne se raconte ; « qu'est-ce que tu attendais ? » reste pour une réponse à côté (v4.91.1).
+    assert "Désolé" in msg and "transmis" in msg
+    assert "qu'est-ce qui s'est passé" in msg.lower() and "capture" in msg
     assert enregistres, "le retour doit être enregistré"
     assert "[RETOUR-NÉGATIF]" in enregistres[0]
     assert "Hack The Box" in enregistres[0], "le contexte manque"
