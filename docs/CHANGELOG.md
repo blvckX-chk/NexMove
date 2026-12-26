@@ -2,6 +2,338 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.91 — Le bot suit le fil
+
+Partie de vrais messages lus dans `/misses` le 26/12, puis de 60 suites de recherche rejouées de bout en bout, avec et sans
+inscription, IA en panne.
+
+**Changer un seul point d'une recherche.** Après « emploi comptable au Bénin », on peut écrire « et au Canada ? », « non, un
+stage », « pour mon frère en fait », « pas le Bénin », « sans expérience », « la même chose en Allemagne », « tu n'as pas
+compris, chauffeur poids lourd » : le reste de la demande tient. Trois suites sur onze y arrivaient chez une personne inscrite.
+« Et au Canada ? » ouvrait une fiche sur l'immigration, « encore » cherchait autre chose. Le bot reprend la recherche des
+trente dernières minutes, tant qu'on en parle encore : après « le visa pour la France », « et au Canada ? » parle de visa.
+Une phrase qui dit autre chose (« combien je peux gagner ? », « mon cv est prêt ») ne relance rien.
+
+**L'apostrophe des téléphones.** Beaucoup de claviers tapent « ’ » au lieu de « ' ». « Je n’ai pas de cv » et « je veux parler à
+quelqu’un » n'étaient pas compris : 21 des 89 phrases à apostrophe des jeux de test changeaient de sens. Corrigé à l'entrée, une
+seule fois.
+
+**« T'as pas mis mon nom au complet ».** Le bot répondait « Bonne question ! » et ne corrigeait rien. Il demande le nom, le
+corrige, et renvoie le CV s'il l'avait créé lui-même. Le nom complet envoyé seul suffit aussi. « Tu t'es trompé sur mon nom »
+renommait la personne « Tu T'es Trompé Sur ».
+
+**Les questions sur les filières** (« j'aimerais comprendre toutes les filières après une licence en santé publique ») reçoivent
+une réponse d'orientation. Elles recevaient « c'est noté ».
+
+**Aussi :**
+- « c'est quoi un CDD ? » lançait une recherche d'offres ; le conseiller explique ;
+- « je cherche un stage en droit au Togo », chez une personne inscrite, ne cherchait que « droit » ;
+- « je suis en licence », dit après une liste, relançait la même recherche et en brûlait une de la journée ;
+- « santé **publi**que » ressemblait à « publier une offre » : chaque message d'un étudiant en santé publique payait un appel
+  au modèle ;
+- un CV créé mais non parti était annoncé « généré ci-dessus » ;
+- IA en panne, « explique-moi le visa » recevait la présentation de NexMove.
+
+**Ce qui reste.** Sans l'IA, « et le salaire ? », « à temps partiel » ou « et sans IELTS ? » ne reçoivent pas de vraie réponse : la
+recherche ne sait pas filtrer là-dessus. La règle est mesurée sur des phrases écrites pour l'essai ; `/misses` dira ce que les
+gens écrivent vraiment.
+
+## v4.90 — La recherche comprend « oublie la France », et répond même quand l'IA est en panne
+
+`run_osint` faisait 519 lignes. La recherche se lit maintenant en étapes : comprendre, écarter, choisir, rédiger
+(`recherche.py`, `annonces.py`), et il reste une soixantaine de lignes dans `main.py` pour interroger le web, la base et l'IA. Déplacée
+d'abord sans rien changer (62 recherches rejouées sur 6 079 vraies offres, identiques), puis améliorée.
+
+**Comprendre la phrase :**
+- « oublie la France, **je veux le Canada** » écartait aussi le Canada, et le profil le retenait. « Emploi **sans
+  expérience** au Canada » aussi. Deux règles se contredisaient dans le code ; il n'en reste qu'une, qui comprend les
+  listes, les régions, « évite », « autre que », « ne m'intéresse plus », « n'oublie pas », et l'anglais ;
+- un pays écarté quitte aussi les pays visés du profil. Laissé des deux côtés, il revenait à la recherche suivante ;
+- « je **recherche** un emploi » cherchait des postes de « recherche », « bonjour **monsieur** » des postes de « monsieur ».
+  « oublie », « expérience », « étranger », « bjr », « béninois » ne deviennent plus le métier non plus ;
+- « sans expérience », « débutant » ferment les postes qui demandent des années ;
+- ce qu'un proche refuse ne va plus dans le profil de qui demande pour lui.
+
+**Trouver :**
+- **si l'IA est en panne, les annonces ouvertes de la base sortent quand même**, sans note ni avis, et le bot le dit.
+  Il répondait « l'analyse a échoué » ;
+- tout ce qui ferme une annonce est jugé **avant** le choix de l'IA. Elle dépensait ses places sur des annonces closes ou
+  déjà montrées, et la même demande faite deux fois répondait « aucune opportunité » alors qu'il en restait. Quand il n'y a
+  vraiment rien de neuf, le bot le dit et remontre celles qu'il croit encore ouvertes ;
+- la date limite vient de l'annonce, jamais de l'IA ;
+- 85 vraies offres dont l'adresse nomme la fiche dans la requête (trente bourses de Campus France) étaient présentées comme
+  des « pages à explorer », sans date ni note ;
+- les annonces en allemand et davantage d'annonces en espagnol ou en portugais ne vont plus qu'à ceux qui lisent ces langues.
+
+**Prévenir :**
+- « frais de dossier à payer avant l'entretien », écrit dans le texte de l'annonce, déclenche l'avertissement. Seuls le
+  titre et le résumé étaient lus ;
+- les boutons 👍/👎 disparaissent quand rien ne répond à la demande. C'était décidé depuis la v4.46, le signal n'arrivait
+  pas ; et une cinquième offre, jamais affichée, avait ses boutons.
+
+**Arrêter les messages.** « désabonnez-moi », « je veux arrêter les messages », « laisse-moi tranquille », « unsubscribe me »
+n'arrêtaient rien : la phrase partait chez le conseiller ou dans les retours, et les rappels continuaient. Elles coupent
+maintenant les envois automatiques, comme `/stop`. « Je veux arrêter mes études » reste une question d'orientation.
+
+**Écrire :** « 1er mars 2027 » au lieu de « 1 mars 2027 », partout. Un conseil qui cite un numéro interne est retiré en
+entier : il restait « Regarde l'. ».
+
+**La recherche de nuit** affichait « en train d'écrire » chez les gens et marquait comme montrées des offres qu'ils
+n'avaient pas reçues. Ce réglage est éteint par défaut.
+
+**Tests.** Aucun ne sort plus sur Internet : sept ouvraient de vraies pages, et l'un d'eux en faisait échouer un autre au
+hasard. Les tests qui lisaient le texte de l'ancienne fonction vérifient maintenant le message envoyé.
+
+## v4.89 — La collecte lit de front, et un fichier reçu sait à qui il est
+
+**La collecte.**
+- 171 sources lues douze à la fois, une seule demande par site : 46 s, écriture en base comprise, au lieu de 231 s de
+  réponses attendues l'une après l'autre. Mémoire inchangée, et le bot répond pendant ce temps.
+- « **1er mars 2027 » était lu 31 mars** : faute de reconnaître « 1er », le lecteur prenait la fin du mois. Il comprend
+  maintenant toutes les écritures relevées dans 6 378 offres (« December 31st, 2026 », « 31 Mar 2027 », « 30-Nov-2025 »).
+  Sur ces offres, neuf étaient closes et encore servies. Une date mal lue à l'entrée se corrige au passage suivant.
+- Une source qui ne donne plus rien depuis quatre jours se voit dans `/stats` et dans le rapport du dimanche. Si la moitié
+  se taisent d'un coup, l'alerte part tout de suite.
+- Après une coupure, les quatre lecteurs réessaient une fois. Deux abandonnaient.
+
+**La réception d'un fichier.** `process_cv` faisait 404 lignes. Sa partie lecture est dans `lecture_cv.py` et `texte.py`,
+déplacée d'abord sans rien changer (45 réceptions rejouées), puis améliorée :
+- **la photo du CV d'un proche ne remplace plus le profil de qui l'envoie.** La légende compte pour une photo comme pour
+  un PDF, et le message écrit juste avant aussi (« regarde le CV de mon frère », puis le fichier) ;
+- **un crédit ne part qu'une fois le résultat rendu**, pour les six commandes qui en prennent. Un fichier abîmé, une page
+  injoignable ou une IA en panne coûtaient un crédit ;
+- une photo illisible ne part plus à l'IA avec un document vide, dont pouvait revenir un faux profil ;
+- un CV est lu jusqu'à 12 000 caractères (quatre pages environ) au lieu de 6 000, et un CV complété à la fin est relu ;
+- « CV de Marie.pdf » ne donne plus « De Marie » ;
+- le CV d'un tiers compte comme une analyse de CV du jour. Il ne comptait pour rien ;
+- un abonné ne lit plus « il te reste 999 analyses », et le compte affiché est celui d'après l'action.
+
+**Canaux.** WhatsApp : la légende d'un document est lue. Messenger : une photo de CV est lue, elle partait dans le vide.
+
+**Journaux.** Trois lignes écrivaient le nom de la personne à chaque CV. Elles ne le font plus, et un test le vérifie.
+
+## v4.88 — Des documents lus en entier, et rendus sans les abîmer
+
+Première application de la règle du 26/12 : essayer sur des cas réels chaque fonction sortie de `main.py`. Les fonctions
+de documents ont été déplacées en v4.85 sans rien changer ; dix cas ordinaires y donnaient un mauvais résultat.
+
+**Le serveur ne peut plus être mis à terre par un fichier.** Un PDF de 520 octets contenant une page démesurée montait à
+1,7 Go de mémoire, une image de 481 Ko à 1,8 Go, sur un serveur de 2 Go. Une page trop grande est maintenant rendue moins
+finement (195 Mo au plus dans les mêmes essais), et une image trop grande est refusée avant d'être décodée.
+
+**Lire en entier :**
+- un PDF qui mêle texte et pages scannées se lit page par page ; une seule page de texte faisait ignorer les scans ;
+- un CV Word se lit avec son en-tête, ses zones de texte et les champs des modèles de Word, dans l'ordre de la page ;
+- une photo prise téléphone couché est redressée avant la lecture ;
+- `/extraire` accepte aussi un Word, et dit combien de pages scannées il a laissées de côté.
+
+**Rendre sans abîmer :**
+- `/compresser` garde le texte et réduit seulement les images. Un CV devenu une suite d'images n'était plus lisible par
+  les logiciels de recrutement. Si la taille demandée est hors d'atteinte, le bot propose la version en images, en disant
+  ce qu'elle coûte. La finesse suit la taille demandée au lieu de tomber d'un coup ;
+- une photo de téléphone tient sur une page A4 : elle donnait une feuille d'un mètre de large, de 6 Mo ;
+- un fond transparent (signature) reste blanc.
+
+**Dire ce qui ne va pas :**
+- un PDF protégé ou abîmé est signalé dès sa réception, et non découvert dans le document final ;
+- un assemblage incomplet nomme ce qui manque ; il annonçait « 3 fichiers » pour un seul ;
+- un envoi refusé par le canal ne dit plus « c'est prêt », et les fichiers restent là pour réessayer ;
+- « 1 à 3 », « 1 3 5 » et « 5- » sont compris par `/decouper`.
+
+**WhatsApp :** les photos allégées, les textes extraits et la feuille de route partaient avec un type que Meta n'a pas dans
+sa liste (relu dans sa documentation, pas essayé en vrai faute d'accès). Une image part maintenant comme une image, et
+`/enimages` envoie les pages une par une, puisque Meta n'accepte pas les `.zip`.
+
+**Vie privée :** les fichiers déposés pour un assemblage jamais terminé restaient sur le serveur sans limite de temps. La
+collecte du matin efface ceux de plus de 24 h. La politique de confidentialité disait que les plus anciens étaient
+remplacés, ce que le code ne faisait pas : corrigé.
+
+Ce qui reste : une photo iPhone au format HEIC n'est lue que par Gemini ; un PDF dont le dessin est très chargé peut encore
+occuper un cœur longtemps (prévu en v4.91, lecture dans un processus à part, limité en temps et en mémoire).
+
+## v4.87 — La collecte des offres sort de `main.py`
+
+Trois modules de plus, et `main.py` passe de 18 700 à 16 600 lignes (19 600 avant la v4.85).
+
+- **`collecte.py`** lit une source, quel que soit son format, et rend des annonces. Il n'écrit rien en base et ne
+  lit aucun profil : qui collecter d'abord et où ranger restent dans `main.py`.
+- **`catalogue.py`** contient les sources et la raison de chaque refus. Ajouter une source, c'est ajouter une ligne.
+- **`dates.py`** lit les dates limites et dit si une annonce est close.
+
+**Rien ne change pour les personnes.** Vérifié en enregistrant une fois les réponses de 189 lectures de sources,
+puis en les faisant relire par l'ancien code et par le nouveau : 6 378 offres, toutes identiques. 852 commandes
+rejouées sans une différence. ReliefWeb et Adzuna demandent une clé absente de l'environnement de travail : leurs
+lecteurs sont vérifiés par les tests, pas par cette comparaison.
+
+Un test nomme désormais, pour chaque module sorti, les autres modules qu'il a le droit d'importer.
+
+## v4.86 — L'e-mail et le téléphone d'un CV ne partent plus aux modèles d'IA
+
+**Le site promettait ce que le code ne faisait pas.** La politique de confidentialité et la page « Comment ça
+marche » disaient que les modèles d'IA ne reçoivent « jamais ton identité » et que rien ne part avec « ton nom ».
+Un CV partait en entier, avec le nom, l'adresse e-mail et le téléphone, chez trois fournisseurs à la fois. Le nom
+accompagnait aussi chaque question posée au conseiller.
+
+- **Les coordonnées restent chez nous** (`api/coordonnees.py`). Avant l'envoi, chaque adresse et chaque numéro d'un
+  CV est remplacé par un repère ; il est remis dans la réponse. Cela vaut pour la lecture du CV, les questions
+  posées ensuite sur ce CV, le CV construit question par question et `/commentpostuler`.
+- **Un champ que le modèle laisse vide est rempli** avec l'adresse ou le numéro lus dans le CV, sauf ceux qui
+  suivent le mot « Références » : ce sont ceux de quelqu'un d'autre.
+- **Le nom ne part plus avec chaque question.** Le conseiller sait seulement qu'il est enregistré. Il ne peut donc
+  plus appeler la personne par son nom dans une réponse libre.
+- **Le site dit ce qui part** : le nom, avec un CV ou un document rédigé à ce nom ; une photo et un message vocal,
+  tels quels. La transcription des messages vocaux par Google manquait au tableau, elle y est.
+
+Ce qui n'est pas couvert : une photo de CV, un numéro écrit d'une façon inhabituelle, ce que la personne tape
+elle-même dans un message, l'adresse postale et les liens. Dans une annonce, l'adresse du recruteur reste
+visible : c'est elle qui trahit une arnaque. L'effet sur la qualité de lecture d'un CV n'a pas été mesuré avec de
+vrais modèles, faute de clé dans l'environnement de travail.
+
+## v4.85 — Les documents sortent de `main.py`
+
+Premier bloc du découpage annoncé par l'audit. Lire un CV ou une photo, écrire les CV et les lettres, assembler,
+alléger ou découper un PDF : tout vit maintenant dans `api/documents.py`, qui ne connaît ni les conversations, ni
+les abonnements, ni les canaux. `main.py` passe de 19 600 à 18 700 lignes.
+
+**Rien ne change pour les personnes.** Vérifié en fabriquant 112 documents avec l'ancien code puis avec le
+nouveau (tous les modèles de CV, lettres, versions Word, fusion, compression, lecture d'une photo) : 112
+identiques. 852 commandes rejouées sans une différence.
+
+**Corrigé au passage** : `docs/ETAT-ACTUEL.md` affirmait que les modèles d'IA ne reçoivent jamais l'identité de la
+personne. C'est faux pour un CV, qui part avec le nom et les coordonnées. Le site porte la même phrase :
+c'est l'objet de la version suivante.
+
+## v4.84 — Les modèles d'IA retirés, et plus aucune réponse vide
+
+**Le défaut**, trouvé le 25/12/2026 en vérifiant la configuration sur les pages des fournisseurs :
+
+| modèle du bot | ce qu'il servait | état | remplaçant |
+|---|---|---|---|
+| `gemini-2.5-flash` | conversation, CV en photo, captures | retiré le 1er décembre, Google répond avec un autre | `gemini-3.5-flash-lite` |
+| `gemini-2.5-pro` | affiches, questions sur une image | retiré le 1er décembre, Google répond avec un autre | `gemini-3.8-flash` |
+| `llama3.1-8b`, `gemma-4-31b` (Cerebras) | petites tâches | plus au catalogue | `gpt-oss-120b` |
+| `text-embedding-004`, `embedding-001` | secours pour les notes de ressemblance | arrêtés | aucun : le premier modèle tient jusqu'au 14/05/2028 |
+
+- **Le `.env` du serveur n'a pas à changer.** Un nom retiré qui y reste est remplacé à la lecture, et `/ia` dit
+  quelle ligne corriger.
+- **Le prochain retrait se verra** : « modèle inconnu » déclenche une alerte qui le nomme. Les autres modèles du
+  même fournisseur continuent de servir.
+- **Plus de réponse vide.** Ces modèles réfléchissent avant de répondre, et leur réflexion se compte dans la
+  longueur demandée. Une classification à 60 jetons pouvait revenir vide. Il y a maintenant une marge, une
+  réflexion courte pour les réponses courtes, et une réponse vide passe au fournisseur suivant.
+- **Un long message vocal n'est plus coupé** : 500 jetons couvraient à peine deux minutes de parole, 2 000 en
+  couvrent environ neuf (estimation). Voix, affiches, captures et CV en photo ont tous un deuxième modèle.
+- **Une offre que Google n'a pas pu noter est gardée.** Quand il saturait, sa note valait zéro et l'offre était
+  écartée comme « trop éloignée du profil ».
+- **Le petit modèle de Gemini sert enfin aux petites tâches** : le grand recevait tout, pendant que le journal
+  écrivait le nom du petit.
+- La clé Gemini voyage dans un en-tête : dans l'adresse, une erreur réseau pouvait la recopier.
+- Les vecteurs gardés en base pèsent 28 Ko au lieu de 68.
+
+**Vérifié** : 35 tests nouveaux, 28 défauts réintroduits, 28 attrapés, 852 commandes rejouées sans une différence.
+
+**Pas vérifié** : aucun appel réel à ces modèles, faute de clé dans l'atelier. Les réglages suivent la
+documentation lue ce jour. À regarder après le déploiement : `/ia`, puis un message vocal et une photo.
+
+## v4.83 — Des journaux sans personne dedans, une configuration complète
+
+**Le défaut**, trouvé par l'audit du 25/12/2026 : les journaux du serveur gardaient le début des messages et des
+notes vocales, les noms lus sur les CV, les noms de fichiers, l'humeur, les contraintes de vie et les numéros de
+téléphone. Un journal se copie et se colle dans une conversation d'aide.
+
+- **Le code n'écrit plus de contenu.** Un test lit tous les appels au journal et refuse le texte d'une personne.
+- **Un filtre passe sur chaque ligne** (`api/journal.py`), y compris les adresses demandées à l'API : numéros
+  remplacés par un nom de code stable, e-mails, jetons, clés et noms de fichiers masqués. On suit toujours une
+  personne d'une ligne à l'autre ; `docs/RUNBOOK.md` dit comment retrouver son nom de code.
+- **La trace d'une erreur est enfin gardée.** L'ancien format la perdait, donc l'endroit de la panne aussi.
+- **Les journaux du conteneur s'arrêtent à 50 Mo** (cinq fichiers de 10). Le `docker-compose.yml` du serveur
+  n'est jamais écrasé : `deploy.sh` dit quel bloc y recopier s'il manque.
+- **`api/.env.example` est complet** : 48 variables lues par le code n'y étaient pas, dont le secret du webhook
+  Telegram. Une ligne en commentaire montre la valeur que le bot prend sans elle, et un test compare au code.
+- **Un index sur les offres** : la lecture des offres à envoyer relisait toute la table pour chaque personne.
+  Mesuré à 5 000 comptes et 500 000 offres : 38,6 ms, puis 0,5 ms.
+- **L'API impose HTTPS** aux navigateurs (`Strict-Transport-Security`).
+
+**Vérifié** : 39 tests nouveaux, 21 défauts réintroduits, 21 attrapés, 852 commandes rejouées sans une différence.
+Sur un vrai serveur à deux workers, un message, un numéro, un jeton et un mot de passe envoyés exprès : aucun
+n'apparaît dans les journaux.
+
+**Limites** : les anciennes lignes restent dans les journaux du serveur jusqu'au prochain déploiement, qui recrée
+le conteneur. Une erreur d'une bibliothèque qui citerait un mot écrit par la personne passerait encore : le filtre
+reconnaît des formes (numéro, e-mail, fichier), pas des phrases.
+
+## v4.82 — Le service dit lui-même ce qui ne va pas
+
+**Trois trous, trouvés par l'audit du 25/12/2026.** L'autocontrôle existait (`/api/selfcheck`), mais rien ne
+l'appelait. `/health` répondait « ok » sans rien regarder, même base en panne. La sauvegarde pouvait échouer
+chaque nuit dans un journal que personne ne lit.
+
+- **La veille tourne avec le bot**, sans ligne à ajouter au crontab. Toutes les dix minutes : tâches
+  planifiées, sauvegarde, base, disque, livraison des messages par Telegram. Un souci doit être vu deux fois
+  de suite, se dit une fois, puis une fois par semaine s'il dure. Son retour est annoncé.
+- **Chaque tâche planifiée laisse une trace.** Si la collecte, l'envoi des offres ou la sauvegarde ne viennent
+  plus, l'administrateur le sait, y compris quand la ligne n'a jamais été posée.
+- **La sauvegarde rend compte au bot**, réussie ou non, et `/stats` montre son âge, sa taille et où elle est.
+- **Une copie part hors du serveur** dès qu'un endroit est réglé (`docs/SAUVEGARDE.md`). Dans l'Union
+  européenne, puisque le site le dit. Le script n'y efface jamais rien : un serveur piraté ne peut pas détruire
+  ses propres sauvegardes.
+- **Une vigie regarde de l'extérieur**, depuis GitHub, quatre fois par heure : l'API et le site. Trois échecs
+  de suite ouvrent un ticket sur le dépôt, et le retour le ferme.
+- **Le crontab complet** est en tête de `scripts/nex-cron.sh`. Le script refusait `nudge`, la relance des
+  recruteurs dont l'offre attend des crédits : elle n'a donc jamais pu partir par lui.
+
+**Corrigé au passage** : l'ancien contrôle prenait la dernière erreur gardée en mémoire par Telegram pour une
+panne en cours, et n'aurait rien dit d'un deuxième souci tant que le premier durait. Une erreur de connexion à
+Telegram pouvait recopier l'adresse, donc le jeton, dans l'alerte. La page de confidentialité et `/supprimer`
+disent maintenant qu'une copie peut rester 30 jours dans les sauvegardes chiffrées ; `backup.sh` efface au-delà.
+
+**Vérifié** : 37 tests nouveaux, 29 défauts réintroduits, 29 attrapés. Sur un vrai serveur à deux workers, avec un faux
+Telegram et le temps accéléré : une tâche rendue absente donne une alerte, une seule, puis « réglé » quand elle
+repasse. Une vraie sauvegarde chiffrée est partie et a été vérifiée des deux côtés.
+
+**Limites** : la vigie ne démarre qu'une fois sur `main`, GitHub peut retarder un passage, et il la suspend après
+60 jours sans activité. La copie vers Cloudflare R2 est essayée avec le vrai `rclone` vers un dossier, pas
+encore vers R2.
+
+## v4.81 — Sur WhatsApp, rien ne se perd quand Meta interdit d'écrire
+
+**Le défaut**, trouvé par l'audit du 25/12/2026 et reproduit : plus de 24 h après le dernier message d'une personne,
+Meta accepte notre envoi, puis ne le remet pas. Le bot voyait « 200 » et notait l'offre comme envoyée. Elle était
+perdue, sans trace. Les deux tiers des comptes sont sur WhatsApp.
+
+**Une seule porte pour tous les envois automatiques.** Si la personne n'est pas joignable, rien ne part et rien n'est
+noté comme fait. Quand elle réécrit, elle reçoit sa réponse, puis un seul message avec ce qui l'attendait. Une fois,
+jamais au milieu d'un questionnaire, et sans les offres si elle a demandé le silence.
+
+| | avant | maintenant |
+|---|---|---|
+| offres du jour, rappels de date limite | notés envoyés, jamais reçus | attendent son retour |
+| `/repondre`, `/refuser`, parrainage | « ✅ envoyée », ou perdu | « gardée », puis remis au retour |
+| `/valider` | le recruteur payait pour les personnes injoignables | il paie ce qui part ; les autres reçoivent l'annonce au retour, sans supplément |
+| `/valider`, solde annoncé | celui d'avant le débit | celui d'après |
+| `/valider`, tout le monde refuse | offre validée et débitée | elle reste dans la file, rien n'est débité |
+| `/diffuser` et le panel web | tout le monde compté « envoyé » | l'aperçu et le bilan disent combien ne sont pas joignables |
+| paiement refusé par Meta | les offres du jour se perdaient aussi | elles attendent |
+| plus de 50 inscrits | les offres du jour s'arrêtaient au cinquantième | tout le monde est servi (la collecte s'arrêtait à 100) |
+
+Une annonce gardée disparaît à sa date limite, ou après 30 jours. Une offre sans date connue n'est plus servie
+au-delà de 30 jours : on ne sait plus si elle est ouverte.
+
+**Trois changements de Meta, pris avant qu'ils ne gênent :**
+
+- une personne peut cacher son numéro WhatsApp. Le bot aurait ignoré ses messages ; il la reconnaît à l'identifiant
+  que Meta donne à la place, et retrouve son profil s'il a déjà vu les deux ensemble ;
+- la version de l'API passe de v21, arrêtée le 21 janvier 2027, à v25. Elle est écrite une fois au lieu de six ;
+- si Meta classe NexMove parmi les services d'IA, que ses conditions interdisent au Bénin, l'administrateur est prévenu.
+
+**Vérifié** : 44 tests nouveaux, dont un qui refuse tout envoi automatique hors de la porte. 28 défauts réintroduits,
+28 attrapés. Sur un vrai serveur à deux workers, avec un faux Meta : 60 personnes absentes reviennent ensemble avec
+deux messages chacune ; chacune reçoit ses offres une fois, et aucune ne reçoit celles d'une autre. 852 commandes
+rejouées contre la v4.80 : seul le numéro de version change.
+
+**Ce qui n'est pas prouvé** : les messages avec un identifiant à la place du numéro sont testés d'après la
+documentation de Meta, pas avec un vrai compte.
+
 ## Vitrine et affiche 08 (25/12/2026) — Dire exactement où sont les données
 
 Le site et une affiche disaient « Tes données restent dans l'Union européenne ». C'est vrai du stockage, pas du

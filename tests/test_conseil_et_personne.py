@@ -10,13 +10,25 @@ de fond tenait. Mais deux choses clochaient encore dans la mise en forme, et ell
 import os
 import pathlib
 import sys
+from datetime import date
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import main
+import recherche
 
-SRC = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+JOUR = date(2026, 12, 26)
+LONG = ("Cible d'abord les offres locales à Cotonou pour faciliter ton installation, puis "
+        "explore les missions internationales si tu souhaites voyager. Mets à jour ton CV "
+        "en soulignant tes compétences DevOps et postule rapidement, surtout avant le "
+        "31/12/2026 pour les offres qui ferment bientôt.")
+OFFRE = {"title": "Ingénieur DevOps à Cotonou", "url": "https://essai.test/offres/ingenieur-devops-8843", "content": "Docker."}
+
+
+def _message(raison="", conseil=""):
+    dem = recherche.comprendre({}, "je cherche du devops")
+    return recherche.rediger(dem, [recherche._offre(OFFRE, dem, raison=raison)], lambda url, _tel_quel: url, conseil)[0]
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -29,29 +41,25 @@ SRC = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
 
 def test_le_conseil_ne_se_termine_jamais_sur_un_mot_coupe():
     """Le cas exact de la capture : la phrase finissait sur « pour l »."""
-    long = ("Cible d'abord les offres locales à Cotonou pour faciliter ton installation, puis "
-            "explore les missions internationales si tu souhaites voyager. Mets à jour ton CV "
-            "en soulignant tes compétences DevOps et postule rapidement, surtout avant le "
-            "31/12/2026 pour les offres qui ferment bientôt.")
-    rendu = main._coupe_lisible(long, 260)
+    rendu = main._coupe_lisible(LONG, 260)
     assert rendu.endswith((".", "!", "?", "…")), rendu
     assert not rendu.endswith(("pour l", "pour le", "pour les o")), rendu
-    assert len(rendu) < len(long)
+    assert len(rendu) < len(LONG)
     # Et jamais au milieu d'un mot : le dernier morceau doit être un mot entier du texte.
     dernier = rendu.rstrip(".…!?").split()[-1]
-    assert dernier in long.replace(".", " ").split(), (dernier, rendu)
+    assert dernier in LONG.replace(".", " ").split(), (dernier, rendu)
 
 
 def test_la_coupe_vient_avant_la_mise_en_phrase_dans_le_code():
-    """Le garde-fou : c'est l'ORDRE qui était faux, et seul l'ordre peut le trahir."""
-    assert "_md_clean(_coupe_lisible(_cons, 260))" in SRC
-    # L'ancienne forme — mise en phrase PUIS coupe brute — ne doit plus exister.
-    assert "_md_clean(_cons)[:260]" not in SRC
+    """Le garde-fou : c'est l'ORDRE qui était faux, et le message envoyé est ce qui le trahit."""
+    ligne = next(x for x in _message(conseil=LONG).splitlines() if "Conseil" in x)
+    assert ligne.endswith((".", "!", "?", "…")) and not ligne.endswith("pour l"), ligne
 
 
 def test_la_raison_de_chaque_offre_suit_la_meme_regle():
     """Même défaut, même famille : la raison était coupée à 160 après la mise en phrase."""
-    assert '_coupe_lisible(_sanitize_doc_text(str(opp.get("raison", "") or "")), 160)' in SRC
+    ligne = next(x for x in _message(raison=LONG).splitlines() if x.strip().startswith("Cible"))
+    assert len(ligne) < len(LONG) and ligne.endswith((".", "!", "?", "…")), ligne
 
 
 def test_un_texte_deja_court_nest_pas_abime():
@@ -70,20 +78,20 @@ def test_un_texte_deja_court_nest_pas_abime():
 # raison. On ne laisse pas une contradiction arbitrer à notre place.
 # ══════════════════════════════════════════════════════════════════════════════════════════
 
+def _invite(phrase, tiers):
+    return recherche.consigne(recherche.comprendre({}, phrase, pour_un_tiers=tiers), [OFFRE], JOUR)[1]
+
+
 def test_la_regle_de_personne_depend_de_qui_on_cherche_pour():
-    assert "regle_personne = (" in SRC
-    assert "{regle_personne}" in SRC
-    # La formulation figée « qui TUTOIENT (jamais « vous ») » ne doit plus être en dur
-    # dans le corps de l'invite : elle est devenue l'une des DEUX branches.
-    assert "actionnables, qui TUTOIENT (jamais « vous »)," not in SRC
+    pour_soi, pour_autrui = _invite("je cherche du devops", False), _invite("un ami cherche du devops", True)
+    assert "qui TUTOIENT (jamais « vous »)" in pour_soi and "3e personne" not in pour_soi
+    assert "qui TUTOIENT (jamais « vous »)" not in pour_autrui
 
 
 def test_pour_un_tiers_on_interdit_explicitement_ton_cv():
-    deb = SRC.index("regle_personne = (")
-    bloc = SRC[deb:deb + 600]
-    assert "3e personne" in bloc
-    assert "ne lui dis jamais « ton CV »" in bloc
-    assert "il/elle" in bloc
+    invite = _invite("un ami cherche du devops", True)
+    for regle in ("3e personne", "ne lui dis jamais « ton CV »", "il/elle", "Ne réclame jamais « ton CV »"):
+        assert regle in invite
 
 
 def test_la_phrase_reelle_du_proprietaire_est_bien_lue_comme_un_tiers():

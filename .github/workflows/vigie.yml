@@ -1,0 +1,30 @@
+# Regarde le service de l'extérieur, quatre fois par heure. Voir scripts/vigie.py.
+#
+# GitHub ne lance les horaires que depuis la branche par défaut, peut retarder un passage, et suspend
+# les horaires d'un dépôt public après 60 jours sans activité (il prévient alors par e-mail).
+name: Vigie
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+  push:                          # se vérifie elle-même quand on la modifie, sans ouvrir de ticket
+    paths: ["scripts/vigie.py", ".github/workflows/vigie.yml"]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: vigie-${{ github.event_name }}
+
+jobs:
+  regarder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Regarder l'API et le site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/vigie.py ${{ github.event_name != 'push' && '--signaler' || '' }}

@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import db
+import collecte
 import main
 import sources_officielles as so
 
@@ -81,9 +82,9 @@ def test_la_collecte_lit_la_condition_dans_larticle(monkeypatch, tmp_path):
 
     async def _page(url, delai):
         return _Rep()
-    monkeypatch.setattr(main, "_page", _page)
+    monkeypatch.setattr(collecte, "_page", _page)
     magasin = db.OppStore(str(tmp_path / "s.db"))
-    for o in asyncio.run(main.fetch_rss("https://f.test/feed")):
+    for o in asyncio.run(collecte.fetch_rss("https://f.test/feed")):
         magasin.add_source({**o, "type": "bourse", "scope": "both"})
     servies = {iso: {o["url"] for o in magasin.search_sources(["bourse"], types=("bourse",), candidat={"iso": iso})} for iso in ("bj", "ci", "")}
     assert servies["bj"] == {"https://f.test/lac"}

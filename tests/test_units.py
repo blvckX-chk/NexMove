@@ -9,6 +9,14 @@ os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 os.environ.setdefault("GEMINI_API_KEY", "")
 os.environ.setdefault("GROQ_API_KEY", "")
 
+import documents
+import catalogue
+import collecte
+import dates
+import lecture_cv
+import texte as texte_
+import annonces
+import recherche
 main = importlib.import_module("main")
 
 
@@ -85,13 +93,13 @@ def test_intent_emploi_pas_de_faux_positifs():
 
 # ------------------ Nationalité → pays local ------------------
 def test_pays_from_nat_benin():
-    assert main._pays_from_nat("béninoise") == "Bénin"
+    assert recherche._pays_from_nat("béninoise") == "Bénin"
 
 def test_pays_from_nat_cote_ivoire():
-    assert main._pays_from_nat("ivoirienne") == "Côte d'Ivoire"
+    assert recherche._pays_from_nat("ivoirienne") == "Côte d'Ivoire"
 
 def test_pays_from_nat_inconnu():
-    assert main._pays_from_nat("martienne") == ""
+    assert recherche._pays_from_nat("martienne") == ""
 
 
 # ------------------ Feedback : signature d'offre ------------------
@@ -106,13 +114,13 @@ def test_offer_signal_stopwords_ignores():
 
 # ------------------ Parseur de pages « 1-3,5 » ------------------
 def test_parse_pages_range_and_single():
-    assert main._parse_pages("1-3,5", 10) == [0, 1, 2, 4]
+    assert documents._parse_pages("1-3,5", 10) == [0, 1, 2, 4]
 
 def test_parse_pages_hors_bornes_ignore():
-    assert main._parse_pages("99", 3) == []
+    assert documents._parse_pages("99", 3) == []
 
 def test_parse_pages_dedup():
-    assert main._parse_pages("2,2,3", 5) == [1, 2]
+    assert documents._parse_pages("2,2,3", 5) == [1, 2]
 
 
 # ------------------ RSS tolérant (feed mal formé) ------------------
@@ -121,12 +129,12 @@ def test_rss_regex_extrait_items_avec_ampersand_nu():
             "<item><title>Bourse R&D & Innovation</title><link>https://x/1</link></item>"
             "<item><title><![CDATA[PhD in AI]]></title><link>https://x/2</link></item>"
             "</channel></rss>")
-    items = main._rss_regex(feed)
+    items = collecte._rss_regex(feed)
     assert len(items) == 2
     assert items[0]["url"] == "https://x/1"
 
 def test_rss_regex_page_html_renvoie_vide():
-    assert main._rss_regex("<html><body>blocked</body></html>") == []
+    assert collecte._rss_regex("<html><body>blocked</body></html>") == []
 
 
 # ------------------ PDF : merge / split / images->PDF / compress ------------------
@@ -143,7 +151,8 @@ def _mkpdf(text: str, pages: int) -> bytes:
 def test_merge_pdfs(tmp_path):
     a = tmp_path / "a.pdf"; a.write_bytes(_mkpdf("A", 2))
     b = tmp_path / "b.pdf"; b.write_bytes(_mkpdf("B", 3))
-    out = main.merge_pdfs([str(a), str(b)])
+    out, manquants = main.assembler_pdf([str(a), str(b)])
+    assert manquants == []
     import pymupdf
     doc = pymupdf.open("pdf", out)
     try:
@@ -163,13 +172,14 @@ def test_split_pdf_ranges():
 
 def test_compress_pdf_valid_output():
     src = _mkpdf("D", 3)
-    data, kb = main.compress_pdf(src, 2000)
+    data, kb, texte = main.compress_pdf(src, 2000)
+    assert texte                     # un PDF allégé garde son texte
     assert data[:5] == b"%PDF-"      # PDF valide
     assert isinstance(kb, int) and kb >= 0    # taille en Ko (peut être 0 pour un mini-PDF)
     assert len(data) > 200            # non vide
 
 def test_extract_text_docx_roundtrip():
-    if not main._DocxDocument:
+    if not documents._DocxDocument:
         return  # python-docx absent : skip silencieux
     from docx import Document
     d = Document()
@@ -227,17 +237,17 @@ def test_vise_international():
 
 # ------------------ Repli : deviner le nom depuis le nom de fichier du CV ------------------
 def test_name_from_filename_underscore():
-    assert main._name_from_filename("CV_Judicael.pdf") == "Judicael"
+    assert lecture_cv._name_from_filename("CV_Judicael.pdf") == "Judicael"
 
 def test_name_from_filename_tirets():
-    assert main._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
+    assert lecture_cv._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
 
 def test_name_from_filename_bruit_seul_donne_vide():
-    assert main._name_from_filename("cv.pdf") == ""
-    assert main._name_from_filename("mon_cv_final.pdf") == ""
+    assert lecture_cv._name_from_filename("cv.pdf") == ""
+    assert lecture_cv._name_from_filename("mon_cv_final.pdf") == ""
 
 def test_name_from_filename_chiffres_ignores():
-    assert main._name_from_filename("CV_Marie_2026_v2.pdf") == "Marie"
+    assert lecture_cv._name_from_filename("CV_Marie_2026_v2.pdf") == "Marie"
 
 
 # ------------------ Flux d'onboarding adaptatif (bout en bout, hors réseau) ------------------
@@ -380,17 +390,17 @@ def test_guide_screenshot_vide_garde_fou(monkeypatch):
 
 # ------------------ Catalogue de sources + sélection adaptative (D2) ------------------
 def test_catalog_integrite():
-    for s in main.SOURCE_CATALOG:
+    for s in catalogue.SOURCE_CATALOG:
         assert s["scope"] in ("local", "intl", "both")
-        assert s["type"] in main.TYPES_DE_SOURCE
+        assert s["type"] in catalogue.TYPES_DE_SOURCE
         assert s["url"].startswith("http")
 
 def test_source_active_flag(monkeypatch):
     monkeypatch.delenv("ENABLE_RELIEFWEB", raising=False)
-    assert main._source_active({"url": "x"}) is True                     # pas de flag -> actif
-    assert main._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is False
+    assert catalogue._source_active({"url": "x"}) is True                     # pas de flag -> actif
+    assert catalogue._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is False
     monkeypatch.setenv("ENABLE_RELIEFWEB", "1")
-    assert main._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is True
+    assert catalogue._source_active({"url": "x", "active_env": "ENABLE_RELIEFWEB"}) is True
 
 def test_sources_for_profile_local_exclut_intl():
     urls = main._sources_for_profile({"objectif": "travailler", "pays_cibles": "Bénin"})
@@ -488,10 +498,10 @@ def test_cmd_annuler_quitte_simulation():
 
 # ------------------ Alertes mots-clés personnalisées (extra) ------------------
 def test_alertes_match():
-    assert main._alertes_match({"titre": "Bourse Master Cybersécurité", "raison": ""}, ["cybersécurité"]) == "cybersécurité"
-    assert main._alertes_match({"titre": "Stage Data", "raison": "cloud AWS"}, ["cloud"]) == "cloud"
-    assert main._alertes_match({"titre": "Offre RH"}, ["data", "cloud"]) == ""
-    assert main._alertes_match({"titre": "x"}, []) == ""
+    assert annonces._alertes_match({"titre": "Bourse Master Cybersécurité", "raison": ""}, ["cybersécurité"]) == "cybersécurité"
+    assert annonces._alertes_match({"titre": "Stage Data", "raison": "cloud AWS"}, ["cloud"]) == "cloud"
+    assert annonces._alertes_match({"titre": "Offre RH"}, ["data", "cloud"]) == ""
+    assert annonces._alertes_match({"titre": "x"}, []) == ""
 
 def test_cmd_alerte_ajout_liste_suppr():
     session = {"user_id": "a1", "etape": "ACTIF", "profil": {}, "historique": [], "onboarding_complete": True}
@@ -736,12 +746,12 @@ def test_cmd_id_donne_identifiants():
 
 # ------------------ Sources locales enrichies (Bénin/UEMOA) ------------------
 def test_local_sources_txt_benin():
-    txt = main._local_sources_txt("Bénin")
+    txt = recherche._local_sources_txt("Bénin")
     assert "emploibenin.com" in txt and "jobbenin.com" in txt and "offresdemplois.bj" in txt
     assert "Jooble" in txt   # sources régionales incluses
 
 def test_local_sources_txt_pays_inconnu_garde_regional():
-    txt = main._local_sources_txt("Atlantide")
+    txt = recherche._local_sources_txt("Atlantide")
     assert "Jooble" in txt or "Talent2Africa" in txt   # régional toujours présent
 
 # ------------------ Robustesse chat_id (bug "chat not found" sur CV) ------------------
@@ -948,14 +958,14 @@ class _FakeClient:
         return _FakeResp(self._status, self._data)
 
 def _patch_http(monkeypatch, data, status=200):
-    monkeypatch.setattr(main, "http", lambda: _FakeClient(data, status))
+    monkeypatch.setattr(collecte, "http", lambda: _FakeClient(data, status))
 
 def test_fetch_remoteok_parse(monkeypatch):
     data = [{"legal": "notice, pas une offre"},
             {"position": "Dev Python", "company": "Acme", "url": "https://x/1",
              "description": "<p>Great job</p>", "tags": ["python"], "date": "2026-10-01"}]
     _patch_http(monkeypatch, data)
-    out = _run(main.fetch_remoteok())
+    out = _run(collecte.fetch_remoteok())
     assert len(out) == 1
     assert out[0]["url"] == "https://x/1" and out[0]["type"] == "emploi" and out[0]["scope"] == "both"
     assert "Dev Python" in out[0]["titre"] and "<" not in out[0]["resume"]
@@ -964,25 +974,25 @@ def test_fetch_remotive_parse(monkeypatch):
     data = {"jobs": [{"title": "Data Analyst", "company_name": "Beta", "url": "https://y/2",
                       "description": "<b>Nice</b>", "publication_date": "2026-09-30"}]}
     _patch_http(monkeypatch, data)
-    out = _run(main.fetch_remotive())
+    out = _run(collecte.fetch_remotive())
     assert len(out) == 1 and out[0]["url"] == "https://y/2" and "Data Analyst" in out[0]["titre"]
 
 def test_fetch_jobicy_parse(monkeypatch):
     data = {"jobs": [{"jobTitle": "Product Manager", "companyName": "Gamma", "url": "https://z/3",
                       "jobExcerpt": "Lead the roadmap", "pubDate": "2026-09-29"}]}
     _patch_http(monkeypatch, data)
-    out = _run(main.fetch_jobicy())
+    out = _run(collecte.fetch_jobicy())
     assert len(out) == 1 and out[0]["url"] == "https://z/3" and "Product Manager" in out[0]["titre"]
 
 def test_fetch_remote_http_error_renvoie_vide(monkeypatch):
     _patch_http(monkeypatch, None, status=500)
-    assert _run(main.fetch_remoteok()) == []
-    assert _run(main.fetch_remotive()) == []
-    assert _run(main.fetch_jobicy()) == []
+    assert _run(collecte.fetch_remoteok()) == []
+    assert _run(collecte.fetch_remotive()) == []
+    assert _run(collecte.fetch_jobicy()) == []
 
 def test_adzuna_countries_elargi():
     # Le plafond est désormais 8 pays (au lieu de 4).
-    assert len(main.ADZUNA_COUNTRIES) >= 3 and len(main.ADZUNA_COUNTRIES) <= 8
+    assert len(collecte.ADZUNA_COUNTRIES) >= 3 and len(collecte.ADZUNA_COUNTRIES) <= 8
 
 # ------------------ A3 : flux bourses/mobilité ------------------
 def test_feeds_bourses_mobilite_presents():
@@ -997,8 +1007,8 @@ def test_feeds_bourses_mobilite_presents():
     plus qu'il est interrogé — il vérifie qu'il ne l'est PLUS, et qu'il reste déclaré avec sa
     raison. C'est devenu la règle de la famille : une source morte sort des requêtes sans
     sortir du dépôt, pour qu'on sache pourquoi, et pour qu'un seul réglage la rallume."""
-    feeds = " ".join(main.SOURCE_FEEDS)
-    declarees = " ".join(s["url"] for s in main.SOURCE_CATALOG)
+    feeds = " ".join(catalogue.SOURCE_FEEDS)
+    declarees = " ".join(s["url"] for s in catalogue.SOURCE_CATALOG)
     assert "opportunitiescircle.com" in feeds                  # celle-ci répond toujours
     for morte in ("scholarship-positions.com", "scholarshipsads.com", "armacad.info",
                   "oxfordscholarships.com", "afterschoolafrica.com", "opportunitydesk.org/feed/"):
@@ -1007,17 +1017,17 @@ def test_feeds_bourses_mobilite_presents():
 
 # ------------------ A4 : sources locales / régionales ------------------
 def test_sources_locales_voisins_ajoutes():
-    assert "Ghana" in main.LOCAL_JOB_SOURCES and "Nigéria" in main.LOCAL_JOB_SOURCES
-    reg = " ".join(main._REGIONAL_JOB_SOURCES).lower()
+    assert "Ghana" in recherche.LOCAL_JOB_SOURCES and "Nigéria" in recherche.LOCAL_JOB_SOURCES
+    reg = " ".join(recherche._REGIONAL_JOB_SOURCES).lower()
     assert "indeed" in reg and "linkedin" in reg and "jobberman" in reg
 
 def test_local_sources_txt_benin_inclut_regional():
-    txt = main._local_sources_txt("Bénin")
+    txt = recherche._local_sources_txt("Bénin")
     assert "emploibenin.com" in txt and "Indeed" in txt
 
 def test_local_sources_extra_env(monkeypatch):
     monkeypatch.setenv("LOCAL_SOURCES_EXTRA_BENIN", "monportail.bj,autre.bj")
-    txt = main._local_sources_txt("Bénin")
+    txt = recherche._local_sources_txt("Bénin")
     assert "monportail.bj" in txt and "autre.bj" in txt
 
 # ------------------ B1 : pré-remplissage des préférences depuis le CV ------------------
@@ -1159,7 +1169,9 @@ def test_compress_image_reduit():
 def test_pdf_to_images_zip():
     import pymupdf as _f
     d = _f.open(); d.new_page(); d.new_page(); raw = d.tobytes(); d.close()
-    z = main.pdf_to_images_zip(raw)
+    pages, total = main.pdf_en_images(raw)
+    assert len(pages) == total == 2
+    z = main.en_zip(pages)
     assert z[:2] == b"PK" and len(z) > 50
 
 def test_anonymize_profil_masque():
@@ -1203,7 +1215,9 @@ def test_credit_balance_et_quota_or_credit(monkeypatch):
     monkeypatch.setattr(main, "_quota_check", lambda s, f, l: (False, 0))
     s = {"user_id": "c", "credits": 2}
     ok, used, _ = main._quota_or_credit(s, "cv", 8)
-    assert ok and used and s["credits"] == 1
+    assert ok and used and s["credits"] == 2, "rien n'est pris avant le résultat"
+    main._paye(s, "cv", used)
+    assert s["credits"] == 1
 
 def test_quota_or_credit_sans_credit(monkeypatch):
     monkeypatch.setattr(main, "_quota_check", lambda s, f, l: (False, 0))
@@ -1649,7 +1663,8 @@ def test_conversation_context(monkeypatch):
                     "preferences": {"objectif": "etudier", "pays_cibles": "France"},
                     "competences": {"techniques": ["Python"]}}}
     ctx = main._conversation_context(s)
-    assert "Awa" in ctx and "analysé" in ctx and "France" in ctx and "Bourse X" in ctx
+    assert "Awa" not in ctx and "Nom : déjà enregistré" in ctx, "le site promet que le nom ne part pas avec une question"
+    assert "analysé" in ctx and "France" in ctx and "Bourse X" in ctx
     assert "Python" in ctx
     # un profil vide signale ce qui manque
     monkeypatch.setattr(main.opp_store, "list_candidatures", lambda uid: [])
@@ -1749,7 +1764,7 @@ def test_run_osint_fallback_portails_reels(monkeypatch):
     assert "Campus France" in titres   # portail officiel connu
 
 def test_real_portals_sont_des_urls():
-    for p in main._REAL_SCHOLARSHIP_PORTALS + main._REAL_JOB_PORTALS:
+    for p in recherche._REAL_SCHOLARSHIP_PORTALS + recherche._REAL_JOB_PORTALS:
         assert p["url"].startswith("https://") and "." in p["organisation"]
 
 # ── 4e fournisseur LLM : OpenRouter (dernier recours) (v2.72) ──
@@ -1977,7 +1992,7 @@ def test_formation_sans_diplome_pas_de_separateur_orphelin():
     # « • · ESDAM » : diplôme vide ne doit pas laisser un « · » en tête.
     f = [{"diplome": "", "etablissement": "ESDAM", "annee": "2020"},
          {"diplome": "Baccalauréat", "etablissement": "Collège La Référence", "annee": "2018"}]
-    out = main._render_formation_recap(f)
+    out = lecture_cv._render_formation_recap(f)
     assert "· ESDAM" not in out and "ESDAM (2020)" in out
     assert "Baccalauréat · Collège La Référence (2018)" in out
 
@@ -2452,11 +2467,11 @@ def test_coherence_continue_sur_edition_objectif():
 def test_deadline_days_left():
     from datetime import date
     today = date(2026, 10, 30)
-    assert main._deadline_days_left("avant le 10/11/2026", today) == 11
-    assert main._deadline_days_left("2026-11-05", today) == 6
-    assert main._deadline_days_left("15/01/2024", today) is None       # passée
-    assert main._deadline_days_left("rolling admissions", today) is None
-    assert main._deadline_days_left("offre dev web", today) is None     # pas de date
+    assert dates._deadline_days_left("avant le 10/11/2026", today) == 11
+    assert dates._deadline_days_left("2026-11-05", today) == 6
+    assert dates._deadline_days_left("15/01/2024", today) is None       # passée
+    assert dates._deadline_days_left("rolling admissions", today) is None
+    assert dates._deadline_days_left("offre dev web", today) is None     # pas de date
 
 def test_rank_urgent_fait_remonter_deadline_proche():
     from datetime import date, timedelta
@@ -2644,7 +2659,7 @@ def test_send_docpack_word_sans_pack(monkeypatch):
     assert _run(main._send_docpack_word({"user_id": "w0", "profil": {}})) is False
 
 def test_date_fr_lieu():
-    d = main._date_fr_lieu("Abomey-Calavi, Bénin")
+    d = documents._date_fr_lieu("Abomey-Calavi, Bénin")
     assert d.startswith("Abomey-Calavi, le ") and "/" not in d   # format français, pas 27/10/2026
     assert any(mois in d for mois in main._MOIS_FR)
 
@@ -2664,7 +2679,7 @@ def test_build_letter_docx_sans_carreau():
 def test_url_specificity_prefers_specific():
     search = "https://fr.jooble.org/emploi-benin"
     specific = "https://fr.jooble.org/desc/1234567890"
-    assert main._url_specificity(specific) > main._url_specificity(search)
+    assert annonces._url_specificity(specific) > annonces._url_specificity(search)
 
 def test_short_link_roundtrip(monkeypatch):
     monkeypatch.setattr(main, "SHORT_LINK_BASE", "https://api.example")
@@ -2687,7 +2702,7 @@ def test_profil_search_terms_priorise_motscles():
               "experience": [{"poste": "Technicien support"}],
               "formation": [{"domaine": "informatique"}],
               "competences": {"techniques": ["Python", "Linux"]}}
-    t = main._profil_search_terms(profil)
+    t = recherche._profil_search_terms(profil)
     assert t["domaine"] == "cybersécurité"
     assert "réseaux" in t["keywords"] and "Technicien support" in t["keywords"]
     assert t["mots_list"][:2] == ["cybersécurité", "réseaux"]
@@ -2696,11 +2711,11 @@ def test_profil_search_terms_reconversion_sans_motscles():
     # pas de mots-clés -> dernier poste prioritaire (reconversion possible)
     profil = {"preferences": {}, "experience": [{"poste": "Data analyst"}],
               "formation": [{"domaine": "gestion"}]}
-    assert main._profil_search_terms(profil)["domaine"] == "Data analyst"
+    assert recherche._profil_search_terms(profil)["domaine"] == "Data analyst"
 
 def test_build_osint_queries_angles_varies():
     terms = {"domaine": "cybersécurité", "keywords": ["cybersécurité", "réseaux", "cloud"], "mots_list": ["cybersécurité", "réseaux"]}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "Canada", "Bénin", "", True)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "Canada", "Bénin", "", True)
     assert len(qs) >= 4 and len(set(qs)) == len(qs)   # requêtes distinctes
     # free prend les 2 premières (cœur + local)
     assert "cybersécurité" in qs[0].lower()
@@ -2722,10 +2737,10 @@ def test_feed_candidates_filtre_par_type(monkeypatch):
     assert len(bourse) == 1 and bourse[0]["url"] == "https://b.co/2"
 
 def test_opp_quality_ok():
-    assert main._opp_quality_ok({"titre": "Analyste SOC", "url": "https://x.co/1"})
-    assert not main._opp_quality_ok({"titre": "", "url": "https://x.co/1"})
-    assert not main._opp_quality_ok({"titre": "Poste", "url": "pas-une-url"})
-    assert not main._opp_quality_ok({"titre": "Poste [entreprise]", "url": "https://x.co/1"})
+    assert annonces._opp_quality_ok({"titre": "Analyste SOC", "url": "https://x.co/1"})
+    assert not annonces._opp_quality_ok({"titre": "", "url": "https://x.co/1"})
+    assert not annonces._opp_quality_ok({"titre": "Poste", "url": "pas-une-url"})
+    assert not annonces._opp_quality_ok({"titre": "Poste [entreprise]", "url": "https://x.co/1"})
 
 def test_run_osint_multirequete_integration(monkeypatch, tmp_path):
     calls = {"queries": []}
@@ -3202,20 +3217,20 @@ def test_is_remote_profil():
 
 def test_build_queries_remote_sans_pays():
     terms = {"domaine": "rédaction web", "keywords": ["rédaction web", "seo"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
+    qs = recherche._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
     blob = " ".join(qs).lower()
     assert "bénin" not in blob and "benin" not in blob          # pas de restriction pays
     assert "remoteok" in blob or "remote" in blob                # job boards remote
 
 # ── Pays réel depuis l'indicatif téléphonique (v2.91) ──
 def test_pays_from_phone_sous_region():
-    assert main._pays_from_phone("22962118761") == "Bénin"
-    assert main._pays_from_phone("2250700000000") == "Côte d'Ivoire"
-    assert main._pays_from_phone("221771234567") == "Sénégal"
-    assert main._pays_from_phone("+228 90 00 00 00") == "Togo"
-    assert main._pays_from_phone("33612345678") == "France"
-    assert main._pays_from_phone("00225070000") == "Côte d'Ivoire"   # préfixe 00
-    assert main._pays_from_phone("abc") == ""
+    assert recherche._pays_from_phone("22962118761") == "Bénin"
+    assert recherche._pays_from_phone("2250700000000") == "Côte d'Ivoire"
+    assert recherche._pays_from_phone("221771234567") == "Sénégal"
+    assert recherche._pays_from_phone("+228 90 00 00 00") == "Togo"
+    assert recherche._pays_from_phone("33612345678") == "France"
+    assert recherche._pays_from_phone("00225070000") == "Côte d'Ivoire"   # préfixe 00
+    assert recherche._pays_from_phone("abc") == ""
 
 def test_run_osint_local_depuis_numero(monkeypatch):
     cap = {"q": []}
@@ -3243,28 +3258,28 @@ from datetime import date as _date
 _TODAY = _date(2026, 10, 19)
 
 def test_deadline_past_iso():
-    assert main._deadline_is_past("2024-01-15", _TODAY) is True
+    assert dates._deadline_is_past("2024-01-15", _TODAY) is True
 
 def test_deadline_future_iso():
-    assert main._deadline_is_past("2027-06-30", _TODAY) is False
+    assert dates._deadline_is_past("2027-06-30", _TODAY) is False
 
 def test_deadline_past_francais():
-    assert main._deadline_is_past("Date limite : 15 janvier 2024", _TODAY) is True
+    assert dates._deadline_is_past("Date limite : 15 janvier 2024", _TODAY) is True
 
 def test_deadline_future_francais():
-    assert main._deadline_is_past("candidatures jusqu'au 10 décembre 2026", _TODAY) is False
+    assert dates._deadline_is_past("candidatures jusqu'au 10 décembre 2026", _TODAY) is False
 
 def test_deadline_annee_seule_passee():
-    assert main._deadline_is_past("Bourse 2023", _TODAY) is True
+    assert dates._deadline_is_past("Bourse 2023", _TODAY) is True
 
 def test_deadline_vide_garde_offre():
-    assert main._deadline_is_past("", _TODAY) is False
+    assert dates._deadline_is_past("", _TODAY) is False
 
 def test_deadline_rolling_jamais_passee():
-    assert main._deadline_is_past("rolling admission 2022", _TODAY) is False
+    assert dates._deadline_is_past("rolling admission 2022", _TODAY) is False
 
 def test_deadline_jjmmaaaa_passee():
-    assert main._deadline_is_past("avant le 01/02/2025", _TODAY) is True
+    assert dates._deadline_is_past("avant le 01/02/2025", _TODAY) is True
 
 
 # ------------------ Filigrane comptes gratuits + suivi des codes (v2.93) ------------------
@@ -3475,11 +3490,11 @@ def test_deadline_multi_annees_garde_edition_courante():
     from datetime import date as _d
     today = _d(2026, 10, 20)
     # Un intervalle qui inclut l'année courante/future est GARDÉ (année max >= année courante).
-    assert main._deadline_is_past("Programme 2026-2027", today) is False
-    assert main._deadline_is_past("Campagne 2025-2026", today) is False    # 2026 présent -> gardé
+    assert dates._deadline_is_past("Programme 2026-2027", today) is False
+    assert dates._deadline_is_past("Campagne 2025-2026", today) is False    # 2026 présent -> gardé
     # Tout révolu -> écarté.
-    assert main._deadline_is_past("Programme 2023-2024", today) is True
-    assert main._deadline_is_past("Bourse 2023", today) is True
+    assert dates._deadline_is_past("Programme 2023-2024", today) is True
+    assert dates._deadline_is_past("Bourse 2023", today) is True
 
 def test_wants_post_offer_confiance_moyenne_refusee(monkeypatch):
     async def _fake(session, t):
@@ -3588,7 +3603,8 @@ def test_nudge_cible_recruteur_sans_credits(monkeypatch):
                      {"titre": "Dev", "entreprise": "ACME"})
     monkeypatch.setattr(main, "recruiter_offer_store", rstore)
     # Session recruteur sans crédits
-    rec_sess = {"user_id": "recN", "channel": "whatsapp", "chat_id": "22990", "credits": 0}
+    rec_sess = {"user_id": "recN", "channel": "whatsapp", "chat_id": "22990", "credits": 0,
+                "dernier_recu": main.datetime.now(main.timezone.utc).isoformat()}
     monkeypatch.setattr(main.session_manager, "get", lambda uid: rec_sess if uid == "recN" else None)
     saved = {}
     monkeypatch.setattr(main.session_manager, "set", lambda uid, s: saved.update({uid: s}))
@@ -3619,17 +3635,17 @@ def test_nudge_ignore_recruteur_avec_credits(monkeypatch):
 
 # ------------------ Nom de modèle de CV ≠ nom de la personne (v3.4.1) ------------------
 def test_looks_like_template_name():
-    assert main._looks_like_template_name("Français Simple Moderne") is True
-    assert main._looks_like_template_name("CV Moderne Bleu") is True
-    assert main._looks_like_template_name("Resume Template") is True
-    assert main._looks_like_template_name("Ganse Marthe") is False
-    assert main._looks_like_template_name("Jean Dupont") is False
-    assert main._looks_like_template_name("") is False
+    assert lecture_cv._looks_like_template_name("Français Simple Moderne") is True
+    assert lecture_cv._looks_like_template_name("CV Moderne Bleu") is True
+    assert lecture_cv._looks_like_template_name("Resume Template") is True
+    assert lecture_cv._looks_like_template_name("Ganse Marthe") is False
+    assert lecture_cv._looks_like_template_name("Jean Dupont") is False
+    assert lecture_cv._looks_like_template_name("") is False
 
 def test_name_from_filename_ignore_template():
-    assert main._name_from_filename("CV Français Simple Moderne Bleu.pdf") == ""
-    assert main._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
-    assert main._name_from_filename("CV_Judicael.pdf") == "Judicael"
+    assert lecture_cv._name_from_filename("CV Français Simple Moderne Bleu.pdf") == ""
+    assert lecture_cv._name_from_filename("cv-jean-dupont.pdf") == "Jean Dupont"
+    assert lecture_cv._name_from_filename("CV_Judicael.pdf") == "Judicael"
 
 # ------------------ Affichage propre du récap + variantes /supprimer (v3.4.2) ------------------
 def test_fmt_pref_listes_et_langues():
@@ -3855,14 +3871,14 @@ def test_search_terms_reconversion_ignore_competences_cv():
             "formation": [{"domaine": "Informatique"}],
             "profil_plus": {"reconversion_active": True},
             "preferences": {"mots_cles": "finance"}}
-    terms = main._profil_search_terms(prof)
+    terms = recherche._profil_search_terms(prof)
     assert terms["domaine"] == "finance"
     blob = " ".join(terms["keywords"]).lower()
     assert "python" not in blob and "php" not in blob and "développeur" not in blob
     # SANS le flag (simple écart de vocabulaire, pas une reconversion) : on garde les compétences.
     prof2 = {"competences": {"techniques": ["Python"]}, "formation": [{"domaine": "Informatique"}],
              "preferences": {"mots_cles": "développement web"}}
-    assert "python" in " ".join(main._profil_search_terms(prof2)["keywords"]).lower()
+    assert "python" in " ".join(recherche._profil_search_terms(prof2)["keywords"]).lower()
 
 def test_reconversion_avec_base_vise_junior(monkeypatch):
     async def _osint(*a, **k):
@@ -4205,22 +4221,22 @@ def test_generate_pack_injecte_l_offre(monkeypatch):
 
 # ------------------ Anti-troncature des fragments du bilan CV (v3.14) ------------------
 def test_tidy_frag():
-    assert main._tidy_frag("développement en Europe ou").endswith("Europe…")
-    assert main._tidy_frag("Expertise solide en agroécologie") == "Expertise solide en agroécologie"
-    assert main._tidy_frag("Phrase complète.") == "Phrase complète."
-    assert main._tidy_frag("Capacité à concevoir et animer des formations") == "Capacité à concevoir et animer des formations"
-    assert main._tidy_frag("un stage ou une mission à l'étranger de") .endswith("…")
-    assert main._tidy_frag("") == ""
+    assert texte_._tidy_frag("développement en Europe ou").endswith("Europe…")
+    assert texte_._tidy_frag("Expertise solide en agroécologie") == "Expertise solide en agroécologie"
+    assert texte_._tidy_frag("Phrase complète.") == "Phrase complète."
+    assert texte_._tidy_frag("Capacité à concevoir et animer des formations") == "Capacité à concevoir et animer des formations"
+    assert texte_._tidy_frag("un stage ou une mission à l'étranger de") .endswith("…")
+    assert texte_._tidy_frag("") == ""
 
 
 # ------------------ Ceinture+bretelles : détection d'une analyse CV tronquée (v3.15) ------------------
 def test_profil_looks_truncated():
-    assert main._profil_looks_truncated({"bilan": {"pistes": ["Postes en ONG en Europe ou"]}}) is True
-    assert main._profil_looks_truncated({"resume_profil": "Agronome spécialisé en agroécologie ("}) is True
-    assert main._profil_looks_truncated({"bilan": {"forces": ["Terrain", "Formation,"]}}) is True
-    assert main._profil_looks_truncated({"bilan": {"pistes": ["Chargé de projet ONG."]},
+    assert lecture_cv._profil_looks_truncated({"bilan": {"pistes": ["Postes en ONG en Europe ou"]}}) is True
+    assert lecture_cv._profil_looks_truncated({"resume_profil": "Agronome spécialisé en agroécologie ("}) is True
+    assert lecture_cv._profil_looks_truncated({"bilan": {"forces": ["Terrain", "Formation,"]}}) is True
+    assert lecture_cv._profil_looks_truncated({"bilan": {"pistes": ["Chargé de projet ONG."]},
                                          "resume_profil": "Agronome confirmé."}) is False
-    assert main._profil_looks_truncated({}) is False
+    assert lecture_cv._profil_looks_truncated({}) is False
 
 
 # ------------------ Garde-fou : pas de flag d'attente coincé (v3.17) ------------------
@@ -4282,21 +4298,21 @@ def test_audit_portail_guide_au_lieu_de_rejeter(monkeypatch):
 # ------------------ OSINT : portails d'opportunités panafricains ciblés (v3.20) ------------------
 def test_osint_cible_portails_bourses_africains():
     terms = {"domaine": "agronomie", "keywords": ["agronomie", "agroécologie"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "étudier", "bourse", "Bénin", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "étudier", "bourse", "Bénin", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "greatyop.com" in blob
     assert any("opportunitiesforafricans.com" in q or "opportunitydesk.org" in q for q in qs)
 
 def test_osint_emploi_garde_sources_locales():
     terms = {"domaine": "comptabilité", "keywords": ["comptabilité"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "emploibenin.com" in blob and ("linkedin.com" in blob or "indeed.com" in blob)
 
 # ---- OSINT : combler le trou LinkedIn via des agrégateurs bien indexés (v3.21) ----
 def test_osint_emploi_combine_linkedin_et_agregateurs():
     terms = {"domaine": "data", "keywords": ["data"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "France", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "France", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     # LinkedIn + agrégateurs (jooble/indeed/goafricaonline) dans la même stratégie
     assert "linkedin.com" in blob
@@ -4307,49 +4323,49 @@ def test_osint_emploi_combine_linkedin_et_agregateurs():
     assert idx_board < idx_local
 
 def test_sources_locales_benin_enrichies_v321():
-    benin = " ".join(main.LOCAL_JOB_SOURCES.get("Bénin", []))
+    benin = " ".join(recherche.LOCAL_JOB_SOURCES.get("Bénin", []))
     assert "goafricaonline.com" in benin and "coinafrique" in benin
     # Portails bourses francophones ajoutés
-    assert "leboursier.net" in main._AFRICA_OPP_SITES
-    assert "scholarshipsforafricans.com" in main._AFRICA_OPP_SITES
+    assert "leboursier.net" in recherche._AFRICA_OPP_SITES
+    assert "scholarshipsforafricans.com" in recherche._AFRICA_OPP_SITES
 
 # ---- Sources soumises par l'admin, vérifiées & ajoutées (v3.22) ----
 def test_sources_benin_verifiees_v322():
-    benin = " ".join(main.LOCAL_JOB_SOURCES.get("Bénin", []))
+    benin = " ".join(recherche.LOCAL_JOB_SOURCES.get("Bénin", []))
     for s in ("emploi.bsmgroupe.com", "setondji.org", "cadreannonces.com", "emploi-pipeline.gouv.bj"):
         assert s in benin
-    assert "opportunitiesforyouths.com" in main._AFRICA_OPP_SITES[:6]
+    assert "opportunitiesforyouths.com" in recherche._AFRICA_OPP_SITES[:6]
 
 def test_osint_emploi_angle_ong_developpement_v322():
     terms = {"domaine": "logistique", "keywords": ["logistique"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "travailler", "emploi", "Bénin", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "reliefweb.int" in blob and ("unjobs.org" in blob or "devex.com" in blob)
 
 # ---- 2e lot de sources admin vérifiées (v3.23) ----
 def test_sources_benin_lot2_v323():
-    benin = " ".join(main.LOCAL_JOB_SOURCES.get("Bénin", []))
+    benin = " ".join(recherche.LOCAL_JOB_SOURCES.get("Bénin", []))
     for s in ("matchworks.app", "beninformations.bj", "optioncarriere.bj", "jobartis.com"):
         assert s in benin
     # GDIZ écarté (pas d'offre ouverte datée) : ne doit PAS être présent
     assert "gdiz" not in benin
 
 def test_sources_sous_region_lot2_v323():
-    ci = " ".join(main.LOCAL_JOB_SOURCES.get("Côte d'Ivoire", []))
-    sn = " ".join(main.LOCAL_JOB_SOURCES.get("Sénégal", []))
-    cm = " ".join(main.LOCAL_JOB_SOURCES.get("Cameroun", []))
+    ci = " ".join(recherche.LOCAL_JOB_SOURCES.get("Côte d'Ivoire", []))
+    sn = " ".join(recherche.LOCAL_JOB_SOURCES.get("Sénégal", []))
+    cm = " ".join(recherche.LOCAL_JOB_SOURCES.get("Cameroun", []))
     assert "novajobs.ci" in ci and "emploi.gouv.sn" in sn and "emploi.cm" in cm
 
 def test_opp_sites_lot2_dans_requete_v323():
     terms = {"domaine": "santé", "keywords": ["santé"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "étudier", "bourse", "Afrique", "Bénin", "", True, remote=False)
+    qs = recherche._build_osint_queries(terms, "étudier", "bourse", "Afrique", "Bénin", "", True, remote=False)
     blob = " ".join(qs)
     assert "heysuccess.com" in blob   # entré dans le top-7 ciblé
-    assert "2ie-edu.org" in main._AFRICA_OPP_SITES
+    assert "2ie-edu.org" in recherche._AFRICA_OPP_SITES
 
 def test_remote_sources_elargies_v323():
     terms = {"domaine": "data", "keywords": ["data"], "mots_list": []}
-    qs = main._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
+    qs = recherche._build_osint_queries(terms, "télétravail", "emploi", "", "Bénin", "télétravail", False, remote=True)
     blob = " ".join(qs)
     assert "remote.co" in blob and "wellfound.com" in blob
 
@@ -4425,12 +4441,12 @@ def test_retours_report_agrege_v387():
 # --- Retour terrain Messenger (v3.88) : nom, formations, troncature, corrections, gras ---
 def test_reconcile_cv_name_fichier_confirme_v388():
     txt = "PRENOMA NOMB\nLOGISTIQUE\nAdresse : Secteur 12, Rue Tartempion"
-    assert main._reconcile_cv_name("Rue Tartempion", "CV Prenoma NOMB.pdf", txt) == ("Prenoma Nomb", True)
-    assert main._reconcile_cv_name("Prenoma Nomb", "CV Prenoma NOMB.pdf", txt)[1] is False
-    assert main._reconcile_cv_name("Jean Dupont", "CV Prenoma NOMB.pdf", "Jean Dupont")[1] is False
+    assert lecture_cv._reconcile_cv_name("Rue Tartempion", "CV Prenoma NOMB.pdf", txt) == ("Prenoma Nomb", True)
+    assert lecture_cv._reconcile_cv_name("Prenoma Nomb", "CV Prenoma NOMB.pdf", txt)[1] is False
+    assert lecture_cv._reconcile_cv_name("Jean Dupont", "CV Prenoma NOMB.pdf", "Jean Dupont")[1] is False
 
 def test_clean_formations_vs_name_v388():
-    out = main._clean_formations_vs_name(
+    out = lecture_cv._clean_formations_vs_name(
         [{"diplome": "Logistique", "etablissement": "NOMB PRENOMA"}, {"diplome": "Licence", "etablissement": "Univ"}],
         "Prenoma Nomb")
     assert out[0]["etablissement"] == "" and out[1]["etablissement"] == "Univ"

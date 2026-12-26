@@ -24,6 +24,8 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import catalogue
+import annonces
 import main
 
 
@@ -142,8 +144,8 @@ def test_un_conseil_entierement_mauvais_disparait():
 def test_les_sites_morts_du_filtre_sont_ceux_refuses_au_catalogue():
     """Les deux listes doivent rester d'accord : un site qui redevient exploitable se retire
     des deux endroits, et ce test le rappellera si on n'en fait qu'un."""
-    urls = " ".join(s["url"] for s in main.SOURCE_CATALOG)
-    for mort in main._SITES_MORTS:
+    urls = " ".join(s["url"] for s in catalogue.SOURCE_CATALOG)
+    for mort in annonces._SITES_MORTS:
         assert mort not in urls, f"{mort} est déconseillé ET déclaré comme source"
 
 
@@ -317,7 +319,7 @@ def test_le_filtre_couvre_toutes_les_sorties_de_texte_libre():
     `_conseil_ancre_web` (qui alimente /ecoles, /logement, /entretien, /canada), et la toute
     première réponse faite à un visiteur — passaient sans contrôle. Une source morte
     recommandée dans la PREMIÈRE réponse est la pire des trois."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    src = "".join((RACINE / "api" / f"{m}.py").read_text(encoding="utf-8") for m in ("main", "recherche"))
     assert src.count("_sans_sites_morts(") >= 5, src.count("_sans_sites_morts(")
 
 

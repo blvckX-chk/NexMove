@@ -54,6 +54,7 @@ RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "sonde")
 
+import collecte
 import main   # le chemin sys.path doit être posé avant cet import (E402 n'est pas activé)
 
 # Un robots.txt se lit une fois par domaine, pas une fois par candidate : plusieurs
@@ -128,14 +129,14 @@ async def _robots(url: str, agent: str) -> tuple:
 
 
 async def _lit(source: dict) -> list:
-    return await main.lire_source(source)
+    return await collecte.lire_source(source)
 
 
-# La mesure de fraîcheur vit dans api/main.py, aux côtés des lecteurs de flux : les DEUX
+# La mesure de fraîcheur vit dans api/collecte.py, aux côtés des lecteurs de flux : les DEUX
 # sondes la partagent, pour que le seuil ne puisse pas diverger entre elles.
-_FRAICHEUR_JOURS = main.FLUX_FRAICHEUR_JOURS
-_FRAICHEUR_PART = main.FLUX_FRAICHEUR_PART
-_fraicheur = main.fraicheur_de_flux
+_FRAICHEUR_JOURS = collecte.FLUX_FRAICHEUR_JOURS
+_FRAICHEUR_PART = collecte.FLUX_FRAICHEUR_PART
+_fraicheur = collecte.fraicheur_de_flux
 
 
 async def _sonde(source: dict, agent: str) -> dict:
@@ -205,7 +206,7 @@ def main_cli() -> int:
     ap.add_argument("fichier", help="JSON : liste d'entrées au format SOURCE_CATALOG")
     ap.add_argument("--json", action="store_true", help="sortie JSON")
     ap.add_argument("--parallele", type=int, default=6, help="requêtes simultanées (défaut 6)")
-    ap.add_argument("--agent", default=main._BROWSER_UA, help="user-agent déclaré")
+    ap.add_argument("--agent", default=collecte._BROWSER_UA, help="user-agent déclaré")
     ap.add_argument("--retenues", action="store_true",
                     help="n'imprime que les candidates retenues, au format du catalogue")
     args = ap.parse_args()

@@ -86,6 +86,12 @@ def test_langue_demandee():
     es = _o("Consultor para el desarrollo de datos")
     assert _titres([es], ["données", "data"], langues={"fr", "en"}) == []
     assert p.langue_du_titre("Chargée de mission pour la santé") == "fr"
+    # Relevés dans la base le 26/12/2026 : servis à des gens qui ne lisent ni l'allemand ni l'espagnol.
+    assert p.langue_du_titre("Customer Care Agent Deutschland (m/w/d)") == "de"
+    assert p.langue_du_titre("Desarrollador Full-Stack (React, Python, Django)") == "es"
+    assert p.langue_du_titre("Pessoa Engenheira de Software Sênior") == "pt"
+    assert p.langue_du_titre("Project Manager - Sourcing Excellence W/M/X - Permanent") == "en", "mention d'une entreprise française"
+    assert "de" in p.langues_lues("Français", "allemand B2") and "de" not in p.langues_lues("")
     assert p.langues_lues("Français uniquement") == {"fr"}
     assert p.langues_lues("") == {"fr", "en"}
 

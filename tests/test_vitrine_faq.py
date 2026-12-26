@@ -93,7 +93,9 @@ def test_le_nombre_de_sources_annonce_au_public_est_vrai():
     src = PAGE.read_text(encoding="utf-8")
     annonces = [int(n) for n in re.findall(r"[Pp]lus de (\d+)\s*(?:</strong>)?\s*sources", src)]
     assert annonces, "la vitrine n'annonce plus de nombre de sources — ou sa formulation a changé"
-    reel = len(_main().SOURCE_FEEDS)
+    _main()
+    import catalogue
+    reel = len(catalogue.SOURCE_FEEDS)
     for n in annonces:
         assert reel > n, (
             f"la vitrine annonce « plus de {n} sources » et le catalogue n'en a que {reel} : "

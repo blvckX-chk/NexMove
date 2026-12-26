@@ -111,15 +111,13 @@ TELEGRAM_TOKEN=123456:AA...
 # --- Grounding web ---
 TAVILY_API_KEY=tvly-...
 
-GENERIC_TIMEZONE=Africa/Porto-Novo
-
 # --- Emplois (optionnel) ---
 ADZUNA_APP_ID=
 ADZUNA_APP_KEY=
 ADZUNA_COUNTRY=fr,ca,be
 
 # --- Embeddings / veille (valeurs par défaut OK) ---
-EMBED_MODELS=gemini-embedding-001,text-embedding-004,embedding-001
+EMBED_MODELS=gemini-embedding-001
 COLLECT_OSINT_PER_USER=0
 ```
 > ⚠️ **TELEGRAM_TOKEN doit être le token ACTUEL** (après toute révocation), sinon l'envoi des PDF échoue.
@@ -234,9 +232,9 @@ docker logs forge-nex-api --tail 80 | grep -Ei 'error|429|embed|euraxess|llm'
 - [ ] `.env` renseigné (Telegram, un LLM, Tavily, Gemini pour embeddings)
 - [ ] `docker compose up -d --build` OK, `/health` = bonne version
 - [ ] Tunnel nommé Cloudflare actif (`scripts/nexmove-named-tunnel.sh`, relancé au boot)
-- [ ] WF0 planifié (veille 24 h)
+- [ ] Tâches planifiées posées : le crontab complet est en tête de `scripts/nex-cron.sh`
 - [ ] Test Telegram : /start → CV → bilan + 3 pistes → /veille → /compresser
-- [ ] `data/` sauvegardé régulièrement
+- [ ] Sauvegarde vue par le bot (`/stats`), et copiée hors du serveur (`docs/SAUVEGARDE.md`)
 
 ---
 

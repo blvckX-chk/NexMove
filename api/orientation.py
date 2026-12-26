@@ -34,6 +34,11 @@ _ORIENT_PATTERNS = [
     # « entre droit et compta je choisis quoi » : l'arbitrage AVANT le verbe.
     r"\bentre\b[^.?!]{3,40}\bet\b[^.?!]{3,40}\b(je\s+choisis\s+quoi|qu'?est[- ]ce\s+que\s+je\s+choisis|je\s+prends\s+quoi|lequel|laquelle|quoi\s+choisir|je\s+fais\s+quoi)",
     r"\b(trouver|chercher)\s+ma\s+voie\b",
+    # « j'aimerais comprendre toutes les filières disponibles après une licence », « une explication sur les filières de
+    # master » (deux vrais messages du 26/12/2026) : la personne recevait « c'est noté », et pas de réponse.
+    # Sans « bourses » ni « offres » : celles-là se cherchent.
+    rf"^(?!.*\b(?:bourses?|offres?|stages?|emplois?)\b).*\b(comprendre|connaitre|expliqu\w*|explication\w*|renseigne\w*|informations?|infos?|en\s+savoir\s+plus|parle[rz]?\s+moi|parle[- ]moi)\b[^.?!]{{0,40}}\b{_DOM}\b",
+    r"\b(quel(le)?s?|toutes?\s+les|tous\s+les|les)\s+(filieres?|specialites?|branches?|masters?|options?|parcours|debouches)\b[^.?!]{0,30}\b(apres|avec|disponibles?\s+apres|possibles?|existent|existe|il\s+y\s+a)\b",
     # « comment devenir X », « quelles études pour devenir X »
     r"\b(comment|quoi\s+faire\s+pour|que\s+faire\s+pour)\s+devenir\b",
     rf"\bquel(le)?s?\s+{_DOM}\b[^.?!]{{0,25}}\bpour\s+(devenir|etre|faire|travailler)\b",

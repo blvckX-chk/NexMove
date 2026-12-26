@@ -79,6 +79,9 @@ if [ "$SKIP_BUILD" = "1" ]; then
 fi
 
 echo "➤ 4/4  Reconstruction et redémarrage du conteneur…"
+# Le docker-compose.yml du serveur n'est jamais écrasé : il peut porter des réglages à lui.
+grep -q "max-size" "$DEPLOY_DIR/docker-compose.yml" \
+  || echo "   ℹ️  Journaux sans limite de taille : recopier le bloc « logging » de api/docker-compose.yml dans $DEPLOY_DIR/docker-compose.yml"
 unset COMPOSE_FILE || true
 ( cd "$DEPLOY_DIR" && docker compose -f docker-compose.yml up -d --build )
 

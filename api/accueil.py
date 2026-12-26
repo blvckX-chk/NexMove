@@ -28,8 +28,12 @@ plie = so.plie
 # bac » ne disaient rien (mesuré le 24/12/2026 : 37 faits lus sur 57).
 _ORAL = [(re.compile(m, re.I), r) for m, r in (
     (r"\b(?:chui|chuis|jsui|jsuis|je\s+sui)\b", "je suis"),
-    (r"\bj(?=(?:veu[xt]?|cherche?|fai[st]|voudrais?|habite|vis|travaille|aimerai\w*)\b)", "je "),
-    (r"\bje\s+(?:veu|vx)\b", "je veux"), (r"\bje\s+cherch\b", "je cherche"),
+    (r"\bj(?=(?:veu[xt]?|r?e?cherche?|fai[st]|voudrais?|habite|vis|travaille|aimerai\w*)\b)", "je "),
+    (r"\bje\s+(?:veu|vx)\b", "je veux"), (r"\bje\s+r?e?cherch\b", "je cherche"),
+    # Le verbe, pas le métier : « la recherche clinique » reste. « je recherche un emploi » cherchait un poste
+    # de « recherche » (26/12/2026).
+    (r"\bje\s+recherche\b", "je cherche"), (r"\b(?:a|à)\s+la\s+recherche\s+(?=d[e'u])", "cherche "),
+    (r"\brecherche\s+(?=(?:un|une|des|du|d')\b)", "cherche "), (r"\bd(?=une?\s)", "d'"),
     (r"\bjai\b", "j'ai"), (r"\bg(?=\s+(?:mon|un|une|le|la|pas|fini|eu|besoin|fait|perdu|deja|déjà)\b)", "j'ai"),
     (r"\bc\s+(?=(?:quoi|koi|pour|pr|ma|mon)\b)", "c'est "), (r"\bkoi\b", "quoi"), (r"\bpr\b", "pour"), (r"\bds\b", "dans"),
     (r"\btrava(?:ille?|il)\b(?=\s*$)", "travail"), (r"\btaf\b", "travail"),
@@ -129,7 +133,7 @@ _APPRENDRE = re.compile(rf"\b(?:(?:apprendre|devenir)\s+|bourses?\s+en\s+|je\s+f
 _JE_SUIS = re.compile(rf"\bje\s+suis\s+(?:une?\s+)?((?:{_MOT}\s+)?\w+(?:eur|euse|rice|ier|iere|iste|logue|cien|cienne)(?:\s+{_MOT}){{0,4}})")
 _EN_TETE_SUJET = re.compile(rf"^(?:je\s+)?(?:re)?(?:cherche\s+)?(?:un\s+|une\s+)?(?:stage|emploi|job|poste|bourse)s?\s+"
                             rf"(?:(?:academique|professionnel)\w*\s+)?({_MOT}(?:\s+{_MOT}){{0,4}})")
-_COUPE = re.compile(r"\s*\b(?:a|au|aux|en|pour|avec|depuis|qui|que|mais|ou|dans|car|svp|stp|si|sans|sur|par|je|j'\w*|il|elle|on|"
+_COUPE = re.compile(r"\s*\b(?:a|au|aux|en|pour|avec|depuis|qui|que|mais|ou|dans|car|svp|stp|si|sans|sauf|hors|hormis|sur|par|je|j'\w*|il|elle|on|"
                     r"gratuit\w*|urgent|ici|freelance|merci|afin|comme|cette|ce|chez|parce|puis|est|c'est|for|at|"
                     r"et\s+(?:je|j'\w*|il|elle|on|c'est)|and\s+i)\b.*$")
 _PAS_UN_METIER = frozenset("""stable temps nuit jour ligne qualite bien mieux bon bonne etudiant etudiante vie reve choix paye
@@ -490,11 +494,15 @@ def _noms(isos) -> str:
     return ", ".join(so.nom_pays(i) for i in (isos or []) if so.nom_pays(i))
 
 
+def _nommes(codes) -> list:
+    return [so.nom_pays(x) for x in codes or []]
+
+
 def _ou(f: dict, ici: str = "") -> str:
     """Où chercher : le pays visé, sinon l'étranger si elle veut partir, sinon là où elle vit.
     `ici` : le pays de son numéro, jamais appliqué à un proche dont on ne sait rien."""
     return _noms(f.get("pays")) or f.get("zone", "") or ("à l'étranger" if f.get("partir") else "") \
-        or _noms([f["vit"]] if f.get("vit") else []) or ("" if f.get("tiers") else ici)
+        or _noms([f["vit"]] if f.get("vit") else []) or ("" if f.get("tiers") or ici in _nommes(f.get("sans_pays")) else ici)
 
 
 # « N'importe quoi », dit par quelqu'un qui a quitté l'école en 3e : chercher sans métier rendait
@@ -532,6 +540,98 @@ def commande(faits: dict, ici: str = "") -> str:
         return f"/ecoles {domaine}" if domaine else \
             "/orientation je veux étudier mais je ne sais pas encore quoi" if large else ""
     return ""
+
+
+# ── 4. Reprendre une recherche en changeant un point ────────────────────────────────────────
+DEBUTANT = re.compile(r"\bsans\s+(?:aucune\s+)?experience\b|\bdebutante?s?\b|\bpremier\s+emploi\b|\bentry\s+level\b")
+_POUR_QUI = re.compile(r"\b(?:c'est\s+)?pour\s+((?:mon|ma|mes|un|une)\s+(?:(?:petite?|grande?|meilleure?)\s+)?[\w-]+)")
+_PLAINTE = re.compile(r"\b(?:t'|(?:tu|vous)\s+(?:n'|ne\s+m'|m'|ne\s+)?)(?:as|avez|a)\s+(?:pas|mal|rien)\s+(?:bien\s+)?(?:compris?|lu)\b|"
+                      r"\b(?:c'est\s+)?pas\s+(?:ce\s+que\s+j'ai\s+(?:dit|demande)|ca)\b|\bj'ai\s+(?:dit|demande|parle\s+d[eu'])\s*")
+_AILLEURS = re.compile(r"\b(?:a\s+l'etranger|ailleurs|(?:un\s+|d')?autres?\s+pays|abroad|another\s+country)\b")
+_PAS_INTERESSE = re.compile(r"\b(?:je\s+)?(?:ne\s+)?(?:suis\s+)?(?:pas|plus)\s+(?:trop\s+)?interesse\w*(?:\s+par)?\b|\bne\s+m'interesse\s+pas\b")
+_MEME_CHOSE = re.compile(r"\b(?:la\s+)?meme\s+(?:chose|recherche|demande)\b")
+# Ce qui peut entourer le point qui change sans rien demander d'autre. « comment », « combien », « je suis » n'y sont
+# pas, exprès : « le Canada c'est comment ? » pose une question, elle ne corrige pas une recherche.
+_AUTOUR = frozenset("""et ou alors non oui ok bon mais sinon donc maintenant plutot finalement fait pareil idem avec pour dans a au aux en
+le la les l' un une des du de d' ce cette ces c'est c' possible possibles aussi stp svp merci je j' veux voulais voudrais prefere parle parlais dire
+oublie oubliez change changez remplace cherche cherchez trouve essaie regarde regardez montre donne fais ca pas plus sauf sans hors
+offre offres quelque chose cote domaine secteur niveau pays recherche concerne juste seulement moi tu as chez vers sur meme si est etait comme partout tout
+and in for or the a what about how why not instead rather no yes""".split())
+_RACONTE = {"suis", "ai", "etais", "habite", "vis", "travaille", "fais", "fait", "etudie"}
+_ET_EN = re.compile(r"^(?:(?:et|non|plutot|ok|mais|alors)\s+)+(?:plutot\s+)?(?:en|dans|comme)\s+(.+?)\W*$")
+
+
+def reprise(avant: dict, texte: str, tiers: bool = False) -> dict:
+    """« plutôt à Dakar », « non, un stage », « et pour les infirmiers ? » : la recherche d'avant, un point changé.
+
+    Rend les faits à jour, {} si la phrase dit autre chose. La règle est dans ce qui RESTE une fois retirés le lieu, le
+    métier et le but : s'il reste un mot qui compte, la personne parle d'autre chose, et la chaîne continue.
+    Les cinq phrases de ce genre partaient à l'IA, « et au Canada ? » ouvrait une fiche sur l'immigration, et « non, un
+    stage » perdait le métier (26/12/2026)."""
+    texte = au_propre(texte).replace("œ", "oe").replace("Œ", "Oe")      # « sœur » plié a une lettre de plus
+    p = plie(texte)
+    if not p or p.startswith("/") or len(p.split()) > 12 or len(p) != len(texte):
+        return {}
+    avant = avant or {}
+    qui = _POUR_QUI.search(p) if tiers else None
+    dit = texte[:qui.start()] + " " + texte[qui.end():] if qui else texte
+    neuf = {k: v for k, v in lire(dit).items() if k in ("objectif", "domaine", "pays", "zone", "vit", "sans_pays", "distance", "vise")}
+    if "vit" in neuf:                        # « et Cotonou ? » : sans verbe, un lieu nommé est un lieu demandé
+        neuf.setdefault("pays", [neuf.pop("vit")])
+    neuf.pop("vit", None)
+    reste = _PLAINTE.sub(" ", _MEME_CHOSE.sub(" ", plie(dit)))
+    if neuf.get("sans_pays"):                # « je suis pas intéressé par le Bénin »
+        reste = _PAS_INTERESSE.sub(" ", reste)
+    ailleurs = _AILLEURS.search(reste) and not neuf.get("pays")
+    if ailleurs:
+        neuf["partir"], reste = True, _AILLEURS.sub(" ", reste)
+    if avant.get("objectif") in ("bourse", "étudier") and (m := _NIVEAU_VISE.search(reste)):
+        neuf["vise"] = m.group(1)            # « et pour un doctorat ? »
+    if DEBUTANT.search(reste):
+        neuf["debutant"], reste = True, DEBUTANT.sub(" ", reste)
+    reste = so.sans_lieux(reste)
+    reste = _NIVEAU_VISE.sub(" ", _DISTANCE.sub(" ", reste))
+    for cle, _, nu, _ in _RE_OBJECTIF:
+        if nu.search(reste):
+            if cle not in (neuf.get("objectif"), avant.get("objectif", "emploi")):
+                return {}                    # « université à Dakar » : un autre sujet, que rien ne dit vouloir
+            reste = nu.sub(" ", reste)
+    mots = [m for m in re.findall(r"[\w-]+(?:'(?=\s|$))?", reste.replace("'", "' ")) if m not in _AUTOUR and m.strip("'") not in _AUTOUR and len(m) > 1]
+    metier = plie(neuf.get("domaine", ""))
+    if mots and not metier and (m := _ET_EN.match(p)):       # « et en géographie ? » : hors lexique
+        metier = _sujet_libre("emploi en " + m.group(1))
+        i = p.find(metier)
+        neuf["domaine"] = texte[i:i + len(metier)].lower() if i >= 0 else metier
+    if mots and (not metier or len(mots) > 4 or set(mots) & _RACONTE or not set(re.findall(r"[\w-]+", metier)) & set(mots)):
+        return {}
+    if mots and " ".join(mots) not in re.sub(r"\s+", " ", reste):
+        return {}                            # « mets-moi en contact avec le recruteur » : un métier dans une autre demande
+    if len(mots) > len(metier.split()) and (i := p.find(" ".join(mots))) >= 0:
+        neuf["domaine"] = texte[i:i + len(" ".join(mots))].lower()   # « chauffeur poids lourd » : le lexique s'arrêtait à « chauffeur »
+    if qui:
+        neuf["tiers"] = texte[qui.start(1):qui.end(1)].lower()
+    if not neuf or (neuf.get("objectif") and neuf.get("domaine") and not _PLAINTE.search(p)):
+        return {}                            # rien de changé, ou une demande entière : elle se suffit
+    faits = fusionner({k: v for k, v in avant.items() if k != "sans_pays"}, neuf)
+    if neuf.get("pays") or neuf.get("zone") or ailleurs:
+        faits.pop("distance", None)          # « plutôt à Dakar » après « en télétravail »
+    if ailleurs:                             # « un autre pays » : ni celui qu'on vient de voir, ni un pays inventé
+        faits["sans_pays"] = sorted({*neuf.get("sans_pays", []), *avant.get("pays", [])})
+        faits = {k: v for k, v in faits.items() if k not in ("pays", "zone")}
+        return faits
+    if ecartes := [x for x in {*avant.get("sans_pays", []), *neuf.get("sans_pays", [])} if x not in faits.get("pays", [])]:
+        faits["sans_pays"] = sorted(ecartes)
+    return faits if faits != avant else {}
+
+
+def phrase_de_recherche(faits: dict, ici: str = "") -> str:
+    """La commande d'une recherche reprise, avec ce que `commande` ne sait pas dire. "" si elle est trop vague."""
+    cmd = commande({"objectif": "emploi", **faits}, ici)
+    if not cmd.startswith("/mobilite"):
+        return cmd
+    return " ".join([cmd, *(["sans expérience"] if faits.get("debutant") else []),
+                     *(f"sauf {x}" for x in _nommes(faits.get("sans_pays"))),
+                     *([f"pour {faits['tiers']}"] if isinstance(faits.get("tiers"), str) else [])])
 
 
 def a_retenir(faits: dict) -> bool:

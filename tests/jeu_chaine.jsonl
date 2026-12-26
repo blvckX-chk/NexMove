@@ -29,3 +29,6 @@
 {"etat": {"last_link_cible": "Bourse X"}, "msg": "mes chances ?", "attendu": "suite_lien", "source": "écrit"}
 {"etat": {"last_link_cible": "Bourse X"}, "msg": "https://exemple.org/autre-bourse", "attendu": "lien", "source": "écrit", "note": "un nouveau lien n'est pas une suite du précédent"}
 {"etat": {"orient_test": {"qi": 0}}, "msg": "2", "attendu": "test_orientation", "source": "écrit"}
+{"etat": {"etape": "CV_RECU", "onboarding_complete": false, "profil": {"identite": {"nom": "Marie Dupont"}}}, "msg": "T'as pas mis mon nom au complet", "attendu": "nom_a_corriger", "source": "terrain", "constat": "/misses du 26/12/2026 · le conseiller répondait et le nom ne changeait pas"}
+{"etat": {"etape": "CV_RECU", "onboarding_complete": false, "profil": {"identite": {"nom": "Marie Dupont"}}}, "msg": "MARIE HONORINE DUPONT", "attendu": "nom_a_corriger", "source": "écrit", "note": "le nom complet, envoyé seul"}
+{"etat": {"etape": "CV_RECU", "onboarding_complete": false, "profil": {"identite": {"nom": "Marie Dupont"}}}, "msg": "Paul Essai", "attendu": null, "source": "écrit", "note": "sans rapport avec le nom connu : on ne le remplace pas"}

@@ -15,8 +15,32 @@ from fastapi import HTTPException
 import fond
 from http_client import http
 from db import cache
+from dates import _date_ecrite
+from lecture_cv import FORME_PROFIL
 
 logger = logging.getLogger("forge-nex")
+
+# ── Modèles retirés par leur fournisseur ──
+# Le `.env` du serveur n'est jamais remplacé au déploiement : changer un défaut ici ne suffit pas, l'ancien nom y
+# reste écrit. On le remplace donc à la lecture, et `/ia` dit lequel corriger.
+# Lu le 25/12/2026 sur les pages « deprecations » de Google, Groq et Cerebras. Google répondait encore, avec un
+# autre modèle que celui demandé ; Cerebras ne répondait plus.
+_RETIRES = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite", "gemini-2.5-pro": "gemini-3.8-flash",
+    "llama3.1-8b": "gpt-oss-120b", "gemma-4-31b": "gpt-oss-120b",
+    "llama-3.1-8b-instant": "openai/gpt-oss-20b", "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+}
+REMPLACES: dict = {}        # variable -> (nom écrit, nom utilisé)
+
+
+def _modele(variable: str, defaut: str) -> str:
+    nom = os.getenv(variable, "").strip() or defaut
+    if nom not in _RETIRES:
+        return nom
+    REMPLACES[variable] = (nom, _RETIRES[nom])
+    logger.warning(f"[llm] {variable}={nom} : modèle retiré, {_RETIRES[nom]} à la place")
+    return _RETIRES[nom]
+
 
 # ── Clés & modèles (configurables par env — voir .env.example) ──
 GROQ_API_KEY       = os.getenv("GROQ_API_KEY", "")
@@ -58,16 +82,16 @@ def _premium_allowed() -> bool:
     except Exception:
         return True
 
-GROQ_MODEL          = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_MODEL_FAST     = os.getenv("GROQ_MODEL_FAST", "openai/gpt-oss-20b")
-CEREBRAS_MODEL      = os.getenv("CEREBRAS_MODEL", "gpt-oss-120b")
-# gemma-4-31b n'existe pas chez Cerebras -> le niveau "fast" échouait. Défaut sur un vrai petit modèle.
-CEREBRAS_MODEL_FAST = os.getenv("CEREBRAS_MODEL_FAST", "llama3.1-8b")
-GEMINI_MODEL        = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-GEMINI_MODEL_FAST   = os.getenv("GEMINI_MODEL_FAST", "gemini-2.5-flash-lite")
+GROQ_MODEL          = _modele("GROQ_MODEL", "openai/gpt-oss-120b")
+GROQ_MODEL_FAST     = _modele("GROQ_MODEL_FAST", "openai/gpt-oss-20b")
+CEREBRAS_MODEL      = _modele("CEREBRAS_MODEL", "gpt-oss-120b")
+# Cerebras n'a plus de petit modèle : le grand y répond plus vite que les petits ailleurs.
+CEREBRAS_MODEL_FAST = _modele("CEREBRAS_MODEL_FAST", "gpt-oss-120b")
+GEMINI_MODEL        = _modele("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL_FAST   = _modele("GEMINI_MODEL_FAST", "gemini-2.5-flash-lite")
 # Modèle VISION dédié à la lecture de texte sur affiches/annonces stylisées (plus costaud par défaut :
 # lit mieux le texte par-dessus un visuel). Surchargable via l'env si besoin de coût/latence.
-GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-pro")
+GEMINI_VISION_MODEL = _modele("GEMINI_VISION_MODEL", "gemini-3.8-flash")
 OPENROUTER_MODEL      = os.getenv("OPENROUTER_MODEL", "openai/gpt-oss-120b")
 OPENROUTER_MODEL_FAST = os.getenv("OPENROUTER_MODEL_FAST", "openai/gpt-oss-20b")
 # Modèle PREMIUM optionnel pour la rédaction CV/lettre (tier="quality"). Ex : "anthropic/claude-3.5-sonnet".
@@ -101,7 +125,7 @@ def _stat(nom: str) -> dict:
 # Une panne transitoire (429, 503) se répare toute seule : on ne la signale pas. Une panne de
 # facturation ou d'authentification ne se répare QUE si quelqu'un paie ou remplace la clé.
 # C'est la différence qu'on code ici.
-_STATUT_NON_TRANSITOIRE = {401: "cle_refusee", 402: "credits_epuises", 403: "acces_refuse"}
+_STATUT_NON_TRANSITOIRE = {401: "cle_refusee", 402: "credits_epuises", 403: "acces_refuse", 404: "modele_retire"}
 _FOURNISSEURS_BLOQUES: dict = {}
 # 23/12/2026 — Cerebras, premier de la cascade, a répondu 402. Il était rappelé à CHAQUE message :
 # un aller-retour perdu avant toute réponse, tant que personne ne paie. Un fournisseur bloqué
@@ -150,6 +174,22 @@ def _signaler(nom: str, code: int, detail: str) -> None:
             logger.error(f"[llm] {nom} bloqué ({motif}) — pas de boucle pour alerter")
 
 
+def _refuser(nom: str, model: str, r) -> None:
+    """Lève l'exception qui convient à une réponse d'erreur. Ne fait rien si tout va bien."""
+    code = r.status_code
+    if code == 200:
+        return
+    if code == 400 and "decommission" in r.text:        # Groq le dit avec un 400
+        code = 404
+    if code in _LLM_FALLBACK_STATUS:
+        raise _LLMFallback(f"{nom} {code}")
+    if code == 404:         # le modèle a disparu, pas le fournisseur : ses autres modèles servent encore
+        raise _LLMBloque(f"{nom} · {model}", code, r.text)
+    if code in _STATUT_NON_TRANSITOIRE:
+        raise _LLMBloque(nom, code, r.text)
+    raise RuntimeError(f"{nom} {code}: {r.text[:150]}")
+
+
 def _debloquer(nom: str) -> None:
     """Appelé dès qu'un fournisseur répond de nouveau. Le rétablissement se dit aussi :
     sinon l'admin recharge des crédits et ne sait pas si ça a repris."""
@@ -190,6 +230,8 @@ except Exception:
     _PILImage = None
 
 
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
 # ── Fournisseurs LLM : Cerebras → Groq → Gemini (bascule auto) ──
 _LLM_PROVIDERS = [
     {"name": "cerebras", "url": "https://api.cerebras.ai/v1/chat/completions",
@@ -198,7 +240,7 @@ _LLM_PROVIDERS = [
     {"name": "groq", "url": GROQ_URL, "key": GROQ_API_KEY,
      "model": GROQ_MODEL, "model_fast": GROQ_MODEL_FAST,
      "api": "openai", "max_ctx": 32000},
-    {"name": "gemini", "url": f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+    {"name": "gemini", "url": GEMINI_URL,
      "key": GEMINI_API_KEY, "model": GEMINI_MODEL, "model_fast": GEMINI_MODEL_FAST,
      "api": "gemini", "max_ctx": 1000000},
     # DERNIER RECOURS (payant) : ne s'active que si OPENROUTER_API_KEY est défini -> le bot ne tombe jamais.
@@ -242,42 +284,77 @@ def _llm_parse_json(raw):
         return json.loads(c)
 
 
+# Ces modèles réfléchissent avant de répondre, et leur réflexion se compte dans la longueur demandée. Une
+# classification à 60 jetons revenait vide : tout était parti en réflexion. D'où cette marge, et une réflexion
+# courte quand la réponse attendue l'est aussi. La marge ne coûte rien si elle ne sert pas.
+_REFLEXION = 1000
+_COURTE = 400
+
+
 async def _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode):
     payload = {"model": model,
                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
                "temperature": temperature, "max_tokens": max_tokens}
+    if "gpt-oss" in model:
+        payload["max_tokens"] += _REFLEXION
+        if max_tokens <= _COURTE and prov["name"] in ("groq", "cerebras"):
+            payload["reasoning_effort"] = "low"
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     r = await http().post(prov["url"], headers={"Authorization": f"Bearer {prov['key']}"}, json=payload, timeout=28.0)
-    if r.status_code in _LLM_FALLBACK_STATUS:
-        raise _LLMFallback(f"{prov['name']} {r.status_code}")
-    if r.status_code in _STATUT_NON_TRANSITOIRE:
-        raise _LLMBloque(prov["name"], r.status_code, r.text)
-    if r.status_code != 200:
-        raise RuntimeError(f"{prov['name']} {r.status_code}: {r.text[:150]}")
-    return r.json()["choices"][0]["message"]["content"]
+    _refuser(prov["name"], model, r)
+    return r.json()["choices"][0]["message"]["content"] or ""
 
 
-async def _llm_gemini(prov, system_prompt, user_prompt, temperature, max_tokens, json_mode):
-    gen = {"temperature": temperature, "maxOutputTokens": max_tokens}
+async def _gemini(model, parts, max_tokens, temperature, json_mode=False, delai=45.0) -> str:
+    """Le seul appel de génération à Gemini : texte, image ou voix."""
+    gen = {"maxOutputTokens": max_tokens}
+    if model.startswith("gemini-2."):
+        gen["temperature"] = temperature
+    else:                   # depuis Gemini 3, la température est abandonnée et ce réglage la remplace
+        gen["maxOutputTokens"] += _REFLEXION
+        gen["thinkingConfig"] = {"thinkingLevel": "MINIMAL" if "lite" in model and max_tokens <= _COURTE else "LOW"}
     if json_mode:
         gen["responseMimeType"] = "application/json"
-    payload = {"contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}], "generationConfig": gen}
-    r = await http().post(f"{prov['url']}?key={prov['key']}", json=payload, timeout=28.0)
-    if r.status_code in _LLM_FALLBACK_STATUS:
-        raise _LLMFallback(f"gemini {r.status_code}")
-    if r.status_code in _STATUT_NON_TRANSITOIRE:
-        raise _LLMBloque(prov["name"], r.status_code, r.text)
-    if r.status_code != 200:
-        raise RuntimeError(f"gemini {r.status_code}: {r.text[:150]}")
-    cands = r.json().get("candidates") or []
-    if not cands:
-        raise _LLMFallback("gemini vide")
-    return "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
+    # La clé voyage dans un en-tête : dans l'adresse, elle finissait recopiée dans les messages d'erreur.
+    r = await http().post(f"{GEMINI_URL}/{model}:generateContent", headers={"x-goog-api-key": GEMINI_API_KEY},
+                          json={"contents": [{"parts": parts}], "generationConfig": gen}, timeout=delai)
+    _refuser("gemini", model, r)
+    cands = r.json().get("candidates") or [{}]
+    morceaux = (cands[0].get("content") or {}).get("parts") or []
+    return "".join(m.get("text", "") for m in morceaux if not m.get("thought")).strip()
 
 
-_MOIS_FR = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet",
-            "août", "septembre", "octobre", "novembre", "décembre")
+async def _llm_gemini(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode):
+    return await _gemini(model, [{"text": f"{system_prompt}\n\n{user_prompt}"}], max_tokens, temperature, json_mode, 28.0)
+
+
+async def _appeler(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode) -> str:
+    appel = _llm_gemini if prov["api"] == "gemini" else _llm_openai
+    return await appel(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode)
+
+
+async def _lire(quoi: str, modeles: tuple, consigne: str, octets: bytes, mime: str, max_tokens: int,
+                temperature: float = 0.0, json_mode: bool = False) -> str:
+    """Image ou voix : essaie les modèles dans l'ordre. '' si aucun ne répond."""
+    parts = [{"text": consigne}, {"inline_data": {"mime_type": mime, "data": base64.b64encode(octets).decode()}}]
+    for model in dict.fromkeys(modeles):
+        try:
+            lu = await _gemini(model, parts, max_tokens, temperature, json_mode)
+        except _LLMBloque as b:
+            logger.error(f"[{quoi}] {b}")
+            _signaler(b.nom, b.code, b.detail)
+            continue
+        except Exception as e:
+            logger.warning(f"[{quoi}] {model} : {e}")
+            continue
+        for nom in ("gemini", f"gemini · {model}"):
+            _debloquer(nom)
+        if lu:
+            return lu
+    return ""
+
+
 
 
 def bloc_date() -> str:
@@ -297,7 +374,7 @@ def bloc_date() -> str:
     28 appels au modèle, donc le seul endroit qu'un prompt futur ne peut pas oublier.
     """
     d = datetime.now(timezone.utc)
-    return (f"CONTEXTE TEMPOREL : nous sommes le {d.day} {_MOIS_FR[d.month - 1]} {d.year}. "
+    return (f"CONTEXTE TEMPOREL : nous sommes le {_date_ecrite(d)}. "
             "Sers-t'en pour dire si une échéance est passée ou encore à venir, et pour ne "
             "jamais parler d'une édition révolue au présent. En revanche tu ne connais PAS "
             "les calendriers en cours : n'annonce JAMAIS de mémoire une date d'ouverture, de "
@@ -339,24 +416,29 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
     # Compte gratuit : on retire les fournisseurs PREMIUM (même logique, modèles gratuits).
     if not _premium_allowed():
         providers = [p for p in providers if p["name"] not in _PREMIUM_PROVIDER_NAMES]
-    providers = sorted(providers, key=lambda p: _en_pause(p["name"]))   # tri stable
+    def _du_niveau(p):
+        return p.get("model_fast", p["model"]) if tier == "fast" else p["model"]
+    providers = sorted(providers, key=lambda p: _en_pause(p["name"])            # tri stable
+                       or _en_pause(f"{p['name']} · {_du_niveau(p)}"))
     for prov in providers:
         if not prov["key"]:
             continue
         if approx > prov["max_ctx"] * 0.95:
             continue
         tried = True
-        model = prov.get("model_fast", prov["model"]) if tier == "fast" else prov["model"]
+        model = _du_niveau(prov)
         c = _stat(prov["name"])
         for attempt in range(max(1, min(retries, 2))):
             c["appels"] += 1
             t0 = time.monotonic()
             try:
-                if prov["api"] == "gemini":
-                    raw = await _llm_gemini(prov, system_prompt, user_prompt, temperature, max_tokens, json_mode)
-                else:
-                    raw = await _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode)
+                raw = await _appeler(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode)
                 ms = int((time.monotonic() - t0) * 1000)
+                if not str(raw or "").strip():      # une réponse vide partait telle quelle à la personne
+                    c["bascules"] += 1; c["dernier_echec"] = "réponse vide"
+                    logger.warning(f"[llm] {prov['name']} ({model}) {ms} ms · réponse vide -> bascule")
+                    last = "réponse vide"
+                    break
                 try:
                     out = _llm_parse_json(raw) if json_mode else raw
                 except Exception as je:
@@ -368,8 +450,8 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
                     break
                 c["ok"] += 1; c["ms_total"] += ms; c["ms_max"] = max(c["ms_max"], ms)
                 c["derniere_ok"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                if prov["name"] in _FOURNISSEURS_BLOQUES:
-                    _debloquer(prov["name"])
+                for nom in (prov["name"], f"{prov['name']} · {model}"):
+                    _debloquer(nom)
                 logger.info(f"[llm] via {prov['name']} ({model}) · {ms} ms · tier={tier} · ~{approx} tk")
                 global LAST_PROVIDER, LAST_MODEL
                 LAST_PROVIDER, LAST_MODEL = prov["name"], model
@@ -386,8 +468,8 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
                 # ne doit pas payer l'addition d'un problème de facturation — mais on ne le tait pas.
                 last = b; c["erreurs"] += 1
                 c["dernier_echec"] = f"bloqué {b.code} ({_STATUT_NON_TRANSITOIRE.get(b.code, 'refus')})"
-                logger.error(f"[llm] {prov['name']} BLOQUÉ {b.code} : {b.detail[:150]}")
-                _signaler(prov["name"], b.code, b.detail)
+                logger.error(f"[llm] {b.nom} BLOQUÉ {b.code} : {b.detail[:150]}")
+                _signaler(b.nom, b.code, b.detail)
                 break
             except Exception as e:
                 last = e; c["erreurs"] += 1
@@ -581,11 +663,7 @@ async def _extract_on(name: str, system_prompt: str, user_prompt: str, temperatu
     if not prov:
         return None
     try:
-        if prov["api"] == "gemini":
-            raw = await _llm_gemini(prov, system_prompt, user_prompt, temperature, max_tokens, True)
-        else:
-            raw = await _llm_openai(prov, prov["model"], system_prompt, user_prompt, temperature, max_tokens, True)
-        d = _llm_parse_json(raw)
+        d = _llm_parse_json(await _appeler(prov, prov["model"], system_prompt, user_prompt, temperature, max_tokens, True))
         return d if isinstance(d, dict) and d else None
     except Exception as e:
         logger.warning(f"[consensus] {name} échec: {e}")
@@ -647,10 +725,9 @@ async def build_profile_consensus(system_prompt: str, user_prompt: str, *, sourc
 
 
 # ── Embeddings (matching sémantique) ──
-# Selon la clé Gemini, tous les modèles ne sont pas dispos : on essaie, on retient celui qui répond.
-EMBED_MODELS = [m.strip() for m in os.getenv(
-    "EMBED_MODELS", "gemini-embedding-001,text-embedding-004,embedding-001"
-).split(",") if m.strip()]
+# On essaie dans l'ordre et on retient celui qui répond. Le seuil de 0,5 de la collecte a été choisi avec
+# gemini-embedding-001 (en service jusqu'au 14/05/2028) : ne pas en changer sans le remesurer.
+EMBED_MODELS = [m.strip() for m in os.getenv("EMBED_MODELS", "gemini-embedding-001").split(",") if m.strip()]
 _embed_model_ok = None   # None = pas testé ; str = modèle OK ; False = aucun (repli lexical)
 
 
@@ -663,16 +740,18 @@ async def embed_text(text: str):
     text = (text or "").strip()
     if not text or not GEMINI_API_KEY or _embed_model_ok is False:
         return None
-    key = "emb:" + hashlib.sha1(text[:2000].encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
-    hit = cache.get(key)
-    if hit is not None:
-        return hit
+    empreinte = hashlib.sha1(text[:2000].encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
     models = [_embed_model_ok] if _embed_model_ok else list(EMBED_MODELS)
     all_404 = True
     for model in [m for m in models if m]:
+        # Deux modèles rendent des vecteurs de même taille mais incomparables : chacun a ses clés. Le premier
+        # garde l'ancienne forme, pour ne pas tout recalculer au déploiement.
+        key = "emb:" + ("" if model == "gemini-embedding-001" else model + ":") + empreinte
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:embedContent?key={GEMINI_API_KEY}"
-            r = await http().post(url, json={"model": f"models/{model}", "content": {"parts": [{"text": text[:2000]}]}}, timeout=20.0)
+            r = await http().post(f"{GEMINI_URL}/{model}:embedContent", headers={"x-goog-api-key": GEMINI_API_KEY}, json={"model": f"models/{model}", "content": {"parts": [{"text": text[:2000]}]}}, timeout=20.0)
         except Exception as e:
             logger.warning(f"[embed] {e}")
             return None
@@ -684,6 +763,7 @@ async def embed_text(text: str):
         vec = (r.json().get("embedding") or {}).get("values")
         if vec:
             _embed_model_ok = model
+            vec = [round(x, 5) for x in vec]      # 28 Ko au lieu de 68, pour un écart sans effet sur les notes
             cache.set(key, vec, 7 * 24 * 3600)
         return vec
     if all_404:
@@ -712,7 +792,8 @@ def _cosine(a, b) -> float:
 
 
 async def semantic_scores(profil_txt: str, items: list, text_of) -> Optional[list]:
-    """Renvoie une liste de similarités [0..1] alignée sur `items`, ou None si indisponible.
+    """Renvoie une liste de similarités [0..1] alignée sur `items`, ou None si indisponible. Une note vaut None
+    quand Google n'a pas répondu pour cet élément : « on ne sait pas » n'est pas « rien à voir ».
     `text_of(item)` fournit le texte représentatif ; embeddings calculés en parallèle et mis en cache."""
     if not items or not _embeddings_available():
         return None
@@ -720,7 +801,7 @@ async def semantic_scores(profil_txt: str, items: list, text_of) -> Optional[lis
     if not pv:
         return None
     vecs = await asyncio.gather(*[embed_text(text_of(it) or "") for it in items])
-    return [_cosine(pv, v) if v else 0.0 for v in vecs]
+    return [_cosine(pv, v) if v else None for v in vecs]
 
 
 # ── Analyse vision (CV en image, Gemini multimodal) ──
@@ -735,33 +816,12 @@ async def analyze_cv_image_vision(img_bytes: bytes, mime: str = "image/jpeg", ma
               "un nom de modèle/template ou de style (« CV Moderne », « Français Simple Moderne », « Bleu »), "
               "ni un titre de document, ni un intitulé de poste. Si tu n'es pas sûr du nom réel, laisse-le vide. "
               "Réponds en JSON strict, uniquement le JSON.")
-    schema = ('{"est_cv":true,"raison_rejet":"","identite":{"nom":"","email":"","telephone":"","localisation":"","linkedin":"","github":"","langues":[]},'
-              '"formation":[{"diplome":"","domaine":"","etablissement":"","ville":"","pays":"","annee":""}],'
-              '"competences":{"techniques":[],"securite":[],"outils":[],"frameworks":[],"soft_skills":[]},'
-              '"experience":[{"poste":"","organisation":"","type":"","duree":"","date_debut":"","date_fin":"","localisation":"","missions":[]}],'
-              '"projets":[{"nom":"","description":"","technologies":[],"url":""}],"certifications":[],'
-              '"preferences":{"types_opportunite":["emploi","bourse","fellowship"],"niveau":"professionnel","langues_opportunite":["fr","en"],"delai_min_jours":14,"mots_cles":[],"geographie":[]},'
-              '"bilan":{"forces":["..."],"axes":["..."],"pistes":["..."]},"niveau_global":"junior|mid|senior","resume_profil":""}')
-    payload = {
-        "contents": [{"parts": [
-            {"text": system + "\nSchéma attendu : " + schema},
-            {"inline_data": {"mime_type": mime, "data": base64.b64encode(img_bytes).decode()}},
-        ]}],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": int(max_tokens), "responseMimeType": "application/json"},
-    }
+    lu = await _lire("vision", (GEMINI_MODEL, GEMINI_VISION_MODEL), system + "\nSchéma attendu : " + FORME_PROFIL,
+                     img_bytes, mime, int(max_tokens), 0.1, json_mode=True)
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
-        r = await http().post(url, json=payload, timeout=45.0)
-        if r.status_code != 200:
-            logger.warning(f"[vision] {r.status_code}: {r.text[:150]}")
-            return {}
-        cands = r.json().get("candidates") or []
-        if not cands:
-            return {}
-        raw = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
-        return _llm_parse_json(raw) or {}
-    except Exception as e:
-        logger.warning(f"[vision] {e}")
+        return (_llm_parse_json(lu) or {}) if lu else {}
+    except ValueError as e:
+        logger.warning(f"[vision] JSON illisible : {type(e).__name__}")
         return {}
 
 
@@ -783,26 +843,7 @@ async def analyze_screenshot_vision(img_bytes: bytes, mime: str = "image/jpeg", 
     )
     if context:
         system += f"\nContexte fourni par l'utilisateur : {context[:300]}"
-    payload = {
-        "contents": [{"parts": [
-            {"text": system},
-            {"inline_data": {"mime_type": mime, "data": base64.b64encode(img_bytes).decode()}},
-        ]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 900},
-    }
-    try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
-        r = await http().post(url, json=payload, timeout=45.0)
-        if r.status_code != 200:
-            logger.warning(f"[guide-vision] {r.status_code}: {r.text[:150]}")
-            return ""
-        cands = r.json().get("candidates") or []
-        if not cands:
-            return ""
-        return "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", [])).strip()
-    except Exception as e:
-        logger.warning(f"[guide-vision] {e}")
-        return ""
+    return await _lire("guide-vision", (GEMINI_MODEL, GEMINI_VISION_MODEL), system, img_bytes, mime, 900, 0.3)
 
 
 # Prompt VISION structuré : lit l'image et répond de façon PRÉSENTABLE (contexte -> réponse -> suite).
@@ -852,25 +893,7 @@ async def _vision_gemini(img_bytes: bytes, mime: str, question: str) -> str:
     if not GEMINI_API_KEY:
         return ""
     sys_q = _VISION_SYSTEM + (f"\n\nQUESTION : {question[:400]}" if question else "")
-    payload = {"contents": [{"parts": [
-        {"text": sys_q},
-        {"inline_data": {"mime_type": mime, "data": base64.b64encode(img_bytes).decode()}}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 900}}
-    for model in (GEMINI_VISION_MODEL, GEMINI_MODEL):
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-            r = await http().post(url, json=payload, timeout=45.0)
-            if r.status_code != 200:
-                logger.warning(f"[img-q] gemini {model} {r.status_code}: {r.text[:150]}")
-                continue
-            cands = r.json().get("candidates") or []
-            if cands:
-                txt = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", [])).strip()
-                if txt:
-                    return txt
-        except Exception as e:
-            logger.warning(f"[img-q] gemini {model} {e}")
-    return ""
+    return await _lire("img-q", (GEMINI_VISION_MODEL, GEMINI_MODEL), sys_q, img_bytes, mime, 900, 0.3)
 
 async def analyze_image_question(img_bytes: bytes, mime: str = "image/jpeg", question: str = "") -> str:
     """Analyse GÉNÉRALE d'une image/capture à la demande (vision) : lit le contenu et répond à la QUESTION,
@@ -895,29 +918,8 @@ async def extract_text_vision(img_bytes: bytes, mime: str = "image/jpeg") -> str
     system = ("Transcris FIDÈLEMENT tout le texte visible sur cette image (affiche, annonce, flyer, "
               "capture). Rends UNIQUEMENT le texte, dans l'ordre de lecture, sans commentaire ni mise en "
               "forme. N'invente rien ; si une zone est illisible, ignore-la. Inclus les URL et contacts visibles.")
-    payload = {
-        "contents": [{"parts": [
-            {"text": system},
-            {"inline_data": {"mime_type": mime, "data": base64.b64encode(img_bytes).decode()}},
-        ]}],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 900},
-    }
     # Modèle costaud d'abord (lit mieux les affiches stylisées), repli sur le modèle standard.
-    for model in (GEMINI_VISION_MODEL, GEMINI_MODEL):
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-            r = await http().post(url, json=payload, timeout=45.0)
-            if r.status_code != 200:
-                logger.warning(f"[ocr-vision] {model} {r.status_code}: {r.text[:150]}")
-                continue
-            cands = r.json().get("candidates") or []
-            txt = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", [])).strip() if cands else ""
-            logger.info(f"[ocr-vision] {model} -> {len(txt)} caractères lus")
-            if txt:
-                return txt
-        except Exception as e:
-            logger.warning(f"[ocr-vision] {model} {e}")
-    return ""
+    return await _lire("ocr-vision", (GEMINI_VISION_MODEL, GEMINI_MODEL), system, img_bytes, mime, 2000)
 
 
 async def transcribe_audio(audio_bytes: bytes, mime: str = "audio/ogg") -> str:
@@ -925,24 +927,7 @@ async def transcribe_audio(audio_bytes: bytes, mime: str = "audio/ogg") -> str:
     Permet aux utilisateurs qui préfèrent parler d'utiliser le bot naturellement."""
     if not (GEMINI_API_KEY and audio_bytes):
         return ""
-    payload = {
-        "contents": [{"parts": [
-            {"text": ("Transcris fidèlement ce message vocal en TEXTE. Rends UNIQUEMENT la transcription, "
-                      "sans commentaire ni guillemets. Si c'est du français, garde le français.")},
-            {"inline_data": {"mime_type": mime or "audio/ogg", "data": base64.b64encode(audio_bytes).decode()}},
-        ]}],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 500},
-    }
-    try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL_FAST}:generateContent?key={GEMINI_API_KEY}"
-        r = await http().post(url, json=payload, timeout=45.0)
-        if r.status_code != 200:
-            logger.warning(f"[transcribe] {r.status_code}: {r.text[:150]}")
-            return ""
-        cands = r.json().get("candidates") or []
-        if not cands:
-            return ""
-        return "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", [])).strip()
-    except Exception as e:
-        logger.warning(f"[transcribe] {e}")
-        return ""
+    consigne = ("Transcris fidèlement ce message vocal en TEXTE. Rends UNIQUEMENT la transcription, "
+                "sans commentaire ni guillemets. Si c'est du français, garde le français.")
+    # 2 000 jetons, soit environ dix minutes de parole : à 500, la fin d'un long message vocal était perdue.
+    return await _lire("transcribe", (GEMINI_MODEL_FAST, GEMINI_MODEL), consigne, audio_bytes, mime or "audio/ogg", 2000)

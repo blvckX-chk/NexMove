@@ -192,10 +192,10 @@ def test_nombre_de_sources_documente(etat):
     import sys
     sys.path.insert(0, str(API))
     os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
-    import main
+    import catalogue
 
-    total = len(main.SOURCE_CATALOG)
-    actives = len(main.SOURCE_FEEDS)
+    total = len(catalogue.SOURCE_CATALOG)
+    actives = len(catalogue.SOURCE_FEEDS)
     m = re.search(r"\*\*(\d+) sources\*\* dans `SOURCE_CATALOG`.*?dont \*\*(\d+) actives\*\*",
                   etat, re.S)
     assert m, "ETAT-ACTUEL.md n'annonce plus le compte des sources dans la forme attendue"
@@ -211,6 +211,7 @@ def test_une_source_declaree_nest_pas_annoncee_comme_illisible(etat):
     import sys
     sys.path.insert(0, str(API))
     os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+    import catalogue
     import main
 
     bloc = etat[etat.index("Ce qui reste écarté"):]
@@ -219,6 +220,6 @@ def test_une_source_declaree_nest_pas_annoncee_comme_illisible(etat):
         if fin in bloc:
             bloc = bloc[:bloc.index(fin)]
             break
-    for url in main.SOURCE_FEEDS:
+    for url in catalogue.SOURCE_FEEDS:
         dom = main._domain(url)
         assert dom not in bloc, f"{dom} est une source active, mais ETAT-ACTUEL la dit écartée"

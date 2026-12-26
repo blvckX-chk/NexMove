@@ -61,6 +61,10 @@ def noter(service: str, code: int, consequence: str = "") -> None:
         logger.warning(f"[acces] suivi de {service} : {e}")
 
 
+def en_panne(service: str) -> bool:
+    return bool(db.cache.get(_PREFIXE + service))
+
+
 def en_cours() -> list:
     """Les services qui refusent en ce moment, pour la surveillance."""
     return [c[len(_PREFIXE):] for c in db.cache.cles(_PREFIXE)]

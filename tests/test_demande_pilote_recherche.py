@@ -11,6 +11,7 @@ Il a reçu : l'accueil d'un job board (81/100), une offre de dessinateur BIM (76
 Interrogé, le bot a répondu : « la liste que je t'ai envoyée était générale, pas ciblée
 devops ». Il le savait. Il ne l'avait pas dit.
 """
+import asyncio
 import os
 import pathlib
 import sys
@@ -18,6 +19,8 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import annonces
+import recherche
 import main
 
 DEMANDE_REELLE = ("J'ai quelqu'un qui a des notions en devops qui quitte Lomé pour "
@@ -35,10 +38,10 @@ DEMANDE_REELLE = ("J'ai quelqu'un qui a des notions en devops qui quitte Lomé p
 
 def test_le_mot_du_demandeur_arrive_dans_la_requete_web():
     """Le test qui aurait attrapé le défaut : « devops » doit être DANS la requête."""
-    termes = main._profil_search_terms({}, DEMANDE_REELLE)
+    termes = recherche._profil_search_terms({}, DEMANDE_REELLE)
     assert termes["domaine"].lower() == "devops"
     assert termes["_source"] == "demande"
-    requetes = main._build_osint_queries(termes, "", "", "Bénin", "Bénin", "", True, False)
+    requetes = recherche._build_osint_queries(termes, "", "", "Bénin", "Bénin", "", True, False)
     assert any("devops" in q.lower() for q in requetes), requetes
 
 
@@ -46,15 +49,15 @@ def test_la_demande_passe_devant_le_profil_enregistre():
     """Le profil décrit le passé ; la phrase décrit le besoin d'aujourd'hui — et parfois celui
     de quelqu'un d'autre (« j'ai un ami qui… »). Quand les deux divergent, la phrase gagne."""
     profil = {"preferences": {"mots_cles": "intelligence artificielle"}}
-    assert main._profil_search_terms(profil, "")["domaine"] == "intelligence artificielle"
-    assert main._profil_search_terms(profil, DEMANDE_REELLE)["domaine"].lower() == "devops"
+    assert recherche._profil_search_terms(profil, "")["domaine"] == "intelligence artificielle"
+    assert recherche._profil_search_terms(profil, DEMANDE_REELLE)["domaine"].lower() == "devops"
 
 
 def test_le_domaine_nest_jamais_le_mot_opportunites():
     """C'est le symptôme visible : chercher le mot « opportunités » ne ramène que des
     sommaires. Avec une demande vide on retombe sur le profil, ce qui est le comportement
     voulu ; avec une demande qui dit quelque chose, jamais."""
-    t = main._profil_search_terms({}, DEMANDE_REELLE)
+    t = recherche._profil_search_terms({}, DEMANDE_REELLE)
     assert t["domaine"].lower() != "opportunités"
 
 
@@ -85,8 +88,8 @@ RIEN_A_EN_TIRER = [
 
 
 def test_le_sujet_est_extrait_de_phrases_reelles():
-    faux = [(p, main._sujet_de_la_demande(p)[0], att) for p, att in SUJETS
-            if main.rt._plie(main._sujet_de_la_demande(p)[0]) != main.rt._plie(att)]
+    faux = [(p, recherche._sujet_de_la_demande(p)[0], att) for p, att in SUJETS
+            if main.rt._plie(recherche._sujet_de_la_demande(p)[0]) != main.rt._plie(att)]
     assert not faux, faux
 
 
@@ -94,25 +97,25 @@ def test_une_phrase_qui_ne_dit_rien_laisse_la_main_au_profil():
     """L'erreur chère ici serait d'inventer un sujet à partir de mots d'encadrement et de
     chercher « quelqu'un » ou « actuellement ». Mesuré : c'est arrivé deux fois pendant
     l'écriture — « J'ai » (élision non coupée) puis « quelqu'un » (apostrophe interne)."""
-    restes = [p for p in RIEN_A_EN_TIRER if main._sujet_de_la_demande(p)[0]]
+    restes = [p for p in RIEN_A_EN_TIRER if recherche._sujet_de_la_demande(p)[0]]
     assert not restes, restes
 
 
 def test_lelision_francaise_est_coupee():
     """« J'ai » devenait le sujet de la recherche. Une lettre et une apostrophe."""
-    assert main._sujet_de_la_demande("J'ai un ami plombier")[0] == "plombier"
-    assert main._sujet_de_la_demande("qu'est-ce qu'il faut pour la menuiserie ?")[0] == "menuiserie"
+    assert recherche._sujet_de_la_demande("J'ai un ami plombier")[0] == "plombier"
+    assert recherche._sujet_de_la_demande("qu'est-ce qu'il faut pour la menuiserie ?")[0] == "menuiserie"
     # Et le trait d'union d'un vrai mot composé n'est JAMAIS coupé.
-    assert main._sujet_de_la_demande("je suis aide-soignante")[0] == "aide-soignante"
+    assert recherche._sujet_de_la_demande("je suis aide-soignante")[0] == "aide-soignante"
 
 
 def test_un_type_nest_pas_un_sujet():
     """« formation », « bourse », « stage » disent le FORMAT, pas ce qu'on veut faire.
     `_requested_type` les lit déjà, séparément. Sans ça, « une formation en couture »
     cherchait « formation » et non « couture »."""
-    assert main._sujet_de_la_demande("je veux une formation en couture")[0] == "couture"
-    assert main._sujet_de_la_demande("une bourse en agronomie")[0] == "agronomie"
-    assert main._sujet_de_la_demande("un stage en comptabilité")[0] == "comptabilité"
+    assert recherche._sujet_de_la_demande("je veux une formation en couture")[0] == "couture"
+    assert recherche._sujet_de_la_demande("une bourse en agronomie")[0] == "agronomie"
+    assert recherche._sujet_de_la_demande("un stage en comptabilité")[0] == "comptabilité"
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -155,29 +158,33 @@ def test_aucune_vraie_offre_nest_prise_pour_un_sommaire():
     assert not pris, pris
 
 
+def _rendu(phrase, *offres, **k):
+    """Le message d'une recherche, pour des offres données."""
+    dem = recherche.comprendre({}, phrase, pour_un_tiers=main._pour_un_tiers(phrase))
+    offres = [recherche._offre({"title": t, "url": u, "content": c, "deadline_iso": "2027-03-01"}, dem, score_composite=76, type="emploi")
+              for t, u, c in offres]
+    return recherche.rediger(dem, offres, lambda url, _tel_quel: url, **k)
+
+
+SOMMAIRE = ("Bourses et opportunités | Page 2 sur 117", "https://essai.test/category/bourses/page/2", "")
+AILLEURS = ("Dessinateur-Projeteur BIM à Cotonou", "https://essai.test/offres/dessinateur-bim-8842", "Bâtiment.")
+DEVOPS = ("Ingénieur DevOps à Cotonou", "https://essai.test/offres/ingenieur-devops-8843", "Docker.")
+
+
 def test_un_sommaire_ne_porte_pas_de_note_ni_de_date():
     """On ne peut pas mesurer l'adéquation d'un sommaire à un profil, et sa « date limite »
     serait celle d'un élément pris au hasard dans la liste."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    deb = src.index("        if _liste:\n")
-    # On lit EXACTEMENT la branche « c'est un sommaire » : jusqu'au prochain elif/else de
-    # même indentation. Écrit d'abord « jusqu'au premier else », ce test s'est cassé le jour
-    # où une branche s'est intercalée — il contrôlait la forme du code, pas le comportement.
-    reste = src[deb + len("        if _liste:\n"):]
-    fin = min((i for i in (reste.find("\n        elif "), reste.find("\n        else:"))
-               if i != -1), default=len(reste))
-    branche = reste[:fin]
-    assert "/100" not in branche, branche
-    assert "📅" not in branche, branche
+    msg, _ = _rendu("je cherche du devops", SOMMAIRE)
+    assert "Page à explorer" in msg
+    assert "/100" not in msg and "📅" not in msg
 
 
 def test_quand_tout_est_sommaire_le_bot_le_dit_sans_quon_le_lui_demande():
     """Le bot a reconnu que sa liste était « générale, pas ciblée devops » — mais seulement
     après qu'on l'a interrogé. Une franchise qui attend d'être provoquée n'est pas de la
     franchise."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    assert "_n_listes == len(opps)" in src
-    assert "que des pages de recherche" in src
+    msg, rien = _rendu("", SOMMAIRE)
+    assert rien and "que des pages de recherche" in msg
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -211,50 +218,57 @@ def test_chercher_pour_quelquun_dautre_est_reconnu():
 
 
 def test_on_ne_reclame_pas_le_cv_du_demandeur_pour_un_tiers():
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    assert '"envoie-moi son CV" if _tiers else "envoie-moi ton CV"' in src
-    assert "Ne réclame jamais « ton CV » : dis « son CV »." in src
+    msg, rien = _rendu("j'ai un ami qui cherche du devops", AILLEURS)
+    assert rien and "envoie-moi son CV" in msg and "ton CV" not in msg
+    assert "envoie-moi ton CV" in _rendu("je cherche du devops", AILLEURS)[0]
 
 
-def test_le_profil_du_demandeur_ne_sert_pas_dancre_pour_un_tiers():
+def test_le_profil_du_demandeur_ne_sert_pas_dancre_pour_un_tiers(monkeypatch):
     """40 % du score mesurait la ressemblance au profil du DEMANDEUR. Sur « j'ai quelqu'un
     qui fait du devops », ça note la mauvaise personne."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    assert '_ancre = cible if (terms.get("_source") == "demande" or _tiers) else profil_txt' in src
+    ancres = []
+
+    async def sens(ancre, sources, _texte):
+        ancres.append(ancre)
+
+    monkeypatch.setattr(main, "semantic_scores", sens)
+    profil = {"resume_profil": "Infirmière à Parakou", "preferences": {"mots_cles": "santé"}}
+    source = [{"title": "Offre", "url": "https://essai.test/1", "_feed": True}]
+    for phrase, tiers in (("j'ai quelqu'un qui fait du devops", True), ("un emploi pour mon frère", True), ("", False)):
+        asyncio.run(main._ouvertes_et_proches(recherche.comprendre(profil, phrase, pour_un_tiers=tiers), source, 8))
+    assert "devops" in ancres[0] and "Parakou" not in ancres[0] + ancres[1]
+    assert "Parakou" in ancres[2], "sans demande ni tiers, le profil reste la meilleure ancre"
 
 
 def test_un_resultat_qui_ne_parle_pas_du_sujet_ne_porte_pas_de_note():
     """Point 2. Un dessinateur-projeteur BIM à 76/100 pour une demande devops : le chiffre
     ment, et il ment dans le sens qui rassure."""
-    assert not main._mentionne_le_sujet(
+    assert not annonces._mentionne_le_sujet(
         "devops", ["devops"], "Dessinateur-Projeteur BIM à Cotonou",
         "Poste technique recherché localement dans le bâtiment.")
-    assert main._mentionne_le_sujet(
+    assert annonces._mentionne_le_sujet(
         "devops", ["devops"], "Ingénieur DevOps (H/F) — Cotonou", "Docker, CI/CD, Kubernetes.")
     # Le sujet peut n'apparaître que dans le corps du résultat, pas dans le titre.
-    assert main._mentionne_le_sujet(
+    assert annonces._mentionne_le_sujet(
         "soudure", ["soudure"], "Offre technique", "Atelier cherche un ouvrier en soudure.")
     # Insensible à la casse, aux accents et à la ponctuation interne.
-    assert main._mentionne_le_sujet("devops", [], "Dev-Ops Engineer", "")
-    assert main._mentionne_le_sujet("agronomie", [], "Bourse en AGRONOMIE tropicale", "")
+    assert annonces._mentionne_le_sujet("devops", [], "Dev-Ops Engineer", "")
+    assert annonces._mentionne_le_sujet("agronomie", [], "Bourse en AGRONOMIE tropicale", "")
 
 
 def test_la_note_disparait_dans_laffichage_quand_cest_hors_sujet():
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    deb = src.index('        elif opp.get("_hors_sujet"):\n')
-    reste = src[deb + len('        elif opp.get("_hors_sujet"):\n'):]
-    fin = min((i for i in (reste.find("\n        elif "), reste.find("\n        else:"))
-               if i != -1), default=len(reste))
-    branche = reste[:fin]
-    assert "/100" not in branche, branche
-    assert "ne parle pas de" in branche
+    msg, _ = _rendu("je cherche du devops", AILLEURS, DEVOPS)
+    bim, devops = msg.split("1. ")[1].split("2. ")
+    assert "/100" not in bim and "ne parle pas de « devops »" in bim
+    assert "76/100" in devops
 
 
 def test_le_bot_le_dit_avant_pas_une_fois_attrape():
     """Point 3. « S'il peut le constater après, il pouvait le constater avant d'envoyer. »"""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    assert "Je te le dis tout de suite" in src
-    assert "_rien_sur_le_sujet" in src
+    msg, rien = _rendu("je cherche du devops", AILLEURS, SOMMAIRE)
+    assert rien and "Je te le dis tout de suite" in msg
+    msg, rien = _rendu("je cherche du devops", AILLEURS, DEVOPS)
+    assert not rien and "Je te le dis tout de suite" not in msg
 
 
 def test_pas_de_pouce_sur_une_liste_annoncee_hors_sujet():

@@ -75,7 +75,7 @@ def _ids(liste):
 
 @pytest.mark.parametrize("fin,attendu", [
     ("2027-03-11", "11 mars 2027"),
-    ("2027-01-01", "1 janvier 2027"),
+    ("2027-01-01", "1er janvier 2027"),
     ("2026-12-15", "15 décembre 2026"),
     ("2027-08-31", "31 août 2027"),
 ])

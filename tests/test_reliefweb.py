@@ -33,6 +33,8 @@ RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE))
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import catalogue
+import collecte
 import main
 
 APPNAME_FACTICE = "test-appname-ne-sert-a-rien"
@@ -40,7 +42,7 @@ APPNAME_FACTICE = "test-appname-ne-sert-a-rien"
 
 def _recolte():
     """Ce projet n'utilise pas pytest-asyncio : on fait tourner la coroutine ici."""
-    return asyncio.run(main.fetch_reliefweb())
+    return asyncio.run(collecte.fetch_reliefweb())
 
 
 class _Reponse:
@@ -93,8 +95,8 @@ def _offre(titre="Chargé de projet", pays="Benin", type_nom="Job", **extra):
 def espion(monkeypatch):
     """Installe le client espion et un appname factice. Rend l'espion."""
     client = _ClientEspion()
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     return client
 
 
@@ -103,14 +105,14 @@ def espion(monkeypatch):
 @pytest.mark.parametrize("valeur", ["", "   ", None])
 def test_sans_appname_aucun_appel_reseau(monkeypatch, valeur):
     client = _ClientEspion()
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", valeur if valeur is not None else "")
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", valeur if valeur is not None else "")
     assert _recolte() == []
     assert client.appels == [], "aucune requête ne doit partir sans appname approuvé"
 
 
 def test_sans_pays_aucun_appel_reseau(monkeypatch, espion):
-    monkeypatch.setattr(main, "RELIEFWEB_PAYS", [])
+    monkeypatch.setattr(collecte, "RELIEFWEB_PAYS", [])
     assert _recolte() == []
     assert espion.appels == []
 
@@ -123,7 +125,7 @@ def test_l_appname_est_envoye(espion):
 
 def test_l_appname_reel_n_est_pas_dans_le_depot():
     """Garde-fou : l'appname vient de l'environnement, il n'est écrit nulle part en dur."""
-    source = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
+    source = (RACINE / "api" / "collecte.py").read_text(encoding="utf-8")
     assert 'os.getenv("RELIEFWEB_APPNAME"' in source
     # Aucune valeur par défaut : os.getenv(..., "") et rien d'autre.
     debut = source.index('os.getenv("RELIEFWEB_APPNAME"')
@@ -133,7 +135,7 @@ def test_l_appname_reel_n_est_pas_dans_le_depot():
 # ── 2. Un seul appel pour toute la région ───────────────────────────────────────────────────
 
 def test_un_seul_appel_pour_tous_les_pays(monkeypatch, espion):
-    monkeypatch.setattr(main, "RELIEFWEB_PAYS", ["Benin", "Togo", "Niger", "Nigeria", "Ghana"])
+    monkeypatch.setattr(collecte, "RELIEFWEB_PAYS", ["Benin", "Togo", "Niger", "Nigeria", "Ghana"])
     _recolte()
     assert len(espion.appels) == 1, "un appel par pays martèlerait leur API"
     conditions = espion.appels[0]["json"]["filter"]["conditions"]
@@ -164,16 +166,16 @@ def test_la_requete_filtre_sur_le_type_job(espion):
 ])
 def test_le_scope_distingue_le_benin_de_la_region(monkeypatch, pays, scope_attendu):
     client = _ClientEspion(_Reponse(payload={"data": [_offre(pays=pays)]}))
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     (offre,) = _recolte()
     assert offre["scope"] == scope_attendu
 
 
 def test_le_type_est_ong_et_le_resume_porte_les_faits_utiles(monkeypatch):
     client = _ClientEspion(_Reponse(payload={"data": [_offre(city=[{"name": "Cotonou"}])]}))
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     (offre,) = _recolte()
     assert offre["type"] == "ong"
     assert offre["titre"] == "Chargé de projet · Une ONG"
@@ -188,22 +190,22 @@ def test_le_type_est_ong_et_le_resume_porte_les_faits_utiles(monkeypatch):
 @pytest.mark.parametrize("status", [401, 403, 429, 500, 503])
 def test_un_statut_d_erreur_rend_une_liste_vide(monkeypatch, status):
     client = _ClientEspion(_Reponse(status=status))
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     assert _recolte() == []
 
 
 def test_un_json_illisible_ne_leve_pas(monkeypatch):
     client = _ClientEspion(_Reponse(brut="<html>pas du json</html>"))
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     assert _recolte() == []
 
 
 def test_une_panne_reseau_ne_leve_pas(monkeypatch):
     client = _ClientEspion(exception=RuntimeError("connexion coupée"))
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     assert _recolte() == []
 
 
@@ -215,8 +217,8 @@ def test_une_panne_reseau_ne_leve_pas(monkeypatch):
 ])
 def test_une_entree_incomplete_est_ignoree_sans_lever(monkeypatch, champs):
     client = _ClientEspion(_Reponse(payload={"data": [{"fields": champs}]}))
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     assert _recolte() == []
 
 
@@ -224,8 +226,8 @@ def test_des_champs_annexes_manquants_ne_font_pas_tomber_l_offre(monkeypatch):
     """Une offre sans pays, sans employeur, sans date reste exploitable si titre et lien sont là."""
     maigre = {"title": "Poste minimal", "url_alias": "https://reliefweb.int/job/9/poste-minimal"}
     client = _ClientEspion(_Reponse(payload={"data": [{"fields": maigre}]}))
-    monkeypatch.setattr(main, "http", lambda: client)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
+    monkeypatch.setattr(collecte, "http", lambda: client)
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", APPNAME_FACTICE)
     (offre,) = _recolte()
     assert offre["titre"] == "Poste minimal"
     assert offre["scope"] == "both"     # pays inconnu : on ne le déclare pas local
@@ -244,10 +246,10 @@ def test_reliefweb_est_branche_a_l_ingestion():
 def test_le_flux_rss_mondial_reste_desactive_par_defaut(monkeypatch):
     """Le flux RSS sert 20 entrées mondiales et zéro Bénin : il ne s'active pas tout seul."""
     monkeypatch.delenv("ENABLE_RELIEFWEB", raising=False)
-    rss = [s for s in main.SOURCE_CATALOG if "reliefweb.int/jobs/rss" in s["url"]]
+    rss = [s for s in catalogue.SOURCE_CATALOG if "reliefweb.int/jobs/rss" in s["url"]]
     assert rss, "le flux RSS doit rester déclaré au catalogue"
     assert rss[0].get("active_env") == "ENABLE_RELIEFWEB"
-    assert main._source_active(rss[0]) is False
+    assert catalogue._source_active(rss[0]) is False
 
 
 # ── 6. Les formations, par la même API (v4.69) ──────────────────────────────────────────────
@@ -262,7 +264,7 @@ def _formation(titre="WASH en urgence", **extra):
 
 def test_les_formations_passent_par_lapi_avec_lappname(espion):
     espion._reponse = _Reponse(payload={"data": [_formation()]})
-    [f] = asyncio.run(main.fetch_reliefweb_formations())
+    [f] = asyncio.run(collecte.fetch_reliefweb_formations())
     assert espion.appels[0]["url"] == "https://api.reliefweb.int/v2/training"
     assert espion.appels[0]["params"]["appname"] == APPNAME_FACTICE
     assert f["type"] == "formation" and f["deadline_iso"] == "2027-01-31"
@@ -271,17 +273,17 @@ def test_les_formations_passent_par_lapi_avec_lappname(espion):
 
 def test_un_cours_a_plusieurs_dates_nest_garde_quune_fois(espion):
     espion._reponse = _Reponse(payload={"data": [_formation("Refresher Course") for _ in range(6)]})
-    assert len(asyncio.run(main.fetch_reliefweb_formations())) == 1
+    assert len(asyncio.run(collecte.fetch_reliefweb_formations())) == 1
 
 
 def test_les_formations_ne_levent_jamais_et_nappellent_pas_sans_appname(espion, monkeypatch):
     espion._reponse = _Reponse(status=403)
-    assert asyncio.run(main.fetch_reliefweb_formations()) == []
+    assert asyncio.run(collecte.fetch_reliefweb_formations()) == []
     espion._reponse = _Reponse(payload={"data": [{"fields": {"title": "Sans adresse"}}, {}]})
-    assert asyncio.run(main.fetch_reliefweb_formations()) == []
+    assert asyncio.run(collecte.fetch_reliefweb_formations()) == []
     espion.appels.clear()
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", " ")
-    assert asyncio.run(main.fetch_reliefweb_formations()) == [] and espion.appels == []
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", " ")
+    assert asyncio.run(collecte.fetch_reliefweb_formations()) == [] and espion.appels == []
 
 
 def test_les_formations_sont_branchees_a_lingestion():

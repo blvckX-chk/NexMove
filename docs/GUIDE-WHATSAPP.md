@@ -131,7 +131,7 @@ Vérifs :
 
 ```bash
 docker logs forge-nex-api --tail 20
-# tu dois voir "[chat] wa user=..." et pas d'erreur
+# aucune ligne "ERROR" (les journaux ne montrent ni message ni numéro, c'est voulu)
 ```
 
 **Teste ensuite** :
@@ -181,8 +181,24 @@ Règles en vigueur depuis le **1er octobre 2026**, lues sur la page de Meta le 2
   un problème de paiement (v4.79).
 - **Où en est le mois** : `/stats` (v4.80), et chez Meta : Business Suite, Plus d'options, Gestionnaire WhatsApp,
   Statistiques.
-- **Après 24 h sans message de la personne** : seulement un modèle approuvé par Meta. Un modèle marketing
-  est payant, au tarif du pays.
+- **Après 24 h sans message de la personne** : seulement un modèle approuvé par Meta, toujours payant. Pour le
+  Bénin (tarif « Rest of Africa », le même au 1er janvier 2027) : 0,0225 $ par message marketing remis,
+  0,004 $ par message utilitaire. Une réponse au-delà des 1 000 gratuites coûte 0,004 $.
+- **Sans modèle, rien n'est perdu** (v4.81) : offres, rappels de date limite, annonces de recruteurs et réponses de
+  l'équipe attendent que la personne réécrive, puis partent en un seul message après sa réponse.
+
+---
+
+## Ce que Meta change en 2026 et 2027
+
+- **Numéro caché** : une personne peut prendre un nom d'utilisateur WhatsApp. Si elle n'a pas écrit depuis 30 jours,
+  Meta n'envoie plus son numéro, seulement un identifiant (`BJ.` suivi de chiffres). Le bot relie les deux dès qu'il
+  les voit ensemble, et sait répondre à un identifiant seul (v4.81).
+- **Version de l'API** : v25.0, écrite une seule fois dans `api/channels.py` (`GRAPH`). Meta l'arrête le
+  29 juillet 2028. Le bot prévient l'administrateur 60 jours avant.
+- **Services d'IA** : les conditions de WhatsApp Business (article 4.7) interdisent les services dont l'IA est la
+  fonction principale, sauf dans certains pays. Le Bénin n'y est pas (liste du 15 décembre 2026). Meta décide seul
+  de ce qui est « principal ». S'il classe un message ainsi, l'administrateur est prévenu (v4.81).
 - Pour tes tests : **0 €** tant que tu restes sur le numéro de test avec ta whitelist.
 
 Voir : https://developers.facebook.com/docs/whatsapp/pricing

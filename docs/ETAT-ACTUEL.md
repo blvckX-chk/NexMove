@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.80** · 25 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.91** · 26 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,16 +39,16 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 15 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
-| Taille | ~26 500 lignes au total, dont **~19 300 dans `main.py`** (monolithe assumé, extraction progressive) |
-| Base de données | SQLite, un fichier, mode WAL — 21 tables |
+| Modules Python | 26 dans `api/` : `main.py`, `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `collecte.py` (lire une source, quel que soit son format), `recherche.py` (une recherche en étapes : comprendre, écarter, choisir, rédiger), `annonces.py` (juger une annonce : ouverte à qui, close, douteuse, en double), `lecture_cv.py` (reconnaître un CV, en tirer le nom et le récapitulatif), `texte.py` (nettoyer et couper un texte), `catalogue.py` (les sources, et la raison de chaque refus), `dates.py` (lire une date limite), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
+| Taille | ~28 000 lignes au total, dont **~14 750 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Base de données | SQLite, un fichier, mode WAL — 25 tables |
 | Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. L'ordre dépend de la tâche. CV, lettres, projets : **Tchavi d'abord**, puis OpenRouter, puis les gratuits. Images : Tchavi, puis Gemini. Conseil et conversation : Gemini d'abord (`SMART_LEAD_PROVIDER`), puis Cerebras → Groq → OpenRouter → Tchavi. Petites tâches : Cerebras → Groq → Gemini → OpenRouter → Tchavi. Un compte gratuit n'utilise ni Tchavi ni OpenRouter ; un testeur, si |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **2516**, exécutés en ~35 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 72, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **2993**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 85, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -63,7 +63,10 @@ API      api-nexmove.blvckunlimited.space
 | Vérifier que le bruit n'est pas compté comme incompris | `python3 -m pytest tests/test_routage.py -q` (v4.63). Le même rapport comptait « Bonjour 👋 », « Hellooo » et « C » parmi les six messages non compris — la moitié du signal, alors que ce signal sert à décider quelles routes écrire. Le filtre connaissait le mot du dictionnaire, pas la façon dont les gens écrivent : fin de message limitée à `[!?.…]` (un émoji la cassait) et aucune tolérance aux voyelles étirées. `_est_politesse()` remplace `_ACQUIT_RE` aux quatre points d'appel ; `_degonfle()` ne raccourcit qu'en **fin** de mot, sinon « bonne » deviendrait « bone ». |
 | Vérifier la source ONG filtrée par pays | `python3 -m pytest tests/test_reliefweb.py -q` (v4.62), et en production le champ `reliefweb_configured` de `/api/admin/health`. L'API v2 de ReliefWeb exige un **appname approuvé**, obtenu le 21/12/2026 ; il vit dans `RELIEFWEB_APPNAME` du `.env` **du serveur**, jamais dans le dépôt (le dépôt est public). Sans lui, `fetch_reliefweb()` n'émet **aucun appel** — on ne frappe pas leur API sans être identifié. Pourquoi l'API et pas le flux RSS déjà au catalogue : mesuré le 21/12/2026, le flux sert 20 entrées **mondiales** et **zéro mention du Bénin** ; l'API filtre par pays et rend **62 offres ouvertes** sur les 12 pays configurés. Un seul appel couvre toute la région, et le filtre `type.name == "Job"` écarte les appels d'offres, que ReliefWeb range dans le même endpoint. |
 | Envoyer les vœux | Rien à lancer : le matin d'une fête (Noël, Nouvel An), le bot montre à l'administrateur son propre message, ce qui change pour les autres, le nombre de destinataires et un bouton. Rien ne part sans ce clic. `/voeux` montre la même chose à la demande, ou les prochains vœux. WhatsApp d'abord, pour qui a écrit depuis moins de 24 h (règle de Meta), puis Telegram ; comptes actifs depuis 30 jours, une fois par personne. `/voeux` plus tard reprend ceux qui ont écrit entre-temps. Chacun reçoit le sien : son prénom s'il est sûr, ce qu'il cherche, jamais sa religion supposée. Ajouter une fête : `api/voeux.py` |
+| Écrire à quelqu'un qui n'a pas écrit depuis 24 h (WhatsApp, Messenger) | Rien à faire : offres, rappels, annonces et `/repondre` attendent, puis partent quand la personne réécrit (v4.81). `/api/notify` dit combien attendent : `attendent_leur_retour`. Tout nouvel envoi automatique passe par `_pousser` ou `_faire_savoir` ; un test le vérifie. |
 | Compter les réponses WhatsApp | `/stats` : réponses remises dans le mois, sur les 1 000 que Meta offre (v4.80). Alerte à 800, puis quand le quota est épuisé. Le chiffre qui fait foi est chez Meta : Business Suite, Plus d'options, Gestionnaire WhatsApp, Statistiques |
+| Savoir si un modèle d'IA a été retiré | `/ia` nomme la ligne du `.env` à corriger, et une alerte part dès qu'un fournisseur répond « modèle inconnu » (v4.84). La table des modèles retirés et de leur remplaçant est `_RETIRES` dans `api/llm.py`. Tests : `tests/test_modeles_ia.py` |
+| Vérifier que les journaux ne montrent personne | `python3 -m pytest tests/test_journaux_et_config.py -q` (v4.83). Le code n'y écrit ni message, ni nom, ni nom de fichier (le test lit tous les appels), et `api/journal.py` masque les numéros, e-mails et jetons cités par une erreur. Le même fichier vérifie que `api/.env.example` contient chaque variable lue, avec la bonne valeur par défaut |
 | Vérifier que /stop est respecté partout | `python3 -m pytest tests/test_voeux.py -q` (v4.78). Un envoi automatique demande `_accepte_messages(session)`, une offre poussée `_accepte_offres(session)`. Le test lit le code : une fonction qui parcourt les comptes et écrit sans le demander le fait échouer |
 | Vérifier qu'aucune relance ne tourne en boucle | `python3 -m pytest tests/test_relances_bornees.py -q` (v4.61) — les **trois** relances du bot (`relances`, `rappel_testeurs`, `nudge`) doivent passer par `_relance_cap`. Chacune avait une fenêtre anti-doublon et **aucun plafond** : une fenêtre espace les rappels, elle ne les arrête pas, et un compte silencieux six mois en recevait une soixantaine. Le test est paramétré sur les trois, donc une quatrième relance ajoutée sans plafond le fera échouer. Il refuse aussi toute formule qui **affirme avoir trouvé des opportunités** pour quelqu'un sans avoir cherché — docstrings exclues de la lecture, sinon le commentaire qui interdit la tournure se fait signaler à la place du défaut. |
 | Savoir si un fournisseur IA est à court de crédits | `python3 -m pytest tests/test_alerte_fournisseur.py -q` (v4.61), et en production `GET /api/selfcheck` ou le champ `fournisseurs_bloques` de `/api/sante`. Un **402** (crédits épuisés), **401** (clé révoquée) ou **403** (accès retiré) n'est pas une panne passagère : il ne repart pas tout seul. Avant la v4.61 il était avalé par le `except Exception` de `call_groq`, la cascade basculait sur les modèles gratuits et **le premium s'éteignait sans un mot**. L'admin reçoit désormais **une alerte par épisode** — pas une par appel refusé — et une seconde au rétablissement. Depuis la v4.67, **une seule pour les deux workers** (`cache.prendre`), et un fournisseur bloqué passe **en dernier** pendant 10 minutes au lieu d'être rappelé à chaque message. |
@@ -74,10 +77,11 @@ API      api-nexmove.blvckunlimited.space
 | Vérifier les sources | `python3 scripts/sonde-sources.py` (sur le serveur, par le conteneur : la commande est en tête du script) — interroge chaque source du catalogue et dit laquelle sert des éléments, laquelle répond sans rien offrir, et laquelle ne répond plus. **Un flux mort rend une liste vide, exactement comme un flux calme** : sans cette sonde, rien ne les distingue. Elle imprime aussi deux **titres** par source, parce qu'un compte d'éléments ne dit pas si ce sont des opportunités — c'est ce qui a démasqué un flux réduit à « Hello world! ». Depuis la v4.54 elle dit aussi **GELÉE** : une source qui répond 200 et ne sert que des offres closes. |
 | Mesurer une source AVANT de l'ajouter | `python3 scripts/sonde-candidats.py candidats.json` — même format d'entrée que `SOURCE_CATALOG`, pour qu'une candidate retenue se recopie telle quelle. Lit `robots.txt` en premier (**un refus est un refus**), relève le statut HTTP, puis ce que le lecteur extrait vraiment — **et la DATE de ce qu'il extrait** (v4.54), parce qu'une source peut rendre dix vraies opportunités toutes expirées. `--retenues` n'imprime que ce qui passe. |
 | Mesurer qui est ÉCARTÉ par sa nationalité | `python3 scripts/sonde-eligibilite.py --types bourse,fellowship` — dit combien d'offres servies aujourd'hui sont **fermées** au candidat, et **sur quel fragment de texte** le filtre a mordu. Elle appelle la fonction de production, jamais une copie : si la règle change, le chiffre change avec elle. Le résultat est un **plancher**, on ne lit que le titre, l'URL et le début de l'extrait. (v4.57) |
-| Sauvegarder | `./scripts/backup.sh` — voir [SAUVEGARDE.md](SAUVEGARDE.md) |
+| Sauvegarder | `scripts/nex-cron.sh sauvegarde`, chaque nuit, avec copie hors du serveur si elle est réglée. `/stats` dit quand et où. Voir [SAUVEGARDE.md](SAUVEGARDE.md) |
+| Poser les tâches planifiées | Le crontab complet est en tête de `scripts/nex-cron.sh`, et nulle part ailleurs |
 | Restaurer | `./scripts/restore.sh` |
 | Secrets | `.env` du dossier de déploiement, **jamais dans le dépôt** — voir [SECURITE.md](SECURITE.md) |
-| Surveiller | Message Telegram au démarrage (alerte si un secret manque) · `/ia` en admin et `/api/admin/llm` : qui répond, latence, bascules |
+| Surveiller | Rien à lancer (v4.82) : le bot vérifie toutes les 10 min ses tâches planifiées, la sauvegarde, la base, le disque et la livraison Telegram, et prévient l'administrateur une fois par souci. La vigie (`.github/workflows/vigie.yml`) regarde l'API et le site depuis GitHub et ouvre un ticket. Message au démarrage si un secret manque · `/ia` en admin et `/api/admin/llm` : qui répond, latence, bascules |
 | Mesurer la compréhension | `/misses` (taux + messages sans route) · `/misses jeu` (au format du jeu d'évaluation) · `/misses reset` (fenêtre propre) |
 | Suivre le terrain | `/rapport` → fichier `.md` de **la semaine** envoyé sur Telegram (`/rapport 30` un mois, `/rapport jour` pour vérifier un correctif). **Hebdomadaire uniquement** : automatique le dimanche via `scripts/nex-cron.sh rapport` (crontab, voir l'en-tête du script). Plus de rapport du soir : au volume actuel, une journée ne dit rien. |
 | Piloter les bannières | `/banniere` (file + état) · `/banniere valider <id>` · `/banniere rafraichir [Pays, Pays]` (cherche maintenant ; sans argument, le balayage du cron sur 40 pays) · `/banniere ajouter Pays \| Titre \| URL \| AAAA-MM-JJ [\| ouverture]` · `/banniere retirer <id>`. Alimentation automatique : `scripts/nex-cron.sh banniere`, à valider avant publication. |
@@ -86,7 +90,7 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**180 sources** dans `SOURCE_CATALOG` (`api/main.py`), dont **171 actives** et 9 derrière une
+**180 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **171 actives** et 9 derrière une
 variable d'environnement. Par type, **sources actives** : **111 emplois**, 27 bourses,
 16 formations (dont 7 pages d'une même plateforme, FUN-MOOC), 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 1 stage.
 Par portée : 5 locales, 121 mixtes, 45 purement
@@ -359,7 +363,7 @@ chemin — un non, pas un obstacle. `api.coursera.org` : l'API répond parfaitem
 `robots.txt` l'interdit aussi. `anpe.bj` (503), `emploibenin.com` (403), `fr.indeed.com`
 (conditions d'utilisation).
 Tous restent atteignables par la recherche web. La liste complète des refus, chacun avec sa
-raison relevée, est dans `api/main.py`, juste après `SOURCE_CATALOG`.
+raison relevée, est dans `api/catalogue.py`, juste après `SOURCE_CATALOG`.
 
 À ne pas confondre : **`emploisbenin.bj` est VIVANT et déclaré** depuis le 11/12/2026. Le refus
 de novembre portait sur `emploibenin.com`, un autre site.
@@ -585,23 +589,24 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 être consommé à la place.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~19 200 lignes : extraction progressive vers des modules purs
+- `main.py` reste un monolithe de ~14 750 lignes (19 600 avant la v4.85) : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne
   sait pas combien, faute de terrain.
-- **Six messages du jeu de routage sur 68 paient un appel au modèle** avant d'atteindre les
-  mots-clés gratuits (« je n'ai pas de cv », « mes candidatures »…) : l'étape recruteur demande
-  au routeur d'intention dès qu'un mot comme « candidat » ou « offre » apparaît. Mesuré, plafonné
-  dans `tests/test_chaine_routage.py`, pas encore corrigé.
 - Quotas et verrous par utilisateur vivent **en mémoire de chaque worker** (il y en a 2) : la
   limite réelle est donc le double de l'annoncée. Sans volume, c'est théorique.
 - La politique de confidentialité ne connaît pas les **durées de conservation** chez les
   fournisseurs d'IA, et le dit plutôt que de les inventer. Le reste est désormais nommé :
   chaque fournisseur figure au tableau, et le lieu de stockage est renseigné — serveur loué
   chez Contabo, **dans l'Union européenne** (relevé sur le panneau Contabo le 26/11/2026).
-  Le stockage est européen, le traitement par les modèles est américain et ne reçoit jamais
-  l'identité de la personne.
+  Le stockage est européen, le traitement par les modèles est américain. **Corrigé le 25/12/2026** : cette
+  page et le site disaient que ces modèles ne reçoivent jamais l'identité de la personne. C'était faux pour un
+  CV. Depuis la v4.86, l'e-mail et le téléphone sont retirés du texte d'un CV avant l'envoi ; le nom part avec le
+  CV et avec les documents rédigés à ce nom, et le site le dit. Une photo de CV part telle quelle.
+- **À vérifier par le Propriétaire : la clé Gemini est-elle rattachée à une facturation ?** Sur l'offre
+  gratuite, Google peut lire et réutiliser ce qu'on lui envoie, et demande de ne pas y mettre de données
+  personnelles (conditions de l'API Gemini, « Unpaid Services », lues le 25/12/2026). Un CV en est une.
 
 ## Documents de `docs/`
 `docs/` ne contient **que** de la documentation opérationnelle : de quoi faire tourner, mettre à

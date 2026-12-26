@@ -8,6 +8,7 @@ chemin à l'import), vers un fichier temporaire propre."""
 import os
 import tempfile
 
+import httpx
 import pytest
 
 _tmp = tempfile.mkdtemp(prefix="nexmove-tests-")
@@ -16,6 +17,15 @@ os.environ["NEXMOVE_DB_PATH"] = os.path.join(_tmp, "test_sessions.db")
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "souffle: vérifie l'attente entre deux recherches, coupée ailleurs")
+
+
+@pytest.fixture(autouse=True)
+def _aucun_test_ne_sort_sur_internet(monkeypatch):
+    """Sept tests ouvraient de vraies pages (26/12/2026) : ils dépendaient de sites tiers, et la connexion restée
+    ouverte faisait échouer au hasard le test de l'arrêt propre. Un site injoignable est le cas à simuler par défaut."""
+    async def _coupe(self, request):
+        raise httpx.ConnectError("réseau coupé pendant les tests", request=request)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _coupe)
 
 
 @pytest.fixture(autouse=True)

@@ -48,6 +48,8 @@ RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "sonde")
 
+import catalogue
+import collecte
 import main   # le chemin sys.path doit être posé avant cet import (E402 n'est pas activé, voir ruff.toml)
 
 
@@ -70,17 +72,17 @@ async def _sonde(source: dict) -> dict:
     kind = source.get("kind")
     debut = time.time()
     try:
-        items = await main.lire_source(source)
+        items = await collecte.lire_source(source)
         n = len(items)
         detail = ""
-        if items and main.flux_gele(items):
+        if items and collecte.flux_gele(items):
             # AJOUTÉ LE 19/12/2026. Une source déclarée peut GELER après son entrée : le site
             # vit, son flux de rubrique n'est plus alimenté, et il continue de servir ses
             # archives. Elle compte alors « ok » dans toutes les mesures précédentes tout en
             # faisant postuler dans le vide. Mesurée ici, elle ne peut plus se cacher.
-            datables, recents, annees = main.fraicheur_de_flux(items)
+            datables, recents, annees = collecte.fraicheur_de_flux(items)
             etat = "gelee"
-            detail = (f"{recents}/{datables} de moins de {main.FLUX_FRAICHEUR_JOURS} jours "
+            detail = (f"{recents}/{datables} de moins de {collecte.FLUX_FRAICHEUR_JOURS} jours "
                       f"· années {annees} — sert des offres EXPIRÉES")
         elif items and (morts := await _hotes_inconnus(items)):
             # Du 13 au 24/12/2026, FUN-MOOC comptait « OK » avec des liens en « fun-mooc.frfr ».
@@ -94,11 +96,11 @@ async def _sonde(source: dict) -> dict:
             # — ce qui est faux, et le reste pendant des mois. On redemande donc le statut.
             etat, detail = "vide", "répond 200, rien à offrir aujourd'hui (deux lectures)"
             try:
-                r = await main.http().get(url, headers={"User-Agent": main._BROWSER_UA},
+                r = await main.http().get(url, headers={"User-Agent": collecte._BROWSER_UA},
                                           timeout=20.0, follow_redirects=True)
                 if r.status_code != 200:
                     etat, detail = "erreur", f"HTTP {r.status_code} — le flux ne répond plus"
-                elif n := len(await main.lire_source(source)):
+                elif n := len(await collecte.lire_source(source)):
                     # arabjobs.com sert sa liste une fois sur deux, novojob.com dépasse parfois le
                     # délai : une seule lecture les disait vides.
                     etat, detail = "ok", "(au second essai)"
@@ -121,9 +123,9 @@ async def _sonde_cles() -> list:
     main.pannes.noter = lambda service, code, consequence="": codes.__setitem__(service, code)
 
     async def _reliefweb():
-        return await main.fetch_reliefweb() + await main.fetch_reliefweb_formations()
-    a_cle = [("ReliefWeb", main.RELIEFWEB_APPNAME, _reliefweb),
-             ("Adzuna", main.ADZUNA_APP_ID and main.ADZUNA_APP_KEY, lambda: main.fetch_adzuna("comptable"))]
+        return await collecte.fetch_reliefweb() + await collecte.fetch_reliefweb_formations()
+    a_cle = [("ReliefWeb", collecte.RELIEFWEB_APPNAME, _reliefweb),
+             ("Adzuna", collecte.ADZUNA_APP_ID and collecte.ADZUNA_APP_KEY, lambda: collecte.fetch_adzuna("comptable"))]
     lignes = []
     for nom, cle, lire in a_cle:
         if not cle:
@@ -144,8 +146,8 @@ PARALLELES = 12
 
 
 async def _tout(inclure_inactives: bool) -> list:
-    sources = [s for s in main.SOURCE_CATALOG
-               if inclure_inactives or main._source_active(s)]
+    sources = [s for s in catalogue.SOURCE_CATALOG
+               if inclure_inactives or catalogue._source_active(s)]
     places = asyncio.Semaphore(PARALLELES)
 
     async def _a_son_tour(source: dict) -> dict:

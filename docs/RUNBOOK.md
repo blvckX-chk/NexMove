@@ -12,6 +12,11 @@
 3. **Ne jamais pousser directement sur `main`** : la CI est obligatoire, et elle existe parce
    qu'une fusion sans tests a déjà mis la production à terre (v3.96).
 
+**Qui prévient ?** Le bot, sur Telegram, tant qu'il vit : tâche planifiée absente, sauvegarde en échec, disque,
+base, messages que Telegram ne livre plus (v4.82). S'il est mort, c'est la vigie, chez GitHub : elle regarde
+l'API et le site quatre fois par heure et ouvre un ticket sur le dépôt, donc un e-mail. Elle ne marche que
+depuis `main`, et GitHub la suspend après 60 jours sans activité sur le dépôt.
+
 ## 1. Où se trouve quoi
 
 | Quoi | Où |
@@ -32,7 +37,9 @@ Dans l'ordre, sans sauter d'étape :
 # a) L'API répond-elle ?
 curl -s https://api-nexmove.blvckunlimited.space/health
 ```
-- **Réponse JSON avec une version** → l'API va bien, le problème est côté canal (voir e).
+- **Réponse JSON avec une version et `"status":"ok"`** → l'API va bien, le problème est côté canal (voir e).
+- **`degrade`** → le bot tourne et connaît un souci : l'alerte est sur Telegram, le détail dans `/stats`.
+- **`panne`** (code 503) → la base ne répond plus : disque plein, ou §4.
 - **Pas de réponse** → continuer.
 
 ```bash
@@ -48,7 +55,18 @@ Les pannes déjà vues et leur cause :
 | `Clé API non configurée` (503) | `FORGE_NEX_API_KEY` vide dans `.env` | voir [SECURITE.md](SECURITE.md) |
 | le conteneur redémarre en boucle | erreur au démarrage | lire les 50 dernières lignes, c'est écrit dedans |
 | `[acces] … refuse l'accès`, ou l'alerte Telegram 🔑 | la clé du service nommé est refusée, expirée ou au bout de son offre | corriger la valeur dans `.env`, puis `docker compose up -d` ; le bot annonce le retour tout seul |
+| alerte 🚨 « à regarder » : une tâche qui « n'a plus rien » ou « jamais vue » | sa ligne manque dans le crontab, ou l'API était arrêtée à cette heure | `crontab -l`, comparer à l'en-tête de `scripts/nex-cron.sh`, puis lancer la tâche à la main |
+| alerte 🚨 « La base ne s'écrit plus » | disque plein, ou base abîmée | `df -h`, libérer (`docker system prune -af`) ; sinon §4 |
 | alerte ⚠️ « message(s) non traité(s) » | un message a échoué deux fois, peut-être en faisant tomber le serveur | chercher `[boite]` et l'erreur juste avant dans les logs |
+
+**Suivre une personne dans les journaux.** Ils ne montrent aucun numéro : chacun y porte un nom de code stable.
+Pour trouver celui d'un numéro WhatsApp ou d'un identifiant Telegram :
+
+```bash
+docker exec forge-nex-api python -c "import journal; print(journal.pseudo('22901000000'))"   # -> u:1a2b3c4d
+docker logs forge-nex-api 2>&1 | grep u:1a2b3c4d
+```
+Le nom de code change si `FORGE_NEX_API_KEY` change.
 
 ```bash
 # c) Le tunnel est-il debout ? (API vivante en local mais injoignable de l'extérieur)
@@ -124,7 +142,7 @@ enveloppe scellée chez une personne de confiance, mise à jour à chaque rotati
 ```bash
 curl -s https://api-nexmove.blvckunlimited.space/health        # version attendue
 curl -s -o /dev/null -w "%{http_code}\n" https://nexmove.blvckunlimited.space/
-ls -lt ~/nexmove-backups/ | head -3                            # sauvegarde récente ?
+ls -lt ~/nexmove-backups/ | head -3                            # sauvegarde récente ? (`/stats` le dit aussi)
 ```
 Et dans Telegram : écrire `bonjour` au bot — c'est le seul test qui prouve que la chaîne
 complète fonctionne.

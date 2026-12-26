@@ -21,6 +21,7 @@ os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import channels
 import db
 import fond
+import collecte
 import main
 import pannes
 
@@ -363,14 +364,16 @@ def test_une_panne_passagere_ne_reveille_personne(alertes):
 
 @pytest.mark.parametrize("appel, service, code", [
     (lambda: main.tavily_search("bourse test alerte"), "Tavily", 432),
-    (lambda: main.fetch_adzuna("comptable"), "Adzuna", 401),
-    (lambda: main._reliefweb("jobs", {}), "ReliefWeb", 403),
+    (lambda: collecte.fetch_adzuna("comptable"), "Adzuna", 401),
+    (lambda: collecte._reliefweb("jobs", {}), "ReliefWeb", 403),
 ])
 def test_chaque_service_a_cle_est_surveille(alertes, monkeypatch, appel, service, code):
     c = _Canal(code)
-    monkeypatch.setattr(main, "http", lambda: c)
-    for nom in ("TAVILY_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY", "RELIEFWEB_APPNAME"):
-        monkeypatch.setattr(main, nom, "cle")
+    for module, noms in ((main, ("TAVILY_API_KEY",)),
+                         (collecte, ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "RELIEFWEB_APPNAME"))):
+        monkeypatch.setattr(module, "http", lambda: c)
+        for nom in noms:
+            monkeypatch.setattr(module, nom, "cle")
 
     async def _tout():
         await appel()
@@ -404,9 +407,9 @@ def test_la_sonde_couvre_les_sources_a_cle_sans_toucher_a_la_base(alertes, monke
     spec = importlib.util.spec_from_file_location("sonde", API.parent / "scripts" / "sonde-sources.py")
     sonde = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sonde)
-    monkeypatch.setattr(main, "RELIEFWEB_APPNAME", "cle")
-    monkeypatch.setattr(main, "ADZUNA_APP_ID", "")
-    monkeypatch.setattr(main, "http", lambda: _Canal(403, 403))
+    monkeypatch.setattr(collecte, "RELIEFWEB_APPNAME", "cle")
+    monkeypatch.setattr(collecte, "ADZUNA_APP_ID", "")
+    monkeypatch.setattr(collecte, "http", lambda: _Canal(403, 403))
     monkeypatch.setattr(pannes, "noter", pannes.noter)      # remis en place après la sonde
     lignes = asyncio.run(sonde._sonde_cles())
     assert [(x["url"], x["etat"]) for x in lignes] == [("ReliefWeb (clé)", "erreur")]

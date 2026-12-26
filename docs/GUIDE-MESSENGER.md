@@ -85,11 +85,11 @@ Attention, il y a DEUX abonnements différents, et il faut **les deux** :
 
 Vérifie l'abonnement de la Page en une commande (remplace `PAGE_TOKEN`) :
 ```bash
-curl -s "https://graph.facebook.com/v21.0/me/subscribed_apps?access_token=PAGE_TOKEN"
+curl -s "https://graph.facebook.com/v25.0/me/subscribed_apps?access_token=PAGE_TOKEN"
 ```
 - Réponse `{"data": []}` → la Page **n'est pas abonnée** : abonne-la (bouton ci-dessus) ou en API :
 ```bash
-curl -s -X POST "https://graph.facebook.com/v21.0/me/subscribed_apps" \
+curl -s -X POST "https://graph.facebook.com/v25.0/me/subscribed_apps" \
   -d "subscribed_fields=messages,messaging_postbacks" -d "access_token=PAGE_TOKEN"
 # attendu : {"success": true}
 ```
@@ -98,6 +98,6 @@ curl -s -X POST "https://graph.facebook.com/v21.0/me/subscribed_apps" \
 
 ### Vérifier que le token de Page est le bon
 ```bash
-curl -s "https://graph.facebook.com/v21.0/me?access_token=PAGE_TOKEN"
+curl -s "https://graph.facebook.com/v25.0/me?access_token=PAGE_TOKEN"
 # doit renvoyer l'ID + le NOM de ta Page NexMove (pas une erreur de token).
 ```

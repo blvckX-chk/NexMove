@@ -363,34 +363,49 @@ def pays_dans(texte: str, phrase: bool = True) -> list:
 _RE_DEPART = re.compile(
     r"(?:(?:quitt\w*|depuis|vi[st]|habit\w*|resid\w*|bas[ée]e?|suis|rest(?:e|ons)|(?:vien[st]|venu\w*|originaire)|"
     r"(?:on|il|elle)\s+est|nous\s+sommes)"
-    r"\s+(?:actuellement\s+)?(?:a|au|aux|en|de|du|des|d'|la|le|l')?\s*(?:la\s+|l')?"
+    r"\s+(?:(?:actuellement|pas|plus)\s+)?(?:a|au|aux|en|de|du|des|d'|la|le|l')?\s*(?:la\s+|l')?"
     # « I am from Nigeria » cherchait des bourses AU Nigeria (conversations rejouées, 24/12/2026).
     r"|\b(?:from|(?:live|living|based|am|are)\s+(?:currently\s+)?in)\s+(?:the\s+)?)$")
-# « oublie le Maroc », « pas la France », « plus aller au Canada » : nommé pour être écarté.
+# « oublie le Maroc », « pas la France », « plus aller au Canada » : nommé pour être écarté. Le mot qui écarte
+# doit toucher le pays : « sans expérience au Canada » n'écarte pas le Canada.
+_ARTICLE = r"(?:(?:a|au|aux|en|de|du|des|d'|vers|pour|in|to)\s*)?(?:(?:la|le|les|the)\s+|l')?"
 _RE_ECARTE = re.compile(
-    r"\b(?:oublie[rsz]?|sauf|sans|hors|except\w*|a\s+part|pas|plus|not|except|forget)\s+"
-    r"(?:(?:aller|partir|travailler|etudier|vivre|m'installer|chercher)\s+)?"
-    r"(?:a|au|aux|en|de|du|des|d'|vers|pour|in|to)?\s*(?:la\s+|le\s+|les\s+|l'|the\s+)?$")
+    r"\b(?:oublie[rsz]?|sauf|sans|hors|hormis|evite[rsz]?|exclu\w*|except\w*|a\s+part|autres?\s+que|ni|not|forget|avoid|"
+    r"pas|plus|(?:don'?t|do\s+not)\s+want(?:\s+to)?)\s+"
+    r"(?:(?:aller|partir|travailler|etudier|vivre|m'installer|chercher|interesse\w*\s+par|go|work|study|live)\s+)?"
+    + _ARTICLE + "$")
+_RE_ECARTE_APRES = re.compile(r"\s+ne\s+m'?\s*(?:interesse\w*|attire\w*|tente\w*)\s+(?:pas|plus)\b")
+_RE_NOUBLIE_PAS = re.compile(r"\boublie[rsz]?\s+(?:surtout\s+)?pas\b|\bpas\s+oublier\b|\bwhy\s+not\b")     # « n'oublie pas le Canada », « why not Canada »
+# « oublie la France et le Bénin » : la suite de la liste. Une virgule ne suffit pas quand la phrase repart :
+# « oublie la France, le Canada m'intéresse ».
+_RE_SUITE = re.compile(r"\s*(?:,|/|et|ou|ni|and|or)\s*(?:ni\s+)?" + _ARTICLE)
+_RE_FIN_DE_MEMBRE = re.compile(r"\s*(?:$|[.,;:!?)/]|(?:et|ou|ni|and|or)\b)")
+
+
+def lieux_lus(motif: re.Pattern, plie_: str):
+    """(lieu trouvé, "vise", "ecarte" ou "depart") pour chaque lieu d'un texte déjà plié."""
+    t = _RE_NOUBLIE_PAS.sub(lambda m: "." * len(m.group(0)), plie_)
+    fin = None
+    for m in motif.finditer(t):
+        suite = fin is not None and _RE_SUITE.fullmatch(t[fin:m.start()]) and _RE_FIN_DE_MEMBRE.match(t[m.end():])
+        avant, sens = t[:m.start()], "vise"
+        if _RE_DEPART.search(avant):          # avant l'écart : « je ne suis pas en France » n'écarte pas la France
+            sens = "depart"
+        elif suite or _RE_ECARTE.search(avant) or _RE_ECARTE_APRES.match(t[m.end():]):
+            sens = "ecarte"
+        fin = m.end() if sens == "ecarte" else None
+        yield m, sens
 
 
 def destinations(texte: str) -> list:
-    """Pays VISÉS par une phrase : ceux qu'elle nomme, moins ceux d'où l'on part."""
-    t = plie(texte)
-    out = []
-    for m in _RE_PAYS.finditer(t):
-        if m.group(1) in _AMBIGUS_DANS_UNE_PHRASE or _RE_DEPART.search(t[:m.start()]) \
-                or _RE_ECARTE.search(t[:m.start()]):
-            continue
-        iso = _VERS_ISO[m.group(1)]
-        if iso not in out:
-            out.append(iso)
-    return out
+    """Pays VISÉS par une phrase : ceux qu'elle nomme, moins ceux qu'elle écarte et ceux d'où l'on part."""
+    return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m, sens in lieux_lus(_RE_PAYS, plie(texte))
+                              if sens == "vise" and m.group(1) not in _AMBIGUS_DANS_UNE_PHRASE))
 
 
 def ecartes(texte: str) -> list:
     """Pays nommés pour être ÉCARTÉS : « non, oublie le Maroc »."""
-    t = plie(texte)
-    return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m in _RE_PAYS.finditer(t) if _RE_ECARTE.search(t[:m.start()])))
+    return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m, sens in lieux_lus(_RE_PAYS, plie(texte)) if sens == "ecarte"))
 
 
 def zone_visee(texte: str) -> set:
@@ -401,7 +416,7 @@ def zone_visee(texte: str) -> set:
     t = plie(texte)
     out: set = set()
     for region, isos in _REGIONS.items():
-        if re.search(rf"(?<![a-z]){region}", t):
+        if any(sens == "vise" for _, sens in lieux_lus(re.compile(rf"(?<![a-z]){region}"), t)):
             out |= isos
     return out
 

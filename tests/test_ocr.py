@@ -15,6 +15,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import documents
 import main
 
 
@@ -30,8 +31,8 @@ def _page(texte="Technicienne en maintenance"):
 
 def test_chaque_lecture_a_un_seul_fil_et_une_limite_de_temps(monkeypatch):
     vu = []
-    monkeypatch.setattr(main, "_ocr_available", lambda: True)
-    monkeypatch.setattr(main.pytesseract, "image_to_string", lambda img, **k: vu.append(k) or " texte ")
+    monkeypatch.setattr(documents, "_ocr_available", lambda: True)
+    monkeypatch.setattr(documents.pytesseract, "image_to_string", lambda img, **k: vu.append(k) or " texte ")
     import pymupdf
     pdf = pymupdf.open()
     page = pdf.new_page()
@@ -47,14 +48,14 @@ def test_chaque_lecture_a_un_seul_fil_et_une_limite_de_temps(monkeypatch):
 def test_une_lecture_bloquee_rend_la_main(monkeypatch):
     def _bloque(img, **k):
         raise RuntimeError("Tesseract process timeout")
-    monkeypatch.setattr(main, "_ocr_available", lambda: True)
-    monkeypatch.setattr(main.pytesseract, "image_to_string", _bloque)
+    monkeypatch.setattr(documents, "_ocr_available", lambda: True)
+    monkeypatch.setattr(documents.pytesseract, "image_to_string", _bloque)
     assert main.extract_text_image(_page()) == ""
 
 
 @pytest.mark.skipif(not shutil.which("tesseract"), reason="tesseract absent de cette machine")
 def test_deux_photos_ensemble(monkeypatch):
-    monkeypatch.setattr(main, "OCR_LANG", "eng")
+    monkeypatch.setattr(documents, "OCR_LANG", "eng")
     image, debut = _page(), time.monotonic()
     with ThreadPoolExecutor(2) as ex:
         lus = list(ex.map(lambda _: main.extract_text_image(image), range(2)))
