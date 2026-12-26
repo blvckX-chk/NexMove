@@ -2,6 +2,31 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.91.2 — Le profil ne change jamais sans un « oui »
+
+Décision du Propriétaire, 26/12 : on cherche aussi pour un proche, pour comparer ou par curiosité. Une recherche ne dit donc pas ce
+que la personne veut recevoir chaque matin.
+
+**Le bot cherche, puis demande.** « Je cherche un emploi de comptable au Bénin », chez quelqu'un dont le profil dit « gestion », lance la
+recherche. À la fin : « Je change ton profil ? Tes offres du matin cherchent : emploi · gestion · Bénin. Je passe à : emploi ·
+comptable · Bénin ? Réponds oui ou non. » Jusqu'ici, certaines phrases changeaient le profil sans le dire (« je veux travailler dans
+la couture »), d'autres ne le changeaient jamais. La même règle vaut après « les offres ne correspondent pas ».
+- Pas de question si le profil sert déjà ce métier, si c'est pour un proche, ou pour un simple essai (« et au Canada ? »).
+- La même question ne revient pas dans la semaine, sauf après une plainte.
+- « Oui » ne compte que juste après la question. « Oui mais au Togo » est une correction.
+
+**« Banque à Cotonou » n'est plus un métier.** La ville restait collée au domaine, et le tri ne reconnaissait plus aucun métier. Les
+profils déjà écrits ainsi sont relus correctement. « Je veux travailler en France » ne vise plus le métier « France », ni « un emploi
+pour ma sœur » le métier « ma sœur ».
+
+**Répondre à l'équipe.** Le bot ignorait ce que `/repondre` venait d'envoyer : à « quel métier cherches-tu ? », « comptable au Bénin »
+recevait « dis-moi ce que tu cherches ». Le message entre dans la conversation, et la réponse lance la recherche, même sans IA.
+
+**« À distance » est vraiment retenu.** La v4.91.1 répondait « c'est noté » et n'écrivait rien.
+
+**Ce qui reste.** « Oublie la France » écarte toujours ce pays sans autre question : c'est un ordre, pas une recherche. Sans l'IA, « comptable au
+Bénin » écrit de but en blanc n'est pas compris.
+
 ## v4.91.1 — Des offres du matin qui correspondent, et une plainte qui est entendue
 
 Partie d'un vrai message reçu le 26/12 au matin sur WhatsApp : « Les offres ne correspondent pas ». La personne avait raison.

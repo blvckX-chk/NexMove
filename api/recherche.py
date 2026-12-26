@@ -451,6 +451,18 @@ def _separe(mots_cles: str) -> list:
     return [b.strip() for b in out if b.strip() and b.strip().lower() not in ("tous", "aucun", "aucune", "-")]
 
 
+_BOUT_DE_PHRASE = re.compile(r"(?:\s+(?:à|a|au|aux|en|dans|sur|vers|chez|de|du)|\s+(?:à|a|en)\s+(?:distance|remote|t[ée]l[ée]travail))+(?=\s*(?:[,;/]|$))", re.I)
+
+
+def metier_sans_lieu(texte: str) -> str:
+    """« banque à Cotonou » → « banque ». La ville restait collée au métier : aucun métier reconnu, donc aucun tri."""
+    texte = str(texte or "")
+    propre = so.retire_lieux(texte)
+    if propre == texte.strip():
+        return _BOUT_DE_PHRASE.sub("", texte)
+    return re.sub(r"\s+", " ", _BOUT_DE_PHRASE.sub("", propre)).strip(" ,;/") or texte
+
+
 def metier_et_atouts(profil: dict) -> tuple:
     """(ce que la personne cherche, ce qu'elle sait faire). Le premier choisit les offres, le second les départage.
 
@@ -458,7 +470,7 @@ def metier_et_atouts(profil: dict) -> tuple:
     Une seule règle pour la recherche à la demande et pour les offres du matin : chacune avait la sienne, et toutes deux
     comptaient « Excel » comme un métier. Un chauffeur recevait des postes d'ingénieur mécanique (26/12/2026)."""
     prefs, comp = profil.get("preferences") or {}, profil.get("competences") or {}
-    dits = [] if (ecrit := str(prefs.get("mots_cles") or "").strip()) and ecrit == devinette_du_cv(profil) else _separe(ecrit)
+    dits = [] if (ecrit := str(prefs.get("mots_cles") or "").strip()) and ecrit == devinette_du_cv(profil) else _separe(metier_sans_lieu(ecrit))
     exp, forme = profil.get("experience") or [], profil.get("formation") or []
     poste = str(exp[0].get("poste") or "").strip() if exp and isinstance(exp[0], dict) else ""
     etudes = next((str(f["domaine"]).strip() for f in forme if isinstance(f, dict) and f.get("domaine")), "")

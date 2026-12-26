@@ -222,11 +222,14 @@ def test_repondre_a_lenvoi_du_matin(matin, _sans_ia_ni_recherche, dit, cherche, 
     s = main.session_manager.get(uid)
     s["recherche"]["le"] = (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat()      # elle lit à midi
     msg, s = _parle(s, dit)
+    assert ("Réponds *oui* ou *non*" in msg) == (profil != ("comptable", "Bénin"))
+    assert s["profil"]["preferences"]["mots_cles"] == "comptable" and s["profil"]["preferences"]["pays_cibles"] == "Bénin"
+    if "Réponds *oui*" in msg:
+        _, s = _parle(s, "oui")
     if cherche:
         assert _sans_ia_ni_recherche["recherches"][-1] == cherche
     prefs = s["profil"]["preferences"]
     assert (prefs["mots_cles"], prefs["pays_cibles"]) == profil
-    assert ("C'est noté" in msg) == (profil != ("comptable", "Bénin"))
 
 
 def test_la_premiere_minteresse_apres_lenvoi_du_matin(matin):
@@ -289,8 +292,9 @@ def test_le_message_recu_ce_matin_la(matin, _sans_ia_ni_recherche):  # noqa: F81
     assert "Le bot venait d'écrire" in matin.alertes[0]
     s["recherche"]["le"] = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
     msg, s = _parle(s, "je suis comptable")
-    assert _sans_ia_ni_recherche["recherches"] == ["emploi comptable Bénin"] and "C'est noté" in msg
-    assert s["profil"]["preferences"]["mots_cles"] == "comptable"
+    assert _sans_ia_ni_recherche["recherches"] == ["emploi comptable Bénin"] and "Réponds *oui* ou *non*" in msg
+    msg, s = _parle(s, "oui")
+    assert s["profil"]["preferences"]["mots_cles"] == "comptable" and "C'est noté" in msg
 
 
 def test_chaque_exemple_propose_relance_la_recherche(_sans_ia_ni_recherche):  # noqa: F811
@@ -373,7 +377,9 @@ def test_un_reproche_est_entendu_et_transmis(matin, dit, attendu):
 def test_corriger_ce_que_le_bot_a_retenu_relance(matin, _sans_ia_ni_recherche):  # noqa: F811
     _, s = _parle(_inscrit("22901970281"), "tu ne comprends rien")
     msg, s = _parle(s, "je cherche en logistique")
-    assert _sans_ia_ni_recherche["recherches"] == ["emploi logistique Bénin"] and s["profil"]["preferences"]["mots_cles"] == "logistique"
+    assert _sans_ia_ni_recherche["recherches"] == ["emploi logistique Bénin"]
+    _, s = _parle(s, "oui")
+    assert s["profil"]["preferences"]["mots_cles"] == "logistique"
 
 
 @pytest.mark.parametrize("dit", ["je suis découragée", "j'ai postulé partout et rien", "ça fait six mois que je cherche", "j'ai envoyé 40 CV sans réponse"])

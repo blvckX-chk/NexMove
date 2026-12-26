@@ -61,6 +61,7 @@ class Etat:
     reconversion: bool
     objectif_clarif: bool
     clarif: bool
+    accord_profil: bool            # on vient de demander « je le note dans ton profil ? »
     domaine: bool                  # on attend un domaine pour lancer /mobilite
     cible_lien: bool               # un lien analysé a laissé une cible en session
     codes_admin: bool              # l'admin a une liste de codes vérifiée en session
@@ -91,6 +92,7 @@ class Etat:
             reconversion=bool(s.get("reconv_pending")),
             objectif_clarif=bool(s.get("objectif_clarify_pending")),
             clarif=bool(s.get("clarify_pending")),
+            accord_profil=bool(s.get("profil_propose")),
             domaine=bool(s.get("awaiting_domain")),
             cible_lien=bool(s.get("last_link_cible")),
             codes_admin=bool(s.get("last_codes")),
@@ -187,6 +189,9 @@ CHAINE: tuple[Etape, ...] = (
     Etape("clarif", lambda e: e.clarif and _libre(e) and e.longueur_utile >= 2),
     Etape("domaine_attendu",
           lambda e: e.domaine and _libre(e) and e.longueur_utile >= 2 and not e.sim),
+    # v4.91.2 : « oui » ou « non » à « je passe tes offres du matin à… ? ». La sonde ne répond que si c'est la dernière
+    # chose qu'on a écrite : un « oui » dit plus tard parle d'autre chose.
+    Etape("accord_profil", lambda e: e.accord_profil and _libre(e) and not e.guide_exclusif, "accord_profil"),
     # v3.62 : jamais d'activation à l'aveugle quand plusieurs codes sont collés ou qu'on pose
     # une question à leur sujet. La liste passe donc avant l'activation directe.
     Etape("codes_premium_liste", lambda e: _libre(e) and not e.sim, "codes_premium_liste"),
@@ -266,6 +271,22 @@ def aiguiller(etat: Etat, sonde: Callable[[str], Any], depuis: int = 0,
         if v:
             return Aiguillage(et.nom, i, v)
     return None
+
+
+_RE_OUI = re.compile(r"\W*(?:(?:oui|ouais|ok|okay|yes|d'accord|dac|vas[ -]y|bien\s+sur|volontiers|parfait|exactement|c'est\s+(?:bon|ca)|je\s+veux\s+bien|"
+                     r"(?:tu\s+peux\s+)?(?:change[rsz]?|passe[rsz]?|note[rsz]?|fais)(?:[ -](?:le|les|la|ca))?|stp|svp|s'il\s+te\s+plait|merci)\W*)+", re.I)
+_RE_NON = re.compile(r"\W*(?:(?:non|nn|nan|no|pas\s+(?:maintenant|encore|besoin|la\s+peine)|laisse(?:\s+(?:tomber|comme\s+ca))?|"
+                     r"ne\s+change\s+(?:rien|pas)|change\s+(?:rien|pas)|garde(?:\s+(?:comme\s+ca|l'ancien))?|surtout\s+pas|merci|ca\s+va)\W*)+", re.I)
+
+
+def oui_ou_non(texte: str) -> str:
+    """« oui », « non » ou "" : seulement quand la phrase ne dit RIEN d'autre. « Oui mais au Togo » est une correction."""
+    p = _plie(texte or "").replace("’", "'").strip()
+    if (texte or "").strip()[:1] in ("👍", "✅") and not re.search(r"\w", texte):
+        return "oui"
+    if _RE_NON.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|ca\s+va)\W*", p):
+        return "non"
+    return "oui" if _RE_OUI.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|stp|svp)\W*", p) else ""
 
 
 # ── La suite d'une recherche (v4.74) ────────────────────────────────────────────────────────────

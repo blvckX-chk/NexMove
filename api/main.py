@@ -77,7 +77,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.91.1"
+VERSION         = "4.91.2"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -3813,7 +3813,7 @@ def _extract_switch_domain(t: str) -> str:
     """Extrait le DOMAINE visé dans une phrase de bascule, de façon CONSERVATRICE : le domaine doit
     suivre une PRÉPOSITION claire (dans/en/vers/pour/sur + article) ou « préfère/vise + article »,
     jamais un simple verbe. Évite les faux positifs (« changer de numéro », « parler à un humain »)."""
-    low = (t or "").lower().strip()
+    low = so.retire_lieux(t).lower()         # « un stage en banque à Cotonou » enregistrait « banque à cotonou »
     # On retire d'abord les amorces pour ne pas capter leur « en »/« à ».
     low = re.sub(r"\b(en fait|finalement|du coup|maintenant|en vrai|au final|bon|alors|eh bien)\b", " ", low)
     art = r"(?:le\s+|la\s+|les\s+|l'|du\s+|de\s+la\s+|des\s+|de\s+l'|d'|un\s+|une\s+)?"
@@ -3833,7 +3833,8 @@ def _extract_switch_domain(t: str) -> str:
         return ""
     # Coupe aux mots d'arrêt et nettoie.
     dom = re.split(r"\b(et|ou|mais|car|parce|pour|afin|si|comme|avec|dans|en|au|aux|maintenant|stp|svp|merci|please)\b",
-                   dom.strip())[0].strip(" -'")
+                   dom.strip())[0]
+    dom = rc.metier_sans_lieu(re.sub(r"\s+", " ", dom)).strip(" -'")
     first = dom.split()[0] if dom.split() else ""
     if len(dom) < 3 or dom in _OBJ_TRAVAIL or dom in _OBJ_ETUDE or dom in _OBJ_REMOTE:
         return ""
@@ -3845,8 +3846,8 @@ def _extract_switch_domain(t: str) -> str:
 def _detect_target_switch(session: dict, t: str):
     """Détecte un changement EXPLICITE de cible (domaine) chez un utilisateur onboardé.
     Renvoie {"objectif","domaine"} si le domaine visé change vraiment, sinon None."""
-    if not session.get("onboarding_complete"):
-        return None
+    if not session.get("onboarding_complete") or _pour_un_tiers(t):
+        return None                          # « un emploi de comptable pour ma sœur » visait le métier « ma sœur »
     low = (t or "").lower()
     if len(low) < 6 or len(low) > 200 or not any(c in low for c in _RETARGET_CUES):
         return None
@@ -6008,6 +6009,7 @@ _AIGUILLAGES = {
     "reconversion": _ai_reconversion,
     "objectif_clarif": _ai_objectif_clarif,
     "clarif": _ai_clarif,
+    "accord_profil": lambda *a: _ai_accord_profil(*a),             # définie plus bas
     "domaine_attendu": _ai_domaine_attendu,
     "codes_premium_liste": _ai_codes_premium_liste,
     "code_premium": _ai_code_premium,
@@ -6052,6 +6054,7 @@ def _sonde_routage(session: dict, t: str, low: str):
         "admin_commande": lambda: _admin_nl_route(low, t),
         "version": lambda: _is_version_query(low),
         "createur": lambda: _is_creator_query(low),
+        "accord_profil": lambda: _accord_profil(session, t),
         "codes_premium_liste": lambda: _codes()[0] if _codes()[1] == "liste" else [],
         "code_premium": lambda: _codes()[0] if _codes()[1] == "un" else [],
         "recruteur": lambda: _recruteur_indice(t),
@@ -6768,29 +6771,95 @@ def _reprise_recherche(session: dict, t: str) -> dict:
     return lire(faits, t, _pour_un_tiers(t))
 
 
+# ── Changer le profil : jamais sans un « oui » (v4.91.2) ─────────────────────────────────
+# Décision du Propriétaire du 26/12/2026 : on cherche aussi pour un proche, pour comparer, par curiosité. Le bot lance la
+# recherche demandée, et demande avant de toucher à ce que la personne vise.
 _CORRIGE = re.compile(r"^\W*(?:non|plut[oô]t|pas\b|en\s+fait|finalement|je\s+(?:cherche|veux|voudrais|pr[ée]f[èe]re|suis|vise))", re.I)
 
 
-def _retenir_la_correction(session: dict, t: str, faits: dict) -> str:
-    """Quelqu'un corrige ses offres : le profil suit, sinon les mêmes reviennent demain matin. Rend la phrase qui le dit.
-
-    Seulement après une plainte, ou une correction des offres du matin : « et au Canada ? » explore, et ne change pas ce
-    que la personne vise. Jamais pour quelqu'un d'autre."""
-    r = session.get("recherche") or {}
-    if not session.get("onboarding_complete") or faits.get("tiers") or not (
-            r.get("suite") == "plainte" or r.get("suite") == "matin" and _CORRIGE.search(t)):
-        return ""
-    avant, prefs = r.get("faits") or {}, (session.setdefault("profil", {})).setdefault("preferences", {})
-    if (dom := faits.get("domaine")) and dom != avant.get("domaine"):
-        _viser_un_autre_domaine(session, dom)
-    if faits.get("pays") and faits["pays"] != avant.get("pays"):
-        prefs["pays_cibles"] = ", ".join(so.nom_pays(x) for x in faits["pays"])
+def _ce_qui_change(session: dict, t: str, faits: dict, precis: bool) -> dict:
+    """Les préférences que cette demande changerait. On ne garde que ce qui est DIT dans la phrase : le pays ajouté par
+    la recherche faute de mieux n'a été demandé par personne. `precis` : la personne corrige ses offres, chaque mot compte."""
+    profil, neuf = session.get("profil") or {}, {}
+    prefs, actuel, dits = profil.get("preferences") or {}, _faits_du_profil(session), accueil.lire(t)
+    if dom := str(faits.get("domaine") or ""):
+        metier = rc.metier_et_atouts(profil)[0]
+        # Déjà servi le matin ? On pose la question au tri lui-même : un poste qui s'appellerait ainsi passerait-il ?
+        servi = so.plie(dom) == so.plie(", ".join(metier)) if precis else (
+            metier and pertinence.classe([{"titre": dom, "type": "emploi"}], metier, voisins=False))
+        if not servi:
+            neuf["mots_cles"] = dom
+    nommes = so.pays_dans(t, phrase=False)
+    if (pays := [x for x in faits.get("pays") or [] if x in nommes]) and set(pays) != set(actuel["pays"]):
+        neuf["pays_cibles"] = ", ".join(so.nom_pays(x) for x in pays)
     but = {"emploi": "travailler", "stage": "stage", "bourse": "bourse", "étudier": "étudier"}.get(faits.get("objectif"))
-    if but and faits["objectif"] != avant.get("objectif"):
-        prefs["objectif"] = but
-    if faits.get("debutant"):
-        prefs["niveau"] = "débutant"
-    return f"✅ *C'est noté, pour les offres du matin aussi*\u00a0: {_md_clean(accueil.en_bref(faits, _accueil_pays_connu(session)))}.\n\n"
+    if but and dits.get("objectif") and faits["objectif"] != actuel["objectif"]:
+        neuf["objectif"] = but
+    if dits.get("distance") and not _is_remote_profil(prefs, ""):
+        neuf["type_emploi"] = "télétravail"
+    if precis and faits.get("debutant") and prefs.get("niveau") != "débutant":
+        neuf["niveau"] = "débutant"
+    return neuf
+
+
+def _vise_en_bref(session: dict, neuf: Optional[dict] = None) -> str:
+    """« emploi · comptable · Bénin », avec les changements proposés."""
+    profil = session.get("profil") or {}
+    prefs = {**(profil.get("preferences") or {}), **(neuf or {})}
+    faits = _faits_du_profil({**session, "profil": {**profil, "preferences": prefs}})
+    bouts = [accueil.en_bref(faits, _accueil_pays_connu(session)), "à distance" if _is_remote_profil(prefs, "") else "",
+             "débutant" if (neuf or {}).get("niveau") == "débutant" else ""]
+    return _md_clean(" · ".join(b for b in bouts if b))
+
+
+def _demander_avant_de_changer(session: dict, t: str, faits: dict, msg: str, suite: str = "", explore: bool = False) -> str:
+    """Ajoute à la réponse la question « je le note dans ton profil ? », quand la demande s'en écarte.
+
+    `explore` : « et au Canada ? » change un point de la recherche d'avant, pas ce que la personne vise. On ne redemande
+    pas la même chose dans la semaine, sauf si elle vient de se plaindre de ses offres : sinon, chaque curiosité coûte
+    une question."""
+    if not session.get("onboarding_complete") or faits.get("tiers") or _pour_un_tiers(t) or _occupe(session):
+        return msg
+    neuf = _ce_qui_change(session, t, faits, precis=bool(suite))
+    if not neuf or (explore and not suite and "mots_cles" not in neuf):
+        return msg
+    cle, ici = so.plie("|".join(f"{k}={neuf[k]}" for k in sorted(neuf))), datetime.now(timezone.utc)
+    recentes = {k: v for k, v in (session.get("profil_demandes") or {}).items() if v > (ici - timedelta(days=7)).isoformat()}
+    if cle in recentes and not suite:
+        return msg
+    session["profil_demandes"] = dict(list({**recentes, cle: ici.isoformat()}.items())[-10:])
+    quoi = "Tes offres du matin cherchent" if _accepte_offres(session) else "Ton profil cherche"
+    question = (f"📌 *Je change ton profil\u00a0?*\n{quoi}\u00a0: {_vise_en_bref(session) or 'rien de précis'}.\n"
+                f"Je passe à\u00a0: *{_vise_en_bref(session, neuf)}*\u00a0? Réponds *oui* ou *non*.")
+    session["profil_propose"] = {"prefs": neuf, "question": question[:60]}
+    msg = f"{msg}\n\n{question}"
+    fil = session.get("historique") or []
+    if fil and fil[-1].get("role") == "assistant":       # le conseiller, et le « oui » d'après, doivent voir la question
+        fil[-1] = {**fil[-1], "content": f"{fil[-1].get('content') or ''}\n\n{question}"}
+    return msg
+
+
+def _accord_profil(session: dict, t: str) -> str:
+    dernier = next((str(h.get("content") or "") for h in reversed(session.get("historique") or []) if h.get("role") == "assistant"), "")
+    return rt.oui_ou_non(t) if session["profil_propose"]["question"] in dernier else ""
+
+
+async def _ai_accord_profil(session: dict, t: str, low: str, now: str, valeur):
+    neuf = session.pop("profil_propose")["prefs"]
+    quoi = "Tes offres du matin" if _accepte_offres(session) else "Ton profil"
+    if valeur == "non":
+        msg = f"👍 *D'accord, je ne change rien.* {quoi}\u00a0: {_vise_en_bref(session)}."
+    else:
+        prefs = session.setdefault("profil", {}).setdefault("preferences", {})
+        prefs.update({k: v for k, v in neuf.items() if k != "mots_cles"})
+        if neuf.get("mots_cles"):
+            _viser_un_autre_domaine(session, neuf["mots_cles"])
+        _sauver_profil(session)
+        msg = f"✅ *C'est noté.* {quoi}\u00a0: *{_vise_en_bref(session, neuf)}*."
+        if neuf.get("mots_cles") and (q := _reconv_ask_if_needed(session, f"/mobilite {neuf['mots_cles']}")):
+            msg += "\n\n" + q
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
 
 def _viser_un_autre_domaine(session: dict, dom: str) -> None:
@@ -6874,10 +6943,12 @@ async def _ap_reprise_recherche(session: dict, t: str, low: str, now: str, valeu
     cmd = accueil.phrase_de_recherche(valeur, _accueil_pays_connu(session))
     if not cmd:
         return None
-    retenu = _retenir_la_correction(session, t, valeur)
+    # « Et au Canada ? », en réponse aux offres du matin, explore ; « non, au Canada » les corrige.
+    suite = (session.get("recherche") or {}).get("suite") or ""
+    suite = suite if suite == "plainte" or _CORRIGE.search(t) else ""
     if session.get("onboarding_complete"):
         msg, session = await process_text_message(session, cmd)
-        msg = retenu + msg
+        msg = _demander_avant_de_changer(session, t, valeur, msg, suite, explore=True)
     else:
         a = _accueil(session)
         a.pop("en_attente", None)
@@ -7157,33 +7228,18 @@ async def _ap_changement_cible(session: dict, t: str, low: str, now: str, valeur
     _sw = _detect_target_switch(session, t)
     if not _sw:
         return None
-    profil = session.get("profil", {}) or {}
-    prefs = profil.get("preferences", {}) or {}
-    dom = _sw["domaine"]
-    if _sw["objectif"] in ("travailler", "étudier", "bourse", "télétravail", "tous"):
-        prefs["objectif"] = _sw["objectif"]
-    profil["preferences"] = prefs
-    session["profil"] = profil
-    _viser_un_autre_domaine(session, dom)
-    # Cohérence CONTINUE (v3.73) : nouvelle cible -> on ré-évalue objectif↔aspiration (corrige/flag).
-    try:
-        _reconcile_objectif(session)
-    except Exception as e:
-        logger.warning(f"[coherence] switch: {e}")
-    _push(session, "user", t)
-    ack = f"👍 Ok, je recentre ta recherche sur *{_md_clean(dom)}*."
+    prefs, dom = (session.get("profil") or {}).get("preferences") or {}, _sw["domaine"]
+    ack = f"👍 Ok, je cherche du côté de\u00a0: *{_md_clean(dom)}*."
     # « je cherche un stage en droit au Togo » ne cherchait que « droit » : le stage et le Togo étaient dits, et perdus.
     dits = accueil.lire(t)
-    cible = accueil.phrase_de_recherche({"objectif": _objectif_cle(prefs.get("objectif")) or "emploi", **dits, "domaine": dom}) \
+    but = _objectif_cle(_sw["objectif"]) or _objectif_cle(prefs.get("objectif")) or "emploi"
+    faits = {"objectif": but, **dits, "domaine": dom}
+    cible = accueil.phrase_de_recherche(faits) \
         if dits.get("objectif") or dits.get("pays") or dits.get("zone") or dits.get("distance") else ""
     if not cible.startswith("/mobilite"):
         cible = f"/mobilite {dom}"
-    _rq = _reconv_ask_if_needed(session, cible)
-    if _rq:
-        _push(session, "assistant", ack + "\n\n" + _rq); session["derniere_activite"] = now
-        return ack + "\n\n" + _rq, session
     _msg, session = await process_text_message(session, cible)
-    out = (ack + "\n\n" + (_msg or "")).strip()
+    out = _demander_avant_de_changer(session, t, faits, (ack + "\n\n" + (_msg or "")).strip())
     session["derniere_activite"] = now
     return out, session
 
@@ -7273,7 +7329,14 @@ async def _ap_mots_cles(session: dict, t: str, low: str, now: str, valeur):
     cmd = _free_text_to_command(low, t)
     if not cmd or (cmd == "/offres" and _prix_du_sujet_en_cours(session, low)):
         return None
-    return await process_text_message(session, cmd)
+    return await _chercher_puis_demander(session, t, cmd)
+
+
+async def _chercher_puis_demander(session: dict, t: str, cmd: str):
+    msg, session = await process_text_message(session, cmd)
+    if cmd.split()[0] in ("/mobilite", "/veille"):
+        msg = _demander_avant_de_changer(session, t, accueil.lire(t), msg)
+    return msg, session
 
 async def _ap_commande_inconnue(session: dict, t: str, low: str, now: str, valeur):
     msg = _commande_inconnue(t, session)
@@ -7319,7 +7382,7 @@ JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"act
     if action in _VALID_INTENTS:
         arg = str(r.get("argument", "") or "").strip()
         session["relance_suite"] = 0   # on avance : le compteur de relances repart de zéro
-        msg1, session = await process_text_message(session, "/" + action + ((" " + arg) if arg else ""))
+        msg1, session = await _chercher_puis_demander(session, t, "/" + action + ((" " + arg) if arg else ""))
         # Boucle d'agent (bornée à 2 pas) : une 2e action « advice » enchaînée si demandée.
         then = r.get("then") if isinstance(r.get("then"), dict) else {}
         act2 = str(then.get("action", "") or "").strip().lower().lstrip("/")
@@ -8693,6 +8756,18 @@ async def _cmd_journal_contacts(session: dict, t: str, low: str, now: str) -> Op
     return msg, session
 
 
+_DE_LEQUIPE = "💬 *Message de l'équipe NexMove*"
+_PARLE_DE_RECHERCHE = re.compile(r"\b(?:m[ée]tiers?|domaines?|secteurs?|travailler|emplois?|stages?|bourses?|offres?|recherche\w*|cherche[sz]?|vis(?:es|ez))\b", re.I)
+
+
+def _retenir_message_equipe(s: dict, texte: str) -> None:
+    """Le bot ignorait ce que l'équipe venait d'écrire : à « quel métier cherches-tu ? », « comptable au Bénin » recevait
+    « dis-moi ce que tu cherches ». Il garde le message dans le fil, et une question sur la recherche attend sa réponse."""
+    _push(s, "assistant", texte)
+    if "?" in texte and _PARLE_DE_RECHERCHE.search(texte):
+        _ouvrir_reprise(s, _faits_du_profil(s), texte, "plainte")
+
+
 async def _cmd_repondre(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     # Répondre directement à un utilisateur (suite à un /bug ou /contact) · RÉSERVÉ à l'admin.
     if not _is_admin(session):
@@ -8716,7 +8791,10 @@ async def _cmd_repondre(session: dict, t: str, low: str, now: str) -> Optional[t
         return msg, session
     suite = "rate"
     try:
-        suite = await _faire_savoir(cible_uid, f"💬 *Message de l'équipe NexMove*\n\n{reponse}", courante=session)
+        texte = f"{_DE_LEQUIPE}\n\n{reponse}"
+        suite = await _faire_savoir(cible_uid, texte, courante=session)
+        if suite == "envoye":
+            await _maj_session(cible_uid, lambda x: _retenir_message_equipe(x, texte), courante=session)
     except Exception as e:
         logger.warning(f"[repondre] {e}")
     qui = f"@{_md_clean(str(dest.get('username') or 'x'))} (`{_md_clean(cible_uid)}`)"
@@ -12152,6 +12230,9 @@ async def _au_retour(user_id, recu: str) -> None:
     if textes and not await deliver_text(s, "📬 *Pendant ton absence*\n\n" + "\n\n━━━━━━━━━━━━━━━━━━\n\n".join(textes)):
         return
     opp_store.mark_notified(ids)
+    for x in textes:
+        if x.startswith(_DE_LEQUIPE):
+            _retenir_message_equipe(s, x)
     if offres:
         _offres_envoyees(s, offres, montrees)
     for cid, _uid, palier, _texte in rappels:

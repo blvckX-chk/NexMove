@@ -177,7 +177,9 @@ def test_scn_reciblage_en_conversation(monkeypatch):
     monkeypatch.setattr(main, "_quota_bump", lambda s, f: None)
     s = _sess(profil={"preferences": {"objectif": "travailler", "mots_cles": "comptabilité"}})
     msg, s = _run(main.process_text_message(s, "finalement je préfère le marketing"))
-    assert s["profil"]["preferences"]["mots_cles"] == "marketing" and "recentre" in msg.lower()
+    assert "offres marketing" in msg and s["profil"]["preferences"]["mots_cles"] == "comptabilité"      # demandé, pas décidé
+    _, s = _run(main.process_text_message(s, "oui"))
+    assert s["profil"]["preferences"]["mots_cles"] == "marketing"
 
 
 # ── Scénario 15 : message vide / emoji seul → réponse propre, pas de crash ──

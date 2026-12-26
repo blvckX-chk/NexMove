@@ -3789,8 +3789,8 @@ def test_active_switch_sans_cv_relance_recherche(monkeypatch):
     s = {"user_id": "sw1", "etape": "ACTIF", "onboarding_complete": True, "historique": [],
          "profil": {"preferences": {"objectif": "travailler", "mots_cles": "comptabilité"}}}
     msg, s = _run(main.process_text_message(s, "finalement je préfère le marketing"))
-    assert s["profil"]["preferences"]["mots_cles"] == "marketing"   # profil mis à jour
-    assert seen["osint"] == 1 and "recentre" in msg.lower()          # recherche relancée + accusé
+    assert s["profil"]["preferences"]["mots_cles"] == "comptabilité"   # le profil attend un « oui » (v4.91.2)
+    assert seen["osint"] == 1 and "Je change ton profil" in msg        # recherche relancée + question
 
 def test_active_switch_reconversion_pose_la_question(monkeypatch):
     seen = {"osint": 0}
@@ -3803,9 +3803,10 @@ def test_active_switch_reconversion_pose_la_question(monkeypatch):
          "profil": {"formation": [{"domaine": "Informatique"}], "competences": {"techniques": ["Python"]},
                     "preferences": {"objectif": "travailler", "mots_cles": "développement"}}}
     msg, s = _run(main.process_text_message(s, "en fait je veux travailler dans la finance"))
+    assert s["profil"]["preferences"]["mots_cles"] == "développement" and seen["osint"] == 1
+    msg, s = _run(main.process_text_message(s, "oui"))
     assert s["profil"]["preferences"]["mots_cles"] == "finance"
-    assert s.get("reconv_pending") is True and seen["osint"] == 0   # on clarifie avant de chercher
-    assert "reconversion" in msg.lower() and "recentre" in msg.lower()
+    assert s.get("reconv_pending") is True and "reconversion" in msg.lower()      # la question vient une fois le changement voulu
 
 def test_reconversion_detectee_par_mot_explicite():
     # Même si les domaines se recoupent, un « je me reconvertis » explicite suffit.
