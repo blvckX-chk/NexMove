@@ -142,7 +142,8 @@ quotas — mais pas le reste : la vigilance reste nécessaire.
 
 ## 4. Ce qu'on écrit
 
-**Du français, tutoiement, voix active.** Le bot tutoie partout, sans exception.
+**Du français, tutoiement, voix active.** Le bot tutoie par défaut et vouvoie qui le vouvoie. On écrit
+toujours au « tu » : `api/forme.py` convertit à l'envoi (v4.97).
 
 **Les commentaires disent *pourquoi*, pas *quoi*.** Un commentaire utile explique la décision
 ou nomme l'incident qui l'a causée. Le code dit déjà ce qu'il fait.

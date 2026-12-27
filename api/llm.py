@@ -13,6 +13,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 
 import fond
+import forme
 import garde
 from http_client import http
 from db import cache
@@ -334,7 +335,7 @@ async def _llm_gemini(prov, model, system_prompt, user_prompt, temperature, max_
 async def _appeler(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode) -> str:
     """Le passage obligé de tout appel de texte, l'extraction du profil comprise : la consigne de sécurité est posée ici."""
     appel = _llm_gemini if prov["api"] == "gemini" else _llm_openai
-    return await appel(prov, model, garde.CONSIGNE + garde.sans_invisibles(system_prompt), garde.sans_invisibles(user_prompt),
+    return await appel(prov, model, garde.CONSIGNE + garde.sans_invisibles(forme.accorder(system_prompt)), garde.sans_invisibles(user_prompt),
                        temperature, max_tokens, json_mode)
 
 
@@ -352,7 +353,7 @@ async def _lire(quoi: str, modeles: tuple, consigne: str, octets: bytes, mime: s
     parts = [{"text": garde.sans_invisibles(dit) or "Voici le fichier."}, {"inline_data": {"mime_type": mime, "data": base64.b64encode(octets).decode()}}]
     for model in dict.fromkeys(modeles):
         try:
-            lu = await _gemini(model, parts, max_tokens, temperature, json_mode, systeme=garde.CONSIGNE + consigne)
+            lu = await _gemini(model, parts, max_tokens, temperature, json_mode, systeme=garde.CONSIGNE + forme.accorder(consigne))
         except _LLMBloque as b:
             logger.error(f"[{quoi}] {b}")
             _signaler(b.nom, b.code, b.detail)
@@ -883,7 +884,7 @@ async def _vision_tchavi(img_bytes: bytes, mime: str, question: str) -> str:
         return ""
     data_uri = f"data:{mime};base64,{base64.b64encode(img_bytes).decode()}"
     payload = {"model": TCHAVI_VISION_MODEL,
-               "messages": [{"role": "system", "content": garde.CONSIGNE + _VISION_SYSTEM},
+               "messages": [{"role": "system", "content": garde.CONSIGNE + forme.accorder(_VISION_SYSTEM)},
                             {"role": "user", "content": [
                                 {"type": "text", "text": garde.sans_invisibles(question or "Analyse cette image.")[:500]},
                                 {"type": "image_url", "image_url": {"url": data_uri}}]}],

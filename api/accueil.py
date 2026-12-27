@@ -731,12 +731,27 @@ def reponse_a_un_reproche(genre: str, bref: str) -> str:
             "*Qu'est-ce qui t'a le plus gêné\u00a0?* Une phrase suffit, je reprends de là." + su)
 
 
-def reponse_au_decouragement(bref: str) -> str:
-    return ("💛 *Chercher longtemps sans réponse, c'est dur. Et ça ne dit rien de ta valeur.*\n\n"
-            "On reprend par une seule chose, à toi de choisir\u00a0:\n"
-            "• *ton CV*\u00a0: envoie-le, et on le relit ensemble\n"
-            + (f"• *tes offres*\u00a0: je cherche «\u00a0{bref}\u00a0». Dis-moi ce qu'il faut changer" if bref else
-               "• *tes offres*\u00a0: dis-moi un métier et un pays, et je cherche"))
+# Une phrase qui dit qu'on a compris la cause, puis une seule question ou un seul pas. Ni leçon, ni promesse.
+_COURAGE = {
+    "examen": "💛 *Rater un examen, ça fait mal. Et ça ne ferme pas la suite.*\n\nTu veux *le repasser*, ou voir *ce que tu peux faire dès maintenant* sans lui ?",
+    "etudes": "💛 *Avant de décider, dis-moi ce qui pèse le plus* : l'argent, les résultats, ou l'envie ?\n\nLa réponse n'est pas la même dans les trois cas, et il existe souvent autre chose qu'arrêter.",
+    "depart": "💛 *Renoncer à un projet, ça coûte.* Qu'est-ce qui t'a arrêté : l'argent, un refus, ou les papiers ?\n\nDis-le-moi, et on regarde s'il reste un chemin, ou un autre projet qui te va mieux.",
+}
+_COURAGE_DEBUT = {
+    "refus": "💛 *Un refus, ça fait mal, surtout quand on ne sait pas pourquoi.*",
+    "doute": "💛 *Ce que tu ressens là, ce n'est pas ce que tu vaux.* On ne règle pas tout ce soir, on fait un pas.",
+    "silence": "💛 *Envoyer et n'avoir aucune réponse, c'est usant. Et ça ne dit rien de ta valeur.*",
+}
+
+
+def reponse_au_decouragement(bref: str, genre: str = "") -> str:
+    if genre in _COURAGE:
+        return _COURAGE[genre]
+    return (_COURAGE_DEBUT.get(genre, "💛 *Chercher longtemps sans réponse, c'est dur. Et ça ne dit rien de ta valeur.*") + "\n\n"
+            "On reprend par une seule chose, à toi de choisir :\n"
+            "• *ton CV* : envoie-le, et on le relit ensemble\n"
+            + (f"• *tes offres* : je cherche « {bref} ». Dis-moi ce qu'il faut changer" if bref else
+               "• *tes offres* : dis-moi un métier et un pays, et je cherche"))
 
 
 def phrase_de_recherche(faits: dict, ici: str = "") -> str:

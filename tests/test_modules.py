@@ -20,6 +20,7 @@ SORTIS = {                                     # module : les autres modules du 
     "dates": set(),
     "texte": set(),
     "garde": {"sources_officielles"},
+    "forme": set(),
     "portes": set(),
     "memoire": {"langage", "orientation", "sources_officielles", "texte"},
     "lecture_cv": {"garde", "texte"},

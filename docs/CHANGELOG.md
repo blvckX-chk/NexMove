@@ -2,6 +2,32 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.97 — Tu ou vous, comme la personne, et une réponse juste quand ça va mal
+
+- **Qui vouvoie est vouvoyé.** « Pouvez-vous m'aider ? » recevait « envoie ton CV ». Le bot suit maintenant la personne : réponses, menus, boutons,
+  offres du matin, légendes des fichiers, réponses d'IA. Il tutoie toujours par défaut.
+- **On peut le demander** : « vouvoyez-moi », « arrête de me tutoyer », « tu peux me tutoyer ». Ce qui est demandé tient, quoi que la personne écrive
+  ensuite. « Que sais-tu de moi ? » dit la forme retenue.
+- **Les textes ne sont écrits qu'une fois**, au « tu ». `api/forme.py` les convertit à l'envoi avec des verbes connus d'avance. S'il manque un verbe, le
+  message part entier au « tu » : jamais « vous cherches ».
+- **Une réponse d'entretien simulé ne change rien** : « je vous remercie » s'adresse au jury.
+- **Les vocaux de Messenger sont lus.** Ils recevaient « je ne sais pas lire ce type de message ». Le format se lit dans les octets du fichier.
+- **Qui s'est fait arnaquer reçoit quoi faire maintenant** : ne plus payer, appeler son opérateur, garder les preuves, porter plainte (formulaire et
+  téléphone du CNIN, relevés sur cnin.bj le 27/12/2026). Il recevait « dis-moi ce que tu cherches », la procédure du Canada, ou une leçon.
+- **Le découragement a plusieurs causes**, et chacune sa réponse courte : examen raté, refus, silence des recruteurs, études qu'on veut arrêter, projet
+  abandonné, doute, fatigue. « J'ai envoyé 50 CV et aucune réponse » recevait une demande de capture d'écran.
+- **Une insulte reçoit une excuse et une question**, une fois, sans se défendre.
+- **Le reste va au conseiller, prévenu.** Une phrase qui porte peut-être une peine ajoute une consigne à l'invite : répondre d'abord à la personne, en trois
+  phrases. Sans IA, la réponse de secours dit qu'on l'a lue et demande ce qui s'est passé.
+
+Mesuré sans IA, sur des phrases écrites après le code et lues une seule fois avant correction. Ton : 2 bien reçues sur 20, puis 6 sur 15, 4 sur 13, et
+3 sur 6 pour l'arnaque. Forme : 14 sur 18. Les règles ne connaissent que leurs mots, d'où la consigne donnée au conseiller. Aucune phrase des
+autres jeux n'est prise pour une arnaque subie. 62 recherches identiques.
+
+Pas essayé : de vrais vocaux Messenger. Meta ne dit pas leur format, et la documentation de Gemini ne cite pas le MP4 parmi les formats acceptés. Si la
+transcription échoue, le bot le dit et propose d'écrire. Le ton du vrai modèle n'a pas été mesuré non plus. Pas encore compris sans IA : « mon argent est
+parti, le site a fermé ».
+
 ## v4.96 — « Que sais-tu de moi ? », « oublie ça »
 
 - **Tout ce qui est retenu se montre.** « Que sais-tu de moi ? » recevait une phrase toute faite sans IA, et une réponse au hasard avec. Le bot

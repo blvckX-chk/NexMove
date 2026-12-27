@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.96"
+VERSION = "4.97"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -421,7 +421,7 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 # appelés par main : ils sont RÉ-EXPORTÉS (voir la note sur les imports, en tête de fichier).
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
-    _mime_for, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
+    _mime_for, type_audio, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
     _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_expediteur, wa_statut, wa_usage,
     fb_text, fb_menu, fb_document, tg_get_file, FICHIER_MAX, GRAPH, GRAPH_FIN, WA_PAIEMENT,
 )
@@ -434,6 +434,7 @@ import routage as rt          # ordre de la chaîne d'aiguillage du texte libre 
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
 import employeurs as emp       # offres prises chez l'employeur, annonces transmises (module pur)
 import pertinence             # classement du pool pour une personne (module pur)
+import forme                  # tu ou vous, comme la personne (module pur)
 import garde                  # textes piégés et réponses d'IA relues
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
@@ -586,7 +587,7 @@ async def _envoyer_a_tous(cibles: list, texte: str) -> tuple[int, int]:
     partis = 0
     for g in cibles:
         try:
-            partis += bool(await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"]}, texte))
+            partis += bool(await deliver_text({"channel": g["channel"], "chat_id": g["chat_id"], "forme": g.get("forme")}, texte))
         except Exception as e:
             logger.warning(f"[diffusion] envoi : {e}")
         await asyncio.sleep(0.05)
@@ -809,54 +810,6 @@ def _relance_en_boucle(message: str, session: dict) -> bool:
         return False
     session["relance_suite"] = int(session.get("relance_suite") or 0) + 1
     return session["relance_suite"] >= 2
-
-
-_VOUS_RE = re.compile(r"\b(vous|votre|vos|v[ôo]tres?)\b", re.I)
-
-# Conversions sûres, vérifiées une à une. Tout ce qui n'est pas ici n'est PAS converti :
-# un vouvoiement résiduel se lit comme un ton un peu formel, une conjugaison ratée se lit
-# comme une faute. Entre les deux, le choix est vite fait.
-_TUTOIE_REGLES = [
-    (r"\bvous\s+pourrez\b", "tu pourras"), (r"\bvous\s+pouvez\b", "tu peux"),
-    (r"\bvous\s+devez\b", "tu dois"), (r"\bvous\s+devrez\b", "tu devras"),
-    (r"\bvous\s+avez\b", "tu as"), (r"\bvous\s+aurez\b", "tu auras"),
-    (r"\bvous\s+[êe]tes\b", "tu es"), (r"\bvous\s+serez\b", "tu seras"),
-    (r"\bvous\s+souhaitez\b", "tu souhaites"), (r"\bvous\s+voulez\b", "tu veux"),
-    (r"\bvous\s+visez\b", "tu vises"), (r"\bvous\s+cherchez\b", "tu cherches"),
-    (r"\bvous\s+permettra\b", "te permettra"), (r"\bvous\s+permettront\b", "te permettront"),
-    (r"\bvous\s+d[ée]marquer\b", "te démarquer"), (r"\bvous\s+former\b", "te former"),
-    (r"\bvous\s+lancer\b", "te lancer"), (r"\bvous\s+orienter\b", "t'orienter"),
-    (r"\bcommencez\b", "commence"), (r"\bprivil[ée]giez\b", "privilégie"),
-    (r"\bvisez\b", "vise"), (r"\bchoisissez\b", "choisis"), (r"\bpensez\b", "pense"),
-    (r"\bn'h[ée]sitez\s+pas\b", "n'hésite pas"), (r"\bgardez\b", "garde"),
-    (r"\bvotre\s+cv\b", "ton CV"), (r"\bvotre\s+profil\b", "ton profil"),
-    (r"\bvotre\s+parcours\b", "ton parcours"), (r"\bvotre\s+expertise\b", "ton expertise"),
-    (r"\bvotre\s+niveau\b", "ton niveau"), (r"\bvotre\s+dossier\b", "ton dossier"),
-    (r"\bvotre\s+candidature\b", "ta candidature"), (r"\bvotre\s+formation\b", "ta formation"),
-    (r"\bvos\s+(comp[ée]tences|chances|options|atouts|acquis|projets)\b", r"tes \1"),
-]
-
-
-def _tutoie(texte: str) -> str:
-    """Passe un texte au tutoiement — mais seulement si la conversion est COMPLÈTE.
-
-    Le bot tutoie partout ; une invite demandait déjà le tutoiement, mais une invite n'est
-    pas un garde-fou (constaté : « Commencez par… pour enrichir votre CV »). On convertit
-    donc dans le code, avec une liste de règles vérifiées. S'il reste du vouvoiement après
-    coup, on rend le texte D'ORIGINE : un ton formel se pardonne, une conjugaison cassée non.
-    """
-    t = texte or ""
-    if not _VOUS_RE.search(t):
-        return t
-    out = t
-    for motif, rempl in _TUTOIE_REGLES:
-        out = re.sub(motif, rempl, out, flags=re.I)
-    if _VOUS_RE.search(out):
-        logger.info("[ton] vouvoiement non converti, texte laissé tel quel")
-        return t
-    if t[:1].isupper() and out[:1].islower():
-        out = out[0].upper() + out[1:]      # « Commencez » ne doit pas devenir « commence »
-    return out
 
 
 # ── Retour dit en français ────────────────────────────────────────────────────────────────
@@ -1343,7 +1296,8 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
             continue
         seen.add(key)
         out.append({"user_id": s.get("user_id"), "chat_id": str(chat_id),
-                    "channel": canal, "username": s.get("username", ""), "joignable": _fenetre_ouverte(s)})
+                    "channel": canal, "username": s.get("username", ""), "joignable": _fenetre_ouverte(s),
+                    "forme": s.get("forme")})
     return out
 
 def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
@@ -1372,7 +1326,8 @@ def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
             continue
         seen.add(key)
         out.append({"user_id": s.get("user_id"), "chat_id": str(chat_id),
-                    "channel": canal, "username": s.get("username", ""), "joignable": _fenetre_ouverte(s)})
+                    "channel": canal, "username": s.get("username", ""), "joignable": _fenetre_ouverte(s),
+                    "forme": s.get("forme")})
     return out
 
 def _parse_broadcast_args(arg: str) -> tuple[dict, str, bool, bool]:
@@ -4194,7 +4149,7 @@ async def _simulation_start(session: dict, arg: str) -> tuple[str, dict]:
     r = await _sim_llm(session, "")
     q = (r.get("question") or "").strip() or _sim_fallback_q(session)
     session["sim_history"] = [{"q": q}]
-    msg = (f"🎤 *Simulation · {titre}*\nJe te pose {SIM_MAX_Q} questions, réponds naturellement (écrit ou vocal). "
+    msg = (f"🎤 *Simulation · {titre}*\nJe te pose {SIM_MAX_Q} questions. Réponds naturellement (écrit ou vocal). "
            "Je note chaque réponse sur 10 et te propose une version améliorée.\n"
            "_Tape /terminer pour t'arrêter et recevoir ton bilan._\n\n"
            f"❓ {q}")
@@ -5144,7 +5099,7 @@ async def _ai_arnaque(session: dict, t: str, low: str, now: str, valeur):
     _leave_flow(session)
     session.pop("orient_test", None)
     session["sim_mode"] = False
-    msg = ori.MESSAGE_ARNAQUE
+    msg = ori.MESSAGE_ARNAQUE_SUBIE if valeur == "subie" else ori.MESSAGE_ARNAQUE
     try:
         opp_store.bump_counter("alerte_arnaque")
     except Exception as e:
@@ -5245,8 +5200,8 @@ async def _ai_retour_spontane(session: dict, t: str, low: str, now: str, valeur)
     _ton = valeur
     faits = _criteres_des_offres(session) if session.get("onboarding_complete") else {}
     bref = _md_clean(accueil.en_bref(faits, _accueil_pays_connu(session))) if faits else ""
-    if _ton == "découragé":                  # ce n'est pas du bot qu'elle parle : rien à enregistrer
-        msg = accueil.reponse_au_decouragement(bref)
+    if _ton.startswith("découragé"):         # ce n'est pas du bot qu'elle parle : rien à enregistrer
+        msg = accueil.reponse_au_decouragement(bref, _ton.split()[1])
         if bref:
             _ouvrir_reprise(session, faits, msg, "plainte")
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -5436,6 +5391,7 @@ _AIGUILLAGES = {
     "precision_retour": _ai_precision_retour,
     "offres_refusees": lambda *a: _ai_offres_refusees(*a),       # définie plus bas
     "retour_spontane": _ai_retour_spontane,
+    "forme": lambda *a: _ai_forme(*a),
     "accord_oubli": lambda *a: _ai_accord_oubli(*a),              # définies plus bas
     "memoire": lambda *a: _ai_memoire(*a),
     "nom_a_corriger": _ai_nom_a_corriger,
@@ -5478,9 +5434,10 @@ def _sonde_routage(session: dict, t: str, low: str):
 
     calculs = {
         "detresse": lambda: ori.detecte_detresse(t),
-        "arnaque": lambda: ori.detecte_arnaque(t),
+        "arnaque": lambda: "subie" if ori.arnaque_subie(t) else ori.detecte_arnaque(t),
         "offre": _offre,
         "lien": _lien,
+        "forme": lambda: forme.seulement(t),
         "accord_oubli": lambda: _accord_oubli(session, t),
         "memoire": lambda: _demande_memoire(session, t),
         "nom_a_corriger": lambda: _nom_a_corriger(session, t),
@@ -5488,7 +5445,7 @@ def _sonde_routage(session: dict, t: str, low: str):
         # « n'importe quoi », en réponse à « dans quel métier ? », n'est pas une plainte.
         "retour_spontane": lambda: ("" if (_att := (session.get("accueil") or {}).get("attend"))
                                     and accueil.lire(t, _att).get("sans_avis") else
-                                    (_r := rt.retour_dit(t) or ("découragé" if rt.decourage(t) and not accueil.lire(t).get("domaine") else "")) and
+                                    (_r := (f"découragé {_g}" if (_g := rt.decourage(t)) and (_g not in ("fatigue", "silence", "refus") or not accueil.lire(t).get("domaine")) else rt.retour_dit(t))) and
                                     # « t'as rien compris, je veux un stage » : la demande est dedans, on la sert.
                                     ("" if _reprise_recherche(session, t) else _r)),
         "admin_codes_suivi": lambda: _codes_followup(low),
@@ -6339,6 +6296,8 @@ def _fiche_personne(session: dict) -> str:
     plus.append("nos 30 derniers messages au plus, pour suivre la conversation")
     if session.get("username") or session.get("channel") in ("whatsapp", "messenger"):
         plus.append("ton compte de messagerie, pour pouvoir te répondre")
+    if session.get("forme"):
+        plus.append("la façon de nous parler : « " + ("vous" if forme.vouvoie(session) else "tu") + " »")
     return memoire.fiche(session, tuple(plus)) or (
         "👤 *Je ne retiens encore rien de toi*, à part " + (" et ".join(plus) or "ton compte de messagerie, pour pouvoir te répondre") + ".\n\n"
         "Dis-moi ce que tu cherches, ou envoie ton CV (PDF, Word ou photo). Je m'en souviendrai, et tu pourras me demander de l'oublier.")
@@ -6354,6 +6313,14 @@ def _demande_memoire(session: dict, t: str):
         return d, []
     lignes = memoire.viser(session, d.quoi, numeros=_derniere_reponse(session) == _FIL_FICHE)
     return (d, lignes) if lignes or memoire.connue(d.quoi) else None
+
+
+async def _ai_forme(session: dict, t: str, low: str, now: str, valeur):
+    """Elle vient de dire comment elle veut qu'on lui parle. C'est déjà noté : on le confirme, sans rien fermer de ce qui est en cours."""
+    msg = ("C'est noté, je vous vouvoie désormais. Reprenons où nous en étions." if valeur == "vous" else
+           "C'est noté, on se tutoie. On reprend où on en était.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
 
 
 async def _ai_memoire(session: dict, t: str, low: str, now: str, valeur):
@@ -6916,6 +6883,17 @@ async def _ap_commande_inconnue(session: dict, t: str, low: str, now: str, valeu
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
+_REPONDRE_D_ABORD = (
+    "\n\nCE MESSAGE PORTE PEUT-ÊTRE UNE PEINE, UNE COLÈRE OU UNE PERTE. Si c'est le cas, réponds d'abord à ça : champ \"message\", action vide, "
+    "trois phrases au plus. Nomme ce que la personne vient de dire avec ses mots, sans la plaindre, sans leçon, sans liste ni promesse, puis pose UNE "
+    "question ou propose UN pas. Si on lui a pris de l'argent : ne plus rien payer, appeler son opérateur Mobile Money ou sa banque tout de suite, "
+    "garder les preuves, porter plainte (au Bénin : https://www.cnin.bj/plainte). Si c'est contre NexMove : excuse-toi une fois, sans te défendre. "
+    "Si le message est une simple demande, ignore ce paragraphe.")
+# L'IA n'a pas répondu. « Dis-moi ce que tu cherches (offres, école, logement…) » à qui vient de confier un échec, c'est ne pas l'avoir lu.
+_SECOURS_QUI_PESE = ("💛 *Je t'ai lu, et je ne veux pas te répondre à côté.* Dis-m'en un peu plus : qu'est-ce qui s'est passé, "
+                     "et qu'est-ce qui t'aiderait le plus maintenant ?")
+
+
 async def _ap_conseiller(session: dict, t: str, low: str, now: str, valeur):
     """Dernier recours : le modèle décide d'une action, ou répond lui-même."""
     _followup_liste = _refers_to_prior_list(low, session)
@@ -6929,7 +6907,9 @@ async def _ap_conseiller(session: dict, t: str, low: str, now: str, valeur):
                   "Alors NE lance PAS de recherche (action vide) : réponds toi-même (message) en indiquant, "
                   "PARMI CELLES LISTÉES, lesquelles collent au domaine/profil demandé et pourquoi, puis invite "
                   "à coller le lien d'UNE d'elles pour l'analyser en détail. N'invente aucune autre opportunité.") if _followup_liste else ""
-    system = f"""Tu es NexMove. {CONSEILLER_PERSONA}{_liste_exc}
+    _pese = rt.pese(t)
+    _d_abord = _REPONDRE_D_ABORD if _pese else ""
+    system = f"""Tu es NexMove. {CONSEILLER_PERSONA}{_liste_exc}{_d_abord}
 
 CE QUE TU SAIS DÉJÀ (contexte mémorisé · ne le redemande JAMAIS) :
 {garde.bloc("CONTEXTE", contexte)}
@@ -6982,7 +6962,8 @@ JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"act
             logger.warning(f"[retour-llm] {e}")
     _raw_msg = (r.get("message") or "").strip()
     message = _trim_to_sentence(_raw_msg) \
-        or "Je suis là pour t'aider · dis-moi ce que tu cherches (offres, école, logement, entretien, dossier…)."
+        or (_SECOURS_QUI_PESE if _pese else
+            "Je suis là pour t'aider · dis-moi ce que tu cherches (offres, école, logement, entretien, dossier…).")
     # Garde-fou déterministe : si le CV est DÉJÀ analysé, on ne laisse jamais le conseiller le redemander.
     if session.get("cv_parsed") and _ASK_CV_RE.search(message):
         message = _strip_cv_request(message)
@@ -7293,7 +7274,7 @@ JSON: {{"etapes":["..."],"bourses":["nom + portail"],"documents":["..."],"deadli
         if docs:
             msg += "📎 *Documents à préparer :*\n" + "\n".join(f"• {_md_clean(d)}" for d in docs[:8]) + "\n\n"
         if r.get("conseil"):
-            msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n\n"
+            msg += f"💡 {_md_clean(forme.tutoyer(r['conseil']))}\n\n"
         msg += "🌐 _Vérifie toujours les dates sur campusfrance.org._\n\n"
         msg += ("✍️ *Je t'accompagne pas à pas :*\n"
                 "• /ecoles <domaine> · trouver les bonnes écoles\n"
@@ -7526,7 +7507,7 @@ async def _cmd_compatibilite(session: dict, t: str, low: str, now: str) -> Optio
         if r.get("verdict"):
             msg += f"\n{_md_clean(r['verdict'])}\n"
         if r.get("conseil"):
-            msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n"
+            msg += f"💡 {_md_clean(forme.tutoyer(r['conseil']))}\n"
         msg += "\n▶️ /postuler <cible> (CV + lettre adaptés) · /formations <domaine> (combler les manques)."
         _paye(session, "score", used_credit)
         msg += _solde(session, used_credit, reste, "analyse de compatibilité gratuite", "analyses de compatibilité gratuites")
@@ -7681,7 +7662,7 @@ async def _alleger(session: dict, octets: bytes, nom: str, cible: int, en_images
         debut = f"✅ PDF allégé : *{avant} Ko → {pdf.ko} Ko*"
     if en_images:
         return (debut + ".\n\n⚠️ Ses pages sont devenues des images : garde cette version pour les sites qui "
-                "limitent la taille, et envoie l'autre aux recruteurs."), []
+                "limitent la taille. Envoie l'autre aux recruteurs."), []
     if pdf.ko <= cible:
         return debut + ".", []
     if not pdf.texte:
@@ -7892,7 +7873,7 @@ async def _cmd_cv(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     else:
         msg = ("📄 *Quel format de CV veux-tu ?*\n\n"
                + _ATS_INFO + "\n\n"
-               "• *ATS* → pour *postuler en ligne* (passe les filtres des recruteurs)\n"
+               "• *ATS* → pour *postuler en ligne* (il passe les filtres des recruteurs)\n"
                "• *Graphique* → pour un *envoi direct* / LinkedIn (plus joli)\n"
                "• *Les deux* → tu as les deux versions\n\n"
                "_Conseil : si tu hésites, prends l'ATS — c'est lui qui te fait passer les filtres._\n"
@@ -8131,6 +8112,10 @@ async def _cmd_procedure_france(cle: str, session: dict, t: str, low: str, now: 
         msg = await conseil_grounded(profil, titre, query, consigne, cta=cta)
     except Exception as e:
         logger.error(f"{cle}: {e}"); msg = f"😕 Infos {cle} indisponibles, réessaie."
+    # « Quels sont les motifs de refus ? » reste une question : la phrase ne s'adresse qu'à qui parle du sien.
+    if cle == "recours" and re.search(r"\b(?:mon|ma|mes|m'|j'\s?ai|on\s+m)", str(_DANS_UN_MESSAGE.get() or "").replace("’", "'"), re.I):                     # « mon visa a été refusé pour la 2e fois » ne recevait qu'une fiche, ou une panne (v4.97)
+        msg = ("💛 *Un refus, c'est dur à recevoir.* Commence par ta lettre : le *motif* et la *date* y sont écrits, et c'est cette date "
+               "qui fait courir le délai d'un recours. Écris-moi le motif, on regarde s'il se corrige.\n\n" + msg)
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -9042,7 +9027,7 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
                 msg += f"   💬 {_md_clean(f.get('raison', ''))}\n"
             msg += "\n"
         if r.get("conseil"):
-            msg += f"💡 {_md_clean(_tutoie(r['conseil']))}\n\n"
+            msg += f"💡 {_md_clean(forme.tutoyer(r['conseil']))}\n\n"
         if not forms:
             msg = (f"Je n'ai rien trouvé de vérifiable pour « {_md_clean(domaine)[:40]} ».\n\n"
                    "Je préfère ne rien te proposer plutôt que d'inventer un cours qui n'existe pas. "
@@ -10544,11 +10529,20 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     if _DANS_UN_MESSAGE.get():
         return await _repondre(session, text)
     session["_retenu"] = {"avant": (session.get("_retenu") or {}).get("ici"), "ici": memoire.empreinte(session)}
-    jeton = _DANS_UN_MESSAGE.set(True)
+    jeton, ton = _DANS_UN_MESSAGE.set(text or " "), forme.VOUS.set(_suivre_la_forme(session, text))
     try:
         return await _repondre(session, text)
     finally:
         _DANS_UN_MESSAGE.reset(jeton)
+        forme.VOUS.reset(ton)
+
+
+def _suivre_la_forme(session: dict, dit: str) -> bool:
+    """Note si la personne tutoie ou vouvoie, et rend vrai si elle vouvoie. Une réponse d'entretien simulé s'adresse au jury, une
+    réponse de questionnaire ira dans un CV ou une annonce : elles ne disent pas comment elle nous parle."""
+    if dit and not str(dit).startswith("/") and not rt.Etat.depuis_session(session, dit, False).guide_exclusif:
+        forme.suivre(session, dit)
+    return forme.vouvoie(session)
 
 
 async def _repondre(session: dict, text: str) -> tuple[str, dict]:
@@ -10779,8 +10773,16 @@ def get_menu(session, key):
 # (WhatsApp/Messenger + _tg_keyboard -> channels.py, PR-C)
 
 # ---------- Couche canal (dispatch) ----------
+def _a_la_personne(session, texte: str, options=None) -> tuple:
+    """Le texte et ses boutons, au « vous » pour qui nous vouvoie. Les quatre sorties passent ici : un message écrit demain aussi."""
+    if not forme.vouvoie(session):
+        return texte, options
+    # Un bouton trop long est coupé par WhatsApp (20 caractères) : il garde alors son texte.
+    return forme.vouvoyer(texte), [(v if len(v := forme.vouvoyer(lbl)) <= max(20, len(lbl)) else lbl, a) for lbl, a in options] if options else options
+
+
 async def deliver_menu(session, title, options):
-    title = _norm_md(title)
+    title, options = _a_la_personne(session, _norm_md(title), options)
     ch = session.get("channel", "telegram"); to = session.get("chat_id")
     if ch == "whatsapp":
         return await wa_menu(to, title, options)
@@ -10799,24 +10801,25 @@ def _norm_md(text: str) -> str:
 
 async def deliver_text(session, text, with_menu=False, options=None):
     # `options` = boutons attachés à CE message (confirmation, choix d'onboarding…), prioritaires sur le menu.
-    text = _norm_md(_scrub_outbound(text))
+    text, options = _a_la_personne(session, _norm_md(_scrub_outbound(text)), options)
     if with_menu and ((session.get("profil") or {}).get("profil_plus") or {}).get("no_menu"):
         with_menu = False   # la personne a demandé qu'on arrête les menus (v3.91)
     ch = session.get("channel", "telegram"); to = session.get("chat_id")
+    invite, menu = _a_la_personne(session, "👉 Que veux-tu faire ?", get_menu(session, "root")[1]) if with_menu else ("", None)
     if ch == "whatsapp":
         if options:
             return await wa_menu(to, text, options)
         ok = await wa_text(to, text)
         if with_menu:
-            ok = await wa_menu(to, "👉 Que veux-tu faire ?", get_menu(session, "root")[1]) and ok
+            ok = await wa_menu(to, invite, menu) and ok
         return ok
     if ch == "messenger":
         if options:
             return await fb_menu(to, text, options)
         if with_menu:
-            return await fb_menu(to, text, get_menu(session, "root")[1])
+            return await fb_menu(to, text, menu)
         return await fb_text(to, text)
-    kb = _tg_keyboard(options) if options else (_tg_keyboard(get_menu(session, "root")[1]) if with_menu else None)
+    kb = _tg_keyboard(options or menu) if options or menu else None
     return await send_message(to, text, kb)
 
 async def deliver_feedback(session, kb):
@@ -10857,6 +10860,7 @@ async def _send_typing(session) -> None:
         logger.debug(f"[typing] {e}")
 
 async def deliver_file(session, filename, data, caption=""):
+    caption, _ = _a_la_personne(session, caption)
     ch = session.get("channel", "telegram"); to = session.get("chat_id")
     if ch == "whatsapp":
         return await wa_document(to, filename, data, caption)
@@ -11658,6 +11662,9 @@ def _extract_incoming(channel, raw):
             elif msg.get("attachments"):
                 # Une photo de CV envoyée sur Messenger partait dans le vide : seul « file » était lu.
                 for a in msg["attachments"]:
+                    if a.get("type") == "audio" and (a.get("payload") or {}).get("url"):
+                        doc = {"url": a["payload"]["url"], "voice": True}          # un vocal enregistré dans Messenger (v4.97)
+                        break
                     if a.get("type") in ("file", "image") and (a.get("payload") or {}).get("url"):
                         doc = {"url": a["payload"]["url"], "filename": "cv.pdf" if a["type"] == "file" else "cv.jpg",
                                "caption": msg.get("text") or ""}
@@ -11894,7 +11901,7 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
                                + "\n\n💎 Les abonnés ont les vocaux *illimités* · tape /offres.")
             return
         audio = await _download_doc(channel, doc)
-        transcript = await transcribe_audio(audio, doc.get("mime", "audio/ogg")) if audio else ""
+        transcript = await transcribe_audio(audio, type_audio(audio, doc.get("mime", ""))) if audio else ""
         if not transcript or len(transcript.strip()) < 2:
             await deliver_text(session, "🎙️ Je n'ai pas bien compris ton vocal. Réessaie près du micro, ou écris-le.")
             return
@@ -11902,9 +11909,11 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
         logger.info(f"[voice] {channel} transcrit : {len(transcript)} caractères")
         text, doc = transcript, None      # on continue dans le flux TEXTE ci-dessous
     if doc:
+        forme.VOUS.set(_suivre_la_forme(session, doc.get("caption", "")))
         pdf = await _download_doc(channel, doc)
         await process_cv(session, pdf, doc.get("filename", "cv.pdf"), caption=doc.get("caption", ""))
         return
+    forme.VOUS.set(forme.vouvoie(session))       # toujours : un message repris après une panne n'hérite pas de la personne d'avant
     if callback:
         cb_id = (raw.get("callback_query") or {}).get("id") if channel == "telegram" else None
         session = await handle_action(session, callback, cb_id)
@@ -11912,8 +11921,7 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
         return
     if text is not None:
         if text == "__wa_unsupported__":
-            vocal = "" if channel == "messenger" else ", envoie un *vocal*"
-            await deliver_text(session, f"Je ne sais pas lire ce type de message. Écris-moi{vocal}, ou envoie ton CV en *PDF*, "
+            await deliver_text(session, "Je ne sais pas lire ce type de message. Écris-moi, envoie un *vocal*, ou envoie ton CV en *PDF*, "
                                         "en *Word* ou en *photo*.")
             return
         msg, session = await process_text_message(session, text)
@@ -14334,7 +14342,7 @@ async def _reprendre_messages() -> int:
 
 async def _demander_de_renvoyer(m: dict) -> None:
     if time.time() - m["recu_a"] < _FENETRE_META_S:
-        await deliver_text({"channel": m["canal"], "chat_id": m["chat_id"]},
+        await deliver_text({"channel": m["canal"], "chat_id": m["chat_id"], "forme": (session_manager.get(m["user_id"]) or {}).get("forme")},
                            "😕 Un incident de mon côté m'a empêché de traiter ton dernier message.\n\n"
                            "Peux-tu me le renvoyer ?")
     await _marquer_fini(m["cle"])

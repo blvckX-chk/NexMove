@@ -60,6 +60,20 @@ def _mime_for(filename: str) -> str:
     return _MIMES.get(os.path.splitext((filename or "").lower())[1], "application/octet-stream")
 
 
+def type_audio(octets: bytes, annonce: str = "") -> str:
+    """Le format d'un vocal, lu dans ses premiers octets. Messenger ne l'annonce pas, et un format faux fait refuser le fichier."""
+    d = octets[:16]
+    if d[4:8] == b"ftyp":
+        return "audio/mp4"
+    if d[:4] == b"RIFF" and d[8:12] == b"WAVE":
+        return "audio/wav"
+    for debut, mime in ((b"OggS", "audio/ogg"), (b"ID3", "audio/mp3"), (b"fLaC", "audio/flac"), (b"\xff\xf1", "audio/aac"), (b"\xff\xf9", "audio/aac"),
+                        (b"\xff\xfb", "audio/mp3"), (b"\xff\xf3", "audio/mp3"), (b"\xff\xf2", "audio/mp3")):
+        if d.startswith(debut):
+            return mime
+    return annonce or "audio/ogg"
+
+
 # ── Découpage des messages longs (partagé par les 3 canaux) ──
 # Chaque canal a une limite (Telegram 4096, WhatsApp 4096 / 1024 pour un message à boutons,
 # Messenger 2000). Avant, on TRONQUAIT : la fin des messages longs (ex. récap CV + question)

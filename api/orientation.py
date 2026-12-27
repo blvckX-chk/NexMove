@@ -407,6 +407,53 @@ def detecte_arnaque(text: str) -> bool:
     return bool(_ARNAQUE_RE.search(low))
 
 
+# ── L'arnaque déjà subie (v4.97) ────────────────────────────────────────────────────────────
+# « J'ai payé 100 000 francs à une agence et depuis plus de nouvelles » recevait « je suis là pour t'aider », et « on m'a
+# escroqué » la règle qu'il fallait suivre avant. À qui a perdu son argent, on dit quoi faire maintenant.
+_SUBIE_RE = re.compile(
+    r"\b(?:me\s+suis\s+fait\w*|(?:viens|vient)\s+de\s+(?:me|se)\s+faire|on\s+m'?\s*a|(?:il|elle|ils|elles|qui|agence|monsieur|dame|gars|type|site)\s+m'?\s*(?:a|ont)|j'?\s*ai\s+ete)\s+(?:deja\s+|encore\s+)?"
+    r"(?:\w*arnaqu\w*|escroqu\w*|pigeonne\w*|gruge\w*|roule\w*|depouill\w*|avoir\s+(?:par|sur|avec|comme|en|pour))\b"
+    r"|\bm'?\s*(?:a|ont)\s+(?:deja\s+|bien\s+)?(?:arnaqu\w*|escroqu\w*|gruge\w*|depouill\w*|pigeonne\w*)\b"
+    r"|\bm'?\s*(?:a|ont)\s+(?:bien\s+)?(?:eue?|trompee?|berne\w*)\s+(?:avec|sur|pour|en)\b"
+    r"|\b(?:recuperer|ravoir|rendre)\s+(?:mon|l'?|notre)\s*argent\b[^.!]{0,40}\b(?:arnaqu\w*|escro\w*|faux|fausse|vole\w*)"
+    r"|\barnaqu\w*\b.{0,40}\bperdu\s+(?:\d|mon\s+argent|mes\s+economies)|\bperdu\s+(?:\d|mon\s+argent).{0,40}\barnaqu\w*"
+    r"|\b(?:ete|suis)\s+(?:\w+\s+)?(?:victime|tombee?\s+(?:sur|dans))\s+(?:d'?\s*|une?\s+|de\s+(?:l'?\s*|cette\s+)?)*(?:arnaqu\w*|escroc\w*|escroquerie\w*)")
+_A_PAYE = (r"(?:j'?\s*ai|on\s+a|nous\s+avons)\s+(?:deja\s+|tout\s+)?(?:paye\w*|verse\w*|envoye\w*|donne\w*|depose\w*|transfere\w*|remis)\b(?:(?!\b(?:cv|candidatures?|dossiers?|lettres?|mails?|messages?)\b)[^.?!]){0,60}?"
+           r"(?:\d[\d\s.]{2,}\d{2}\b|\d\s*(?:f|fcfa|cfa|francs?|euros?|dollars?|mille|€|\$)(?!\w)|\bmille\b|\bargent\b|\bavance\b|\bfrais\b|\bacompte\b|\bsomme\b|\bmomo\b|\bmobile\s+money\b|(?<=paye )(?:une?|l'?)\s*(?:agence|monsieur|passeur|demarcheur|agent)\b)")
+_PRIS = (r"\b(?:vole\w*|pris|prend|garde|mange|bouffe|disparu\w*|parti\w*|fui|enfui\w*)\b[^.?!]{0,30}\b(?:mon|notre|l')\s*(?:argent|avance|sous)\b"
+         r"|\b(?:vole\w*|pris)\b[^.?!]{0,20}\b(?:mon|mes)\s+(?:passeport|papiers?)\b[^.?!]{0,20}\bargent\b")
+_PRIS_MONTANT = r"\bm'?\s*(?:a|ont)\s+(?:deja\s+)?(?:pris|vole\w*|soutire\w*|bouffe\w*|mange)\s+(?:\w+\s+)?(?:\d|(?:mon|de\s+l'?)\s*argent|toutes?\s+mes\s+economies|mes\s+economies)|\b(?:enfui\w*|parti\w*|disparu\w*|fui)\s+avec\s+(?:\d|mon\s+argent|mes\s+(?:sous|economies|\d)|tout\s+l'?\s*argent|l'?\s*avance)"
+# « il m'a demandé des frais, j'ai envoyé et il a disparu » : l'argent est nommé dans la demande, pas dans l'envoi.
+_VIDE = r"\b(?:vid\w*|siphonn\w*|debit\w*)\s+(?:tout\s+)?(?:mon|notre)\s+(?:compte|momo|solde)\b"
+_PROMIS_PAYE = r"\b(?:promis|promettai\w*|garanti\w*)\b[^?!]{0,60}\bj'?\s*ai\s+(?:deja\s+|tout\s+)?(?:paye|verse|envoye|donne)\w*\b[^?!]{0,30}\b(?:rien|jamais|disparu\w*|plus)\b"
+_DEMANDE_PUIS = r"\b(?:demande\w*|reclame\w*)\b[^?!]{0,40}\b(?:argent|frais|avance|\d[\d\s]*)\b[^?!]{0,40}\bj'?\s*ai\s+(?:paye|envoye|verse|donne|tout\s+\w+)\b"
+_SILENCE = (r"\b(?:(?:plus|pas|aucune?|sans)\s+(?:de\s+|aucune?\s+)?(?:nouvelles?|reponses?|signe)|(?:ne\s+)?(?:repond\w*|decroche\w*|passe\w*)\s+(?:plus|pas)|"
+            r"(?:me|m')\s*(?:a\s+|ont\s+)?bloqu\w*|injoignable\w*|coupe\s+(?:son|leur)\s+(?:telephone|numero|contact)|change\s+de\s+(?:numero|telephone|sim|puce)|(?:jamais|toujours)\s+(?:rien|recu|vu|eu)|disparu\w*|introuvable\w*|eteint)\b")
+_SUBIE_SUITE = re.compile(rf"\b{_A_PAYE}[^?!]*?{_SILENCE}|{_DEMANDE_PUIS}[^?!]*?{_SILENCE}|{_PRIS}|{_PRIS_MONTANT}|{_VIDE}|{_PROMIS_PAYE}")
+
+
+def arnaque_subie(text: str) -> bool:
+    """L'argent est déjà parti. Un paiement seul ne suffit pas : « j'ai payé les frais de Campus France, et après ? » est une étape."""
+    low = re.sub(r"\s+", " ", _fold(text)).replace("’", "'")
+    if _SUBIE_RE.search(low):
+        return True
+    return not _ARNAQUE_FAUX.search(low) and bool(_SUBIE_SUITE.search(low))
+
+
+# Le CNIN reçoit les plaintes en ligne : formulaire et téléphone relevés sur cnin.bj le 27/12/2026.
+MESSAGE_ARNAQUE_SUBIE = (
+    "🛑 *Je suis désolé. Ce n'est pas ta faute : ces gens en font un métier.*\n\n"
+    "*Maintenant, dans cet ordre :*\n"
+    "1. *Ne paie plus rien*, même pour « récupérer » ton argent : c'est souvent la suite de l'arnaque.\n"
+    "2. *Appelle ton opérateur Mobile Money ou ta banque* tout de suite, et demande si l'envoi peut être bloqué.\n"
+    "3. *Garde tout* : messages, numéros, reçus, captures. N'efface pas la conversation.\n"
+    "4. *Porte plainte.* Au Bénin, le CNIN a un formulaire : https://www.cnin.bj/plainte · +229 01 21 36 87 20. "
+    "Ailleurs, au commissariat le plus proche.\n\n"
+    "Je ne peux pas te promettre que l'argent reviendra. Je peux t'aider à *écrire le récit des faits* pour la plainte : "
+    "raconte-moi ce qui s'est passé, dans l'ordre, sans code ni mot de passe."
+)
+
+
 # On ne fait pas la morale et on ne dramatise pas : on donne LA règle qui protège, et on
 # propose la suite légale. Quelqu'un qui envisage ça n'est pas naïf — il est pressé.
 MESSAGE_ARNAQUE = (
