@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99"
+VERSION = "4.99.1"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -6371,7 +6371,13 @@ def _accord_actualites(session: dict, t: str) -> str:
     if _derniere_reponse(session) == accords.FIL:
         return accords.reponse(t)
     dits = [h.get("content") for h in session.get("historique") or [] if h.get("role") == "assistant"][-3:]
-    return accords.reponse(t) if accords.FIL in dits and accords.tranche(t) and not accord_store.dernier(session.get("user_id")) else ""
+    return accords.reponse(t) if accords.FIL in dits and accords.tranche(t) and not _a_repondu(session) else ""
+
+
+def _a_repondu(s: dict) -> bool:
+    """À la dernière question posée. Un refus d'il y a sept mois ne répond pas à celle d'hier."""
+    dernier = accord_store.dernier(s.get("user_id"))
+    return bool(dernier) and dernier["le"] >= str(s.get("actualites_demande") or "")
 
 
 async def _ai_accord_actualites(session: dict, t: str, low: str, now: str, valeur):
@@ -6488,7 +6494,7 @@ async def _poser_la_question(session: dict, t: str, now: str):
     """« Je veux recevoir vos nouveautés » : la question entière d'abord. L'accord vaut pour un texte lu, pas pour une phrase attrapée."""
     if accords.mineur(session):
         return None
-    session["actualites_demande"] = now
+    session["actualites_demande"], session["actus_fois"] = now, 1       # la forme montrée ici est la première
     session["_kb_options"] = accords.BOUTONS
     _push(session, "user", t); _push(session, "assistant", accords.FIL); session["derniere_activite"] = now
     return accords.QUESTION, session
@@ -10570,7 +10576,9 @@ def _repondre_actualites(session: dict, choix: str, moyen: str) -> str:
     """Garde la réponse, avec sa preuve, et rend ce qu'on en dit. Un accord donné par un élève n'est pas gardé."""
     if choix == "oui" and accords.mineur(session):
         return accords.MINEUR
-    accord_store.noter(session.get("user_id"), choix, accords.TEXTE, _canal(session), moyen)
+    # Laquelle des formes elle avait sous les yeux : la preuve porte sur un texte lu.
+    texte = f"{accords.TEXTE} forme {session.get('actus_fois') or 1}" if _derniere_reponse(session) == accords.FIL else accords.TEXTE
+    accord_store.noter(session.get("user_id"), choix, texte, _canal(session), moyen)
     if choix == "oui" and not _accepte_messages(session):
         return accords.OUI + "\n\nLe reste de mes messages automatiques est toujours arrêté. Pour les offres du jour : /rappels on."
     return accords.OUI if choix == "oui" else accords.NON
@@ -12058,25 +12066,84 @@ def _occupe(s: dict) -> bool:
         e.objectif_clarif, e.clarif, e.domaine))
 
 
-_ACTUS_APRES = 4         # messages : on a rendu service avant de demander quoi que ce soit
+def _instant(brut) -> Optional[datetime]:
+    try:
+        lu = datetime.fromisoformat(str(brut or ""))
+    except ValueError:
+        return None
+    return lu if lu.tzinfo else lu.replace(tzinfo=timezone.utc)
+
+
+def _a_ete_servie(s: dict) -> bool:
+    return bool(s.get("onboarding_complete") or s.get("last_offers"))
+
+
+def _actualites_dues(s: dict) -> Optional[datetime]:
+    """À partir de quand lui demander si elle veut nos actualités : vingt-quatre heures après l'accueil, puis de plus en plus rarement."""
+    debut = _instant(s.get("servie_le") or s.get("created_at"))
+    if not debut or not _a_ete_servie(s) or not _accepte_messages(s) or accords.mineur(s) or s.get("_efface"):
+        return None
+    demandee = _instant(s.get("actualites_demande"))
+    return accords.prochaine(debut, demandee, int(s.get("actus_fois") or bool(demandee)), accord_store.dernier(s.get("user_id")))
 
 
 def _peut_demander_actualites(s: dict, dit: str) -> bool:
-    """Une seule fois, après de vraies réponses, et jamais au milieu d'autre chose : ni une question en attente, ni un moment difficile."""
-    return not (s.get("actualites_demande") or int(s.get("_interactions", 0)) < _ACTUS_APRES
-                or not (s.get("onboarding_complete") or s.get("last_offers")) or not _accepte_messages(s) or accords.mineur(s)
-                or s.get("_incompris") == int(s.get("_interactions", 0)) - 1            # il vient de répondre à côté : ce n'est pas le moment
-                or s.get("a_remettre") or s.get("retour_du") or s.get("_efface") or _occupe(s) or _question_en_suspens(s) or dit.startswith("/")
-                or rt.pese(dit) or accord_store.dernier(s.get("user_id")))
+    """Juste après une vraie réponse, et jamais au milieu d'autre chose : ni une question en attente, ni un moment difficile."""
+    due = _actualites_dues(s)
+    return bool(due and due <= datetime.now(timezone.utc)) and not (
+        s.get("_incompris") == int(s.get("_interactions", 0)) - 1            # il vient de répondre à côté : ce n'est pas le moment
+        or s.get("a_remettre") or s.get("retour_du") or _occupe(s) or _question_en_suspens(s) or dit.startswith("/") or rt.pese(dit))
 
 
-async def _demander_actualites(s: dict) -> None:
-    """Comme le bandeau d'un site : la question, le lien vers la page qui dit tout, accepter ou refuser. Pas reçue, elle se reposera."""
-    if await deliver_menu(s, accords.QUESTION, accords.BOUTONS):
-        s["_actus_a"] = int(s.get("_interactions", 0))
-        s["actualites_demande"] = datetime.now(timezone.utc).isoformat()
-        _push(s, "assistant", accords.FIL)
-        session_manager.set(s.get("user_id"), s)
+def _peut_ecrire_pour_les_actualites(s: dict, now: datetime) -> bool:
+    """Le même droit, quand c'est nous qui écrivons les premiers. Partout pareil, sauf que WhatsApp et Messenger ferment après vingt-quatre
+    heures : on y passe juste avant, quitte à devancer un peu l'heure due. Sinon la question attend que la personne revienne."""
+    due, recu = _actualites_dues(s), _instant(s.get("dernier_recu") or s.get("derniere_activite"))
+    if not due or not recu or not _fenetre_ouverte(s) or not _valid_id(s.get("chat_id")) or _occupe(s) or s.get("a_remettre"):
+        return False
+    if (essai := _instant(s.get("_actus_essai"))) and now - essai < timedelta(hours=20):
+        return False                          # pas reçue il y a peu : on ne frappe pas toutes les trois heures à une porte fermée
+    dits = [str(h.get("content") or "") for h in s.get("historique") or [] if h.get("role") == "user"][-3:]
+    if any(rt.pese(d) for d in dits) or not accords.seule_a_seule(int(s.get("actus_fois") or 0), s.get("actualites_demande"), recu.isoformat()):
+        return False
+    if _canal(s) == "telegram":
+        return due <= now and now - recu >= timedelta(hours=1)      # pas au milieu d'une conversation : là, c'est après une réponse
+    return due <= now + timedelta(hours=13) and accords.avant_fermeture(recu, now, timedelta(seconds=_FENETRE_META_S))
+
+
+async def _demander_actualites(s: dict, courante: Optional[dict] = None) -> bool:
+    """Comme le bandeau d'un site : la question, le lien vers la page qui dit tout, accepter ou refuser. Pas reçue, elle se reposera.
+
+    `courante` : la session du message en cours, dont on tient déjà le verrou (voir `_maj_session`)."""
+    recue = await deliver_menu(s, accords.forme(int(s.get("actus_fois") or 0), accord_store.dernier(s.get("user_id"))), accords.BOUTONS)
+
+    def _noter(x: dict) -> None:
+        x["_actus_essai"] = datetime.now(timezone.utc).isoformat()
+        if recue:
+            x["_actus_a"], x["actus_fois"] = int(x.get("_interactions", 0)), int(x.get("actus_fois") or 0) + 1
+            x["actualites_demande"] = x["_actus_essai"]
+            _push(x, "assistant", accords.FIL)
+    await _maj_session(s.get("user_id"), _noter, courante=courante)
+    if courante is not None:
+        session_manager.set(s.get("user_id"), courante)
+    return bool(recue)
+
+
+@app.post("/api/accords")
+@surveillance.suivie("accords")
+async def demander_les_accords(_auth: bool = Depends(verify_api_key)):
+    """Demander à chacun s'il veut nos actualités, le lendemain de son accueil, puis de moins en moins souvent tant qu'il n'a pas répondu.
+
+    Demande du Propriétaire, 27/12/2026. Un non n'est pas redemandé avant six mois : voir `accords.py`."""
+    now, demandes = datetime.now(timezone.utc), 0
+    for s in session_manager.list_all():
+        try:
+            if _peut_ecrire_pour_les_actualites(s, now):
+                demandes += await _demander_actualites(s)
+        except Exception as e:                 # une session abîmée ne prive pas les autres
+            logger.warning(f"[accords] {type(e).__name__}")
+    logger.info(f"[accords] questions posées : {demandes}")
+    return {"ok": True, "questions_posees": demandes}
 
 
 def _question_en_suspens(s: dict) -> bool:
@@ -12201,6 +12268,8 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
         msg, session = await process_text_message(session, text)
         # Compteur d'interactions + nudge PROACTIF (bug / avis) après un vrai temps d'usage.
         session["_interactions"] = int(session.get("_interactions", 0)) + 1
+        if _a_ete_servie(session):
+            session.setdefault("servie_le", datetime.now(timezone.utc).isoformat())      # la fin de l'accueil, d'où partent les vingt-quatre heures
         _nudge = _feedback_nudge(session)
         if _nudge and msg and not session.get("_kb_options"):
             msg = msg + "\n\n" + _nudge
@@ -12212,7 +12281,7 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
         if fb_kb:
             await deliver_feedback(session, fb_kb)
         elif not (_nudge or show_menu or kb_options) and _peut_demander_actualites(session, text):
-            await _demander_actualites(session)
+            await _demander_actualites(session, courante=session)
 
 def _profil_txt_court(profil: dict) -> str:
     prefs = (profil.get("preferences", {}) or {})

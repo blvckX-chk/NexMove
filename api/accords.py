@@ -10,13 +10,15 @@ LES RÈGLES, et elles se tiennent toutes ici :
 - la question tient en un message, avec le lien vers la page qui dit tout. Accepter et refuser demandent le même geste ;
 - seul un « oui » clair vaut accord. « Ok », « merci » ou un silence n'en sont pas un ;
 - jamais aux élèves ni à qui dit avoir moins de 18 ans : la page du site le leur promet (§9) ;
-- refuser ne retire rien au service.
+- refuser ne retire rien au service ;
+- qui n'a pas répondu est redemandé, avec d'autres mots et de moins en moins souvent. Qui a dit non ne l'est pas avant six mois : un accord
+  obtenu à l'usure n'est pas « libre », et six mois est la durée que la CNIL conseille pour garder un refus de cookies (relu le 27/12/2026).
 """
 from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import date
+from datetime import date, datetime, timedelta
 
 # Change quand le SENS de la question change (ce qu'on envoie, à qui) : la preuve dit à quel texte la personne a répondu.
 TEXTE = "2026-12-27"
@@ -29,17 +31,68 @@ QUESTION = (
     "Ce sont nos nouveautés, nos ateliers, nos promotions et des offres de recruteurs.\n\n"
     "Si tu refuses, rien ne change : tu gardes le même service et tes recherches. Tu peux changer d'avis quand tu veux avec /confidentialite.\n\n"
     "C'est réservé aux 18 ans et plus. Tous les détails sont ici :\n" + DETAILS)
+_SANS_PERTE = "Si tu refuses, rien ne change pour tes recherches. C'est réservé aux 18 ans et plus, et tu peux changer d'avis avec /confidentialite.\n\nTous les détails :\n" + DETAILS
+# Le même accord, demandé avec d'autres mots. Chaque forme dit seule ce qu'on enverra, que refuser ne coûte rien, et où lire le reste :
+# la personne n'a peut-être pas lu les précédentes, et la preuve porte sur celle qu'elle a eue sous les yeux.
+FORMES = (
+    QUESTION,
+    "🎓 *Quand NexMove prépare un atelier ou une promotion, veux-tu que je te prévienne ?*\n\n"
+    "Je t'enverrais aussi nos nouveautés et des offres de recruteurs, ici même.\n\n" + _SANS_PERTE,
+    "🙋 *Une question est restée sans réponse : veux-tu nos actualités ?*\n\n"
+    "Nouveautés, ateliers, promotions, offres de recruteurs. Sans ton accord, je ne t'envoie rien de tout ça.\n\n" + _SANS_PERTE,
+    "📣 *Quand un recruteur nous confie une offre, veux-tu la recevoir, avec les nouvelles de NexMove ?*\n\n"
+    "Les nouvelles, ce sont nos nouveautés, nos ateliers et nos promotions.\n\n" + _SANS_PERTE,
+    "👋 *Oui ou non aux actualités de NexMove ?*\n\n"
+    "Nouveautés, ateliers, promotions et offres de recruteurs. Les deux réponses me vont, et un non arrête cette question pour six mois.\n\n" + _SANS_PERTE,
+)
+APRES_REFUS = (
+    "🔁 *Il y a plus de six mois, tu as refusé nos actualités. Est-ce toujours non ?*\n\n"
+    "Ce sont nos nouveautés, nos ateliers, nos promotions et des offres de recruteurs.\n\n" + _SANS_PERTE)
 # Ce que le conseiller relit dans le fil, à la place du message entier.
 FIL = "📬 (J'ai demandé à la personne si elle accepte de recevoir nos actualités.)"
 
 OUI = ("✅ *C'est noté, merci.* Tu recevras les actualités de NexMove. Tu peux arrêter à tout moment avec /confidentialite.")
-NON = ("👍 *C'est noté, pas d'actualités.* Rien d'autre ne change pour toi.")
+NON = ("👍 *C'est noté, pas d'actualités.* Rien d'autre ne change pour toi, et je ne te le redemanderai pas avant six mois.")
 MINEUR = ("Les actualités de NexMove sont réservées aux 18 ans et plus, je ne t'en enverrai donc pas. Pour tout le reste, je suis là.")
 
 
 def _plie(t: str) -> str:
     t = unicodedata.normalize("NFD", (t or "").lower().replace("’", "'"))
     return re.sub(r"\s+", " ", "".join(c for c in t if unicodedata.category(c) != "Mn")).strip()
+
+
+# ── Quand la poser ───────────────────────────────────────────────────────────────────────────
+
+_ATTENTES = (1, 2, 4, 7)          # jours : le lendemain de l'accueil, puis J+3, J+7 et J+14
+_ENSUITE = 30
+_REFUS = 183
+
+
+def prochaine(debut: datetime, demandee: datetime | None, fois: int, dernier: dict | None) -> datetime | None:
+    """À partir de quand poser la question, ou None si elle a dit oui. `debut` : la fin de son accueil. `dernier` : voir `db.Accords.dernier`."""
+    if dernier and dernier["choix"] == "oui":
+        return None
+    if dernier:
+        return max(datetime.fromisoformat(dernier["le"]), demandee or debut) + timedelta(days=_REFUS)
+    return (demandee if fois and demandee else debut) + timedelta(days=_ATTENTES[fois] if fois < len(_ATTENTES) else _ENSUITE)
+
+
+def forme(fois: int, dernier: dict | None) -> str:
+    return APRES_REFUS if dernier else FORMES[fois % len(FORMES)]
+
+
+def seule_a_seule(fois: int, demandee: str, active: str) -> bool:
+    """Peut-on encore écrire les premiers ? Après quatre questions sans un mot de sa part, on attend qu'elle revienne."""
+    return fois < len(_ATTENTES) or str(active or "") > str(demandee or "")
+
+
+def avant_fermeture(recu: datetime, now: datetime, ouverte: timedelta) -> bool:
+    """WhatsApp et Messenger ferment vingt-quatre heures après son dernier message (`ouverte` : ce qu'on s'en accorde). Est-ce le dernier
+    passage qui peut encore lui écrire ?
+
+    La tâche passe toutes les trois heures le jour, et pas la nuit (`scripts/nex-cron.sh`). Dix-sept heures UTC : le dernier passage du
+    soir, que l'horloge du serveur soit à l'heure de Cotonou ou d'Allemagne."""
+    return now - recu < ouverte <= now - recu + timedelta(hours=12 if now.hour >= 17 else 3, minutes=15)
 
 
 # ── Répondre à la question ───────────────────────────────────────────────────────────────

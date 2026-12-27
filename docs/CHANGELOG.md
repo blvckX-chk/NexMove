@@ -2,6 +2,27 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.1 — La question des actualités revient, sur tous les canaux
+
+`/diffuser` ne part qu'à ceux qui ont accepté. La question n'était posée qu'une fois, à qui écrivait encore.
+
+**À faire au déploiement : ajouter la ligne `accords` au crontab** (elle est en tête de `scripts/nex-cron.sh`). Sans elle, la question n'est
+posée qu'aux personnes qui reviennent d'elles-mêmes.
+
+- **Environ 24 h après l'accueil**, puis à J+3, J+7, J+14 et tous les 30 jours, tant que la personne n'a pas répondu. Cinq textes différents ; chacun dit
+  ce qu'on enverra, que refuser ne coûte rien, et où lire le reste.
+- **WhatsApp et Messenger d'abord pensés** : Meta n'y laisse plus écrire après 24 h de silence. Le bot passe donc juste avant, sinon il attend que la
+  personne revienne. Sur Telegram, il écrit à l'heure dite.
+- **Qui refuse n'est pas redemandé avant six mois**, et le bot le lui dit. La loi veut un accord « libre » ; six mois est la durée que la CNIL conseille
+  pour garder un refus de cookies. C'est un repère français, pas une règle béninoise.
+- **Après quatre questions sans un mot**, le bot attend le retour de la personne avant de reposer la suivante.
+- Toujours pas aux élèves, à qui a dit `/stop`, à qui va mal, ni au milieu d'un questionnaire.
+- **La preuve gardée dit quelle version du texte la personne a lue.** La page de confidentialité explique le nouveau rythme.
+- **Parité des canaux** : WhatsApp d'abord, tous au même niveau. La règle est dans `CLAUDE.md`, et un test échoue si une fonction nomme un canal sans
+  dire pourquoi. Restent réservés à Telegram : les relances après trois jours de silence et le rappel aux testeurs, que Meta refuse sans modèle payant.
+
+27 défauts remis exprès : 24 vus au premier passage, tous après ajout de tests. Pas essayé : un vrai envoi WhatsApp ou Messenger.
+
 ## v4.99 — « Trouve-moi des opportunités », pour chaque métier et chaque profil
 
 Le même test avait montré que le bot cherchait mal seul : la demande la plus simple rendait des portails, ou des postes de finance à une enseignante

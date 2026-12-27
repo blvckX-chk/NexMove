@@ -34,6 +34,7 @@ TACHES = {
     "notify": Tache("Envoi des offres du jour", 30, True),
     "sauvegarde": Tache("Sauvegarde", 30, True),
     "relances": Tache("Relances", 30),
+    "accords": Tache("Demande d'accord aux actualités", 15),
     "nudge": Tache("Rappel aux recruteurs", 30),
     "rappel-testeurs": Tache("Rappel aux testeurs", 5 * 24),
     "banniere": Tache("Recherche de bannières", 5 * 24),

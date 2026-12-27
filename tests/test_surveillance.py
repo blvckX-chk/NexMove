@@ -49,9 +49,12 @@ def _crontab():
     """{tâche: plus long silence normal, en heures}, lu dans l'en-tête de nex-cron.sh."""
     out = {}
     for ligne in (RACINE / "scripts" / "nex-cron.sh").read_text(encoding="utf-8").splitlines():
-        if m := re.match(r"#\s+\d+ \d+ \* \* (\S+)\s+\S*nex-cron\.sh ([\w-]+)", ligne):
-            jours = sorted(int(j) for j in m[1].split(",")) if m[1] != "*" else list(range(7))
-            out[m[2]] = 24 * max(((b - a) % 7) or 7 for a, b in zip(jours, jours[1:] + jours[:1], strict=True))
+        if m := re.match(r"#\s+\d+ (\d+)(?:-(\d+)/\d+)? \* \* (\S+)\s+\S*nex-cron\.sh ([\w-]+)", ligne):
+            if m[2]:                             # plusieurs fois par jour : le plus long silence est la nuit
+                out[m[4]] = 24 - int(m[2]) + int(m[1])
+                continue
+            jours = sorted(int(j) for j in m[3].split(",")) if m[3] != "*" else list(range(7))
+            out[m[4]] = 24 * max(((b - a) % 7) or 7 for a, b in zip(jours, jours[1:] + jours[:1], strict=True))
     return out
 
 
@@ -82,7 +85,7 @@ def test_chaque_route_planifiee_laisse_une_trace(monkeypatch):
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [])
     monkeypatch.setattr(main.session_manager, "list_all", lambda: [])
     monkeypatch.setattr(main, "ADMIN_CHAT_ID", "")
-    routes = {"collect": main.collect, "notify": main.notify, "relances": main.relances, "nudge": main.nudge,
+    routes = {"collect": main.collect, "notify": main.notify, "relances": main.relances, "accords": main.demander_les_accords, "nudge": main.nudge,
               "rappel-testeurs": main.rappel_testeurs, "banniere": main.api_banniere_refresh,
               "rapport": main.rapport_terrain, "sauvegarde": main.sauvegarde_faite}
     assert set(routes) == set(sv.TACHES)

@@ -5,7 +5,7 @@ import os
 import pathlib
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from test_fil import _inscrit
@@ -48,6 +48,7 @@ def wa(monkeypatch):
     db.delete_user_data(NUM)
     main.session_manager.set(NUM, {**_inscrit(NUM, pays_cibles="Bénin", mots_cles="comptabilité"), "channel": "whatsapp", "chat_id": NUM,
                                    "username": "Marie Dupont", "_interactions": 10, "_fb_asked": 2, "_fb_at": 9,
+                                   "servie_le": (datetime.now(timezone.utc) - timedelta(days=3)).isoformat(),
                                    "derniere_activite": datetime.now(timezone.utc).isoformat()})
     yield envois
     db.delete_user_data(NUM)
@@ -131,7 +132,7 @@ def test_pas_recue_elle_se_repose(wa, monkeypatch):
 
 
 @pytest.mark.parametrize("pourquoi, avant, dit", [
-    ("elle vient d'arriver", {"_interactions": 0}, "qui t'a créé ?"),
+    ("elle vient d'arriver", {"servie_le": datetime.now(timezone.utc).isoformat()}, "qui t'a créé ?"),
     ("elle n'a encore rien reçu d'utile", {"onboarding_complete": False}, "qui t'a créé ?"),
     ("elle a dit /stop", {"relances_off": True}, "qui t'a créé ?"),
     ("elle répond à nos questions", {"orient_test": {"qi": 1}}, "qui t'a créé ?"),

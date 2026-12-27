@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.99** · 27 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.99.1** · 27 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,8 +47,8 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **4684**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 101, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **4756**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 102, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -77,6 +77,8 @@ API      api-nexmove.blvckunlimited.space
 | Vérifier que les journaux ne montrent personne | `python3 -m pytest tests/test_journaux_et_config.py -q` (v4.83). Le code n'y écrit ni message, ni nom, ni nom de fichier (le test lit tous les appels), et `api/journal.py` masque les numéros, e-mails et jetons cités par une erreur. Le même fichier vérifie que `api/.env.example` contient chaque variable lue, avec la bonne valeur par défaut |
 | Vérifier ce que « trouve-moi des opportunités » rend à chaque métier | `python3 -m pytest tests/test_opportunites.py -q` (v4.99). Un métier qui manque s'ajoute dans le lexique de `pertinence.py`. La collecte de 5 h 10 ouvre au plus 60 pages de programmes, huit par site, en deux minutes au plus : le journal dit « fiches de programmes faites » |
 | Vérifier la lecture des opportunités | `python3 -m pytest tests/test_conditions.py -q` (v4.98.1), jeu `tests/jeu_conditions.jsonl`. Un programme à suivre s'ajoute dans `conditions.PAGES`, après avoir ouvert son adresse. « fermée » devant l'adresse : le site refuse les robots, on donne le lien sans l'appeler |
+| Suivre la demande d'accord aux actualités | Rien à lancer une fois la ligne `accords` posée dans le crontab. La question part environ 24 h après l'accueil, puis à J+3, J+7, J+14 et tous les 30 jours, avec d'autres mots (`accords.FORMES`). Un refus clair : pas avant six mois. `/diffuser` montre combien ont accepté. Tests : `tests/test_accords_repetes.py` |
+| Ajouter un canal | Lui écrire sa branche dans `deliver_text`, `deliver_menu`, `deliver_file` et `_extract_incoming`, puis l'ajouter à `CANAUX` dans `tests/test_accords_repetes.py`. Une fonction qui nomme un canal ailleurs fait échouer ce test tant qu'elle ne dit pas pourquoi |
 | Vérifier l'accord, la copie et l'effacement | `python3 -m pytest tests/test_donnees.py -q` (v4.98), jeu `tests/jeu_donnees.jsonl`. Une table nouvelle dit dans `db.py` si elle parle de quelqu'un. Changer le sens de la question change `accords.TEXTE` et la page du site |
 | Vérifier que /stop est respecté partout | `python3 -m pytest tests/test_voeux.py -q` (v4.78). Un envoi automatique demande `_accepte_messages(session)`, une offre poussée `_accepte_offres(session)`. Le test lit le code : une fonction qui parcourt les comptes et écrit sans le demander le fait échouer |
 | Vérifier qu'aucune relance ne tourne en boucle | `python3 -m pytest tests/test_relances_bornees.py -q` (v4.61) — les **trois** relances du bot (`relances`, `rappel_testeurs`, `nudge`) doivent passer par `_relance_cap`. Chacune avait une fenêtre anti-doublon et **aucun plafond** : une fenêtre espace les rappels, elle ne les arrête pas, et un compte silencieux six mois en recevait une soixantaine. Le test est paramétré sur les trois, donc une quatrième relance ajoutée sans plafond le fera échouer. Il refuse aussi toute formule qui **affirme avoir trouvé des opportunités** pour quelqu'un sans avoir cherché — docstrings exclues de la lecture, sinon le commentaire qui interdit la tournure se fait signaler à la place du défaut. |
@@ -603,7 +605,7 @@ Admin, testeurs et abonnés : aucun quota. Au-delà de la limite gratuite, un **
 Rien de ceci ne se voit depuis le dépôt : chaque ligne demande le serveur, Meta ou Cloudflare. Ne jamais coller une clé dans une conversation.
 
 1. **Clés du `.env`**, `META_APP_SECRET` d'abord : sans elle, `deploy.sh` s'arrête (v4.95) et WhatsApp reste fermé.
-2. **Tâches planifiées** : `crontab -l` sur le serveur, comparé à `scripts/nex-cron.sh`.
+2. **Tâches planifiées** : `crontab -l` sur le serveur, comparé à `scripts/nex-cron.sh`. Une ligne est nouvelle depuis la v4.99.1 : `accords`.
 3. **Sauvegarde hors du serveur** : `docs/SAUVEGARDE.md`. Aujourd'hui, un serveur perdu emporte ses sauvegardes.
 4. **Surveillance extérieure** : `VIGIE_TELEGRAM_TOKEN` et `VIGIE_CHAT_ID` dans Cloudflare (`docs/RUNBOOK.md`).
 5. **Verrou des fichiers lus à part** : le noyau du serveur a-t-il Landlock (`docs/SECURITE.md`) ?
