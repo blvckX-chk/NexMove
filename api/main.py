@@ -1744,7 +1744,7 @@ def _veille_gate(session: dict) -> tuple[bool, str]:
 
 def _quota_exceeded_msg(feature_label: str) -> str:
     if _lancement_actif():
-        # On vendait le Premium à -40 % à des gens à qui l'on dit partout que tout est gratuit
+        # On vendait le Premium à des gens à qui l'on dit partout que tout est gratuit
         # jusqu'au 1er mars : la porte ouverte s'appelle /testeur (24/12/2026).
         return (f"🚦 Tu as atteint la *limite du jour* pour {feature_label}.\n\n"
                 f"👉 Tape */testeur* : tu passes *sans limite et gratuitement* jusqu'au {_lancement_fin_fr()}. "
@@ -1752,12 +1752,9 @@ def _quota_exceeded_msg(feature_label: str) -> str:
                 "_Ou reviens demain : la limite se recharge chaque jour._")
     return (f"🚦 Tu as atteint ta *limite gratuite du jour* pour {feature_label}.\n\n"
             "💎 *Passe en Premium* pour un accès *illimité* tout de suite · tape /offres.\n"
-            "🎁 _Tarif de lancement : -40% (durée limitée)._\n"
             "_Ou réessaie demain : la limite se recharge chaque jour._")
 
 # ── Upsell / nudges marketing (éthiques, contextuels, sensibles au palier ET au profil) ──
-_LAUNCH_OFFER = "🎁 Tarif de lancement : *-40%* sur le Premium (durée limitée)."
-
 def _profile_perk(session: dict) -> str:
     """Bénéfice Premium formulé selon l'OBJECTIF du profil (upsell personnalisé)."""
     prefs = ((session.get("profil") or {}).get("preferences") or {})
@@ -1785,13 +1782,13 @@ def _upsell_line(session: dict, moment: str = "generic") -> str:
             ])
         return ""  # pro / vip : on ne sollicite pas
     if _lancement_actif():
-        # Même règle que `_quota_exceeded_msg` : tant que tout est gratuit, on ne vend pas un Premium
-        # « à -40 % ». Le digest le faisait encore chaque jour (relevé le 25/12/2026).
+        # Même règle que `_quota_exceeded_msg` : tant que tout est gratuit, on ne vend pas un
+        # Premium. Le digest le faisait encore chaque jour (relevé le 25/12/2026).
         return f"🧪 Tape */testeur* : accès complet et gratuit jusqu'au {_lancement_fin_fr()}."
     perk = _profile_perk(session)   # bénéfice personnalisé selon l'objectif du profil
     nudges = {
         "quota": [
-            "💎 Les membres *Premium* n'ont *aucune limite*. Passe au niveau supérieur · /offres. " + _LAUNCH_OFFER,
+            "💎 Les membres *Premium* n'ont *aucune limite*. Passe au niveau supérieur · /offres.",
             "⛔ Ne t'arrête pas en si bon chemin : *Premium* = illimité, tout de suite · /offres.",
         ],
         "tool": [
@@ -1800,10 +1797,10 @@ def _upsell_line(session: dict, moment: str = "generic") -> str:
         ],
         "success": [
             f"🎯 Beau travail ! *Premium* débloque {perk} · /offres.",
-            "🔓 Ce n'est qu'un aperçu · *Premium* ouvre tout le potentiel de NexMove · /offres. " + _LAUNCH_OFFER,
+            "🔓 Ce n'est qu'un aperçu · *Premium* ouvre tout le potentiel de NexMove · /offres.",
         ],
         "generic": [
-            f"💎 Avec *Premium* : {perk} · /offres. " + _LAUNCH_OFFER,
+            f"💎 Avec *Premium* : {perk} · /offres.",
             f"⭐ *Premium* débloque {perk} · /offres.",      # aucune affluence affirmée sans mesure
         ],
     }

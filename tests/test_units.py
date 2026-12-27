@@ -1136,6 +1136,16 @@ def test_pendant_le_lancement_on_ne_vend_rien(monkeypatch):
         line = main._upsell_line({"user_id": "u", "chat_id": "1"}, moment)
         assert "/testeur" in line and "gratuit" in line and "Premium" not in line and "%" not in line
 
+def test_apres_le_lancement_aucune_remise_inventee(monkeypatch):
+    """« Tarif de lancement : -40 % (durée limitée) » ne correspondait à aucun prix, et serait revenu seul le 2 mars 2027."""
+    monkeypatch.setattr(main, "_lancement_actif", lambda *a: False)
+    monkeypatch.setattr(main.secrets, "choice", "\n".join)                      # toutes les phrases possibles
+    dits = [main._quota_exceeded_msg("la recherche")] + [
+        main._upsell_line({"user_id": "u", "chat_id": "1"}, m) for m in ("quota", "tool", "success", "generic")]
+    for dit in dits:
+        assert "/offres" in dit and "%" not in dit and "durée limitée" not in dit and "Tarif de lancement" not in dit
+
+
 def test_upsell_admin_vide(monkeypatch):
     monkeypatch.setattr(main, "_ADMIN_IDS", {"42"})
     assert main._upsell_line({"user_id": "42", "chat_id": "42"}, "quota") == ""
