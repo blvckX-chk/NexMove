@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.98"
+VERSION = "4.98.1"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -431,6 +431,7 @@ import orientation as ori   # orientation professionnelle (module pur, testable)
 import accueil                # accueil adaptatif : lire, demander, agir (module pur)
 import accords                # actualités : demander, comprendre la réponse (module pur)
 import commandes
+import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
 import copie                  # la copie de ses données, dans un fichier (module pur)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
@@ -5427,6 +5428,7 @@ _AIGUILLAGES = {
     "forme": lambda *a: _ai_forme(*a),
     "accord_actualites": lambda *a: _ai_accord_actualites(*a),    # définies plus bas
     "vie_privee": lambda *a: _ai_vie_privee(*a),
+    "verification": lambda *a: _ai_verification(*a),
     "accord_oubli": lambda *a: _ai_accord_oubli(*a),
     "memoire": lambda *a: _ai_memoire(*a),
     "nom_a_corriger": _ai_nom_a_corriger,
@@ -5475,6 +5477,7 @@ def _sonde_routage(session: dict, t: str, low: str):
         "forme": lambda: forme.seulement(t),
         "accord_actualites": lambda: _accord_actualites(session, t),
         "vie_privee": lambda: accords.demande(t),
+        "verification": lambda: conditions.demande(t) or conditions.annonce_sans_nom(t),
         "accord_oubli": lambda: _accord_oubli(session, t),
         "memoire": lambda: _demande_memoire(session, t),
         "nom_a_corriger": lambda: _nom_a_corriger(session, t),
@@ -6374,6 +6377,69 @@ async def _ai_accord_actualites(session: dict, t: str, low: str, now: str, valeu
     msg = _repondre_actualites(session, valeur, "écrit")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
+
+
+async def _texte_de_la_page(url: str) -> str:
+    """Le texte d'une page, gardé six heures, ou "" si elle ne se lit pas. Une page qui demande si l'on est un robot n'est pas lue."""
+    cle = "cond:" + hashlib.sha1(url.encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+    if (connu := cache.get(cle)) is not None:
+        return connu
+    page = await fetch_url_text(url)
+    texte = page.get("corps") or page.get("text") or ""
+    texte = garde.desamorcer(texte) if page.get("ok") and conditions.lisible(texte) else ""
+    cache.set(cle, texte, 21600 if texte else 900)
+    return texte
+
+
+async def _lire_les_conditions(nom: str, pages: list, jour: date) -> dict:
+    """Ce que dit la page de l'organisme ; à défaut, ce qu'en disent les sites que le web connaît, et alors on le dit."""
+    v = {"nom": _md_clean(nom), "lu": None, "officiel": bool(pages), "url": (pages or [""])[0].replace("fermée ", ""), "site": ""}
+    textes = [x for x in await asyncio.gather(*(_texte_de_la_page(u) for u in pages if u.startswith("http"))) if x]
+    if not textes and nom not in conditions.FAMILLES:
+        mots = [rt._plie(w) for w in re.findall(r"[\w'-]{3,}", nom) if not w.isdigit()]
+        sources = [s for s in await tavily_search(f"{nom} eligibility deadline official", 6)
+                   if mots and all(w in rt._plie(f"{s.get('title')} {s.get('url')} {s.get('content')}") for w in mots)]
+        sources.sort(key=lambda s: not so.est_officiel(str(s.get("url") or "")))
+        if sources:
+            officiel = so.est_officiel(str(sources[0].get("url") or ""))
+            retenues = [s for s in sources if so.est_officiel(str(s.get("url") or "")) == officiel][:2]
+            pleins = await asyncio.gather(*(_texte_de_la_page(str(s["url"])) for s in retenues))
+            textes = [plein or str(s.get("content") or "") for plein, s in zip(pleins, retenues, strict=True)]
+            v.update(officiel=officiel, url=str(sources[0]["url"]), site=_domain(sources[0]["url"]))
+    if any(textes):
+        v["lu"] = await asyncio.to_thread(conditions.lire, "\n".join(textes), jour)
+    return v
+
+
+async def _ai_verification(session: dict, t: str, low: str, now: str, valeur):
+    """« C'est vrai ? Je suis éligible ? » sur un ou plusieurs programmes nommés."""
+    msg = await _verifier(session, t, valeur, annonce=bool(conditions.annonce_sans_nom(t)))
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _verifier(session: dict, t: str, valeur: list, annoncer: bool = True, annonce: bool = False) -> str:
+    """La réponse, tirée des pages. `annonce` : `t` est le texte d'une annonce, qui sert de source quand aucune page ne se lit."""
+    jour, profil = datetime.now(timezone.utc).date(), session.get("profil") or {}
+    if annoncer and (any(u for _, pages in valeur for u in pages) or TAVILY_API_KEY):
+        await deliver_text(session, "🔎 Je vais lire les pages officielles, un instant…" if len(valeur) > 1 else "🔎 Je vais lire la page officielle, un instant…")
+    vus = await asyncio.gather(*(_lire_les_conditions(nom, pages, jour) for nom, pages in valeur))
+    # Ce qu'elle a dit d'elle : ses messages, puis les années et diplômes de son profil.
+    dits = " . ".join([t, *(str(h.get("content") or "") for h in session.get("historique") or [] if h.get("role") == "user"),
+                       *(f"{f.get('diplome') or ''} {f.get('annee') or ''}" for f in profil.get("formation") or [] if isinstance(f, dict))])
+    vus[0]["annonce"] = annonce
+    if annonce and len(vus) == 1 and not vus[0]["lu"] and vus[0]["nom"] not in conditions.FAMILLES:
+        vus[0].update(lu=await asyncio.to_thread(conditions.lire, garde.desamorcer(t), jour), colle=True)
+    ecartes = {str(x).lower() for x in (profil.get("preferences") or {}).get("pays_exclus") or []} | _parse_pays_prefs(" ".join(dits.split("\n")))[1]
+    for v in vus:
+        if len(vus) == 1 and (la := [i for i in so.destinations(t) if ecartes & {so.plie(so.nom_pays(i))}]):
+            v["ecarte"] = so.dans_pays(la[0])
+    pays, canal = _candidat(profil, session.get("user_id", ""), _canal(session))["iso"], _canal(session)
+
+    def _vers(v):
+        return _offer_link(v["url"], canal, "Page officielle" if v["officiel"] else "Lire l'annonce")
+    return (conditions.fiche(vus[0], t, dits, jour, pays, _vers(vus[0])) if len(vus) == 1
+            else conditions.liste(vus, t, dits, jour, pays, _vers))
 
 
 async def _ai_vie_privee(session: dict, t: str, low: str, now: str, valeur):
@@ -10008,6 +10074,8 @@ async def _cmd_programme(session: dict, t: str, low: str, now: str) -> Optional[
         _push(session, "user", t); _push(session, "assistant", msg)
         session["derniere_activite"] = now
         return msg, session
+    if (su := conditions.connu(nom))[0]:           # on a l'adresse de l'organisme : on la lit, au lieu de résumer des relais
+        return await _ai_verification(session, t, low, now, [su])
     _push(session, "user", t)
     grounded = await tavily_search(f"{nom} bourse programme candidature conditions officiel", 7)
     # Le web a-t-il VRAIMENT parlé de ce nom ? On exige qu'une source au moins contienne
@@ -11628,6 +11696,11 @@ async def _pas_un_cv(session: dict, profil: dict, octets: bytes, nom: str, quoi:
     rep = ""
     if lu and (_looks_like_opportunity(lu) or parle_dune_offre):
         rep = await _analyze_opportunity_text(session, lu, source="ta photo" if quoi == "image" else "ton document")
+        # Un programme dont on a l'adresse : la page de l'organisme passe avant ce qu'une affiche en dit. Et sans IA, on lit au moins l'affiche.
+        su = conditions.connu(lu)
+        if su[0] or not rep:
+            if cible := [su] if su[0] else conditions.annonce_sans_nom(lu, seuil=1):
+                rep = "\n\n".join(x for x in (rep, await _verifier(session, lu, cible, annoncer=False, annonce=True)) if x)
     if not rep and lu and _looks_like_diploma(lu):
         rep = await _summarize_academic_doc(session, lu)
     if rep:
@@ -13449,7 +13522,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         # Avant l'inscription, « bourse informatique » vient souvent d'un « mon fils cherche… » dit plus haut.
         dits = {} if session.get("onboarding_complete") else (session.get("accueil") or {}).get("dits") or {}
         dits = dits if dits.get("tiers") else {}
-    dem = rc.comprendre(profil, cible, user_id, channel, _pour_un_tiers(cible or "") or bool(dits), dits)
+    messages = " . ".join(str(h.get("content") or "") for h in (session or {}).get("historique") or [] if h.get("role") == "user")
+    dem = rc.comprendre(profil, cible, user_id, channel, _pour_un_tiers(cible or "") or bool(dits), dits, messages)
     if session is not None and not dem.tiers:         # ce qu'un proche refuse ne regarde pas ce profil
         prefs = profil["preferences"] = profil.get("preferences") or {}
         rc.ecarter_pays(prefs, dem.exclus, set(prefs.get("pays_exclus") or []) - dem.exclus)

@@ -2,6 +2,26 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.98.1 — « C'est vrai ? Je suis éligible ? » : le bot lit la page de l'organisme
+
+Né d'un test du Propriétaire (six questions, huit captures). Cinq questions sur six partaient au modèle d'IA sans aucune source, ou à une mauvaise recherche.
+
+- **Un programme nommé et une question : le bot lit la page de l'organisme.** Il répond sur l'âge, la langue, le pays, ce qui est payé poste par poste et la
+  date limite, avec le lien. « Remboursé après coup » n'est pas « pris en charge », et il le dit quand « entièrement financé » est exagéré.
+- **Une page qu'il n'a pas pu lire, il le dit**, et ne répond pas de mémoire. S'il ne trouve qu'un site relais, il le nomme.
+- **Une liste de programmes** revient triée, avec ceux qu'il écarte et pourquoi. « Je ne veux pas d'IELTS » compte, dans la réponse et dans les recherches.
+- **Une annonce collée ou photographiée se lit même sans IA.** Si le programme est connu, la page de l'organisme est lue en plus de l'affiche.
+- **« Trouve-moi des opportunités avant fin janvier »** cherchait des agents de nettoyage « fin de chantier ». Ces mots ne sont plus un métier, et ce qui ferme
+  avant la date dite passe devant.
+- **Aucune IA ne juge l'éligibilité ici** : `api/conditions.py` lit et compare, règle par règle.
+
+Mesuré : 1re série de phrases neuves, 23 comprises sur 32 ; après correction, 2e série, 24 sur 26. Aucune prise à tort sur 2 104 phrases des autres jeux.
+Les 852 commandes répondent comme avant.
+76 défauts remis exprès : 57 vus au premier passage, 75 après ajout de tests ; le dernier ne change rien pour personne. 62 recherches identiques.
+
+Pas essayé : un vrai modèle d'IA, la vraie recherche web, de vrais messages WhatsApp. **Ce qui manque encore** : la recherche ne propose pas d'elle-même les
+programmes de cette liste, car aucune de nos sources ne les publie. Trois sites refusent le robot ou n'ont pas répondu (HCR, Clarendon, Stipendium Hungaricum).
+
 ## v4.98 — Nos actualités seulement avec un accord, une copie de ses données, un effacement vérifié
 
 **À savoir avant de déployer : `/diffuser` part à zéro personne au début.** La loi béninoise (Code du numérique, art. 332) demande un accord avant tout

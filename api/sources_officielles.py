@@ -413,6 +413,11 @@ def destinations(texte: str) -> list:
                               if sens == "vise" and m.group(1) not in _AMBIGUS_DANS_UNE_PHRASE))
 
 
+def pays_cites(texte: str) -> set:
+    """Tous les pays nommés, sans juger le sens : une liste de pays éligibles n'est pas une phrase."""
+    return {_VERS_ISO[m.group(1)] for m in _RE_PAYS.finditer(plie(texte))}
+
+
 def ecartes(texte: str) -> list:
     """Pays nommés pour être ÉCARTÉS : « non, oublie le Maroc »."""
     return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m, sens in lieux_lus(_RE_PAYS, plie(texte)) if sens == "ecarte"))

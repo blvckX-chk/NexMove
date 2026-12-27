@@ -12,6 +12,7 @@ from typing import Optional
 
 import accueil
 import catalogue
+import conditions
 import garde as gd
 import pertinence
 import routage as rt
@@ -370,6 +371,9 @@ opportunite opportunites offre offres emploi emplois job jobs poste postes trava
 formation formations bourse bourses stage stages concours alternance apprentissage
 possibilite possibilites chose choses truc trucs
 pour avec sans dans sur sous vers chez par en et ou mais donc or ni car que qui dont si
+auquel auxquels auxquelles laquelle lequel lesquels lesquelles avant apres fin debut mi date dates limite deadline ouvert ouverts ouverte ouvertes
+correspond correspondent correspondant convient conviennent adapte adaptes adaptee adaptees possible possibles accessible accessibles eligible eligibles
+janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre
 plus moins tres bien mal bon bonne grand petit autre autres meme
 merci stp svp salut bonjour bonsoir coucou hello
 """.split())
@@ -404,6 +408,7 @@ def _sujet_de_la_demande(texte: str) -> tuple:
         m = m.strip("'-")
         if len(m) < 3:
             continue
+        m = re.sub(r"(?<=\w)-(?:moi|nous|lui|leur|le|la|les|en|y|vous|toi|tu|il|elle|ils|elles|on|je)$", "", m, flags=re.I)      # « trouve-moi »
         plie = rt._plie(m)
         # « quelqu'un » n'est pas une élision (« qu' » n'est pas en tête) : il traverse le
         # découpage entier. On compare donc sans apostrophe, la liste étant écrite ainsi.
@@ -685,6 +690,8 @@ class Demande:
     langues: set
     profil: str                 # le profil en une ligne, critères durs en tête
     titre: str = ""
+    sans_test: bool = False     # ne veut pas d'annonce qui exige l'IELTS ou le TOEFL
+    avant: Optional[date] = None  # veut postuler avant cette date
 
     @property
     def besoin(self) -> str:
@@ -709,8 +716,8 @@ _SANS_SUJET = "opportunités"
 
 
 def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = "", pour_un_tiers: bool = False,
-               dits: Optional[dict] = None) -> Demande:
-    """Qui cherche, quoi, où. `dits` : ce qu'une personne pas encore inscrite a dit pour un proche."""
+               dits: Optional[dict] = None, messages: str = "") -> Demande:
+    """Qui cherche, quoi, où. `dits` : ce qu'une personne pas encore inscrite a dit pour un proche. `messages` : ses derniers messages."""
     prefs, dits, cible = profil.get("preferences") or {}, dits or {}, (cible or "").strip()
     objectif, cibles = prefs.get("objectif") or "tous", str(prefs.get("pays_cibles") or "")
     voulus, exclus = _parse_pays_prefs(cible)
@@ -772,7 +779,9 @@ def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = 
         dite=dite, tiers=pour_un_tiers, objectif=objectif, type_voulu=type_voulu, type_mot=type_mot,
         type_emploi=prefs.get("type_emploi") or "", a_distance=a_distance, vises=vises, vises_large=vises_large,
         exclus=exclus, exclus_iso=exclus_iso, zone=zone, lieu=lieu, local=local, veut_local=veut_local, portee=portee, candidat=candidat,
-        langues=_langues_du_profil(profil), profil=_profil_en_une_ligne(profil), titre=titre)
+        langues=_langues_du_profil(profil), profil=_profil_en_une_ligne(profil), titre=titre,
+        sans_test=conditions.sans_test(cible) or (not pour_un_tiers and conditions.sans_test(messages)),
+        avant=conditions.horizon(cible, datetime.now(timezone.utc).date()))
 
 
 def _profil_en_une_ligne(profil: dict) -> str:
@@ -803,7 +812,8 @@ def garde(dem: Demande, sauf=frozenset()):
     def _ok(o: dict) -> bool:
         vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
         return (o.get("url") not in sauf and o.get("pays") not in dem.exclus_iso and not _result_pays_exclu(vue, dem.exclus)
-                and not _restriction_de_nationalite(vue, nation))
+                and not _restriction_de_nationalite(vue, nation)
+                and not (dem.sans_test and conditions.exige_test(f"{vue['title']}. {vue['content']}")))
     return _ok
 
 
@@ -817,9 +827,12 @@ def ecarter(dem: Demande, sources: list, jour: date) -> list:
         titre, contenu = str(s.get("title") or ""), str(s.get("content") or "")
         fin = str(s.get("deadline_iso") or "")[:10] or _echeance_du_corps(titre, contenu)
         if (fin and fin < jour.isoformat()) or _deadline_is_past(titre, jour) or _result_pays_exclu(s, dem.exclus) \
-                or not _opp_quality_ok({"titre": titre, "url": s.get("url")}):
+                or not _opp_quality_ok({"titre": titre, "url": s.get("url")}) \
+                or (dem.sans_test and conditions.exige_test(f"{titre}. {contenu}")):
             continue
         out.append({**s, "deadline_iso": fin})
+    if dem.avant:           # « avant fin janvier » : celles qui ferment d'ici là d'abord. Les autres restent, on peut y postuler aussi.
+        out.sort(key=lambda s: not (s["deadline_iso"] and s["deadline_iso"] <= dem.avant.isoformat()))
     return _ouvertes_a(out, dem.candidat["iso"]) if out else []
 
 

@@ -173,6 +173,10 @@ CHAINE: tuple[Etape, ...] = (
     # /supprimer, où l'on n'attend que oui ou non.
     Etape("accord_oubli", lambda e: e.accord_oubli and _libre(e) and not e.guide_exclusif, "accord_oubli"),
     Etape("memoire", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression, "memoire"),
+    # v4.98.1 : « ce stage à l'OMPI, c'est vrai ? je suis éligible ? ». Un programme nommé et une question : on lit la page de l'organisme.
+    # Avant tout le reste : ces questions partaient au modèle sans source, ou à la recherche de formations.
+    Etape("verification", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression
+          and not e.correction_docs, "verification"),
     # v4.91 : « t'as pas mis mon nom au complet », puis le nom, partaient au conseiller, qui n'écrit rien dans le
     # profil. Avant les retours : c'est une plainte, mais une plainte qu'on sait réparer tout de suite.
     Etape("nom_a_corriger", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode, "nom_a_corriger"),
