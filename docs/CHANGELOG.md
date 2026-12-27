@@ -2,6 +2,31 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99 — « Trouve-moi des opportunités », pour chaque métier et chaque profil
+
+Le même test avait montré que le bot cherchait mal seul : la demande la plus simple rendait des portails, ou des postes de finance à une enseignante
+qui voulait un programme « entièrement financé ».
+
+- **Une demande large mêle les genres** : un poste de son métier, une bourse, un programme. Qui veut seulement travailler ne reçoit que des postes.
+  Qui nomme un métier, sans rien de plus, reçoit d'abord ce métier.
+- **Une bourse ouverte à tous les domaines se trouve enfin.** Elle ne nomme aucun métier, donc aucune recherche ne la voyait.
+- **Le bot lit chaque programme une fois, la nuit** : date limite, âge, langue, domaines. Il écarte ce dont la limite d'âge est dépassée et l'écrit
+  sous l'offre. Au plus 60 pages, huit par site ; un refus n'est jamais retenté.
+- **« Entièrement financé » n'est plus la finance**, « développement web » n'est plus le développement des compétences, « un financement pour mon
+  commerce » ne rend plus des bourses d'études. Le lexique gagne une quinzaine de domaines (biologie, langues, musique, maritime…).
+- **Niveau, âge, région** : un bachelier ne reçoit plus de master, une diplômée récente plus de poste à dix ans d'expérience, une Togolaise plus de
+  programme réservé à l'Asie du Sud-Est. « J'ai un master » dit le diplôme, pas ce qui est cherché.
+- **Une date que l'organisme ne montre pas** se cherche dans nos sources, puis sur le web. Le bot nomme le site qui la donne et demande de la vérifier.
+- **Les offres du matin suivent les mêmes règles.**
+
+Mesuré sur la même base d'annonces : 13 profils, dont 3 ne recevaient que des portails ; aucun après. 16 profils jamais vus, tous servis. Programmes
+dont on connaît la date : 53 sur 365 avant, 126 après. 852 commandes identiques. 62 recherches : 51 sans écart, 11 relues une à une. 50 défauts remis
+exprès : 31 vus au premier passage, tous après ajout de tests.
+
+**Ce qui reste faible** : les métiers manuels et les postes d'Afrique centrale, faute d'annonces dans nos sources (un électricien béninois reçoit un
+poste suédois en tête). Les mêmes grands programmes reviennent chez plusieurs personnes. Un commerce ordinaire n'a presque que des concours de start-up.
+Pas essayé : un vrai modèle d'IA, la vraie recherche web, de vrais messages WhatsApp.
+
 ## v4.98.1 — « C'est vrai ? Je suis éligible ? » : le bot lit la page de l'organisme
 
 Né d'un test du Propriétaire (six questions, huit captures). Cinq questions sur six partaient au modèle d'IA sans aucune source, ou à une mauvaise recherche.

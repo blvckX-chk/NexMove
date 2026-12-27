@@ -300,7 +300,7 @@ def test_la_collecte_garde_une_offre_que_google_na_pas_notee(monkeypatch):
     monkeypatch.setattr(main, "ingest_structured", _rien)
     monkeypatch.setattr(main, "semantic_scores", _notes)
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [s])
-    monkeypatch.setattr(main.opp_store, "search_sources", lambda *a, **k: [
+    monkeypatch.setattr(main.opp_store, "search_sources", lambda *a, types=None, **k: [] if "emploi" not in (types or ("emploi",)) else [
         {"titre": t, "url": f"https://exemple.org/{t}", "type": "emploi"} for t in ("sans-note", "loin", "proche")])
     monkeypatch.setattr(main.opp_store, "add", lambda uid, o, pour="": gardees.append((o["titre"], o["score_composite"])) or True)
     asyncio.run(main.collect(_auth=True))

@@ -773,6 +773,10 @@ def _type_label(typ):
         return "📚 FORMATION"
     if any(k in tp for k in ("emploi", "job", "poste", "stage", "cdi", "cdd")):
         return "💼 EMPLOI"
+    if "benevol" in tp:
+        return "🤝 BÉNÉVOLAT"
+    if "financement" in tp:
+        return "💰 FINANCEMENT DE PROJET"
     return "🌍 OPPORTUNITÉ"
 
 

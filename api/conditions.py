@@ -272,6 +272,8 @@ def lire(texte: str, jour: date) -> dict:
                     out["maxis"].append(n[-1])
                 if (le := [d for *_, d in _dates(p)]):
                     out.setdefault("age_au", le[0])
+        if re.search(r"\b(?:ielts|toefl|toeic|duolingo)\s+(?:test\s+)?(?:prep\w*|course)", p):
+            continue                             # « Free TOEFL test preparation » : un cours proposé à côté, pas une condition
         if _TESTS.search(ph) or re.search(r"\btest\s+score\s+requirement|\benglish\s+(?:language\s+)?test\b", p):
             noms = [x if len(x) > 8 else x.upper() for x in _TESTS.findall(ph)]
             deja = out.get("test", ("", []))
@@ -486,6 +488,22 @@ def deux_dates(dites: list, jour: date) -> str:
     return f"Entre le {noms}, je n'ai pas pu vérifier. Fais comme si c'était la première."
 
 
+def ailleurs(vues: list, dites: list, jour: date) -> str:
+    """La date que l'organisme ne donne pas, ou que son site refuse de nous montrer, telle que d'autres sites l'annoncent (v4.99).
+
+    `vues` : [(date, [sites])], la plus citée d'abord. On dit qui l'annonce : c'est une date rapportée, pas la date de l'organisme."""
+    fin, sites = vues[0]
+    quand, qui = _date_fr_courte(fin.isoformat()), " et ".join(sites[:2])
+    dit = f"D'après {qui}, la date limite {'était' if fin < jour else 'est'} le {quand}."
+    if len(vues) > 1:
+        dit += f" {vues[1][1][0]} dit le {_date_fr_courte(vues[1][0].isoformat())}. Fais comme si c'était la première."
+    elif len(dites) > 1 and fin in dites:
+        dit += " C'est donc celle-là, des deux que tu as lues."
+    elif dites and fin not in dites:
+        dit += " Ce n'est pas la date que tu as : fais comme si c'était la plus proche des deux."
+    return dit + (" C'est fermé, sauf si l'organisme a prolongé." if fin < jour else " Vérifie-la chez l'organisme avant d'envoyer.")
+
+
 # ── 6. « Avant fin janvier » ──────────────────────────────────────────────────────────────────────
 _HORIZON = re.compile(rf"\b(?:avant|d'ici|jusqu'(?:a|au|en))\s+(?:la\s+|le\s+)?(fin|debut|mi|\d{{1,2}})?[\s-]*(?:du\s+mois\s+)?(?:de\s+|d')?({'|'.join(_MOIS)})(?:\s+(20\d\d))?\b")
 
@@ -538,7 +556,9 @@ def fiche(v: dict, question: str, dits: str, jour: date, pays: str = "", lien: s
         return tete + FAMILLES[v["nom"]] + (f"\n\n{lien}" if lien else "")
     if not v["lu"]:
         msg = tete + _ILLISIBLE + (f"\n\n💰 {A_SAVOIR[v['nom']]}" if v["nom"] in A_SAVOIR else "")
-        if len(dites) > 1:
+        if v.get("ailleurs"):
+            msg += "\n\n📅 " + ailleurs(v["ailleurs"], dites, jour)
+        elif len(dites) > 1:
             msg += "\n\n📅 " + deux_dates(dites, jour)
         elif dites:
             msg += f"\n\n📅 Le {_date_fr_courte(dites[0].isoformat())} : à vérifier sur la page avant de t'organiser autour."
@@ -552,7 +572,7 @@ def fiche(v: dict, question: str, dits: str, jour: date, pays: str = "", lien: s
         etats = {e for e, _ in v["lu"]["argent"].values()}
         if _TOUT_PAYE.search(_plie(question)) and etats & {"rembourse", "contribue", "charge", "non"}:
             msg += "\n« Entièrement financé » est donc exagéré : prévois de l'argent avant de partir."
-    msg += "\n\n📅 " + " ".join(echeance(v["lu"], dites, jour))
+    msg += "\n\n📅 " + (ailleurs(v["ailleurs"], dites, jour) if v.get("ailleurs") and not v["lu"]["dates"] else " ".join(echeance(v["lu"], dites, jour)))
     if v.get("colle"):
         for page, texte in _DU_TEXTE:
             msg = msg.replace(page, texte)
@@ -566,7 +586,7 @@ def liste(vus: list, question: str, dits: str, jour: date, pays: str = "", lien=
         if v["nom"] in FAMILLES:
             verdict, texte = "❔", FAMILLES[v["nom"]]
         elif not v["lu"]:
-            verdict, texte = "", "Je n'ai pas pu lire sa page : à vérifier toi-même."
+            verdict, texte = "", "Je n'ai pas pu lire sa page : à vérifier toi-même." + (f" 📅 {ailleurs(v['ailleurs'], [], jour)}" if v.get("ailleurs") else "")
         else:
             verdict, raisons = juger(v["lu"], dits, jour, pays)
             texte = " ".join(raisons[:3]) or "Sa page ne dit rien de l'âge ni de la langue."

@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote, urljoin, urlparse
 import httpx
 
 import employeurs as emp
+import fiches
 import pannes
 import routage as rt
 import sources_officielles as so
@@ -296,6 +297,8 @@ async def fetch_rss(url: str) -> list:
                     corps = _texte_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000]
                     if not _echeance_de_loffre(titre, desc) and (fin := _echeance_du_corps(titre, corps)):
                         offre["deadline_iso"] = fin
+                    if corps:
+                        offre["conditions"] = fiches.faire(titre, corps, datetime.now(timezone.utc).date())
                     if exiges := so.pays_exiges(corps, corps=True)[0]:
                         offre["eligibles"] = ",".join(sorted(exiges))
                     items.append(offre)

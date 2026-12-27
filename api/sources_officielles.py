@@ -860,7 +860,7 @@ haitian:ht jamaican:jm mexican:mx peruvian:pe irish:ie italian:it polish:pl scot
 """.split())
 _DEMONYMES_EN["south african"] = "za"
 _QUI = (r"students?|citizens?|nationals?|residents?|youths?|entrepreneurs?|startups?|graduates?|"
-        r"women|girls|applicants?|farmers?|teachers?|researchers?|undergraduates?|scholars?")
+        r"women|girls|founders?|professionals?|leaders?|journalists?|artists?|writers?|applicants?|farmers?|teachers?|researchers?|undergraduates?|scholars?")
 _RE_DEMONYME = re.compile(
     r"(?<!-)\b(?:for\s+(?:young\s+)?(" + "|".join(d.replace(" ", r"[\s-]+") for d in _DEMONYMES_EN) + r")s?\b(?!\s+(?:language|studies|history|art|law))|("
     + "|".join(d.replace(" ", r"[\s-]+") for d in _DEMONYMES_EN) + r")\s+(?:" + _QUI + r"))\b", re.I)
@@ -962,10 +962,16 @@ def pays_exiges(texte: str, corps: bool = False) -> tuple:
     return isos, vu.strip()
 
 
+# « Empowering youths across ASEAN » partait à une Togolaise. Nos trois ensembles africains, eux, s'écrivent aussi comme employeurs.
+_RE_ENSEMBLE_TITRE = re.compile(r"\b(?:across|for|from)\s+(?:the\s+)?asean\b(?!\s+(?:secretariat|centre|center))|\basean\s+(?:youths?|students?|citizens?|nationals?)\b")
+
+
 def pays_reserves(texte: str) -> tuple:
     """(codes ISO nommés comme destinataires, fragment lu). Vide si l'annonce ne le dit pas."""
     isos, vu = pays_exiges(texte)
     t = plie(texte)
+    if m := _RE_ENSEMBLE_TITRE.search(t):
+        isos, vu = isos | dict(_ENSEMBLES)["asean"], vu or m.group(0)
     if _MOTS_DEM.isdisjoint(re.findall(r"[a-z]+", t)):
         return isos, vu
     for m in _RE_DEMONYME.finditer(t):

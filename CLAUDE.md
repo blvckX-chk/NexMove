@@ -173,6 +173,11 @@ déclenchent rien : crier au loup les rendrait suspects.
 **Les gens vont parfois très mal.** La détection de détresse sort de tout questionnaire et
 oriente vers un humain. Le bot n'est pas thérapeute et le dit.
 
+**WhatsApp d'abord, tous les canaux au même niveau.** C'est là que sont la plupart des gens. Une fonction se conçoit pour
+WhatsApp (trois boutons, vingt caractères, vingt-quatre heures pour écrire), puis elle marche de la même façon sur Telegram,
+Messenger et tout canal ajouté plus tard. Elle passe par `deliver_text` et `deliver_menu`, jamais par l'API d'un seul canal
+(demande du Propriétaire, 27/12/2026).
+
 **Le contexte compte autant que la compétence.** Budget serré, décision familiale, voie courte,
 auto-emploi : ce sont de vrais choix, pas des solutions de repli. Un conseil qui suppose de
 l'argent disponible ne sert à personne ici.

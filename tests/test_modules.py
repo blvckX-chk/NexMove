@@ -23,16 +23,17 @@ SORTIS = {                                     # module : les autres modules du 
     "forme": set(),
     "accords": set(),
     "conditions": {"dates", "pertinence", "sources_officielles"},
+    "fiches": {"conditions", "pertinence", "sources_officielles"},
     "copie": set(),
     "portes": set(),
     "memoire": {"langage", "orientation", "sources_officielles", "texte"},
     "lecture_cv": {"garde", "texte"},
     "annonces": {"dates", "pertinence", "routage", "sources_officielles"},
-    "recherche": {"accueil", "annonces", "catalogue", "conditions", "dates", "garde", "pertinence", "routage", "sources_officielles", "texte"},
+    "recherche": {"accueil", "annonces", "catalogue", "conditions", "dates", "fiches", "garde", "pertinence", "routage", "sources_officielles", "texte"},
     "catalogue": {"sources_officielles"},
     "langage": {"sources_officielles"},
     "intentions": {"langage", "orientation", "pertinence", "recherche", "routage", "sources_officielles"},
-    "collecte": {"dates", "employeurs", "http_client", "pannes", "routage", "sources_officielles"},
+    "collecte": {"dates", "employeurs", "fiches", "http_client", "pannes", "routage", "sources_officielles"},
 }
 
 

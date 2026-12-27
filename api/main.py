@@ -16,7 +16,7 @@ import html as _htmlmod
 from html.parser import HTMLParser
 from datetime import datetime, timezone, timedelta, date, time as dtime
 from typing import Optional
-from collections import deque
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
 try:
@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.98.1"
+VERSION = "4.99"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -438,6 +438,7 @@ import sources_officielles as so   # pays, portails d'État, règles d'accès (m
 import employeurs as emp       # offres prises chez l'employeur, annonces transmises (module pur)
 import pertinence             # classement du pool pour une personne (module pur)
 import forme                  # tu ou vous, comme la personne (module pur)
+import fiches                 # ce qu'une annonce exige, lu à la collecte (module pur)
 import garde                  # textes piégés et réponses d'IA relues
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
@@ -6408,7 +6409,35 @@ async def _lire_les_conditions(nom: str, pages: list, jour: date) -> dict:
             v.update(officiel=officiel, url=str(sources[0]["url"]), site=_domain(sources[0]["url"]))
     if any(textes):
         v["lu"] = await asyncio.to_thread(conditions.lire, "\n".join(textes), jour)
+    if nom not in conditions.FAMILLES and not (v["lu"] or {}).get("dates"):
+        v["ailleurs"] = await _date_vue_ailleurs(nom, jour)
     return v
+
+
+# Ce qu'on tape, et comment les annonces l'écrivent.
+_SIGLES = {"hcr": "unhcr", "ompi": "wipo", "oms": "who", "oim": "iom", "pnud": "undp", "pam": "wfp", "stage": "intern", "stagiaire": "intern", "bourse": "scholarship"}
+
+
+async def _date_vue_ailleurs(nom: str, jour: date) -> list:
+    """[(date, [sites])] pour un programme dont l'organisme ne donne pas la date, ou refuse de nous la montrer.
+
+    Nos sources d'abord : elles republient les stages de l'ONU avec leur échéance, et on ne les regardait pas (27/12/2026). Puis le web."""
+    dits = [rt._plie(x) for x in re.findall(r"[\w-]{3,}", nom)]
+    mots = {_SIGLES.get(w, w) for w in dits if w in _SIGLES or not (w.isdigit() or w in rc._CADRE_DEMANDE or w in ("des", "les"))}
+    if len(mots) < 2:                          # « KAUST » seul nomme dix annonces : on ne prend pas la date d'une autre
+        return []
+    vues: dict = {}
+    for titre, url, fin in await asyncio.to_thread(opp_store.par_nom, sorted(mots)):
+        vues.setdefault(date.fromisoformat(fin), []).append(_domain(url))
+    if not vues:
+        sources = [s for s in await tavily_search(f"{nom} {jour.year if jour.month < 10 else jour.year + 1} application deadline closing date", 8)
+                   if all(w in rt._plie(f"{s.get('title')} {s.get('url')} {s.get('content')}") for w in mots)][:3]
+        pages = await asyncio.gather(*(_texte_de_la_page(str(s["url"])) for s in sources))
+        for s, page in zip(sources, pages, strict=True):
+            if dates := conditions.lire(page or str(s.get("content") or ""), jour)["dates"]:
+                vues.setdefault(dates[0], []).append(_domain(s["url"]))
+    # La plus citée, puis la plus proche. Une date passée ne sert que si aucune autre n'est annoncée.
+    return sorted(((d, list(dict.fromkeys(x))) for d, x in vues.items()), key=lambda v: (v[0] < jour, -len(v[1]), v[0]))[:2]
 
 
 async def _ai_verification(session: dict, t: str, low: str, now: str, valeur):
@@ -13144,6 +13173,34 @@ async def ingest_feeds() -> int:
     return total
 
 
+async def lire_les_programmes(limite: int = 60, budget: float = 120) -> int:
+    """Ouvre, une seule fois, la page des programmes dont le flux ne donne qu'un résumé. Rend le nombre de fiches faites.
+
+    Sur 241 bourses, 38 avaient une date et aucune son âge maximum (27/12/2026) : tout était dans la page. Un site à la fois ne reçoit
+    qu'une demande, et huit pages au plus par passage : ce sont de petits sites, et ils nous servent chaque jour. Passé `budget`
+    secondes, le reste attend demain : la collecte n'a pas à durer plus longtemps à cause d'un site lent."""
+    places, sites, faites = asyncio.Semaphore(4), defaultdict(asyncio.Lock), 0
+    fin = time.monotonic() + budget
+
+    async def _une(oid: str, titre: str, url: str) -> bool:
+        async with sites[_domain(url)], places:
+            if time.monotonic() > fin:
+                return False
+            page = await fetch_url_text(url)
+            if page.get("reason") == "injoignable":     # une panne se retente demain ; un refus, jamais
+                return False
+            texte = garde.desamorcer(page.get("corps") or "") if page.get("ok") else ""
+            fiche = await asyncio.to_thread(fiches.faire, titre, fiches.article(titre, texte) if conditions.lisible(texte) else "", datetime.now(timezone.utc).date())
+            await asyncio.to_thread(opp_store.ranger_fiche, oid, fiche)
+            return bool(fiche)
+    for fini in asyncio.as_completed([_une(*x) for x in await asyncio.to_thread(opp_store.a_lire, limite)]):
+        try:
+            faites += await fini
+        except Exception as e:                 # une page en défaut ne prive pas des autres
+            logger.warning(f"[fiches] {type(e).__name__}")
+    return faites
+
+
 async def ingest_euraxess() -> int:
     """EURAXESS via API (requêtes adaptées aux mots-clés des utilisateurs) + flux RSS explicite éventuel."""
     total = 0
@@ -13376,12 +13433,12 @@ def _attach_feedback(session, opps, hors_sujet: bool = False):
         session["last_offers"], session["_feedback_kb"] = lo, kb
         session["offres_le"] = datetime.now(timezone.utc).isoformat()
 
-def _feed_candidates(kws: list, type_mot: str, prefer_scope, **profil) -> list:
+def _feed_candidates(kws: list, type_mot: str, prefer_scope, types: tuple | None = None, **profil) -> list:
     """Annonces du pool pour CETTE personne, au format des résultats web.
 
     `profil` : vises, candidat, langues, garde (voir pertinence.classe).
     """
-    types = _TYPES_PAR_BESOIN.get(type_mot)
+    types = types or _TYPES_PAR_BESOIN.get(type_mot)
     try:
         srcs = opp_store.search_sources([k for k in kws if k], prefer_scope=prefer_scope, types=types, **profil)
     except Exception as e:
@@ -13463,9 +13520,15 @@ async def _resultats_web(dem: rc.Demande, tier: str, n_queries: int | None) -> l
 async def _sources_du_pool(dem: rc.Demande, vues: set) -> list:
     """Le pool collecté, trié pour CETTE personne. Dans un fil à part : trier quelques milliers d'annonces prend une
     fraction de seconde, et les autres conversations n'ont pas à attendre."""
-    return await asyncio.to_thread(_feed_candidates, dem.mots + [dem.domaine], dem.type_mot, dem.portee, vises=dem.vises_large,
-                                   candidat=dem.candidat, langues=dem.langues, garde=rc.garde(dem, vues),
-                                   a_distance=dem.a_distance, atouts=dem.atouts)
+    def _chercher(types=None, payees=dem.tout_paye):
+        # « Local » vaut pour un poste. Une bourse est presque toujours ailleurs : la reculer pour ça la faisait disparaître.
+        return _feed_candidates(dem.mots + [dem.domaine], dem.type_mot, dem.portee if types is None or "emploi" in types else None,
+                                types=types, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
+                                garde=rc.garde(dem, vues, payees), a_distance=dem.a_distance, atouts=dem.atouts,
+                                metier_dabord=dem.dite and not dem.familles and not _TYPES_PAR_BESOIN.get(dem.type_mot)) or (payees and _chercher(types, False)) or []
+    if not dem.familles:
+        return await asyncio.to_thread(_chercher)
+    return rc.varier([o for famille in dem.familles for o in await asyncio.to_thread(_chercher, famille)], dem.familles)
 
 
 async def _ouvertes_et_proches(dem: rc.Demande, sources: list, taille: int) -> list:
@@ -13483,8 +13546,9 @@ async def _ouvertes_et_proches(dem: rc.Demande, sources: list, taille: int) -> l
         for s, note in zip(sources, sens, strict=True):
             s["_sim"] = 0.5 if note is None else note       # note inconnue : ni en tête, ni écartée
         sources = sorted(sources, key=lambda s: s["_sim"], reverse=True)
+    sources = rc.varier(sources, dem.familles)
     for _ in range(2):
-        lot = _fenetre(sources, taille)
+        lot = _fenetre(sources, taille, 8 if dem.familles else 4)
         if ouvertes := await _sans_les_clos(lot, dem.candidat["iso"]):
             return ouvertes
         pris = {id(s) for s in lot}
@@ -13504,7 +13568,7 @@ async def _choisir(dem: rc.Demande, sources: list, user_id: str, jour) -> tuple:
         if appris := opp_store.feedback_delta(user_id, _offer_signal(o, dem.domaine)):
             o["score_composite"] = max(0, min(100, o["score_composite"] + appris))
     conseil = reponse.get("conseil_principal") if isinstance(reponse, dict) else ""
-    return rc.departager(offres), str(conseil or ""), True
+    return rc.varier(rc.departager(offres), dem.familles), str(conseil or ""), True
 
 
 async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_urls=None, alertes=None,
@@ -13867,15 +13931,22 @@ async def _choisir_ses_offres(s: dict, profil: dict) -> list:
     # Personne n'a rien demandé ce matin : une offre hors des pays visés, ou déjà montrée, ne part pas. Qui
     # avait répondu « Bénin » recevait des postes d'hôpitaux anglais (26/12/2026).
     vues = _mem_seen(s)
+    _parcours = rc.parcours(profil, " . ".join(str(h.get("content") or "") for h in s.get("historique") or [] if h.get("role") == "user"))
     def _garde(o, _exc=_exc, _exc_iso=_exc_iso, _pays_c=_pays_c, _vises=vises, _vues=vues):
         vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
+        fiche = fiches.lire(o.get("conditions"))
+        if fiche and conditions.juger(fiche, _parcours, datetime.now(timezone.utc).date())[0] == "❌":
+            return False                      # la limite d'âge est écrite, et son diplôme dit qu'elle est dépassée
         return ((not _vises or not o.get("pays") or o["pays"] in _vises) and o.get("url") not in _vues
                 and o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)
                 and not _restriction_de_nationalite(vue, _pays_c))
-    srcs = await asyncio.to_thread(
-        opp_store.search_sources, metier, atouts=atouts, voisins=False, prefer_scope=prefer, types=_TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or "")),
+    genres = _TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or ""))
+    # Sans objectif dit : un poste, une bourse, un programme, à tour de rôle. Les postes, cinq annonces sur six, prenaient toutes les places.
+    familles = () if genres else rc.FAMILLES
+    srcs = rc.varier([o for f in familles or (genres,) for o in await asyncio.to_thread(
+        opp_store.search_sources, metier, atouts=atouts, voisins=False, prefer_scope=prefer if not familles or "emploi" in f else None, types=f,
         vises=vises, candidat=_cand, langues=_langues_du_profil(profil), garde=_garde,
-        a_distance=_is_remote_profil(prefs, ""))
+        a_distance=_is_remote_profil(prefs, ""))], familles)[:12]
     comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
     # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux
     # autres chaînes de profil). Celle-ci n'alimente pas un juge d'éligibilité mais
@@ -13887,7 +13958,8 @@ async def _choisir_ses_offres(s: dict, profil: dict) -> list:
     sims = await semantic_scores(profil_txt, srcs, lambda x: f"{x.get('titre','')} {(x.get('resume') or '')[:300]}") if srcs else None
     for i, src in enumerate(srcs):
         sim = sims[i] if sims else None
-        if sim is not None and sim < 0.5:   # trop éloigné du profil → on n'inonde pas l'utilisateur
+        # Une bourse ouverte à tous ne ressemble à aucun métier : la distance de sens n'en dit rien.
+        if sim is not None and sim < 0.5 and not src.get("tous_domaines"):   # trop éloigné du profil → on n'inonde pas l'utilisateur
             continue
         # Le rang, pas une note : il ordonne l'envoi et ne s'affiche jamais. Sans IA, chaque offre recevait 62,
         # montré « 62/100 », et l'ordre du classement (le métier, puis le pays) était perdu.
@@ -13911,6 +13983,10 @@ async def _choisir_ses_offres(s: dict, profil: dict) -> list:
 @surveillance.suivie("collect")
 async def collect(_auth: bool = Depends(verify_api_key)):
     ingested = await ingest_feeds() + await ingest_structured()
+    try:
+        logger.info(f"[collect] fiches de programmes faites : {await lire_les_programmes()}")
+    except Exception as e:                     # la collecte vaut sans les fiches
+        logger.error(f"[collect] fiches : {type(e).__name__} {e}")
     # Le pool se nettoie tout seul. Les offres closes ne sont plus SERVIES dès l'échéance
     # (filtre en lecture, voir db.py) ; ici on efface seulement ce qui est clos depuis plus
     # d'un trimestre, pour que la base ne grossisse pas sans fin. Jamais bloquant.

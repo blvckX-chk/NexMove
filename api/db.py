@@ -4,10 +4,12 @@ Base : `data/sessions.db` (mono-fichier, WAL). Toutes les méthodes ouvrent leur
 propre connexion (timeout 10s) et la referment ; c'est le pattern historique.
 """
 from __future__ import annotations
-import os, json, sqlite3, hashlib, time, secrets
+import os, json, re, sqlite3, hashlib, time, secrets
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+from urllib.parse import urlparse
 
+import fiches
 import pertinence
 
 # Alphabet du code de récupération : sans caractères ambigus (0/O, 1/I/L).
@@ -173,6 +175,9 @@ class OppStore:
                     "ALTER TABLE sources_offres ADD COLUMN organisme TEXT DEFAULT ''",
                     "ALTER TABLE sources_offres ADD COLUMN eligibles TEXT DEFAULT ''",
                     "ALTER TABLE sources_offres ADD COLUMN niveaux TEXT DEFAULT ''",
+                    # Ce que l'article exige (âge, langue, domaines), en JSON : voir fiches.py. « lue_le » = page déjà ouverte.
+                    "ALTER TABLE sources_offres ADD COLUMN conditions TEXT DEFAULT ''",
+                    "ALTER TABLE sources_offres ADD COLUMN lue_le TEXT DEFAULT ''",
                     # Dernier jour où la source publiait encore cette annonce.
                     "ALTER TABLE sources_offres ADD COLUMN vu_le TEXT DEFAULT ''"):
             try:
@@ -200,6 +205,8 @@ class OppStore:
         deja = str((it or {}).get("deadline_iso", "") or "").strip()[:10]
         if deja:
             return deja
+        if fin := fiches.lire((it or {}).get("conditions")).get("fin"):
+            return fin
         fn = getattr(self, "_echeance_fn", None)
         if not fn:
             return ""
@@ -210,7 +217,7 @@ class OppStore:
             return ""
 
     # ---- sources (pool global de veille) ----
-    _FAITS = ("officiel", "national", "tous_domaines", "pays", "organisme", "eligibles", "niveaux")
+    _FAITS = ("officiel", "national", "tous_domaines", "pays", "organisme", "eligibles", "niveaux", "conditions")
     # Une annonce SANS date limite n'est servie que si sa source la publiait encore récemment.
     # Avant, elle l'était indéfiniment : seul le hasard de la fenêtre de 80 lignes la cachait.
     _JOURS_SANS_DATE = 45
@@ -233,7 +240,8 @@ class OppStore:
                 if ((deja[0] or "") < (jour - timedelta(days=3)).isoformat() or (fin and fin != deja[1])
                         or (it.get("pays") and not deja[2])):
                     con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, "
-                                + ", ".join(f"{k}=?" for k in self._FAITS) + " WHERE id=?",
+                                # La fiche d'une page lue la nuit ne s'efface pas quand le flux, lui, n'en donne pas.
+                                + ", ".join("conditions=COALESCE(NULLIF(?,''),conditions)" if k == "conditions" else f"{k}=?" for k in self._FAITS) + " WHERE id=?",
                                 (jour.isoformat(), fin or deja[1] or "", *faits, oid))
                     con.commit()
                 return False
@@ -291,7 +299,44 @@ class OppStore:
         offres = [dict(zip(colonnes, r, strict=True)) for r in rows]
         for o in offres:
             o["type"], o["scope"] = o["type"] or "bourse", o["scope"] or "both"
+            fiches.completer(o)
         return pertinence.classe(offres, keywords, limite=limit, prefer_scope=prefer_scope, **profil)
+
+    def par_nom(self, mots: list, limite: int = 5) -> list:
+        """[(titre, url, échéance)] des annonces datées qui portent TOUS ces mots, deux au moins dans le titre."""
+        con = sqlite3.connect(self._path, timeout=10)
+        lignes = con.execute("SELECT titre,url,deadline_iso,resume FROM sources_offres WHERE deadline_iso!='' ORDER BY vu_le DESC, created_at DESC").fetchall()
+        con.close()
+        motifs, out = [re.compile(rf"(?<![a-z0-9]){re.escape(pertinence.plie(m))}") for m in mots], []
+        for titre, url, fin, resume in lignes:
+            t = pertinence.plie(titre)
+            if sum(bool(m.search(t)) for m in motifs) >= 2 and all(m.search(t) or m.search(pertinence.plie(resume)) for m in motifs):
+                out.append((titre, url, fin))
+        return out[:limite]
+
+    # Les pages à ouvrir : les programmes dont l'article n'est pas dans le flux. Un cours en ligne n'a ni âge ni date à lire.
+    def a_lire(self, limite: int = 60, par_site: int = 8) -> list:
+        """[(id, titre, url)] des programmes récents, sans fiche, jamais ouverts. `par_site` : on ne charge pas un petit site."""
+        con = sqlite3.connect(self._path, timeout=10)
+        lignes = con.execute("SELECT id,titre,url FROM sources_offres WHERE type IN ('bourse','fellowship','formation','financement','benevolat') AND officiel=0 "
+                             "AND COALESCE(conditions,'')='' AND COALESCE(lue_le,'')='' AND url NOT LIKE '%fun-mooc%' AND created_at>=? ORDER BY created_at DESC",
+                             ((datetime.now(timezone.utc) - timedelta(days=self._JOURS_SANS_DATE)).isoformat(),)).fetchall()
+        con.close()
+        par, out = {}, []
+        for oid, titre, url in lignes:
+            hote = urlparse(url).netloc
+            par[hote] = par.get(hote, 0) + 1
+            if par[hote] <= par_site and len(out) < limite:
+                out.append((oid, titre, url))
+        return out
+
+    def ranger_fiche(self, oid: str, conditions: str = "") -> None:
+        """La fiche d'une page ouverte, ou seulement le jour où on l'a ouverte : une page muette ne se relit pas chaque nuit."""
+        fin = fiches.lire(conditions).get("fin") or ""
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("UPDATE sources_offres SET conditions=?, lue_le=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?",
+                    (conditions, datetime.now(timezone.utc).date().isoformat(), fin, oid))
+        con.commit(); con.close()
 
     # ---- candidatures (dossiers suivis) ----
     def add_candidature(self, user_id, cible, deadline="", deadline_iso=""):
