@@ -790,6 +790,10 @@ def test_check_health_probleme_llm(monkeypatch):
 def test_check_health_ok(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_TOKEN", "")
     monkeypatch.setattr(main, "_LLM_PROVIDERS", [{"name": "groq", "key": "k"}])
+
+    async def _site_en_ligne():
+        return ""
+    monkeypatch.setattr(main, "_souci_du_site", _site_en_ligne)
     res = _run(main._check_health())
     assert res["ok"] is True and res["problems"] == []
 

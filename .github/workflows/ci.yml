@@ -80,50 +80,76 @@ jobs:
   # ─── Test du CHEMIN DE DÉPLOIEMENT RÉEL (audit N-03) ───────────────────────────────
   # docker-smoke construit l'image depuis api/ en direct. Or en production, deploy.sh
   # RECOPIE d'abord les fichiers vers un autre dossier : c'est cet écart qui a mis l'API
-  # à terre en v3.96 (orientation.py absent de la liste copiée). Ce job rejoue la copie
-  # puis construit l'image depuis le dossier synchronisé — le vrai chemin.
+  # à terre en v3.96 (orientation.py absent de la liste copiée). Ce job joue la mise à jour entière
+  # sur un faux serveur : la version de main, puis celle-ci par-dessus, puis une version cassée exprès.
   deploy-path:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     needs: test
+    env:
+      PROD: /tmp/prod
+      NEXMOVE_SKIP_GIT: "1"
+      NEXMOVE_DEPLOY_DIR: /tmp/prod
+      HEALTH_URL: http://127.0.0.1:8001/health
     steps:
       - uses: actions/checkout@v7
 
+      # Un serveur déjà installé : la version de `main` y tourne en administrateur, et sa base lui appartient.
       - name: Simuler un serveur de production
         run: |
-          mkdir -p "$RUNNER_TEMP/prod/data"
-          echo "FORGE_NEX_API_KEY=ci-test-key-assez-longue-pour-passer" > "$RUNNER_TEMP/prod/.env"
-          printf 'services:\n  api:\n    build: .\n' > "$RUNNER_TEMP/prod/docker-compose.yml"
+          sudo mkdir -p "$PROD/data" && sudo chown "$USER" "$PROD"
+          echo "FORGE_NEX_API_KEY=ci-test-key-assez-longue-pour-passer" > "$PROD/.env"
+          printf 'services:\n  api:\n    build: .\n    image: nexmove-prod:latest\n    ports: ["127.0.0.1:8001:8000"]\n    volumes: ["./data:/app/data"]\n    env_file: [.env]\n' > "$PROD/docker-compose.yml"
+          git fetch --depth 1 origin main
+          git worktree add ../avant FETCH_HEAD
+          ../avant/scripts/deploy.sh
 
-      - name: Rejouer la synchronisation de deploy.sh
-        env:
-          NEXMOVE_SKIP_GIT: "1"
-          NEXMOVE_SKIP_BUILD: "1"
+      - name: Déployer cette version par-dessus
         run: |
-          NEXMOVE_DEPLOY_DIR="$RUNNER_TEMP/prod" ./scripts/deploy.sh
-          echo "— fichiers réellement déployés —"; ls -1 "$RUNNER_TEMP/prod"
+          ./scripts/deploy.sh
+          echo "— fichiers réellement déployés —"; ls -1 "$PROD"
 
-      - name: Construire l'image depuis les fichiers DÉPLOYÉS
-        run: docker build -t nexmove-deploy "$RUNNER_TEMP/prod"
-
-      - name: L'API démarre-t-elle vraiment ?
+      - name: L'API a-t-elle perdu ses droits d'administrateur, sans rien perdre d'autre ?
         run: |
-          docker run -d --name nexmove-deploy -p 8001:8000 \
-            -e FORGE_NEX_API_KEY=ci-test-key-assez-longue-pour-passer nexmove-deploy
-          for i in $(seq 1 20); do
-            sleep 1
-            if curl -sSf http://127.0.0.1:8001/health >/dev/null 2>&1; then
-              echo "✅ /health répond après ${i}s (chemin de déploiement réel)"
-              curl -s http://127.0.0.1:8001/health; exit 0
-            fi
-          done
-          echo "❌ L'API déployée ne démarre pas — c'est la panne de la v3.96. Logs :"
-          docker logs nexmove-deploy --tail 80
-          exit 1
+          cd "$PROD"
+          docker compose exec -T api python - <<'PY'
+          import glob, pathlib
+          vus = 0
+          for p in glob.glob("/proc/[0-9]*"):
+              try:
+                  nom, etat = pathlib.Path(p, "cmdline").read_text(), pathlib.Path(p, "status").read_text()
+              except OSError:
+                  continue
+              if "uvicorn" in nom or "multiprocessing" in nom:
+                  vus += 1
+                  assert "\nUid:\t10001\t10001\t10001\t10001\n" in etat and "\nCapEff:\t0000000000000000\n" in etat, etat
+          assert vus >= 3, vus
+          PY
+          docker compose exec -T --user 10001 -e HOME=/tmp api python - <<'PY'
+          import asyncio, io, sqlite3, sys
+          sys.path.insert(0, "/app")
+          from PIL import Image, ImageDraw, ImageFont
+          import atelier, documents
+          base = sqlite3.connect("/app/data/sessions.db")
+          base.execute("CREATE TABLE essai_ci(x)"); base.execute("DROP TABLE essai_ci")
+          photo, b = Image.new("RGB", (1400, 400), "white"), io.BytesIO()
+          ImageDraw.Draw(photo).text((60, 120), "Marie Dupont", fill="black", font=ImageFont.load_default(120))
+          photo.save(b, "PNG")
+          assert atelier.verrou_du_noyau(), "Landlock refusé dans le conteneur"
+          assert "Dupont" in asyncio.run(atelier.a_part(documents.extract_text_image, b.getvalue()))
+          PY
+          test "$(docker inspect -f '{{.HostConfig.Memory}}' "$(docker compose ps -q api)")" = 1468006400
+
+      - name: Une version qui ne démarre pas laisse-t-elle la précédente en place ?
+        run: |
+          echo 'raise SystemExit("cassée exprès")' > api/main.py
+          if ./scripts/deploy.sh; then echo "❌ deploy.sh a cru au succès"; exit 1; fi
+          for i in $(seq 1 20); do sleep 1; curl -sSf "$HEALTH_URL" && exit 0; done
+          echo "❌ la version d'avant n'est pas revenue"; exit 1
 
       - name: Cleanup
         if: always()
-        run: docker rm -f nexmove-deploy || true
+        run: cd "$PROD" && docker compose down || true
 
   # ─── Failles connues dans les dépendances (audit A-07) ─────────────────────────────
   # Elles sont figées, ce qui est bien pour la reproductibilité — mais une version figée

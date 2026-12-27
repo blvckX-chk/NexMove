@@ -13,9 +13,23 @@
    qu'une fusion sans tests a déjà mis la production à terre (v3.96).
 
 **Qui prévient ?** Le bot, sur Telegram, tant qu'il vit : tâche planifiée absente, sauvegarde en échec, disque,
-base, messages que Telegram ne livre plus (v4.82). S'il est mort, c'est la vigie, chez GitHub : elle regarde
-l'API et le site quatre fois par heure et ouvre un ticket sur le dépôt, donc un e-mail. Elle ne marche que
-depuis `main`, et GitHub la suspend après 60 jours sans activité sur le dépôt.
+base, site, messages que Telegram ne livre plus (v4.82). S'il est mort, c'est la vigie, chez Cloudflare : elle le
+regarde toutes les cinq minutes et prévient sur Telegram en six minutes environ (v4.92). Une seconde vigie, chez
+GitHub, ouvre un ticket, donc un e-mail. Elle ne passe que quelques fois par jour : cinq passages relevés en 26 heures,
+au lieu de quatre par heure.
+
+### La vigie : à brancher une fois
+
+Elle se publie avec le site, mais elle a besoin de deux secrets pour écrire sur Telegram. Tant qu'ils manquent, `/stats`
+affiche « ne peut prévenir personne ».
+
+1. Sur Telegram, ouvrir `@BotFather`, envoyer `/newbot` et créer un petit bot réservé aux alertes. Son jeton ne donne
+   accès à rien d'autre : ne pas réutiliser celui de NexMove.
+2. Ouvrir ce nouveau bot et appuyer sur *Démarrer*, sinon il n'a pas le droit d'écrire.
+3. Dans Cloudflare : *Workers & Pages* → `nexmove` → *Settings* → *Variables and Secrets*. Ajouter deux entrées de type
+   **Secret** : `VIGIE_TELEGRAM_TOKEN` (le jeton du nouveau bot) et `VIGIE_CHAT_ID` (l'identifiant Telegram de
+   l'administrateur, celui de `ADMIN_CHAT_ID` dans le `.env`, ou la réponse de NexMove à `/id`).
+4. Dans les cinq minutes, le nouveau bot écrit « La vigie de NexMove est branchée ». Sans ce message, revoir l'étape 2.
 
 ## 1. Où se trouve quoi
 
@@ -51,6 +65,9 @@ Les pannes déjà vues et leur cause :
 
 | Dans les logs | Cause | Correction |
 |---|---|---|
+| `data/ n'a pas pu être rendu au compte nexmove` | le conteneur n'a pas le droit de changer le propriétaire de `data/` ; l'API tourne quand même, en administrateur | vérifier `cap_add` dans `docker-compose.override.yml`, puis redéployer |
+| `unable to open database file` ou `readonly database` | un fichier de `data/` appartient à un autre compte | `docker compose restart` : le démarrage rend `data/` au bon compte |
+| `[atelier] … arrêté : -9` | un fichier reçu dépassait la mémoire ou le temps permis ; la personne a été prévenue, le bot n'a rien senti | rien à faire |
 | `ModuleNotFoundError` | un fichier n'a pas été copié au déploiement | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
 | `Clé API non configurée` (503) | `FORGE_NEX_API_KEY` vide dans `.env` | voir [SECURITE.md](SECURITE.md) |
 | le conteneur redémarre en boucle | erreur au démarrage | lire les 50 dernières lignes, c'est écrit dedans |

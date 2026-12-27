@@ -16,6 +16,7 @@ os.environ["NEXMOVE_DB_PATH"] = os.path.join(_tmp, "test_sessions.db")
 
 
 def pytest_configure(config):
+    config.addinivalue_line("markers", "atelier: ouvre les fichiers dans le vrai processus à part")
     config.addinivalue_line("markers", "souffle: vérifie l'attente entre deux recherches, coupée ailleurs")
 
 
@@ -26,6 +27,16 @@ def _aucun_test_ne_sort_sur_internet(monkeypatch):
     async def _coupe(self, request):
         raise httpx.ConnectError("réseau coupé pendant les tests", request=request)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _coupe)
+
+
+@pytest.fixture(autouse=True)
+def _fichiers_ouverts_sur_place(monkeypatch, request):
+    """Beaucoup de tests remplacent un lecteur de fichiers par un faux, qu'un autre processus ne verrait pas. Ceux qui
+    portent la marque `atelier` passent par le vrai."""
+    import asyncio
+    import sys
+    if "main" in sys.modules and "atelier" not in request.keywords:
+        monkeypatch.setattr(sys.modules["main"], "a_part", asyncio.to_thread)
 
 
 @pytest.fixture(autouse=True)

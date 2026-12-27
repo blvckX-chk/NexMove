@@ -16,6 +16,15 @@ Le dépôt GitHub est **public**. Tout ce qui y est écrit doit être considér�
 `WHATSAPP_TOKEN`, `MESSENGER_TOKEN`, `META_APP_SECRET`, clés des fournisseurs IA.
 Un historique de 267 commits a été analysé (motifs de jetons Telegram, Meta, Google, OpenAI, Groq, etc.) : aucun secret réel trouvé.
 
+## Ce qu'un fichier piégé peut atteindre (v4.92)
+Le bot ouvre des PDF, des photos et des Word envoyés par des inconnus. Ils s'ouvrent dans un processus à part
+(`api/atelier.py`), qui ne reçoit aucun secret et que le noyau empêche de voir la base, le bot et le réseau. Les tests
+essaient chaque évasion pour de vrai (`tests/test_atelier.py`). L'API elle-même tourne sans droits d'administrateur
+(`api/demarrer.py`).
+Le verrou des fichiers demande un noyau 5.13 et l'option Landlock ; celui du réseau, un noyau 6.7. Sur un noyau plus
+ancien, restent les plafonds de mémoire et de temps, et l'absence de secret. Pour savoir :
+`docker exec forge-nex-api python -c "import atelier; print(atelier.verrou_du_noyau())"` (0 : aucun verrou ; 4 ou plus : les deux).
+
 ## La clé API (`FORGE_NEX_API_KEY`)
 Elle protège les sessions utilisateurs (`/api/session/…`), les statistiques, les contacts et le **broadcast**.
 - L'ancienne valeur d'exemple `forge_nex_secret_2026` a été publiée dans le dépôt (docs, `.env.example`,

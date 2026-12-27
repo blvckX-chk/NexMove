@@ -83,7 +83,47 @@ echo "➤ 4/4  Reconstruction et redémarrage du conteneur…"
 grep -q "max-size" "$DEPLOY_DIR/docker-compose.yml" \
   || echo "   ℹ️  Journaux sans limite de taille : recopier le bloc « logging » de api/docker-compose.yml dans $DEPLOY_DIR/docker-compose.yml"
 unset COMPOSE_FILE || true
-( cd "$DEPLOY_DIR" && docker compose -f docker-compose.yml up -d --build )
+cd "$DEPLOY_DIR"
+
+# Mémoire et droits du conteneur, dans un fichier à part que `docker compose` ajoute tout seul au premier. Sans plafond,
+# un fichier trop lourd épuisait les 2 Go du serveur : c'est alors le système qui choisissait quoi arrêter, tunnel compris.
+MARQUE="# Écrit par deploy.sh (NexMove)"
+SURCHARGE="docker-compose.override.yml"
+SERVICES="$(docker compose -f docker-compose.yml config --services)"
+NEUVE=0
+if grep -q "mem_limit" docker-compose.yml; then
+  echo "   limites déjà posées dans docker-compose.yml"
+elif [ -f "$SURCHARGE" ] && ! grep -qF "$MARQUE" "$SURCHARGE"; then
+  echo "   ℹ️  $SURCHARGE est à toi : limites non posées. Le bloc à recopier est dans api/docker-compose.yml."
+elif [ "$(wc -w <<< "$SERVICES")" != "1" ]; then
+  echo "   ℹ️  Plusieurs services dans docker-compose.yml : limites non posées. Le bloc à recopier est dans api/docker-compose.yml."
+else
+  [ -f "$SURCHARGE" ] || NEUVE=1
+  cat > "$SURCHARGE" <<YML
+$MARQUE. Refait à chaque déploiement : pour tes propres réglages, enlève cette ligne.
+services:
+  $SERVICES:
+    init: true
+    mem_limit: 1400m
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+YML
+  echo "   ✓ limites du conteneur ($SURCHARGE)"
+fi
+
+# L'image qui tourne en ce moment, pour y revenir si la nouvelle ne démarre pas.
+SERVICE="$(head -n1 <<< "$SERVICES")"
+AVANT="$(docker compose ps -q "$SERVICE" 2>/dev/null | head -n1 || true)"
+IMAGE_AVANT=""; NOM_IMAGE=""
+if [ -n "$AVANT" ]; then
+  IMAGE_AVANT="$(docker inspect -f '{{.Image}}' "$AVANT")"
+  NOM_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$AVANT")"
+fi
+
+docker compose build                                    # s'il échoue, le script s'arrête et la version d'avant tourne toujours
+docker compose up -d || echo "   ⚠️  Le conteneur n'a pas démarré."
 
 echo "   Vérification de la santé de l'API…"
 ok=0
@@ -99,6 +139,20 @@ if [ "$ok" = "1" ]; then
   grep -q '"whatsapp_configured":[[:space:]]*true' /tmp/nex_health.json && echo "   WhatsApp : configuré ✓" || true
 else
   echo "⚠️  L'API ne répond pas encore sur $HEALTH_URL."
-  echo "   Logs :  (cd $DEPLOY_DIR && docker compose logs --tail=50)"
+  # Vivante de l'intérieur : c'est le tunnel, et revenir en arrière ne changerait rien.
+  if docker compose exec -T "$SERVICE" python -c \
+      "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=10)" 2>/dev/null; then
+    echo "   Elle répond pourtant dans son conteneur : regarde le tunnel (docs/RUNBOOK.md, §2)."
+    exit 1
+  fi
+  echo "   Ses derniers journaux :"
+  docker compose logs --tail=50 "$SERVICE" || true
+  if [ -n "$IMAGE_AVANT" ]; then
+    echo "↩️  Retour à la version d'avant…"
+    [ "$NEUVE" = "0" ] || mv "$SURCHARGE" "$SURCHARGE.refuse"
+    docker tag "$IMAGE_AVANT" "$NOM_IMAGE"
+    docker compose up -d --no-build --force-recreate
+    echo "   La version d'avant est relancée. Envoie les journaux ci-dessus avant de recommencer."
+  fi
   exit 1
 fi

@@ -20,3 +20,6 @@ api/data/
 brand/out/
 # Images intermédiaires du rendu vidéo (tools/video.js les efface déjà en sortie normale)
 brand/out/video/.frames-*/
+
+# Essais locaux du Worker Cloudflare
+.wrangler/

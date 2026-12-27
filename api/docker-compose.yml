@@ -25,3 +25,10 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+    # Limites et droits (v4.92). Les mêmes que dans scripts/deploy.sh, qui les pose sur un serveur déjà installé.
+    init: true
+    mem_limit: 1400m
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]

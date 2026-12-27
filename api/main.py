@@ -25,11 +25,12 @@ try:
     _PIL_OK = True
 except Exception:
     _PIL_OK = False
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Security, Depends, Request, Response, Body
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Security, Depends, Header, Request, Response, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security.api_key import APIKeyHeader
 from pydantic import BaseModel, Field, field_validator
 
+from atelier import a_part       # ouvrir un fichier reçu, hors du bot (v4.92)
 # Lire, écrire et assembler des documents : tout est dans `documents.py`. Un test qui remplace une fonction
 # interne à ces documents la remplace là-bas ; ici, il ne changerait que ce que `main` appelle lui-même.
 from documents import (
@@ -77,7 +78,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION         = "4.91.2"
+VERSION = "4.92"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -8086,14 +8087,14 @@ async def _alleger(session: dict, octets: bytes, nom: str, cible: int, en_images
     envoyée après /compresser, ou un PDF après /compresserimage, n'est plus une erreur."""
     avant, base = len(octets) // 1024, _slug((nom or "document").rsplit(".", 1)[0])
     if nature(octets, nom) == "image":
-        data, ko = await asyncio.to_thread(compress_image, octets, cible)
+        data, ko = await a_part(compress_image, octets, cible)
         if len(data) >= len(octets):
             return f"✅ Ta photo est déjà légère : *{avant} Ko*. Tu peux l'envoyer telle quelle.", []
         await _remettre(session, f"{base}_allegee.{'png' if mime_image(data) == 'image/png' else 'jpg'}", data,
                         f"🖼️ {avant} Ko → {ko} Ko")
         return (f"✅ Image allégée : *{avant} Ko → {ko} Ko*."
                 + ("" if ko <= cible else f"\n⚠️ Sous {cible} Ko, elle deviendrait illisible.")), []
-    pdf = await asyncio.to_thread(compress_pdf, octets, cible, en_images)
+    pdf = await a_part(compress_pdf, octets, cible, en_images)
     logger.info(f"[compress] {session.get('channel')} : {avant} Ko, puis {pdf.ko} Ko")
     peu = len(octets) - len(pdf.octets) < max(len(octets) // 10, 20 * 1024)   # pas de quoi renvoyer un fichier
     if en_images and (pdf.texte or peu):
@@ -8350,7 +8351,7 @@ async def _cmd_terminer(session: dict, t: str, low: str, now: str) -> Optional[t
         msg = "📎 Aucun fichier reçu. Envoie au moins un fichier avant /terminer."
     else:
         try:
-            data, manquants = await asyncio.to_thread(assembler_pdf, files)
+            data, manquants = await a_part(assembler_pdf, files)
             cap, n = ("📎 PDF fusionné" if mode == "merge" else "📄 PDF créé depuis tes images"), len(files) - len(manquants)
             await _remettre(session, "NexMove_document.pdf", data, f"{cap} ({n} fichier{'s' if n > 1 else ''})")
             msg = "✅ C'est prêt ! Trop lourd pour une soumission ? Tape /compresser."
@@ -10086,6 +10087,7 @@ async def _cmd_stats(session: dict, t: str, low: str, now: str) -> Optional[tupl
     lignes.append(_ligne_whatsapp(d["whatsapp_mois"]))
     lignes.append(surveillance.ligne_sauvegarde())
     lignes.append(surveillance.ligne_sources())
+    lignes.append(surveillance.ligne_vigie())
     lignes += [f"⚠️ {souci}" for souci in surveillance.en_cours()]
     if d.get("par_objectif"):
         lignes.append("🎯 Objectifs : " + " · ".join(f"{k} {v}" for k, v in d["par_objectif"].items()))
@@ -11550,7 +11552,7 @@ async def _process_general_screenshot(session, img_bytes, filename, caption):
     async def _read_text() -> str:
         # Texte du document, gardé en mémoire pour les questions de SUIVI (en parallèle de l'analyse).
         try:
-            txt = await asyncio.to_thread(extract_text_image, img_bytes)
+            txt = await a_part(extract_text_image, img_bytes)
         except Exception:
             txt = ""
         if len((txt or "").strip()) < 200:
@@ -11654,9 +11656,9 @@ async def _outil_document(session: dict, mode: str, octets: bytes, nom: str, cib
     base, quoi = _slug((nom or "document").rsplit(".", 1)[0]), nature(octets, nom)
     if mode == "extract":
         if quoi == "pdf":
-            txt, reste = await asyncio.to_thread(lire_pdf, octets)
+            txt, reste = await a_part(lire_pdf, octets)
         else:
-            txt, reste = await asyncio.to_thread(extract_text_docx if quoi == "word" else extract_text_image, octets), 0
+            txt, reste = await a_part(extract_text_docx if quoi == "word" else extract_text_image, octets), 0
         txt = (txt or "").strip()
         if not txt:
             raise Illisible("Je n'ai trouvé aucun texte dans ce document. Si c'est une photo, reprends-la bien à plat, "
@@ -11674,11 +11676,11 @@ async def _outil_document(session: dict, mode: str, octets: bytes, nom: str, cib
     if mode == "split":
         spec = session.pop("split_spec", "")
         await _remettre(session, f"{base}_pages_{_slug(spec.replace(',', '_'))}.pdf",
-                        await asyncio.to_thread(split_pdf, octets, spec), f"✂️ Pages {spec}")
+                        await a_part(split_pdf, octets, spec), f"✂️ Pages {spec}")
         return "", []
     # PDF en images. WhatsApp refuse les .zip : chaque page y part comme une photo.
     en_photos = session.get("channel") != "telegram"
-    pages, total = await asyncio.to_thread(pdf_en_images, octets, 10 if en_photos else 30, jpeg=en_photos)
+    pages, total = await a_part(pdf_en_images, octets, 10 if en_photos else 30, jpeg=en_photos)
     if en_photos:
         for i, page in enumerate(pages, 1):
             await _remettre(session, f"page_{i:02d}.jpg", page, f"🖼️ Page {i} sur {total}")
@@ -11715,7 +11717,7 @@ async def _fichier_attendu(session: dict, octets: bytes, nom: str, legende: str)
         suite = f"J'ai toujours {recus} fichier{'s' if recus > 1 else ''}. Envoie le suivant, ou tape /terminer." if recus \
             else "Envoie le suivant, ou tape /annuler."
         try:
-            await asyncio.to_thread(verifier_fichier, octets, nom)
+            await a_part(verifier_fichier, octets, nom)
         except Illisible as e:
             await deliver_text(session, f"⚠️ Je n'ai pas ajouté ce fichier. {e}\n\n{suite}")
             return True
@@ -11776,7 +11778,7 @@ async def _lire_document(octets: bytes, nom: str, quoi: str) -> tuple:
         return "", profil             # la vision lit mieux une photo que l'OCR, et rend le profil d'un coup
     lire = {"pdf": extract_text_pdf, "word": extract_text_docx, "image": extract_text_image}[quoi]
     try:
-        texte = await asyncio.to_thread(lire, octets)
+        texte = await a_part(lire, octets)
     except Illisible:
         raise
     except Exception as e:
@@ -11870,7 +11872,7 @@ async def _pas_un_cv(session: dict, profil: dict, octets: bytes, nom: str, quoi:
     lu = texte
     if not lu and quoi == "image":                       # lue par la vision, qui ne rend pas le texte
         try:
-            lu = await asyncio.to_thread(extract_text_image, octets)
+            lu = await a_part(extract_text_image, octets)
         except Exception:
             lu = ""
     # Ce que la personne dit de l'image compte plus que ce qu'on a su y lire : « je peux postuler à cette
@@ -12743,7 +12745,7 @@ async def parse_cv(file: UploadFile = File(...), user_id: str = Form("unknown"),
         raise HTTPException(415, "PDF requis.")
     pdf_bytes = await file.read()
     try:
-        cv_text = await asyncio.to_thread(extract_text_pdf, pdf_bytes)
+        cv_text = await a_part(extract_text_pdf, pdf_bytes)
     except Illisible as e:
         raise HTTPException(422, str(e)) from e
     if not cv_text.strip():
@@ -14770,11 +14772,12 @@ async def fb_webhook(request: Request):
     return {"ok": True}
 
 @app.get("/health")
-async def health(response: Response):
+async def health(response: Response, x_vigie: str = Header("")):
     """Santé PUBLIQUE minimale (pas de détail d'infra). Le détail est sur /api/admin/health (clé requise).
 
     Jusqu'à la v4.81, elle répondait « ok » sans rien regarder, base en panne comprise. La vigie de
     GitHub la lit : une base illisible répond 503, un souci confirmé « degrade »."""
+    surveillance.noter_vigie(x_vigie)
     sante = surveillance.etat_public()
     if sante == "panne":
         response.status_code = 503
@@ -14794,10 +14797,25 @@ async def admin_llm(_auth: bool = Depends(verify_api_key)):
     return _llm.llm_stats()
 
 
+SITE_WEB = "https://nexmove.blvckunlimited.space/"
+
+
+async def _souci_du_site() -> str:
+    """La vitrine vit chez Cloudflare, comme la vigie : c'est au bot, qui vit ailleurs, de la regarder."""
+    try:
+        r = await http().get(SITE_WEB, timeout=10.0)
+        va = r.status_code == 200 and "NexMove" in r.text
+        return "" if va else f"Le site ne s'affiche pas normalement (HTTP {r.status_code})."
+    except Exception as e:
+        return f"Le site ne répond pas ({type(e).__name__})."
+
+
 async def _soucis_du_service() -> dict:
     """{clé: phrase} : ce que personne d'autre n'annonce. Les refus de clé et les fournisseurs d'IA
     bloqués ont déjà leur propre alerte."""
-    soucis = surveillance.soucis_des_taches() | surveillance.soucis_des_sources()
+    soucis = surveillance.soucis_des_taches() | surveillance.soucis_des_sources() | surveillance.souci_de_la_vigie()
+    if site := await _souci_du_site():
+        soucis["site"] = site
     if plein := surveillance.disque():
         soucis["disque"] = plein
     if TELEGRAM_TOKEN:

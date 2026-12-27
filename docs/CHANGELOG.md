@@ -2,6 +2,32 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.92 — Une panne se voit en six minutes, et un fichier piégé n'atteint rien
+
+**La surveillance extérieure tient enfin son horaire.** GitHub devait regarder le bot quatre fois par heure. Relevé le 27/12 : cinq
+passages en 26 heures, dont près de sept heures sans personne. La vigie passe chez Cloudflare, toutes les cinq minutes, et écrit sur
+Telegram : une fois à la panne, toutes les six heures si elle dure, une fois au retour. Elle se publie avec le site, dont les pages
+restent servies sans passer par elle. Elle a besoin de **deux secrets, à poser une fois** (`docs/RUNBOOK.md`, « La vigie »).
+- Le bot surveille la vigie en retour : si elle ne passe plus depuis une heure, il prévient. Il regarde aussi le site.
+- Celle de GitHub reste, en second.
+
+**Les fichiers reçus s'ouvrent hors du bot.** Un PDF ou une photo passe par des lecteurs où l'on trouve des failles chaque année. Un
+fichier piégé avait sous la main les jetons, la base de tout le monde et le réseau. Il s'ouvre maintenant dans un processus à part, sans
+secret, que le noyau empêche de voir autre chose que le fichier. Chaque évasion est essayée dans les tests. Un fichier trop lourd
+n'arrête plus que lui-même. Coût mesuré : 0,4 seconde par fichier.
+
+**L'API tourne sans droits d'administrateur**, avec 1,4 Go de mémoire au plus. `deploy.sh` pose ces limites à côté du
+`docker-compose.yml` du serveur, sans y toucher.
+
+**Un déploiement raté revient en arrière tout seul.** Si la nouvelle version ne démarre pas, `deploy.sh` montre ses journaux et relance
+la précédente. La CI joue maintenant la mise à jour entière : la version de `main`, celle-ci par-dessus, puis une version cassée exprès.
+
+**Trouvé en l'essayant dans un vrai conteneur** : `/fusionner` ne retrouvait plus ses fichiers, rangés sous un chemin relatif. Corrigé
+avant publication, avec son test.
+
+**Ce qui reste.** Le verrou du réseau demande un noyau 6.7 sur le serveur (`docs/SECURITE.md` dit comment le savoir). La vigie n'a tourné
+que sur une machine d'essai : son premier passage chez Cloudflare viendra avec la publication.
+
 ## v4.91.2 — Le profil ne change jamais sans un « oui »
 
 Décision du Propriétaire, 26/12 : on cherche aussi pour un proche, pour comparer ou par curiosité. Une recherche ne dit donc pas ce

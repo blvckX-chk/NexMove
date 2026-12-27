@@ -1,18 +1,38 @@
 # Cloudflare Workers — publie la vitrine statique (dossier web/) via "Static Assets".
 # Le projet "nexmove" (Workers & Pages) utilise `npx wrangler deploy` comme Deploy command ;
-# ce fichier lui dit quoi publier. Aucun code Worker : c'est un déploiement 100 % assets statiques.
+# ce fichier lui dit quoi publier. Les pages sont servies sans passer par du code. Depuis la v4.92, le même projet
+# porte la vigie (vigie/vigie.mjs) : elle regarde le bot toutes les cinq minutes et prévient sur Telegram.
 name = "nexmove"
+main = "vigie/vigie.mjs"
 compatibility_date = "2025-01-01"
 
 [assets]
 directory = "./web"
+binding = "ASSETS"
 # Lien cassé -> page 404 de marque (web/404.html) au lieu de la page d'erreur générique.
 not_found_handling = "404-page"
 # Chaque fichier est servi par son chemin : / -> web/index.html, /admin.html, /cgu.html, etc.
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Ce que la vigie retient d'un passage à l'autre : une panne en cours, et quand elle l'a dite.
+[[durable_objects.bindings]]
+name = "VEILLEUR"
+class_name = "Veilleur"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Veilleur"]
 
 # Builds des branches autres que main : Cloudflare y lance `npx wrangler preview`, qui exige
 # ce bloc, même vide (journal du build d7634beb, 21/12/2026 : « Your Wrangler configuration is
 # missing a `previews` block »). Sans lui, chaque push sur une branche de travail affichait un
 # build en échec sur GitHub, alors que la production (`wrangler deploy` sur main) passait.
-# Les assets et la compatibilité restent au niveau racine : rien à répéter ici.
+# Les assets et la compatibilité restent au niveau racine. Les liaisons, elles, se répètent : un aperçu a les siennes,
+# et aucun horaire, donc une branche ne surveille rien et n'envoie rien.
 [previews]
+
+[[previews.durable_objects.bindings]]
+name = "VEILLEUR"
+class_name = "Veilleur"
