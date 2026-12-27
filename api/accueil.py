@@ -21,32 +21,9 @@ import re
 import orientation as ori
 import pertinence
 import sources_officielles as so
+from langage import au_propre
 
 plie = so.plie
-
-# On écrit au téléphone comme on parle. Sans cette remise à plat, « jveux un stage » et « g mon
-# bac » ne disaient rien (mesuré le 24/12/2026 : 37 faits lus sur 57).
-_ORAL = [(re.compile(m, re.I), r) for m, r in (
-    (r"\b(?:chui|chuis|jsui|jsuis|je\s+sui)\b", "je suis"),
-    (r"\bj(?=(?:veu[xt]?|r?e?cherche?|fai[st]|voudrais?|habite|vis|travaille|aimerai\w*)\b)", "je "),
-    (r"\bje\s+(?:veu|vx)\b", "je veux"), (r"\bje\s+r?e?cherch\b", "je cherche"),
-    # Le verbe, pas le métier : « la recherche clinique » reste. « je recherche un emploi » cherchait un poste
-    # de « recherche » (26/12/2026).
-    (r"\bje\s+recherche\b", "je cherche"), (r"\b(?:a|à)\s+la\s+recherche\s+(?=d[e'u])", "cherche "),
-    (r"\brecherche\s+(?=(?:un|une|des|du|d')\b)", "cherche "), (r"\bd(?=une?\s)", "d'"),
-    (r"\bjai\b", "j'ai"), (r"\bg(?=\s+(?:mon|un|une|le|la|pas|fini|eu|besoin|fait|perdu|deja|déjà)\b)", "j'ai"),
-    (r"\bc\s+(?=(?:quoi|koi|pour|pr|ma|mon)\b)", "c'est "), (r"\bkoi\b", "quoi"), (r"\bpr\b", "pour"), (r"\bds\b", "dans"),
-    (r"\btrava(?:ille?|il)\b(?=\s*$)", "travail"), (r"\btaf\b", "travail"),
-    (r"\bdjoss?i\b", "travail"),             # Abidjan, et compris bien au-delà
-    (r"\bc\s+(?=(?:gratuit|payant|combien|possible|ou|où|quand|qui|bon|vrai)\b)", "c'est "))]
-
-
-def au_propre(texte: str) -> str:
-    """« jveux un taf » → « je veux un travail ». Le sens seul : les mots du métier restent."""
-    t = re.sub(r"\s+", " ", str(texte or "").replace("’", "'")).strip()
-    for motif, r in _ORAL:
-        t = motif.sub(r, t)
-    return t
 
 QUESTIONS_MAX = 3
 
@@ -55,7 +32,7 @@ QUESTIONS_MAX = 3
 _NIE = re.compile(r"\b(?:je\s+)?(?:ne\s+|n')?(?:veux|cherche|souhaite|compte|voudrais)\s+(?:plus|pas)\b[^.,;!?]*")
 
 _VEUT = (r"(?:cherche\w*|recherche|veux|voudrais|veut|souhait\w*|aimerai\w*|besoin|trouver?|need|want|looking\s+for|postuler|vise|"
-         r"envie|espere|interesse\w*)")
+         r"envie|espere|interesse\w*|disponible)")
 _MOTS_OBJECTIF = (
     ("bourse", r"bourses?|scholarships?|fellowships?"),
     ("stage", r"stages?|stagiaire|internships?|alternance|apprentissage"),
@@ -78,7 +55,9 @@ _RE_OBJECTIF = [(cle, re.compile(rf"\b{_VEUT}\b[^.?!]{{0,45}}\b(?:{mots})\b"), r
 # « j'ai fait un stage en banque » raconte, « je cherche un stage » demande.
 _RECIT = re.compile(r"\bj'?ai\s+(?:deja\s+)?(?:fait|eu|effectue\w*|termine\w*|fini|quitte\w*|perdu)\b")
 # « Stage génie électrique » : une demande tapée comme dans un moteur de recherche.
-_EN_TETE = re.compile(r"^(?:offres?\s+d[e']\s*)?(stage|emploi|job|poste|bourse|alternance)s?\b(?!\s+(?:du|a)\b)")
+_EN_TETE = re.compile(r"^(?:(?:bonjour|bonsoir|salut)\W+)?(?:c'est\s+pour\s+(?:une?\s+)?|(?:offres?|demande)\s+d[e']\s*|"
+                      r"(?:y\s+a-t-il|il\s+y\s+a|(?:tu\s+as|vous\s+avez|avez-vous|as-tu))\s+(?:des?|une?)\s+)?"
+                      r"(stage|emploi|job|poste|bourse|alternance|formation(?=s?\s+(?:gratuites?\s+)?(?:en|de|d')\b))s?\b(?!\s+(?:du|a(?!\s+distance))\b)")
 # « J'ai un poste de caissière » dit ce qu'on a, pas ce qu'on cherche.
 _A_DEJA = re.compile(r"\bj'?ai\s+(?:deja\s+)?(?:un|mon)\s+(?:poste|emploi|travail|boulot|job)\b")
 _PARTIR = re.compile(r"\b(?:partir|quitter\s+(?:le\s+pays|ici)|voyager|immigrer|m'?expatrier|"
@@ -157,7 +136,7 @@ def _sujet_libre(p: str) -> str:
             while mots and (so.pays_dans(mots[-1], phrase=False) or mots[-1] in ("de", "d", "du", "des", "la", "le", "et", "les")):
                 mots.pop()
             utiles = [w for w in mots if w not in pertinence._VIDES]
-            if not utiles or len(" ".join(mots)) < 3 or utiles[0] in _PAS_UN_METIER or utiles[0] in pertinence._GENERIQUES \
+            if not utiles or len(" ".join(mots)) < 3 or utiles[0] in _PAS_UN_METIER or (utiles[0] in pertinence._GENERIQUES and utiles[0] != "gestion") \
                     or so.pays_dans(" ".join(mots), phrase=False):
                 continue
             return " ".join(mots[:5])

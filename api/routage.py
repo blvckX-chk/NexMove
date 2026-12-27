@@ -33,6 +33,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
+import langage
+
 ETAPES_GUIDEES = ("CVBUILD", "RECRUIT")
 # Étapes d'onboarding qui ont leur propre gestion du « non » : la réparation de conversation
 # (« non je voulais… ») n'y intervient pas, elle casserait leur questionnaire.
@@ -273,9 +275,9 @@ def aiguiller(etat: Etat, sonde: Callable[[str], Any], depuis: int = 0,
     return None
 
 
-_RE_OUI = re.compile(r"\W*(?:(?:oui|ouais|ok|okay|yes|d'accord|dac|vas[ -]y|bien\s+sur|volontiers|parfait|exactement|c'est\s+(?:bon|ca)|je\s+veux\s+bien|"
+_RE_OUI = re.compile(r"\W*(?:(?:ou+i+|wi+|ouais|ye[ps]|yeah|sure|please|dakor|ok|okay|yes|d'accord|dac|vas[ -]y|bien\s+sur|volontiers|parfait|exactement|c'est\s+(?:bon|ca)|je\s+veux\s+bien|"
                      r"(?:tu\s+peux\s+)?(?:change[rsz]?|passe[rsz]?|note[rsz]?|fais)(?:[ -](?:le|les|la|ca))?|stp|svp|s'il\s+te\s+plait|merci)\W*)+", re.I)
-_RE_NON = re.compile(r"\W*(?:(?:non|nn|nan|no|pas\s+(?:maintenant|encore|besoin|la\s+peine)|laisse(?:\s+(?:tomber|comme\s+ca))?|"
+_RE_NON = re.compile(r"\W*(?:(?:non+|nn|nan|nope|not\s+now|no|thanks|thank\s+you|pas\s+(?:maintenant|encore|besoin|la\s+peine)|laisse(?:\s+(?:tomber|comme\s+ca))?|"
                      r"ne\s+change\s+(?:rien|pas)|change\s+(?:rien|pas)|garde(?:\s+(?:comme\s+ca|l'ancien))?|surtout\s+pas|merci|ca\s+va)\W*)+", re.I)
 
 
@@ -284,9 +286,9 @@ def oui_ou_non(texte: str) -> str:
     p = _plie(texte or "").replace("’", "'").strip()
     if (texte or "").strip()[:1] in ("👍", "✅") and not re.search(r"\w", texte):
         return "oui"
-    if _RE_NON.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|ca\s+va)\W*", p):
+    if _RE_NON.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|thanks|thank\s+you|ca\s+va)\W*", p):
         return "non"
-    return "oui" if _RE_OUI.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|stp|svp)\W*", p) else ""
+    return "oui" if _RE_OUI.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|stp|svp|please)\W*", p) else ""
 
 
 # ── La suite d'une recherche (v4.74) ────────────────────────────────────────────────────────────
@@ -348,6 +350,11 @@ _RE_ZERO = re.compile(_AMORCE + r"(?:on\s+|je\s+veux\s+)?(?:recommence[rsz]?(?:\
 
 
 def suite_recherche(texte: str):
+    """Lue telle quelle, puis au propre : « arrete de menvoyé des msg » doit arrêter les messages."""
+    return _suite_dite(texte) or _suite_dite(langage.au_propre(texte))
+
+
+def _suite_dite(texte: str):
     """Un message court qui ne vaut que par ce qui précède : ("voir" | "choix" | "piece" |
     "alertes" | "reprends" | "zero", rang), ou None. Le gestionnaire décline si rien ne précède."""
     p = re.sub(r"\s+", " ", re.sub(r"[^\w\s'-]", " ", _plie(str(texte or "").replace("’", "'")))).strip()
@@ -587,6 +594,7 @@ _A_COTE = (
     r"(tu|vous)\s+(ne\s+|n')?(comprend\w*|capte\w*|m'?[ée]coute\w*)\s+(pas|rien|jamais)|rien\s+compris|"
     r"(tu|vous|il|bot)\s+(me\s+)?r[ée]pond\w*\s+([àa]\s+c[ôo]t[ée]|mal\b)|"
     r"je\s+(ne\s+)?comprends\s+pas\s+(ta|ton|ce\s+que\s+tu|pourquoi\s+tu|la\s+r[ée]ponse)|"
+    r"(?:je\s+)?(?:ne\s+)?comprends?\s+rien\s+[àa]\s+(?:ton|ta|tes|votre|vos|ce|cette)\b|"
     r"pas\s+clair|bizarre|incoh[ée]rent|n'?importe\s+quoi|[àa]\s+c[ôo]t[ée]\s+de\s+la\s+plaque|"
     r"il\s+manque|tu\s+as\s+oubli[ée]|t'?as\s+oubli[ée]|tu\s+oublies|"
     r"(deux|trois|quatre|plusieurs|\d+)\s+fois\s+que\s+(je|j')|je\s+t'?ai\s+"
@@ -615,6 +623,7 @@ _REPROCHE = (
     r"(bot|robot|nexmove|service|appli\w*|syst[èe]me)\s+(n'?est|est|c'?est)\s+(pas\s+(bon|top|terrible|utile)|(vraiment\s+|trop\s+)?(nul(?:le)?|inutile|mauvais\w*|naze|b[êe]te|d[ée]cevant\w*))|"
     r"(tu|vous)\s+(es|[êe]tes)\s+(vraiment\s+|trop\s+)?(nuls?|inutiles?|naze|b[êe]te|des?\s+\w*arnaqu\w+)|t'?es\s+(nul|inutile|naze|b[êe]te)|"
     r"(tu|[çc]a|vous)\s+(ne\s+)?(m'?aides?|m'?aidez|sers|sert|servez)\s+([àa]\s+rien|pas|en\s+rien)|"
+    r"c'?est\s+nul\s+(?:ton|ta|tes|votre|vos|ce|cette)\b|\b(?:sers?|sert)\s+[àa]\s+rien\b(?=\s*[.!…]*$)|"
     r"(je\s+)?perds?\s+mon\s+temps|c'?est\s+(une\s+)?perte\s+de\s+temps|merci\s+pour\s+rien"
 )
 # Ceux-là disent aussi bien un examen raté qu'un bot raté : on ne les prend que seuls.
@@ -626,11 +635,13 @@ _REPROCHE_SEUL = re.compile(
 _DECOURAGE = re.compile(
     r"\bd[ée]courag[ée]e?\b|\bd[ée]moralis[ée]e?\b|\bperds?\s+(?:espoir|courage)\b|"
     r"\b(?:postul|candidat|envoy)\w*.{0,30}\b(?:partout|\d+|plein|beaucoup|plusieurs|tant)\b.{0,40}\b(?:rien|aucune?\s+r[ée]ponse|pas\s+de\s+r[ée]ponse|sans\s+r[ée]ponse)\b|"
-    r"\bfait\s+(?:des|\d+|une?|deux|trois|quatre|cinq|six|plusieurs|longtemps)\s*(?:mois|ans?|ann[ée]es?|semaines?)?\s*que\s+je\s+cherche\b", re.I)
+    r"\bfait\s+(?:des|\d+|une?|deux|trois|quatre|cinq|six|plusieurs|longtemps)\s*(?:mois|ans?|ann[ée]es?|semaines?)?\s*(?:que\s+)?je\s+cherche\b|"
+    r"\btout\s+essay[ée]\b.{0,30}\brien\b", re.I)
 
 
 def decourage(texte: str) -> bool:
-    return len(texte or "") <= 300 and not _RE_CIBLE_BOT.search(texte or "") and bool(_DECOURAGE.search(texte or ""))
+    t = texte or ""
+    return len(t) <= 300 and not _RE_CIBLE_BOT.search(t) and any(_DECOURAGE.search(x) for x in (t, langage.au_propre(t)))
 
 
 # Signalement explicite : suffit seul, sans cible.
@@ -663,6 +674,7 @@ _HORS_PRODUIT = (
 
 # Compliment qui se passe de sujet nommé.
 _BIEN = (
+    r"c'?est\s+trop\s+(?:bien|bon|cool)\b|(?:vous\s+[êe]tes|tu\s+es|t'es)\s+(?:trop\s+|vraiment\s+|au\s+)?(?:top|fort\w*|g[ée]nia\w+|super)\b(?!\s+en)|"
     r"c'?est\s+(super|g[ée]nial|top|parfait|excellent|rapide|fluide|clair|utile|pratique|"
     r"bien\s+fait|impressionnant|propre|tr[èe]s\s+\w+)|"
     r"(tr[èe]s|vraiment|franchement|hyper)\s+(bien|utile|pratique|int[ée]ressant|rapide|clair)|"
@@ -716,6 +728,8 @@ PANNE_SEULE_MOTS = 6
 def genre_de_reproche(texte: str) -> str:
     """« reproche », « a_cote », « flou » ou « panne » : à qui dit « tu ne comprends rien », demander une capture d'écran agace."""
     t = texte or ""
+    if not _retour_lu(t):
+        t = langage.au_propre(t)
     if _RE_REPROCHE.search(t) or _REPROCHE_SEUL.fullmatch(t.strip()):
         return "reproche"
     if re.search(r"\bj\w*[\s']+(?:n'?)?(?:ai\s+(?:pas|rien)\s+compris|(?:ne\s+)?comprends?\s+(?:pas|rien))|\bpas\s+clair", t, re.I):
@@ -724,6 +738,11 @@ def genre_de_reproche(texte: str) -> str:
 
 
 def retour_dit(texte: str) -> str:
+    """« négatif », « positif » ou "", lu tel quel puis au propre (« sa sert a rien », « vs etes top »)."""
+    return _retour_lu(texte) or _retour_lu(langage.au_propre(texte))
+
+
+def _retour_lu(texte: str) -> str:
     """« négatif », « positif » ou « » : un retour dit en français, sans commande.
 
     Déterministe et pur. Le tri négatif / positif ne sert qu'à choisir la réponse ; ce qui

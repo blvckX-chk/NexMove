@@ -71,7 +71,7 @@ livreur*;livreuse*;coursier*;coursiere*;delivery driver*;delivery rider*;courier
 taxi moto*;zemidjan*;moto taxi*|chauffeur*;livreur*;transport*
 manutentionnaire*;agent de quai;warehouse worker*;dock worker*|magasin*;logisti*;warehouse*
 caissier*;caissiere*;cashier*;employe de caisse;employee de caisse;employe(e) de caisse;agent* de caisse;hotesse* de caisse|vente*;vendeu*;retail
-serveuse*;serveur de restaurant;barman;barmaid;waiter*;waitress*|restaura*;hotel*;catering
+serveuse*;serveur de restaurant;chef de rang;barman;barmaid;waiter*;waitress*|restaura*;hotel*;catering
 nounou*;garde d'enfant*;baby sitter*;babysitter*;nanny;auxiliaire de vie|menage;petite enfance
 carreleur*;carrelage;etancheur*;staffeur*;vitrier*;ferrailleur*|construction;batiment
 teleconseiller*;teleoperateur*;call center;centre d'appel*;customer support|relation client;customer service

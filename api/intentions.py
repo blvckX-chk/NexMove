@@ -5,7 +5,9 @@ règles compte autant que les règles. Rend "" quand rien n'est sûr : le consei
 """
 import re
 
+import langage
 import orientation as ori
+import pertinence
 import routage as rt
 import sources_officielles as so
 from recherche import _METIERS_ET_DOMAINES
@@ -338,8 +340,9 @@ def _valide_nom_programme(brut: str, phrase: str, nu: bool = False) -> str:
     gen = {rt._plie(x) for x in _PAS_UN_NOM_PROG}
     if rt._plie(nom.lower()) in gen:
         return ""
-    porteurs = [w for w in mots if rt._plie(w.lower().strip(".,'")) not in _LIAISON_PROG]
-    if not porteurs or all(rt._plie(w.lower().strip(".,'")) in gen for w in porteurs):
+    # « c'est quoi les offres d'emploi au Togo » : le pays prenait la place d'un nom, avec sa majuscule.
+    porteurs = [w for w in so.retire_lieux(nom).split() if rt._plie(re.sub(r"^[dl]['’]", "", w.lower()).strip(".,'")) not in _LIAISON_PROG]
+    if not porteurs or all(rt._plie(re.sub(r"^[dl]['’]", "", w.lower()).strip(".,'")) in gen for w in porteurs):
         return ""
     premier = (phrase.split() or [""])[0].lower()
     for w in mots:                      # (a) sigle, ou capitale hors début de phrase
@@ -356,6 +359,30 @@ def _valide_nom_programme(brut: str, phrase: str, nu: bool = False) -> str:
 
 
 def _free_text_to_command(low: str, t: str) -> str:
+    """La commande que cette phrase demande, lue au propre d'abord, telle quelle sinon. "" quand rien n'est sûr.
+    Le message part avec la commande comme la personne l'a écrit : seul le sens a été remis au propre."""
+    propre = langage.au_propre(t)
+    if (bas := langage.au_propre(low)) != low and (cmd := _reconnaitre(bas.lower(), propre)):
+        return cmd.removesuffix(propre) + t if propre and cmd.endswith(" " + propre) else cmd
+    return _reconnaitre(low, t)
+
+
+# Quelqu'un qui exerce, pas un domaine : « comptable », « infirmière », « maçon », et non « santé » ou « banque ».
+_QUELQU_UN = re.compile(r"(?!sante|restaurant)(?:\w*(?:ier|iere|eur|euse|trice|iste|ien|ienne|table|ant|ante|taire|logue)|medecin|macon|agronome|architecte|"
+                        r"avocate?|sage[- ]femme|graphe|chef de \w+)s?(?:\s+(?:de\s+|d'|en\s+)?\w+)?")
+
+
+def _metier_et_lieu(t: str) -> bool:
+    """« comptable au Bénin », « chauffeur Cotonou » : une recherche tapée comme dans un moteur. Un métier, un lieu, RIEN
+    d'autre : « je suis comptable au Bénin » raconte, « la banque au Bénin » parle d'une banque."""
+    if not so.pays_dans(t):
+        return False
+    dit = re.sub(r"^(?:bonjour|bonsoir|salut)\W+", "", rt._plie(so.retire_lieux(t)))
+    dit = re.sub(r"\s+(?:a|au|aux|en)$", "", dit.strip(" .!?,"))
+    return bool(pertinence.sujet(dit)) and _QUELQU_UN.fullmatch(dit) is not None
+
+
+def _reconnaitre(low: str, t: str) -> str:
     """Route un message libre (utilisateur actif) vers la bonne commande selon l'intention."""
     # Un LIEN n'est jamais une requête de recherche. Constat du 06/12/2026 :
     # « https://formations.auf.org/catalogue/2 » contient le mot « formation », partait donc en
@@ -570,6 +597,10 @@ def _free_text_to_command(low: str, t: str) -> str:
         # parlent des TARIFS, pas d'emploi.
         if re.search(r"\boffres?\s+(?:d'|de\s+|pour\s+|en\s+|dans\s+)", low) and not re.search(
                 r"\b(?:vos|tes|nos)\s+offres?\b|\boffres?\s+(?:premium|d'?abonnement|payantes?)", low):
+            return "/mobilite " + t
+        if _metier_et_lieu(t):
+            return "/mobilite " + t
+        if re.search(r"\bdisponible\s+pour\b[^.?!]{0,30}\b(?:travail|travailler|job|poste)\b", low):
             return "/mobilite " + t
         _JOB_AMBIG = ("travail", "travailler", "bosser", "poste", "métier", "metier", "carrière",
                       "carriere", "job", "débouché", "debouche")

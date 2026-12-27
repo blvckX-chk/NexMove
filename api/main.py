@@ -79,7 +79,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.92.1"
+VERSION = "4.93"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -2673,6 +2673,8 @@ def _cherche_quelquun(tl: str) -> bool:
     m = _CHERCHE_QUELQUN_RE.search(tl)
     if not m or _PAS_UN_POSTE_RE.match(m.group(2)):
         return False
+    if re.match(r"(?:bon\w*\s+)?candidate?s?\b(?!\s+(?:libre|à|a|au)\b)", m.group(2)):
+        return True                          # « je cherche un candidat » : personne d'autre qu'un recruteur ne le dit
     structure = _MA_STRUCTURE_RE.search(tl)
     # « un appartement pour notre famille » : sans une entreprise, une ONG ou une boutique, rien à pourvoir.
     if structure and structure.group(0).split()[-1].lower() in ("notre", "nos", "mon", "ma", "mes", "nous"):

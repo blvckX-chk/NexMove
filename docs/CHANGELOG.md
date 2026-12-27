@@ -2,6 +2,26 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.93 — Le SMS, les fautes et l'anglais
+
+« je cherche une bource pour le canda » ne donnait rien, et sans IA la personne était perdue. Le bot remet maintenant la phrase au
+propre avant de la lire, à un seul endroit (`api/langage.py`), pour les recherches, les faits du profil, les avis, « oui », « non » et
+l'arrêt des messages. Ses mots à elle partent toujours tels quels vers la recherche, l'historique et l'IA.
+
+Mesuré sur 45 phrases écrites après les règles et lues une seule fois : **33 comprises, contre 17 avant**. Elles ont ensuite servi à
+corriger ; la prochaine mesure demandera des phrases neuves. Toutes sont écrites par nous : `/misses` dira ce que valent les vraies.
+
+- **Un vrai mot ne se corrige pas.** « course » n'est pas « bourse » mal écrit. Seuls 209 mots, pays compris, peuvent être retrouvés, et un
+  dictionnaire entier a été passé pour protéger les 584 vrais mots qui leur ressemblent.
+- **« arrete de menvoyé des msg » arrête les messages.** La phrase était rangée parmi les plaintes, et les messages continuaient.
+- **« comptable au Bénin »** lance une recherche sans attendre l'IA. « c'est quoi les offres d'emploi au Togo ? » aussi, au lieu de
+  chercher un programme de ce nom. « je cherche un candidat » ouvre le dépôt d'offre.
+- **La mention « -40 % » est retirée** (décision du Propriétaire, 27/12/2026) : aucune remise de ce genre n'existait.
+
+Le routeur de phrases libres sort de `main.py` vers `api/intentions.py`, déplacé d'abord sans rien changer.
+
+Ce qui ne marche pas encore : le fon, le yoruba et le nouchi au-delà de quelques mots, et une phrase qui mêle anglais et français.
+
 ## v4.92.1 — Une semaine sans offre, et le bot le dit
 
 Depuis la v4.91.1, on n'envoie plus que ce qui correspond. Le revers : un infirmier au Bénin pouvait ne rien recevoir et croire que

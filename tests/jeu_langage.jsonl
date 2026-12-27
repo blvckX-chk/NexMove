@@ -1,0 +1,172 @@
+{"_": "JEU D'ÉVALUATION DU LANGAGE (v4.93) : SMS, fautes, anglais, et français juste qu'il ne faut pas abîmer. Tout est écrit, aucun message d'utilisateur."}
+{"_": "cmd : commande attendue (null = non jugée). faits : objectif, pays, domaine (morceau attendu, | = ou). Le lot 1 a servi à écrire les règles, le lot 2 à les corriger. Le lot 3 a été écrit après elles et lu une fois : 33 phrases sur 45 comprises (17 avant la v4.93). Corrigé ensuite, il ne mesure plus rien : la prochaine mesure demande un lot neuf."}
+{"msg": "slt j cherch du taf a cotonou", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "pays": "bj"}
+{"msg": "bjr jveu 1 stage en compta", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "stage", "domaine": "compta"}
+{"msg": "g besoin dun boulot stp", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "cmt fr pr avoir 1 bourse", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "bourse"}
+{"msg": "cmt postuler a orange", "genre": "sms", "lot": 1, "cmd": "/commentpostuler"}
+{"msg": "jve partir o canada", "genre": "sms", "lot": 1, "cmd": "/canada", "pays": "ca"}
+{"msg": "ya pa doffre demploi pr les infirmiers", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "infirmier"}
+{"msg": "vs avez d offres en informatik ?", "genre": "sms", "lot": 1, "cmd": "/mobilite", "domaine": "informati"}
+{"msg": "c koi vos tarif", "genre": "sms", "lot": 1, "cmd": "/offres"}
+{"msg": "c gratuit ou pas", "genre": "sms", "lot": 1, "cmd": "/offres"}
+{"msg": "jai pa de cv", "genre": "sms", "lot": 1, "cmd": "/creercv"}
+{"msg": "fait moi 1 cv svp", "genre": "sms", "lot": 1, "cmd": "/creercv"}
+{"msg": "jcherche travail chauffeur", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "chauffeur"}
+{"msg": "bsr je ve etudier en france", "genre": "sms", "lot": 1, "cmd": "/campusfrance", "objectif": "étudier", "pays": "fr"}
+{"msg": "dmd de visa refuse kes ke je fais", "genre": "sms", "lot": 1, "cmd": "/recours"}
+{"msg": "mm sans diplome jpeux trouver du travail ?", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "tu px maider a trouver un job", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "jsuis coiffeuz jcherch 1 salon", "genre": "sms", "lot": 1, "cmd": "", "domaine": "coiff"}
+{"msg": "ya til des bourse pr les master", "genre": "sms", "lot": 1, "cmd": "/mobilite", "objectif": "bourse"}
+{"msg": "chui bachelier jsais pa koi fair", "genre": "sms", "lot": 1, "cmd": "/orientation"}
+{"msg": "je cherche un amploi de comptabe", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "comptable"}
+{"msg": "je veut un emplois au togo", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "pays": "tg"}
+{"msg": "je sui electricien et je cherche du travaille", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "electricien"}
+{"msg": "je cherche une bource pour le canda", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "bourse", "pays": "ca"}
+{"msg": "comment avoir une bource d'etude", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "bourse"}
+{"msg": "je voudrai faire une formassion en couture", "genre": "faute", "lot": 1, "cmd": "/formations", "objectif": "formation", "domaine": "couture"}
+{"msg": "je cherche un stag en marqueting", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "stage", "domaine": "marketing"}
+{"msg": "je suis a la recherche d'un poste de secretere", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "secretaire"}
+{"msg": "je cherche emploie chauffeure", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "chauffeur"}
+{"msg": "je veux travaillé en cote divoir", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "pays": "ci"}
+{"msg": "je suis enfirmière a parakou", "genre": "faute", "lot": 1, "cmd": "", "domaine": "infirmi"}
+{"msg": "corigé mon cv", "genre": "faute", "lot": 1, "cmd": null}
+{"msg": "creé mon cv", "genre": "faute", "lot": 1, "cmd": "/creercv"}
+{"msg": "je cherche un travaille de gardient", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "gardien"}
+{"msg": "combien sa coute", "genre": "faute", "lot": 1, "cmd": "/offres"}
+{"msg": "je veux me formé en informatic", "genre": "faute", "lot": 1, "cmd": "/formations", "objectif": "formation", "domaine": "informati"}
+{"msg": "un logment a paris", "genre": "faute", "lot": 1, "cmd": "/logement"}
+{"msg": "je cherche du travail comme mecanicient", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "mecanicien"}
+{"msg": "supprimé mon compte", "genre": "faute", "lot": 1, "cmd": "/supprimer"}
+{"msg": "offre demploi en logistic", "genre": "faute", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "logisti"}
+{"msg": "i am looking for a job in benin", "genre": "en", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "pays": "bj"}
+{"msg": "i need an internship in accounting", "genre": "en", "lot": 1, "cmd": "/mobilite", "objectif": "stage", "domaine": "accounting|compta"}
+{"msg": "any scholarship for nurses ?", "genre": "en", "lot": 1, "cmd": "/mobilite", "objectif": "bourse", "domaine": "nurs|infirm"}
+{"msg": "how much does it cost", "genre": "en", "lot": 1, "cmd": "/offres"}
+{"msg": "i don't have a resume", "genre": "en", "lot": 1, "cmd": "/creercv"}
+{"msg": "help me write my resume", "genre": "en", "lot": 1, "cmd": "/creercv"}
+{"msg": "i want to study in canada", "genre": "en", "lot": 1, "cmd": "/canada", "objectif": "étudier", "pays": "ca"}
+{"msg": "how can i apply to unicef", "genre": "en", "lot": 1, "cmd": "/commentpostuler"}
+{"msg": "delete my account", "genre": "en", "lot": 1, "cmd": "/supprimer"}
+{"msg": "i am a driver, i want to work in ghana", "genre": "en", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "driver|chauffeur", "pays": "gh"}
+{"msg": "i need a visa for germany", "genre": "en", "lot": 1, "cmd": "/visa", "pays": "de"}
+{"msg": "my visa was refused what can i do", "genre": "en", "lot": 1, "cmd": "/recours"}
+{"msg": "remote jobs for developers", "genre": "en", "lot": 1, "cmd": "/mobilite", "objectif": "emploi", "domaine": "develop"}
+{"msg": "free online courses in marketing", "genre": "en", "lot": 1, "cmd": "/formations", "objectif": "formation", "domaine": "marketing"}
+{"msg": "i want to learn plumbing", "genre": "en", "lot": 1, "cmd": "/formations", "objectif": "formation", "domaine": "plumb|plomb"}
+{"msg": "where can i find a room in paris", "genre": "en", "lot": 1, "cmd": "/logement"}
+{"msg": "i want to talk to a human", "genre": "en", "lot": 1, "cmd": "/contact"}
+{"msg": "prepare me for my interview", "genre": "en", "lot": 1, "cmd": "/entretien"}
+{"msg": "fully funded master scholarships in europe", "genre": "en", "lot": 1, "cmd": "/mobilite", "objectif": "bourse"}
+{"msg": "i just graduated and i'm looking for work", "genre": "en", "lot": 1, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "je suis chef de rang", "genre": "juste", "lot": 1, "cmd": null, "domaine": "chef de rang"}
+{"msg": "le prof m'a rendu mon devoir", "genre": "juste", "lot": 1, "cmd": ""}
+{"msg": "j'ai un poste de télé", "genre": "juste", "lot": 1, "cmd": ""}
+{"msg": "je cherche mon frère", "genre": "juste", "lot": 1, "cmd": ""}
+{"msg": "la mer est belle à Grand-Popo", "genre": "juste", "lot": 1, "cmd": ""}
+{"msg": "merci pour tout", "genre": "juste", "lot": 1, "cmd": ""}
+{"msg": "c'est à cause de la pluie", "genre": "juste", "lot": 1, "cmd": ""}
+{"msg": "mon ami travaille au port", "genre": "juste", "lot": 1, "cmd": ""}
+{"msg": "cc jrecherche du boulo a lome", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "pays": "tg"}
+{"msg": "g fini mes etude jcherche 1er emploi", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "jveux just savoir cb sa coute", "genre": "sms", "lot": 2, "cmd": "/offres"}
+{"msg": "stp trouv moi 1 stage en banque", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "stage", "domaine": "banque"}
+{"msg": "jé pa de cv cmt je fai", "genre": "sms", "lot": 2, "cmd": "/creercv"}
+{"msg": "je ss maçon ya du taf ?", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "macon"}
+{"msg": "dispo pr nimporte kel job", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "tjrs pa doffre en compta ?", "genre": "sms", "lot": 2, "cmd": "/mobilite", "domaine": "compta"}
+{"msg": "jaimerai avoir 1 bourse pr la chine", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "bourse", "pays": "cn"}
+{"msg": "bjr c pr 1 formation en couture", "genre": "sms", "lot": 2, "cmd": "/formations", "objectif": "formation", "domaine": "couture"}
+{"msg": "kel metier fr avec 1 bac d", "genre": "sms", "lot": 2, "cmd": "/orientation"}
+{"msg": "jve bosser o senegal", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "pays": "sn"}
+{"msg": "dsl jai pa compri", "genre": "sms", "lot": 2, "cmd": null}
+{"msg": "on ma refuse le visa kfr", "genre": "sms", "lot": 2, "cmd": "/recours"}
+{"msg": "jchrche emploi agent secu", "genre": "sms", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "securite|secu"}
+{"msg": "je cherche un empoi au benin", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "pays": "bj"}
+{"msg": "je recherche un trvail de caissiere", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "caissiere"}
+{"msg": "demande de stagge en droit", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "stage", "domaine": "droit"}
+{"msg": "les bourse d'etude pour la frence", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "bourse", "pays": "fr"}
+{"msg": "je suis couturiaire je cherche un atelié", "genre": "faute", "lot": 2, "cmd": "", "domaine": "couturi"}
+{"msg": "je veux aprendre la soudur", "genre": "faute", "lot": 2, "cmd": "/formations", "objectif": "formation", "domaine": "soudur"}
+{"msg": "je cherche un poste de receptioniste", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "receptionniste"}
+{"msg": "ofre d'emploi pour cuisinié", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "cuisinier"}
+{"msg": "je veux allé au canada", "genre": "faute", "lot": 2, "cmd": "/canada", "pays": "ca"}
+{"msg": "je sais pas quel metié choisir", "genre": "faute", "lot": 2, "cmd": "/orientation"}
+{"msg": "je cherche un travail de menuisié au bénain", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "menuisier", "pays": "bj"}
+{"msg": "faite moi un cv", "genre": "faute", "lot": 2, "cmd": "/creercv"}
+{"msg": "je cherche un emploi dans l'agricultur", "genre": "faute", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "agricultur"}
+{"msg": "comment candidaté a la bourse eiffel", "genre": "faute", "lot": 2, "cmd": "/commentpostuler"}
+{"msg": "je sui diplomer en jestion", "genre": "faute", "lot": 2, "cmd": "", "domaine": "gestion"}
+{"msg": "hello im searching for a work in togo", "genre": "en", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "pays": "tg"}
+{"msg": "do you have jobs for electricians", "genre": "en", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "electric"}
+{"msg": "is this free", "genre": "en", "lot": 2, "cmd": "/offres"}
+{"msg": "can you make my cv", "genre": "en", "lot": 2, "cmd": "/creercv"}
+{"msg": "scholarships to study medicine in france", "genre": "en", "lot": 2, "cmd": "/mobilite", "objectif": "bourse", "domaine": "medic|medec", "pays": "fr"}
+{"msg": "i want to work abroad", "genre": "en", "lot": 2, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "which career should i choose", "genre": "en", "lot": 2, "cmd": "/orientation"}
+{"msg": "i am a teacher from ghana looking for a position", "genre": "en", "lot": 2, "cmd": "/mobilite", "objectif": "emploi", "domaine": "teach|enseign"}
+{"msg": "training in graphic design", "genre": "en", "lot": 2, "cmd": "/formations", "objectif": "formation", "domaine": "design"}
+{"msg": "they rejected my visa application", "genre": "en", "lot": 2, "cmd": "/recours"}
+{"msg": "i would like an internship in a bank", "genre": "en", "lot": 2, "cmd": "/mobilite", "objectif": "stage", "domaine": "bank|banque"}
+{"msg": "erase my data", "genre": "en", "lot": 2, "cmd": "/supprimer"}
+{"msg": "cheap student housing in lyon", "genre": "en", "lot": 2, "cmd": "/logement"}
+{"msg": "how do i apply for the eiffel scholarship", "genre": "en", "lot": 2, "cmd": "/commentpostuler"}
+{"msg": "i have no diploma, can i find a job ?", "genre": "en", "lot": 2, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "le contrat de mon père est fini", "genre": "juste", "lot": 2, "cmd": ""}
+{"msg": "on se voit à la mairie", "genre": "juste", "lot": 2, "cmd": ""}
+{"msg": "j'ai pris un cours de danse hier", "genre": "juste", "lot": 2, "cmd": null}
+{"msg": "ma sœur est à Paris", "genre": "juste", "lot": 2, "cmd": null}
+{"msg": "je te rappelle ce soir", "genre": "juste", "lot": 2, "cmd": ""}
+{"msg": "slt g besoin d1 stage en info", "genre": "sms", "lot": 3, "cmd": "/mobilite", "objectif": "stage", "domaine": "info"}
+{"msg": "jsuis a la rech dun taf de vigile", "genre": "sms", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "vigile"}
+{"msg": "bsr y a koi com bourse pr la turkie", "genre": "sms", "lot": 3, "cmd": "/mobilite", "objectif": "bourse", "pays": "tr"}
+{"msg": "jveux partir etudier o maroc", "genre": "sms", "lot": 3, "cmd": "", "objectif": "étudier", "pays": "ma"}
+{"msg": "tu px me fair 1 lettre stp", "genre": "sms", "lot": 3, "cmd": null}
+{"msg": "ya un concours pr les profs ?", "genre": "sms", "lot": 3, "cmd": null, "domaine": "prof"}
+{"msg": "jveux changer mn cv", "genre": "sms", "lot": 3, "cmd": null}
+{"msg": "comen jpeux travailler en france", "genre": "sms", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "pays": "fr"}
+{"msg": "jai 1 bts en gestion jcherche du boulot", "genre": "sms", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "gestion"}
+{"msg": "g arreté lecole jveux apprendre un metier", "genre": "sms", "lot": 3, "cmd": "/orientation|/formations"}
+{"msg": "c payant votre truc ?", "genre": "sms", "lot": 3, "cmd": "/offres"}
+{"msg": "jcherche chambre a paris", "genre": "sms", "lot": 3, "cmd": "/logement"}
+{"msg": "slt jsui mecano jcherche 1 garage", "genre": "sms", "lot": 3, "cmd": "", "domaine": "mecan"}
+{"msg": "vs recruté des chauffeur ?", "genre": "sms", "lot": 3, "cmd": "/mobilite", "domaine": "chauffeur"}
+{"msg": "efface mes donné", "genre": "sms", "lot": 3, "cmd": "/supprimer"}
+{"msg": "je cherche un emploit de comptabl", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "comptable"}
+{"msg": "je veux continué mes étude en belgique", "genre": "faute", "lot": 3, "cmd": "", "objectif": "étudier", "pays": "be"}
+{"msg": "comment fair un bon cv", "genre": "faute", "lot": 3, "cmd": "/creercv"}
+{"msg": "je sui a la recherche d'un stage profesionnel en banque", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "stage", "domaine": "banque"}
+{"msg": "ya t'il des formation gratuite en bureautique", "genre": "faute", "lot": 3, "cmd": "/formations", "objectif": "formation", "domaine": "bureautique"}
+{"msg": "offre de bource pour etudiant beninois", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "bourse"}
+{"msg": "je cherche du travail dans le batiman", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "batim"}
+{"msg": "mon viza a ete refusé", "genre": "faute", "lot": 3, "cmd": "/recours"}
+{"msg": "je veux etre infirmiere", "genre": "faute", "lot": 3, "cmd": "/orientation|", "domaine": "infirm"}
+{"msg": "cherche emploi vendeuze a cotonou", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "vendeuse", "pays": "bj"}
+{"msg": "je voudrais un travail de nétoyage", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "nettoyage"}
+{"msg": "quel et le prix", "genre": "faute", "lot": 3, "cmd": "/offres"}
+{"msg": "une formation en electrisité", "genre": "faute", "lot": 3, "cmd": "/formations", "objectif": "formation", "domaine": "electricite"}
+{"msg": "recherche demploi dans la logistic", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "logisti"}
+{"msg": "je suis soudeure au gabon je cherche du travaille", "genre": "faute", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "soudeur"}
+{"msg": "good morning i need a job please", "genre": "en", "lot": 3, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "are there any scholarships for african students", "genre": "en", "lot": 3, "cmd": "/mobilite", "objectif": "bourse"}
+{"msg": "i'm an accountant looking for work in ivory coast", "genre": "en", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "accountant|compta", "pays": "ci"}
+{"msg": "i want a job in canada", "genre": "en", "lot": 3, "cmd": "/mobilite|/canada", "objectif": "emploi", "pays": "ca"}
+{"msg": "can you help me with my resume", "genre": "en", "lot": 3, "cmd": "/creercv|"}
+{"msg": "internship opportunities in law", "genre": "en", "lot": 3, "cmd": "/mobilite", "objectif": "stage", "domaine": "law|droit"}
+{"msg": "what is the price", "genre": "en", "lot": 3, "cmd": "/offres"}
+{"msg": "how to get a visa for france", "genre": "en", "lot": 3, "cmd": "/visa|/campusfrance", "pays": "fr"}
+{"msg": "i lost my job, what can i do", "genre": "en", "lot": 3, "cmd": "/mobilite", "objectif": "emploi"}
+{"msg": "i want to become a nurse", "genre": "en", "lot": 3, "cmd": "/orientation|", "domaine": "nurse|infirm"}
+{"msg": "looking for housing in brussels", "genre": "en", "lot": 3, "cmd": "/logement"}
+{"msg": "any opening for security guard", "genre": "en", "lot": 3, "cmd": "/mobilite", "objectif": "emploi", "domaine": "security|securite"}
+{"msg": "i want to do a master in public health in germany", "genre": "en", "lot": 3, "cmd": "", "domaine": "public health|sante", "pays": "de"}
+{"msg": "remove my profile", "genre": "en", "lot": 3, "cmd": "/supprimer"}
+{"msg": "free training in web development", "genre": "en", "lot": 3, "cmd": "/formations", "objectif": "formation", "domaine": "web"}
+{"msg": "j'ai posé ma candidature hier", "genre": "juste", "lot": 3, "cmd": null}
+{"msg": "il a porté plainte contre son patron", "genre": "juste", "lot": 3, "cmd": ""}
+{"msg": "c'est la pause de midi", "genre": "juste", "lot": 3, "cmd": ""}
+{"msg": "le libre accès aux données", "genre": "juste", "lot": 3, "cmd": null}
+{"msg": "on commence quand ?", "genre": "juste", "lot": 3, "cmd": ""}
+{"msg": "merci de votre patience", "genre": "juste", "lot": 3, "cmd": ""}
+{"msg": "ma mère vend des tissus à Dantokpa", "genre": "juste", "lot": 3, "cmd": ""}
