@@ -9,6 +9,7 @@ les `# noqa: F401`, qui ne masquent pas une négligence mais déclarent un choix
 Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autres modules.
 """
 import os, io, json, secrets, time, asyncio, hashlib, re, textwrap, unicodedata
+import contextvars
 import functools
 import pathlib
 import html as _htmlmod
@@ -42,6 +43,7 @@ from documents import (
 import catalogue                # les sources, et la raison de chaque refus
 import collecte                 # lire une source ; ranger se décide ici
 import journal
+import memoire                  # ce qu'on retient d'une personne : le montrer, l'oublier
 import portes                   # qui entre, combien, et où l'on va chercher
 import lecture_cv
 from annonces import (SEUIL_RECOUPEMENT, _DELAI_LECTURE_PAGE, _PLACEHOLDER_RE, _date_de_la_page, _domain, _est_page_de_liste, _etat_de_lannonce, _geo_terms_in,
@@ -78,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.95"
+VERSION = "4.96"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -5434,6 +5436,8 @@ _AIGUILLAGES = {
     "precision_retour": _ai_precision_retour,
     "offres_refusees": lambda *a: _ai_offres_refusees(*a),       # définie plus bas
     "retour_spontane": _ai_retour_spontane,
+    "accord_oubli": lambda *a: _ai_accord_oubli(*a),              # définies plus bas
+    "memoire": lambda *a: _ai_memoire(*a),
     "nom_a_corriger": _ai_nom_a_corriger,
     "admin_codes": _ai_admin_codes,
     "admin_nl": _ai_admin_nl,
@@ -5477,6 +5481,8 @@ def _sonde_routage(session: dict, t: str, low: str):
         "arnaque": lambda: ori.detecte_arnaque(t),
         "offre": _offre,
         "lien": _lien,
+        "accord_oubli": lambda: _accord_oubli(session, t),
+        "memoire": lambda: _demande_memoire(session, t),
         "nom_a_corriger": lambda: _nom_a_corriger(session, t),
         "offres_refusees": lambda: _offres_refusees(session, t),
         # « n'importe quoi », en réponse à « dans quel métier ? », n'est pas une plainte.
@@ -6298,6 +6304,134 @@ async def _ai_accord_profil(session: dict, t: str, low: str, now: str, valeur):
             msg += "\n\n" + offres
             _ouvrir_reprise(session, _faits_du_profil(session), msg, "matin")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+def _fermer_les_questions(session: dict) -> None:
+    """La personne est passée à autre chose : on n'attend plus de réponse à nos questions."""
+    for k in ("awaiting_delete_confirm", "reconv_pending", "clarify_pending", "objectif_clarify_pending", "awaiting_domain", "doc_correct_pending"):
+        if session.get(k):
+            session[k] = False
+    session.pop("attend_nom", None)
+
+
+# ── Ce qu'on retient d'elle (v4.96) ─────────────────────────────────────────────────────────
+# Ces deux textes tiennent lieu de message dans le fil : le conseiller le relit, et ni le nom ni le numéro ne partent à une IA.
+_FIL_FICHE = "👤 (La liste de ce que je retiens de la personne lui a été montrée.)"
+_FIL_OUBLI = "🧹 (J'ai demandé si je dois oublier : {}.)"
+_COPIE_30_JOURS = "Une copie peut rester 30 jours au plus dans nos sauvegardes chiffrées, qui ne servent qu'à réparer une panne."
+
+
+def _derniere_reponse(session: dict) -> str:
+    return next((str(h.get("content") or "") for h in reversed(session.get("historique") or []) if h.get("role") == "assistant"), "")
+
+
+def _fiche_personne(session: dict) -> str:
+    """Tout ce qui est gardé. Le même texte pour « que sais-tu de moi ? » et pour /profil."""
+    uid, plus = session.get("user_id"), []
+    try:
+        if n := len(opp_store.list_candidatures(uid) or []):
+            plus.append(f"{n} candidature{'s' * (n > 1)} suivie{'s' * (n > 1)} (/mescandidatures)")
+    except Exception as e:
+        logger.warning(f"[memoire] candidatures : {e}")
+    if n := len(_mem(session).get("vus") or []):
+        plus.append(f"{n} offre{'s' * (n > 1)} déjà montrée{'s' * (n > 1)}, pour ne pas te les répéter")
+    plus.append("nos 30 derniers messages au plus, pour suivre la conversation")
+    if session.get("username") or session.get("channel") in ("whatsapp", "messenger"):
+        plus.append("ton compte de messagerie, pour pouvoir te répondre")
+    return memoire.fiche(session, tuple(plus)) or (
+        "👤 *Je ne retiens encore rien de toi*, à part " + (" et ".join(plus) or "ton compte de messagerie, pour pouvoir te répondre") + ".\n\n"
+        "Dis-moi ce que tu cherches, ou envoie ton CV (PDF, Word ou photo). Je m'en souviendrai, et tu pourras me demander de l'oublier.")
+
+
+def _demande_memoire(session: dict, t: str):
+    d = memoire.demande(t)
+    if not d:
+        return None
+    if d.genre == "tout" and not session.get("onboarding_complete") and rt.suite_recherche(t):
+        return None                                   # « oublie tout » avant le profil : on recommence les questions
+    if d.genre != "oublier":
+        return d, []
+    lignes = memoire.viser(session, d.quoi, numeros=_derniere_reponse(session) == _FIL_FICHE)
+    return (d, lignes) if lignes or memoire.connue(d.quoi) else None
+
+
+async def _ai_memoire(session: dict, t: str, low: str, now: str, valeur):
+    d, lignes = valeur
+    if d.genre == "tout":
+        return await _repondre(session, "/supprimer")
+    _fermer_les_questions(session)
+    if d.genre == "montrer":
+        msg = _fiche_personne(session)
+        _push(session, "user", t); _push(session, "assistant", _FIL_FICHE); session["derniere_activite"] = now
+        return msg, session
+    dit = "" if d.genre == "dernier" else d.quoi
+    if d.genre == "dernier":
+        fil = session.get("historique") or []
+        session["historique"] = reste = memoire.sans_dernier(fil)
+        for k in ("recherche", "offre_choisie", "profil_propose", "pending_intent"):
+            session.pop(k, None)
+        if len(reste) < len(fil):
+            try:
+                opp_store.oublier_misses(session.get("user_id"), str(fil[len(reste)].get("ts") or now))
+            except Exception as e:
+                logger.warning(f"[memoire] phrases mal comprises : {e}")
+        avant = (session.get("_retenu") or {}).get("avant")          # absent la première fois : on ne devine pas, on n'efface pas le profil
+        lignes = memoire.appris(avant, session) if avant is not None else []
+        msg = "👍 *C'est oublié.* Ton dernier message et ma réponse ne comptent plus."
+    elif not lignes:
+        msg = "👍 Je n'ai rien retenu là-dessus. Pour voir tout ce que je sais de toi\u00a0: /profil."
+    else:
+        msg = ""
+    if lignes:
+        question, noms = memoire.question(lignes, dit)
+        session["oubli_propose"] = {"cles": [x.cle for x, _ in lignes], "quoi": dit, "fil": _FIL_OUBLI.format(noms)}
+        msg = f"{msg}\n\n{question}".strip()
+    _push(session, "assistant", session["oubli_propose"]["fil"] if lignes else msg)
+    session["derniere_activite"] = now
+    return msg, session
+
+
+def _accord_oubli(session: dict, t: str):
+    """« non », ou les lignes à oublier. Rien si notre question n'est pas la dernière chose qu'on ait écrite."""
+    propose = session["oubli_propose"]
+    if _derniere_reponse(session) != propose["fil"]:
+        return None
+    return memoire.accord(t, propose["cles"]) or rt.oui_ou_non(t)
+
+
+async def _ai_accord_oubli(session: dict, t: str, low: str, now: str, valeur):
+    propose = session.pop("oubli_propose")
+    _push(session, "user", t)
+    if valeur == "non":
+        msg = "👍 *D'accord, je garde tout.*"
+    else:
+        cles = propose["cles"] if valeur == "oui" else valeur
+        noms = memoire.oublies(session, cles, propose["quoi"])
+        memoire.oublier(session, cles, propose["quoi"])
+        ailleurs, uid, perso = 0, session.get("user_id"), any(not c.startswith("pref:") for c in cles)
+        try:
+            ailleurs = profile_store.oublier(uid, session)
+            if perso:
+                opp_store.oublier_misses(uid)
+            if not session.get("cv_parsed"):
+                _tool_clear(uid)
+        except Exception as e:
+            logger.error(f"[memoire] oubli incomplet : {e}")
+            msg = ("😕 Je n'ai pas réussi à tout effacer. Redemande-le-moi dans un moment, ou écris à "
+                   f"{CREATOR_EMAIL}\u00a0: ce sera fait à la main.")
+            _push(session, "assistant", msg); session["derniere_activite"] = now
+            return msg, session
+        msg = f"🧹 *C'est oublié*\u00a0: {noms}."
+        if perso:
+            msg += f"\n\n_{_COPIE_30_JOURS}_"
+        if "cv:telephone" in cles and session.get("channel") == "whatsapp":
+            msg += "\n\nTon numéro WhatsApp, lui, reste connu de la messagerie\u00a0: c'est par là que je te réponds."
+        if ailleurs:
+            msg += "\n\nTu m'écris aussi depuis une autre application avec ce profil\u00a0: demande-le-moi là-bas aussi."
+        if "pref:mots_cles" in cles and not ((session.get("profil") or {}).get("preferences") or {}).get("mots_cles"):
+            msg += "\n\nDans quel domaine veux-tu que je cherche, maintenant\u00a0?"
+    _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
 
@@ -8925,24 +9059,8 @@ JSON: {{"formations":[{{"titre":"","organisme":"","type":"MOOC|certification|dip
 
 
 async def _cmd_profil(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
-    profil = session.get("profil", {}) or {}
-    if profil:
-        ident = profil.get("identite", {})
-        recap = _resume_prefs(profil.get("preferences", {}) or {}).replace(
-            "\n\nTout est correct ? Réponds *Oui* pour lancer, ou *Non* pour recommencer.", "")
-        msg = (f"👤 *Ton profil*\nNom : {ident.get('nom','—')}\n\n" + recap)
-        pp = profil.get("profil_plus", {}) or {}
-        _pp_lab = {"motivation": "🎯 Motivation", "aspiration": "🌟 Aspiration",
-                   "contraintes": "⛓️ Contraintes", "interets": "💡 Centres d'intérêt",
-                   "savoir_etre": "🤝 Savoir-être"}
-        lignes_pp = [f"{lab} : {_md_clean(str(pp[k]))}" for k, lab in _pp_lab.items() if pp.get(k)]
-        if lignes_pp:
-            msg += "\n\n*Ce que j'ai appris de toi au fil de nos échanges :*\n" + "\n".join(lignes_pp)
-        msg += ("\n\n✏️ *Pour corriger*, écris `champ: valeur` · ex. `objectif: travailler`, "
-                "`pays: Canada`, `langue: anglais`, `mots-clés: data, python`.")
-    else:
-        msg = "Aucun profil pour l'instant. Fais /start puis envoie ton CV (PDF, Word ou image)."
-    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    msg = _fiche_personne(session)
+    _push(session, "user", t); _push(session, "assistant", _FIL_FICHE); session["derniere_activite"] = now
     return msg, session
 
 
@@ -9673,8 +9791,7 @@ async def _cmd_supprimer(session: dict, t: str, low: str, now: str) -> Optional[
     msg = ("🗑️ *C'est fait.* Ton profil, ton CV, ton historique, tes candidatures et les fichiers "
            "que tu m'as envoyés sont supprimés.\n\n"
            "_Un code promo déjà utilisé reste marqué comme utilisé, sans ton identifiant : "
-           "c'est ce qui empêche qu'il resserve. Une copie peut rester 30 jours au plus dans nos "
-           "sauvegardes chiffrées, qui ne servent qu'à réparer une panne._\n\n"
+           f"c'est ce qui empêche qu'il resserve. {_COPIE_30_JOURS}_\n\n"
            "Fais /start pour repartir de zéro quand tu veux.")
     cleared["historique"] = [{"role": "assistant", "content": msg, "ts": now}]
     return msg, cleared
@@ -10418,7 +10535,23 @@ _COMMANDES = {
 }
 
 
+_DANS_UN_MESSAGE: contextvars.ContextVar = contextvars.ContextVar("dans_un_message", default=False)
+
+
 async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
+    """Répond à un message. Note d'abord ce qui était retenu : « oublie ça » doit savoir ce que le message d'avant a appris. Un
+    gestionnaire qui rappelle cette fonction traite toujours le même message."""
+    if _DANS_UN_MESSAGE.get():
+        return await _repondre(session, text)
+    session["_retenu"] = {"avant": (session.get("_retenu") or {}).get("ici"), "ici": memoire.empreinte(session)}
+    jeton = _DANS_UN_MESSAGE.set(True)
+    try:
+        return await _repondre(session, text)
+    finally:
+        _DANS_UN_MESSAGE.reset(jeton)
+
+
+async def _repondre(session: dict, text: str) -> tuple[str, dict]:
     # Beaucoup de téléphones tapent l'apostrophe courbe. « Je n’ai pas de cv » n'était pas compris : 21 des 89 phrases à
     # apostrophe des jeux de test changeaient de lecture avec elle (26/12/2026). Une fois ici, et nulle part ailleurs.
     t = apostrophes_droites(text).strip()
@@ -10473,10 +10606,7 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     # question en attente (confirmation de suppression, reconversion, clarification, domaine), il a
     # changé d'avis -> on annule proprement l'attente (sauf la poursuite directe /supprimer confirmer).
     if low.startswith("/") and not low.startswith("/supprimer confirmer"):
-        for _flag in ("awaiting_delete_confirm", "reconv_pending", "clarify_pending", "objectif_clarify_pending", "awaiting_domain", "doc_correct_pending"):
-            if session.get(_flag):
-                session[_flag] = False
-        session.pop("attend_nom", None)
+        _fermer_les_questions(session)
         if low.split()[0] not in ("/mobilite", "/veille"):
             session.pop("recherche", None)   # après une fiche visa, « et au Canada ? » parle de visa
 

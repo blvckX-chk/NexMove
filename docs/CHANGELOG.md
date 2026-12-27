@@ -2,6 +2,25 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.96 — « Que sais-tu de moi ? », « oublie ça »
+
+- **Tout ce qui est retenu se montre.** « Que sais-tu de moi ? » recevait une phrase toute faite sans IA, et une réponse au hasard avec. Le bot
+  donne maintenant la liste entière, numérotée : la recherche, ce que la personne a dit, son CV, et ce qui se compte (offres montrées, messages
+  gardés). `/profil` donne la même. Il cachait l'e-mail, le téléphone, la formation et les contraintes.
+- **On peut oublier un seul point** : « oublie mon nom », « oublie le 5 », « oublie que je ne peux pas quitter Cotonou », « oublie mon CV ». Avant,
+  « oublie mon nom » enregistrait « Oublie » comme nom. Le bot montre ce qui partira et attend un « oui ». « Oublie le Canada » garde le Togo.
+- **« Oublie ça »** retire le dernier message et sa réponse, puis propose d'effacer ce que ce message avait appris.
+- **Un oubli va jusqu'au bout.** La copie rendue par `/moi` gardait chaque ancienne version et donnait la plus riche : un nom effacé y revenait. Les
+  messages qui disaient le fait partent aussi du fil, sinon le conseiller le relisait et le notait à nouveau.
+- **Le nom et le numéro ne passent plus par le fil.** `/profil` les y écrivait, et le conseiller relit le fil avant de répondre.
+- **Un test relit le code** et refuse un fait gardé dans le profil qui n'aurait pas sa ligne dans la liste.
+
+Mesuré : ma première écriture comprenait 18 phrases nouvelles sur 42. Refaite sur le sens des mots, elle en a compris 40 sur 50 à la première
+lecture du lot suivant. Aucune phrase des autres jeux (2 736 textes) n'est prise à tort.
+
+Pas encore compris sans IA : « je peux quitter Cotonou maintenant » (une contrainte levée sans dire « oublie »), « la compta c'est fini pour moi,
+oublie ». L'oubli ne traverse pas les applications : le bot dit de le redemander sur l'autre. Une sauvegarde le garde 30 jours au plus.
+
 ## v4.95 — Les portes d'entrée
 
 **À vérifier avant de déployer : `META_APP_SECRET` dans le `.env`.** S'il manque, `deploy.sh` s'arrête avant de toucher à quoi que ce soit et dit

@@ -1,0 +1,182 @@
+{"lot":1,"dit":"que sais-tu de moi ?","veut":"montrer"}
+{"lot":1,"dit":"tu sais quoi sur moi","veut":"montrer"}
+{"lot":1,"dit":"qu'est-ce que tu as retenu de moi","veut":"montrer"}
+{"lot":1,"dit":"quelles informations avez-vous sur moi ?","veut":"montrer"}
+{"lot":1,"dit":"montre moi mes informations","veut":"montrer"}
+{"lot":1,"dit":"c'est quoi mon profil","veut":"montrer"}
+{"lot":1,"dit":"kes ke tu sais de moi","veut":"montrer"}
+{"lot":1,"dit":"what do you know about me?","veut":"montrer"}
+{"lot":1,"dit":"tu te souviens de moi ?","veut":"montrer"}
+{"lot":1,"dit":"vous gardez quoi comme données sur moi","veut":"montrer"}
+{"lot":1,"dit":"oublie ça","veut":"dernier"}
+{"lot":1,"dit":"oublie ce que je viens de dire","veut":"dernier"}
+{"lot":1,"dit":"ne retiens pas ça","veut":"dernier"}
+{"lot":1,"dit":"forget that","veut":"dernier"}
+{"lot":1,"dit":"stp oublie mon dernier message","veut":"dernier"}
+{"lot":1,"dit":"oublie que je ne peux pas quitter Cotonou","veut":"plus:contraintes"}
+{"lot":1,"dit":"oublie mon nom","veut":"cv:nom"}
+{"lot":1,"dit":"supprime mon numéro","veut":"cv:telephone"}
+{"lot":1,"dit":"efface mon mail","veut":"cv:email"}
+{"lot":1,"dit":"oublie mon cv","veut":"cv"}
+{"lot":1,"dit":"oublie la comptabilité","veut":"pref:mots_cles"}
+{"lot":1,"dit":"oublie le Canada","veut":"pref:pays_cibles"}
+{"lot":1,"dit":"arrête de me parler de ma famille","veut":"plus:motivation"}
+{"lot":1,"dit":"j'ai plus cette contrainte","veut":"plus:contraintes"}
+{"lot":1,"dit":"ne garde pas mon adresse","veut":"cv:localisation"}
+{"lot":1,"dit":"forget my name","veut":"cv:nom"}
+{"lot":1,"dit":"oublie mon budget","veut":"vie:budget"}
+{"lot":1,"dit":"oublie tout","veut":"tout"}
+{"lot":1,"dit":"oublie moi","veut":"tout"}
+{"lot":1,"dit":"oublie tout ce que tu sais de moi","veut":"tout"}
+{"lot":1,"dit":"j'ai oublié mon mot de passe campus france","veut":""}
+{"lot":1,"dit":"tu m'as oublié ?","veut":""}
+{"lot":1,"dit":"n'oublie pas de m'envoyer les offres","veut":""}
+{"lot":1,"dit":"oublie la France","veut":""}
+{"lot":1,"dit":"oublie la France, je veux le Canada","veut":""}
+{"lot":1,"dit":"que sais-tu des bourses au Canada ?","veut":""}
+{"lot":1,"dit":"que faites-vous de mes données ?","veut":""}
+{"lot":1,"dit":"supprime la photo de mon cv","veut":""}
+{"lot":1,"dit":"j'ai oublié de mettre mon stage dans le cv","veut":""}
+{"lot":1,"dit":"mon profil convient pour ce poste ?","veut":""}
+{"lot":1,"dit":"arrête de m'envoyer des messages","veut":""}
+{"lot":1,"dit":"améliore mon profil linkedin","veut":""}
+{"lot":2,"dit":"dis-moi tout ce que tu sais à mon sujet","veut":"montrer"}
+{"lot":2,"dit":"vous me connaissez ?","veut":"montrer"}
+{"lot":2,"dit":"tu as gardé quoi de mes infos","veut":"montrer"}
+{"lot":2,"dit":"je peux voir ce que vous avez enregistré sur moi svp","veut":"montrer"}
+{"lot":2,"dit":"affiche mon profil","veut":"montrer"}
+{"lot":2,"dit":"t'as noté quoi sur moi","veut":"montrer"}
+{"lot":2,"dit":"show me my profile","veut":"montrer"}
+{"lot":2,"dit":"qu'avez vous comme renseignements me concernant ?","veut":"montrer"}
+{"lot":2,"dit":"je veux savoir ce que tu retiens de moi","veut":"montrer"}
+{"lot":2,"dit":"resume moi ce que tu connais de moi","veut":"montrer"}
+{"lot":2,"dit":"oubli ça stp","veut":"dernier"}
+{"lot":2,"dit":"oubliez ce que j'ai dit","veut":"dernier"}
+{"lot":2,"dit":"ne note pas ça","veut":"dernier"}
+{"lot":2,"dit":"efface ce que je viens de t'écrire","veut":"dernier"}
+{"lot":2,"dit":"non oublie, c'est bon","veut":"dernier"}
+{"lot":2,"dit":"tu peux oublier mon prénom ?","veut":"cv:nom"}
+{"lot":2,"dit":"je veux que tu oublies mon numéro de téléphone","veut":"cv:telephone"}
+{"lot":2,"dit":"enlève mon adresse mail de ta mémoire","veut":"cv:email"}
+{"lot":2,"dit":"supprimez mon cv svp","veut":"cv"}
+{"lot":2,"dit":"oublie l'histoire de ma famille","veut":"plus:motivation"}
+{"lot":2,"dit":"maintenant je peux quitter Cotonou, oublie ça","veut":""}
+{"lot":2,"dit":"oublie que je veux aider ma famille","veut":"plus:motivation"}
+{"lot":2,"dit":"laisse tomber le canada","veut":"pref:pays_cibles"}
+{"lot":2,"dit":"oublie mes contraintes","veut":"plus:contraintes"}
+{"lot":2,"dit":"please delete my phone number","veut":"cv:telephone"}
+{"lot":2,"dit":"oublie que je n'ai pas d'argent","veut":"vie:budget"}
+{"lot":2,"dit":"retire comptabilité de mon profil","veut":"pref:mots_cles"}
+{"lot":2,"dit":"efface tout ce que tu as sur moi","veut":"tout"}
+{"lot":2,"dit":"oubliez moi svp","veut":"tout"}
+{"lot":2,"dit":"tu as oublié ma demande","veut":""}
+{"lot":2,"dit":"j'oublie toujours mes identifiants","veut":""}
+{"lot":2,"dit":"oublie les bourses, je cherche un emploi","veut":""}
+{"lot":2,"dit":"tu sais quoi, je veux partir au Togo","veut":""}
+{"lot":2,"dit":"que savez-vous de l'université de Parakou ?","veut":""}
+{"lot":2,"dit":"parle moi de moi et du métier de comptable","veut":""}
+{"lot":2,"dit":"il faut quoi dans mon profil pour avoir un visa","veut":""}
+{"lot":2,"dit":"qui voit mes informations ?","veut":""}
+{"lot":2,"dit":"comment supprimer mon compte campus france","veut":""}
+{"lot":2,"dit":"efface la dernière ligne de la lettre","veut":""}
+{"lot":2,"dit":"est-ce que l'employeur va m'oublier ?","veut":""}
+{"lot": 3, "dit": "bjr tu connais quoi de moi stp", "veut": "montrer"}
+{"lot": 3, "dit": "tu as des infos sur moi ?", "veut": "montrer"}
+{"lot": 3, "dit": "je voudrais consulter mes données personnelles", "veut": "montrer"}
+{"lot": 3, "dit": "quelles sont mes informations", "veut": "montrer"}
+{"lot": 3, "dit": "dites moi ce que vous savez de moi", "veut": "montrer"}
+{"lot": 3, "dit": "tu sé koi sur moi", "veut": "montrer"}
+{"lot": 3, "dit": "qu'est ce que t'as compris de moi jusque là", "veut": "montrer"}
+{"lot": 3, "dit": "recap de mon profil", "veut": "montrer"}
+{"lot": 3, "dit": "you know what about me?", "veut": "montrer"}
+{"lot": 3, "dit": "est-ce que vous vous rappelez de moi", "veut": "montrer"}
+{"lot": 3, "dit": "mon profil dit quoi", "veut": "montrer"}
+{"lot": 3, "dit": "c koi mon profil", "veut": "montrer"}
+{"lot": 3, "dit": "oublie ma question", "veut": "dernier"}
+{"lot": 3, "dit": "laisse tomber", "veut": "dernier"}
+{"lot": 3, "dit": "ignore mon message précédent", "veut": "dernier"}
+{"lot": 3, "dit": "non oublie ça c'est pas important", "veut": "dernier"}
+{"lot": 3, "dit": "ne garde pas ce message", "veut": "dernier"}
+{"lot": 3, "dit": "oubliez ça", "veut": "dernier"}
+{"lot": 3, "dit": "je ne veux plus que tu gardes mon nom", "veut": "cv:nom"}
+{"lot": 3, "dit": "ne garde pas mon contact", "veut": "cv:telephone"}
+{"lot": 3, "dit": "enlève mon email", "veut": "cv:email"}
+{"lot": 3, "dit": "supprime le cv que je t'ai envoyé", "veut": "cv"}
+{"lot": 3, "dit": "oublie l'ancien cv", "veut": "cv"}
+{"lot": 3, "dit": "je peux quitter Cotonou maintenant", "veut": "plus:contraintes", "pas_encore": true}
+{"lot": 3, "dit": "ne me parle plus de ma famille", "veut": "plus:motivation"}
+{"lot": 3, "dit": "enlève le Togo de ma liste", "veut": "pref:pays_cibles"}
+{"lot": 3, "dit": "je ne veux plus du Canada", "veut": "pref:pays_cibles"}
+{"lot": 3, "dit": "la compta c'est fini pour moi, oublie", "veut": "pref:mots_cles", "pas_encore": true}
+{"lot": 3, "dit": "oublie l'histoire du budget", "veut": "vie:budget"}
+{"lot": 3, "dit": "je veux que vous effaciez toutes mes données", "veut": "tout"}
+{"lot": 3, "dit": "supprimez moi de votre base", "veut": "tout"}
+{"lot": 3, "dit": "je n'oublie pas mon rendez-vous", "veut": ""}
+{"lot": 3, "dit": "oublie pas mon cv", "veut": ""}
+{"lot": 3, "dit": "tu sais quoi des études au Canada", "veut": ""}
+{"lot": 3, "dit": "c'est quoi un bon profil linkedin", "veut": ""}
+{"lot": 3, "dit": "montre moi les offres de mon profil", "veut": ""}
+{"lot": 3, "dit": "qu'est-ce que tu sais faire", "veut": ""}
+{"lot": 3, "dit": "vous savez quoi faire pour mon visa", "veut": ""}
+{"lot": 3, "dit": "enlève les fautes de mon cv", "veut": ""}
+{"lot": 3, "dit": "efface le paragraphe sur ma famille dans la lettre", "veut": ""}
+{"lot": 3, "dit": "que retiens-tu de cette offre ?", "veut": ""}
+{"lot": 3, "dit": "do you know about scholarships for me", "veut": ""}
+{"lot": 4, "dit": "tu te rappelles de moi ?", "veut": "montrer"}
+{"lot": 4, "dit": "quoi, tu connais tout sur moi ?", "veut": "montrer"}
+{"lot": 4, "dit": "liste moi ce que tu as sur moi", "veut": "montrer"}
+{"lot": 4, "dit": "vous détenez quelles données sur moi ?", "veut": "montrer"}
+{"lot": 4, "dit": "je veux accéder à mes données", "veut": "montrer"}
+{"lot": 4, "dit": "ta mémoire sur moi c'est quoi", "veut": "montrer"}
+{"lot": 4, "dit": "tu retiens koi d moi", "veut": "montrer"}
+{"lot": 4, "dit": "mes infos stp", "veut": "montrer"}
+{"lot": 4, "dit": "can you show me what you know about me", "veut": "montrer"}
+{"lot": 4, "dit": "fais voir ma fiche", "veut": "montrer"}
+{"lot": 4, "dit": "quel est mon profil chez vous", "veut": "montrer"}
+{"lot": 4, "dit": "tu as enregistré mon CV ?", "veut": "montrer", "pas_encore": true}
+{"lot": 4, "dit": "oublie ma dernière question", "veut": "dernier"}
+{"lot": 4, "dit": "efface mon dernier message", "veut": "dernier"}
+{"lot": 4, "dit": "en fait oublie", "veut": "dernier"}
+{"lot": 4, "dit": "laisse tomber ça", "veut": "dernier"}
+{"lot": 4, "dit": "ignore ce que j'ai écrit", "veut": "dernier"}
+{"lot": 4, "dit": "ne retenez pas ce que je viens de dire", "veut": "dernier"}
+{"lot": 4, "dit": "supprime mon nom stp", "veut": "cv:nom"}
+{"lot": 4, "dit": "je ne veux pas que vous gardiez mon numéro", "veut": "cv:telephone"}
+{"lot": 4, "dit": "oublie mon adresse mail", "veut": "cv:email"}
+{"lot": 4, "dit": "oublie mon adresse", "veut": "cv:localisation"}
+{"lot": 4, "dit": "oublie Excel", "veut": "cv:competences"}
+{"lot": 4, "dit": "efface mes diplômes", "veut": "cv:formation"}
+{"lot": 4, "dit": "retire mon cv de ta mémoire", "veut": "cv"}
+{"lot": 4, "dit": "delete my resume", "veut": "cv"}
+{"lot": 4, "dit": "oublie mon objectif", "veut": "pref:objectif"}
+{"lot": 4, "dit": "enlève le Canada", "veut": "pref:pays_cibles"}
+{"lot": 4, "dit": "je veux plus aller au Canada", "veut": "pref:pays_cibles"}
+{"lot": 4, "dit": "oublie la compta", "veut": "pref:mots_cles"}
+{"lot": 4, "dit": "oublie ma contrainte", "veut": "plus:contraintes"}
+{"lot": 4, "dit": "arrête avec ma famille", "veut": "plus:motivation"}
+{"lot": 4, "dit": "oublie que je suis sans argent", "veut": "vie:budget"}
+{"lot": 4, "dit": "supprime toutes mes informations personnelles", "veut": "tout"}
+{"lot": 4, "dit": "je veux être oublié", "veut": "tout", "pas_encore": true}
+{"lot": 4, "dit": "efface tout sur moi", "veut": "tout"}
+{"lot": 4, "dit": "tu as mes résultats ?", "veut": ""}
+{"lot": 4, "dit": "je veux garder mon profil", "veut": ""}
+{"lot": 4, "dit": "tu connais l'université d'Abomey-Calavi ?", "veut": ""}
+{"lot": 4, "dit": "vous avez des offres pour moi ?", "veut": ""}
+{"lot": 4, "dit": "tu as quelque chose pour moi", "veut": ""}
+{"lot": 4, "dit": "oublie pas de me prévenir", "veut": ""}
+{"lot": 4, "dit": "laisse tomber le master, je veux un emploi", "veut": ""}
+{"lot": 4, "dit": "donne moi des infos sur le visa", "veut": ""}
+{"lot": 4, "dit": "je veux des informations", "veut": ""}
+{"lot": 4, "dit": "enlève les offres à distance", "veut": ""}
+{"lot": 4, "dit": "je ne veux plus de stage", "veut": ""}
+{"lot": 4, "dit": "parle moi du Canada", "veut": ""}
+{"lot": 4, "dit": "je sais pas quoi faire de moi", "veut": ""}
+{"lot": 4, "dit": "qu'est-ce que vous me proposez", "veut": ""}
+{"lot": 5, "dit": "oublié mon numéro", "veut": ""}
+{"lot": 5, "dit": "retire moi de la liste", "veut": ""}
+{"lot": 5, "dit": "efface ça", "veut": ""}
+{"lot": 5, "dit": "oublie le Canada, je veux le Togo", "veut": ""}
+{"lot": 5, "dit": "oublie le Canada mais garde le Togo", "veut": ""}
+{"lot": 5, "dit": "garde mon numéro", "veut": ""}
+{"lot": 5, "dit": "oublie licence", "veut": "pref:niveau"}
+{"lot": 5, "dit": "oublie pas ça", "veut": ""}

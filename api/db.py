@@ -478,6 +478,12 @@ class OppStore:
         con.execute("DELETE FROM misses WHERE id <= (SELECT MAX(id) FROM misses) - 2000")
         con.commit(); con.close()
 
+    def oublier_misses(self, uid: str, depuis: str = "") -> None:
+        """Les phrases mal comprises de cette personne, toutes ou à partir de `depuis`."""
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("DELETE FROM misses WHERE uid=? AND ts>=?", (str(uid), depuis))
+        con.commit(); con.close()
+
     def list_misses(self, limit: int = 40) -> list:
         con = sqlite3.connect(self._path, timeout=10)
         rows = con.execute("SELECT ts,uid,canal,kind,etape,text FROM misses ORDER BY id DESC LIMIT ?",
@@ -849,6 +855,22 @@ class ProfileStore:
                             (str(user_id), payload, q, int(cur[1] or 1) + 1, now, code))
             con.commit()
             return code
+        finally:
+            con.close()
+
+    def oublier(self, user_id: str, data: dict) -> int:
+        """Remplace la copie par `data` et jette les anciennes versions, même plus riches : `best` rendrait ce que la personne vient de
+        faire oublier. Rend le nombre d'autres comptes reliés au même code (WhatsApp et Telegram, par exemple)."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            row = con.execute("SELECT code FROM profile_user_map WHERE user_id=?", (str(user_id),)).fetchone()
+            if not row:
+                return 0
+            con.execute("DELETE FROM profile_versions WHERE code=?", row)
+            con.execute("UPDATE profiles SET data=?, quality=?, version=version+1, updated_at=? WHERE code=?",
+                        (json.dumps(data, ensure_ascii=False), profile_quality(data), datetime.now(timezone.utc).isoformat(), row[0]))
+            con.commit()
+            return con.execute("SELECT COUNT(*) FROM profile_user_map WHERE code=? AND user_id<>?", (row[0], str(user_id))).fetchone()[0]
         finally:
             con.close()
 

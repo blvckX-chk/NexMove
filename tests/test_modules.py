@@ -21,6 +21,7 @@ SORTIS = {                                     # module : les autres modules du 
     "texte": set(),
     "garde": {"sources_officielles"},
     "portes": set(),
+    "memoire": {"langage", "orientation", "sources_officielles", "texte"},
     "lecture_cv": {"garde", "texte"},
     "annonces": {"dates", "pertinence", "routage", "sources_officielles"},
     "recherche": {"accueil", "annonces", "catalogue", "dates", "garde", "pertinence", "routage", "sources_officielles", "texte"},

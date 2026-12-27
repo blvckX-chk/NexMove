@@ -64,6 +64,7 @@ class Etat:
     objectif_clarif: bool
     clarif: bool
     accord_profil: bool            # on vient de demander « je le note dans ton profil ? »
+    accord_oubli: bool             # on vient de demander « j'oublie ça ? »
     domaine: bool                  # on attend un domaine pour lancer /mobilite
     cible_lien: bool               # un lien analysé a laissé une cible en session
     codes_admin: bool              # l'admin a une liste de codes vérifiée en session
@@ -95,6 +96,7 @@ class Etat:
             objectif_clarif=bool(s.get("objectif_clarify_pending")),
             clarif=bool(s.get("clarify_pending")),
             accord_profil=bool(s.get("profil_propose")),
+            accord_oubli=bool(s.get("oubli_propose")),
             domaine=bool(s.get("awaiting_domain")),
             cible_lien=bool(s.get("last_link_cible")),
             codes_admin=bool(s.get("last_codes")),
@@ -159,6 +161,11 @@ CHAINE: tuple[Etape, ...] = (
     Etape("simulation", lambda e: e.sim and _libre(e)),
     # Peut décliner : une réponse longue ou un changement de sujet fait sortir du test.
     Etape("test_orientation", lambda e: e.orient_test and _libre(e)),
+    # v4.96 : « oui » à « j'oublie ça ? », puis « que sais-tu de moi ? » et « oublie mon nom ». Avant tout ce qui lit un nom, un
+    # pays ou une plainte dans la phrase : « oublie mon nom » enregistrait « Oublie » comme nom. Pas pendant la question de
+    # /supprimer, où l'on n'attend que oui ou non.
+    Etape("accord_oubli", lambda e: e.accord_oubli and _libre(e) and not e.guide_exclusif, "accord_oubli"),
+    Etape("memoire", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression, "memoire"),
     # v4.91 : « t'as pas mis mon nom au complet », puis le nom, partaient au conseiller, qui n'écrit rien dans le
     # profil. Avant les retours : c'est une plainte, mais une plainte qu'on sait réparer tout de suite.
     Etape("nom_a_corriger", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode, "nom_a_corriger"),
