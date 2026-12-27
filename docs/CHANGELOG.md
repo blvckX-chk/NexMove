@@ -2,6 +2,30 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.98 — Nos actualités seulement avec un accord, une copie de ses données, un effacement vérifié
+
+**À savoir avant de déployer : `/diffuser` part à zéro personne au début.** La loi béninoise (Code du numérique, art. 332) demande un accord avant tout
+message de promotion, et dit que le silence n'en est pas un. Le bot pose donc la question à chacun, et l'aperçu de `/diffuser` compte les réponses.
+
+- **La question ressemble au bandeau d'un site** : ce qu'on enverra, un lien vers la page qui dit tout, « J'accepte » et « Je refuse » dans la conversation.
+  Elle vient une fois, après une vraie réponse. Jamais dans l'accueil, au milieu d'un questionnaire, dans un moment difficile, ni à un élève.
+- **Refuser ne retire rien.** On change d'avis avec `/confidentialite`, ou en l'écrivant : « je ne veux plus de vos pubs ». `/stop` retire aussi l'accord,
+  et `/rappels on` ne le ravive pas.
+- **Chaque réponse est gardée avec sa preuve** : date, version du texte, application, bouton ou phrase. Seul un « oui » clair compte ; « ok » n'en est pas un.
+- **`/valider … tous`** n'écrit aux personnes qui ne cherchent pas d'emploi que si elles ont accepté. Les offres du matin, les rappels et les vœux ne changent pas.
+- **`/mesdonnees` envoie un fichier avec tout** ce que le service garde sur un compte. « Je veux une copie de mes données » recevait « dis-moi ce que tu cherches ».
+- **`/supprimer` relit la base** après avoir effacé. S'il reste une trace, la personne le sait et l'administrateur est prévenu.
+- **Corrigé : sur WhatsApp et Messenger, la confirmation de suppression n'arrivait jamais.** Elle partait sur Telegram. Le compte était aussi réécrit juste
+  après, avec le nom de la personne.
+- **Le profil portable garde 5 versions** au lieu de toutes. Chaque enregistrement ajoutait une copie entière de la session, sans fin.
+- **La page du site** dit tout cela, avec les durées réelles. Aucun compte inactif n'est effacé de lui-même (décision du Propriétaire du 27/12/2026).
+
+Mesuré sans IA, sur des phrases écrites après le code : 38 comprises sur 64, puis 70 sur 79, 42 sur 55 et 41 sur 44 après réécriture. Aucun refus ni aucune
+hésitation n'a été pris pour un accord. 70 défauts remis exprès : 52 vus par les premiers tests, les 70 maintenant. 62 recherches identiques.
+
+Pas essayé : de vrais messages WhatsApp. Pas couvert : un message écrit avec `/contact` est aussi sur la messagerie de l'équipe, et `/supprimer` ne l'y efface
+pas (la page le dit). Je ne suis pas juriste : la déclaration à l'APDP reste à vérifier.
+
 ## v4.97 — Tu ou vous, comme la personne, et une réponse juste quand ça va mal
 
 - **Qui vouvoie est vouvoyé.** « Pouvez-vous m'aider ? » recevait « envoie ton CV ». Le bot suit maintenant la personne : réponses, menus, boutons,

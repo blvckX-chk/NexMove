@@ -164,6 +164,10 @@ CHAINE: tuple[Etape, ...] = (
     # v4.97 : « vouvoyez-moi », « tu peux me tutoyer ». Avant les plaintes et les refus : « arrête de me tutoyer » n'est ni l'un
     # ni l'autre.
     Etape("forme", lambda e: _libre(e) and not e.guide_exclusif and not e.suppression, "forme"),
+    # v4.98 : « oui » ou « non » à « acceptes-tu nos actualités ? », seulement si c'est la dernière chose qu'on a écrite. Puis « une copie
+    # de mes données », « que faites-vous de mes données ? », « plus de pubs ». Avant la mémoire et /stop, qui les prendraient.
+    Etape("accord_actualites", lambda e: _libre(e) and not e.guide_exclusif and not e.suppression, "accord_actualites"),
+    Etape("vie_privee", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression, "vie_privee"),
     # v4.96 : « oui » à « j'oublie ça ? », puis « que sais-tu de moi ? » et « oublie mon nom ». Avant tout ce qui lit un nom, un
     # pays ou une plainte dans la phrase : « oublie mon nom » enregistrait « Oublie » comme nom. Pas pendant la question de
     # /supprimer, où l'on n'attend que oui ou non.

@@ -59,7 +59,7 @@ def test_aucune_phrase_dun_autre_jeu_nest_prise():
             for y in (x.values() if isinstance(x, dict) else x):
                 yield from _textes(y)
     for f in sorted(ICI.glob("jeu_*.jsonl")):
-        if f.name != "jeu_memoire.jsonl":
+        if f.name not in ("jeu_memoire.jsonl", "jeu_donnees.jsonl"):          # le second parle aussi de ses données (test_donnees)
             for ligne in filter(str.strip, f.read_text(encoding="utf-8").splitlines()):
                 pris += [t for t in _textes(json.loads(ligne)) if (v := main._demande_memoire(_qui(), t)) and v[0].genre != "tout"]
     assert pris == []

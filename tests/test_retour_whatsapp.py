@@ -334,9 +334,16 @@ def test_une_annonce_gardee_ne_sort_plus_hors_de_propos(m, monkeypatch, tmp_path
     assert m.a("229220") == ["Ma réponse."] and not m.lu("229220").get("a_remettre")
 
 
+def _ont_accepte(*uids):
+    for u in uids:
+        main.accord_store.noter(u, "oui", "essai", "whatsapp", "bouton")
+
+
 # ── /diffuser et le panel ────────────────────────────────────────────────────────────────────
 def test_diffuser_compte_et_ecrit_aux_seuls_joignables(m):
     m.compte("229210", silence_h=1); m.compte("229220"); m.compte("77", canal="telegram"); m.compte("881", canal="messenger")
+    _ont_accepte("229210", "229220", "77", "881")
+    m.compte("229230", silence_h=1)                            # joignable, mais n'a rien accepté
     apercu = _admin("/diffuser Salon samedi", main._cmd_diffuser)
     assert "Destinataires : *2*" in apercu and "WhatsApp et Messenger : 2" in apercu
     dit = _admin("/diffuser envoyer Salon samedi", main._cmd_diffuser)
@@ -345,12 +352,13 @@ def test_diffuser_compte_et_ecrit_aux_seuls_joignables(m):
 
 def test_le_panel_dit_combien_ne_sont_pas_joignables(m):
     m.compte("229210", silence_h=1); m.compte("229220")
+    _ont_accepte("229210", "229220")
     vu = asyncio.run(main.admin_broadcast({"message": "Salon"}, True))
     assert (vu["cibles"], vu["hors_fenetre"], vu["par_canal"]) == (1, 1, {"whatsapp": 1}) and not m.recus
     fait = asyncio.run(main.admin_broadcast({"message": "Salon", "send": True}, True))
     assert (fait["envoyes"], fait["echecs"], fait["hors_fenetre"]) == (1, 0, 1)
     page = (pathlib.Path(main.__file__).parent.parent / "web/admin.html").read_text(encoding="utf-8")
-    assert "d.hors_fenetre" in page
+    assert "d.hors_fenetre" in page and "d.accords" in page and vu["accords"] == {"oui": 2, "non": 0, "sans_reponse": 0}
 
 
 # ── La famille ───────────────────────────────────────────────────────────────────────────────

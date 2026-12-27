@@ -2572,6 +2572,7 @@ def test_parse_broadcast_args_tous():
 
 def test_broadcast_targets_filtre(monkeypatch):
     import datetime as _dt
+    monkeypatch.setattr(main.accord_store, "reponses", lambda: dict.fromkeys("123", "oui"))
     now = _dt.datetime.now(_dt.timezone.utc).isoformat()
     monkeypatch.setattr(main.session_manager, "list_all", lambda: [
         {"user_id": "1", "chat_id": "1", "channel": "telegram", "derniere_activite": now,
@@ -2586,6 +2587,7 @@ def test_broadcast_targets_filtre(monkeypatch):
 
 def test_broadcast_targets_exclut_dormants(monkeypatch):
     import datetime as _dt
+    monkeypatch.setattr(main.accord_store, "reponses", lambda: dict.fromkeys("123", "oui"))
     vieux = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=90)).isoformat()
     monkeypatch.setattr(main.session_manager, "list_all", lambda: [
         {"user_id": "1", "chat_id": "1", "channel": "telegram", "derniere_activite": vieux, "profil": {}},

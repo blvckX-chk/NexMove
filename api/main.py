@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.97"
+VERSION = "4.98"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -429,7 +429,9 @@ from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_mess
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
 import accueil                # accueil adaptatif : lire, demander, agir (module pur)
+import accords                # actualités : demander, comprendre la réponse (module pur)
 import commandes
+import copie                  # la copie de ses données, dans un fichier (module pur)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
 import employeurs as emp       # offres prises chez l'employeur, annonces transmises (module pur)
@@ -441,7 +443,7 @@ import pannes                 # un service extérieur refuse l'accès : préveni
 import surveillance           # tâches planifiées, sauvegarde, base et disque : prévenir
 import voeux                  # fêtes, vœux envoyés et reçus (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
-from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
+from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data, accord_store, copie_de, traces,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
                 link_store, recruiter_offer_store, verrous, limites, boite)
 from fastapi.responses import RedirectResponse, PlainTextResponse
@@ -1071,7 +1073,7 @@ _CMD_SUGGESTIONS = (
     "/campusfrance", "/parcours", "/canada", "/procedure",
     "/budget", "/dossier", "/postuler", "/creercv", "/cv", "/simulation", "/chances",
     "/outils", "/traduire", "/compresser", "/fusionner", "/enpdf", "/extraire",
-    "/premium", "/moncode", "/parrainage", "/retour", "/supprimer", "/version", "/id",
+    "/premium", "/moncode", "/parrainage", "/retour", "/supprimer", "/confidentialite", "/mesdonnees", "/version", "/id",
     "/testeur", "/mission", "/banniere",
     "/admin", "/stats", "/codes", "/gencodes", "/annonces", "/misses", "/ia",
 )
@@ -1251,8 +1253,29 @@ def _solde(session: dict, a_credit: bool, avant: int, une: str, des: str) -> str
     return (f"\n\n_Il te reste {n} {une if n == 1 else des} aujourd'hui · sans limite avec /offres._" if n else
             f"\n\n_C'était la dernière {une} du jour · sans limite avec /offres._")
 
-def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
+def _accepte_actualites(s: dict, reponses: dict) -> bool:
+    """Peut-on lui envoyer nos actualités ? Seulement après un « oui » (art. 332 du Code du numérique béninois), et jamais à un élève.
+    `reponses` : `accord_store.reponses()`, lu une fois par envoi. /stop y écrit « non » : un /rappels on ne ravive pas un accord."""
+    return reponses.get(str(s.get("user_id"))) == "oui" and not accords.mineur(s)
+
+
+def _etat_des_accords() -> dict:
+    """{oui, non, sans_reponse} : ce qui explique qu'une diffusion parte à peu de monde."""
+    rep = accord_store.reponses()
+    tous = [str(s.get("user_id")) for s in session_manager.list_all() if _valid_id(s.get("chat_id"))]
+    oui, non = sum(rep.get(u) == "oui" for u in tous), sum(rep.get(u) == "non" for u in tous)
+    return {"oui": oui, "non": non, "sans_reponse": len(tous) - oui - non}
+
+
+def _dire_les_accords() -> str:
+    a = _etat_des_accords()
+    return (f"📬 Accords pour nos actualités : *{a['oui']}* oui · {a['non']} non · {a['sans_reponse']} sans réponse.\n"
+            "_Seuls les « oui » reçoivent cet envoi. La question est posée à chacun, une fois, pendant une conversation._")
+
+
+def _broadcast_targets(filters: dict, actif_jours: int = 30, actualites: bool = True) -> list:
     """Sélectionne les destinataires d'une diffusion admin selon le profil.
+    `actualites` : c'est de la prospection, il faut leur accord. False : les vœux, qui partent à tous sauf /stop.
     filters: {objectif, pays, tier, canal} (valeurs en minuscules, sous-chaîne tolérée).
     actif_jours > 0 : ne garde que les utilisateurs actifs dans cette fenêtre (par défaut 30 j).
     C'est important pour WhatsApp (envoi libre limité à la fenêtre de 24 h) et évite d'arroser
@@ -1265,9 +1288,10 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
     now = datetime.now(timezone.utc)
     out = []
     seen = set()
+    reponses = accord_store.reponses() if actualites else {}
     for s in session_manager.list_all():
         chat_id = s.get("chat_id"); canal = (s.get("channel") or "telegram").lower()
-        if not _valid_id(chat_id) or not _accepte_messages(s):
+        if not _valid_id(chat_id) or not (_accepte_actualites(s, reponses) if actualites else _accepte_messages(s)):
             continue
         prefs = ((s.get("profil") or {}).get("preferences") or {})
         obj = str(prefs.get("objectif", "")).lower()
@@ -1303,16 +1327,17 @@ def _broadcast_targets(filters: dict, actif_jours: int = 30) -> list:
 def _recruit_targets(tous: bool = False, actif_jours: int = 30) -> list:
     """Destinataires d'une offre recruteur validée.
     tous=False : uniquement les CANDIDATS qui cherchent un emploi (objectif = travail).
-    tous=True  : tous les utilisateurs, sauf qui a coupé les notifications. actif_jours borne aux comptes actifs (0 = inclure dormants)."""
+    tous=True  : aussi ceux qui n'en cherchent pas, s'ils ont accepté nos actualités : pour eux, c'est une annonce. actif_jours borne aux comptes actifs (0 = inclure dormants)."""
     now = datetime.now(timezone.utc)
     out = []; seen = set()
+    reponses = accord_store.reponses() if tous else {}
     for s in session_manager.list_all():
         chat_id = s.get("chat_id"); canal = (s.get("channel") or "telegram").lower()
         if not _valid_id(chat_id) or not _accepte_offres(s):
             continue
         prefs = ((s.get("profil") or {}).get("preferences") or {})
         objectif = str(prefs.get("objectif", "")).lower()
-        if not tous and not _is_travail(objectif):
+        if not _is_travail(objectif) and not (tous and _accepte_actualites(s, reponses)):
             continue
         if actif_jours > 0:
             da = s.get("derniere_activite") or s.get("created_at")
@@ -1453,7 +1478,9 @@ def _log_miss(session: dict, text: str, kind: str) -> None:
         # qui est dans un dépôt public.
         "text": rt.masque((text or "").strip())[:200],
     }
-    _ROUTE_MISSES.append(row)
+    if kind == "nlu_fallback":
+        session["_incompris"] = int(session.get("_interactions", 0))
+    _ROUTE_MISSES.append({**row, "uid": ""})     # la mémoire du processus échappe à /supprimer : pas d'identifiant dedans
     try:
         opp_store.add_miss(row)   # persistant : /retours ne repart plus à zéro à chaque redéploiement
     except Exception as e:
@@ -1785,6 +1812,9 @@ def _upsell_line(session: dict, moment: str = "generic") -> str:
 _FB_FIRST_AT = 6     # 1er nudge après ~6 interactions utiles (l'utilisateur a « pris en main »)
 _FB_REPEAT = 30      # on re-sollicite au plus tous les ~30 échanges (jamais spammer)
 
+_ENTRE_DEUX_DEMANDES = 10
+
+
 def _feedback_nudge(session: dict) -> str:
     """Après un vrai temps d'usage, invite UNE fois à signaler un bug, puis (plus tard) à laisser
     un avis/témoignage. Rare et non intrusif : jamais pendant un flux guidé ni une attente."""
@@ -1795,6 +1825,8 @@ def _feedback_nudge(session: dict) -> str:
     n = int(session.get("_interactions", 0))
     asked = int(session.get("_fb_asked", 0))
     last = int(session.get("_fb_at", 0))
+    if n - int(session.get("_actus_a", -_ENTRE_DEUX_DEMANDES)) < _ENTRE_DEUX_DEMANDES:
+        return ""                                 # on vient de lui demander autre chose
     if asked == 0 and n >= _FB_FIRST_AT:
         session["_fb_asked"] = 1; session["_fb_at"] = n
         return ("💬 _Tu utilises NexMove depuis un moment — ça t'aide ? Un souci ou un *bug* ? "
@@ -3399,7 +3431,8 @@ AIDE_TXT = ("🧭 *NexMove · que veux-tu faire ?*\n\n"
             "🧰 *Outils PDF & docs* → tape /outils pour tout voir\n"
             "/compresser <Ko> · /fusionner · /enpdf (images→PDF) · /decouper <pages> · /traduire <texte>\n\n"
             "📊 *Mon espace*\n"
-            "/profil · /moncode · /moi <code> · /status · 🗺️ /timeline · /rappels · /digest · /supprimer\n"
+            "/profil · /moncode · /moi <code> · /status · 🗺️ /timeline · /rappels · /digest\n"
+            "🔒 /confidentialite · /mesdonnees (une copie de tout) · /supprimer\n"
             "💎 /offres · /premium <code> (abonnement) · 🎟️ /credits <code> (pack de crédits) · /monabo\n"
             "🎁 /parrainage (invite tes amis, gagne du Premium)\n\n"
             "📢 *Recruteur ?* /publier · dépose ton offre d'emploi (diffusion payante, validée avant publication)\n"
@@ -3722,7 +3755,7 @@ async def _preonboarding_reply(session: dict, t: str) -> str:
         "coacher les entretiens.\n"
         "- Gratuit pour commencer ; des options avancées sont en abonnement Premium.\n"
         "- Confidentialité/RGPD : ses données restent confidentielles, servent uniquement à l'accompagner, "
-        "ne sont pas revendues ; il peut TOUT effacer quand il veut avec /supprimer (droit à l'effacement).\n"
+        "ne sont pas revendues ; il peut recevoir une copie de tout avec /mesdonnees, TOUT effacer avec /supprimer, et lire les règles avec /confidentialite.\n"
         "- Pour démarrer : envoyer son CV (PDF, Word ou image), ou /creercv s'il n'en a pas.\n"
         "- Ce que fait /creercv EXACTEMENT (ne promets RIEN d'autre) : 5 questions courtes (nom, diplôme, "
         "expériences, compétences, langues), puis génération immédiate du CV. Il n'y a PAS d'aperçu section "
@@ -5392,7 +5425,9 @@ _AIGUILLAGES = {
     "offres_refusees": lambda *a: _ai_offres_refusees(*a),       # définie plus bas
     "retour_spontane": _ai_retour_spontane,
     "forme": lambda *a: _ai_forme(*a),
-    "accord_oubli": lambda *a: _ai_accord_oubli(*a),              # définies plus bas
+    "accord_actualites": lambda *a: _ai_accord_actualites(*a),    # définies plus bas
+    "vie_privee": lambda *a: _ai_vie_privee(*a),
+    "accord_oubli": lambda *a: _ai_accord_oubli(*a),
     "memoire": lambda *a: _ai_memoire(*a),
     "nom_a_corriger": _ai_nom_a_corriger,
     "admin_codes": _ai_admin_codes,
@@ -5438,6 +5473,8 @@ def _sonde_routage(session: dict, t: str, low: str):
         "offre": _offre,
         "lien": _lien,
         "forme": lambda: forme.seulement(t),
+        "accord_actualites": lambda: _accord_actualites(session, t),
+        "vie_privee": lambda: accords.demande(t),
         "accord_oubli": lambda: _accord_oubli(session, t),
         "memoire": lambda: _demande_memoire(session, t),
         "nom_a_corriger": lambda: _nom_a_corriger(session, t),
@@ -6296,6 +6333,8 @@ def _fiche_personne(session: dict) -> str:
     plus.append("nos 30 derniers messages au plus, pour suivre la conversation")
     if session.get("username") or session.get("channel") in ("whatsapp", "messenger"):
         plus.append("ton compte de messagerie, pour pouvoir te répondre")
+    if d := accord_store.dernier(uid):
+        plus.append(f"ta réponse sur nos actualités : « {d['choix']} »")
     if session.get("forme"):
         plus.append("la façon de nous parler : « " + ("vous" if forme.vouvoie(session) else "tu") + " »")
     return memoire.fiche(session, tuple(plus)) or (
@@ -6321,6 +6360,43 @@ async def _ai_forme(session: dict, t: str, low: str, now: str, valeur):
            "C'est noté, on se tutoie. On reprend où on en était.")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
+
+
+def _accord_actualites(session: dict, t: str) -> str:
+    """« oui » juste après la question. « J'accepte » ou « je refuse », qui ne laissent pas de doute, encore deux réponses plus tard."""
+    if _derniere_reponse(session) == accords.FIL:
+        return accords.reponse(t)
+    dits = [h.get("content") for h in session.get("historique") or [] if h.get("role") == "assistant"][-3:]
+    return accords.reponse(t) if accords.FIL in dits and accords.tranche(t) and not accord_store.dernier(session.get("user_id")) else ""
+
+
+async def _ai_accord_actualites(session: dict, t: str, low: str, now: str, valeur):
+    msg = _repondre_actualites(session, valeur, "écrit")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _ai_vie_privee(session: dict, t: str, low: str, now: str, valeur):
+    """Elle parle d'elle-même de ses données ou de nos actualités."""
+    if valeur in ("copie", "page"):
+        return await _repondre(session, "/mesdonnees" if valeur == "copie" else "/confidentialite")
+    if valeur == "actus":
+        return (await _poser_la_question(session, t, now)) or await _repondre(session, "/confidentialite")
+    msg = _repondre_actualites(session, "oui" if valeur == "actus_oui" else "non", "écrit")
+    if valeur == "actus_non" and _accepte_messages(session):
+        msg += " Tes offres et tes rappels continuent. Pour tout arrêter : /stop."
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _poser_la_question(session: dict, t: str, now: str):
+    """« Je veux recevoir vos nouveautés » : la question entière d'abord. L'accord vaut pour un texte lu, pas pour une phrase attrapée."""
+    if accords.mineur(session):
+        return None
+    session["actualites_demande"] = now
+    session["_kb_options"] = accords.BOUTONS
+    _push(session, "user", t); _push(session, "assistant", accords.FIL); session["derniere_activite"] = now
+    return accords.QUESTION, session
 
 
 async def _ai_memoire(session: dict, t: str, low: str, now: str, valeur):
@@ -8581,7 +8657,7 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
         msg = ("📣 *Diffuser une annonce ciblée*\n\n"
                "`/diffuser [filtres] <message>`\n"
                "Filtres (facultatifs) : `objectif:emploi` `pays:canada` `tier:premium|free` `canal:telegram|whatsapp`.\n"
-               "Sans filtre = tous les utilisateurs *actifs (30 j)*. Ajoute `tous` pour inclure les dormants.\n\n"
+               "Sans filtre = les utilisateurs *actifs (30 j)* qui ont accepté nos actualités. Ajoute `tous` pour inclure les dormants.\n\n"
                "1) Aperçu (compte les destinataires, n'envoie rien) :\n"
                "`/diffuser pays:canada Nouvelle session d'info Campus France samedi`\n"
                "2) Envoi réel : ajoute le mot `envoyer` :\n"
@@ -8598,7 +8674,7 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
         par_canal[g["channel"]] = par_canal.get(g["channel"], 0) + 1
     resume_canal = ", ".join(f"{k}: {v}" for k, v in par_canal.items()) or "aucun"
     flt_txt = ", ".join(f"{k}={v}" for k, v in filters.items()) or "aucun"
-    portee = ("tous (dormants inclus)" if inclure_dormants else "actifs 30 j") + ", sans les /stop"
+    portee = ("tous (dormants inclus)" if inclure_dormants else "actifs 30 j") + ", avec leur accord"
     if not do_send:
         apercu = []
         for g in joignables[:5]:
@@ -8607,6 +8683,7 @@ async def _cmd_diffuser(session: dict, t: str, low: str, now: str) -> Optional[t
                f"Filtres : {flt_txt} · Portée : {portee}\n"
                f"Destinataires : *{len(joignables)}* ({resume_canal})\n"
                + (_non_joignables(targets) + "\n" if hors else "")
+               + _dire_les_accords() + "\n"
                + ("\n".join(apercu) + "\n" if apercu else "")
                + f"\n📝 Message :\n{_md_clean(message_bc)}\n\n"
                f"Pour envoyer réellement, relance avec le mot *envoyer*.")
@@ -8633,7 +8710,7 @@ def _destinataires_voeux(v: voeux.Voeu) -> tuple[list, int]:
     """Les sessions à qui écrire, et combien de personnes sur WhatsApp ne peuvent pas l'être. WhatsApp
     d'abord : beaucoup n'utilisent que lui, et là une fenêtre peut se fermer pendant l'envoi."""
     pas_encore = {str(s.get("user_id")): s for s in session_manager.list_all() if s.get("dernier_voeu") != v.id}
-    tous = [pas_encore[u] for c in _CANAUX_VOEUX for g in _broadcast_targets({"canal": c})
+    tous = [pas_encore[u] for c in _CANAUX_VOEUX for g in _broadcast_targets({"canal": c}, actualites=False)
             if (u := str(g["user_id"])) in pas_encore]
     cibles = [s for s in tous if _fenetre_ouverte(s)]
     return cibles, len(tous) - len(cibles)
@@ -9756,6 +9833,7 @@ async def _cmd_supprimer(session: dict, t: str, low: str, now: str) -> Optional[
     # une transaction, + les fichiers du disque.
     uid = session.get("user_id")
     try:
+        ailleurs = profile_store.relies(uid)
         detail = delete_user_data(uid)
     except Exception as e:
         logger.error(f"[rgpd] échec suppression {uid}: {e}")
@@ -9768,13 +9846,25 @@ async def _cmd_supprimer(session: dict, t: str, low: str, now: str) -> Optional[
         _tool_clear(uid)        # fichiers déposés (CV, PDF) restés sur le disque
     except Exception as e:
         logger.warning(f"[rgpd] fichiers {uid}: {e}")
-    logger.info(f"[rgpd] suppression {uid} : {detail or 'aucune donnée'}")
-    cleared = {"user_id": uid, "chat_id": session.get("chat_id"),
+    # On relit la base au lieu de croire la liste des tables : une table oubliée se verrait ici, pas chez la personne.
+    try:
+        restes = await asyncio.to_thread(traces, uid)
+    except Exception as e:
+        restes = [f"vérification impossible ({type(e).__name__})"]
+    logger.info(f"[rgpd] suppression : {detail or 'aucune donnée'} · restes : {restes or 'aucun'}")
+    if restes:
+        await _alert_admin("⚠️ *Suppression incomplète.* Une personne a demandé d'effacer ses données, et il en reste ici : "
+                           + ", ".join(f"`{x}`" for x in restes) + ". À effacer à la main, puis à corriger dans `api/db.py`.")
+    # Le canal en fait partie : sans lui, la confirmation partait sur Telegram, et la personne sur WhatsApp n'en recevait aucune (v4.98).
+    cleared = {"user_id": uid, "_efface": True, "channel": session.get("channel"), "forme": session.get("forme"), "chat_id": session.get("chat_id"),
                "username": session.get("username"), "etape": "WELCOME", "profil": {},
                "historique": [], "cv_parsed": False, "cv_file_id": None,
                "onboarding_complete": False, "pref_current": None, "derniere_activite": now}
-    msg = ("🗑️ *C'est fait.* Ton profil, ton CV, ton historique, tes candidatures et les fichiers "
-           "que tu m'as envoyés sont supprimés.\n\n"
+    msg = (("🗑️ *C'est fait, et vérifié.* Ton profil, ton CV, ton historique, tes candidatures et les fichiers "
+            "que tu m'as envoyés sont supprimés.\n\n" if not restes else
+            "🗑️ Ton profil, ton CV, ton historique et tes candidatures sont supprimés. En vérifiant, j'ai trouvé une trace qui reste. "
+            "L'équipe est prévenue pour l'effacer à la main.\n\n")
+           + ("Ton compte relié sur une autre application garde sa copie : envoie /supprimer là-bas aussi.\n\n" if ailleurs else "") +
            "_Un code promo déjà utilisé reste marqué comme utilisé, sans ton identifiant : "
            f"c'est ce qui empêche qu'il resserve. {_COPIE_30_JOURS}_\n\n"
            "Fais /start pour repartir de zéro quand tu veux.")
@@ -10370,10 +10460,56 @@ async def _cmd_stop(session: dict, t: str, low: str, now: str) -> Optional[tuple
     # Opt-out global des messages proactifs (relances + digest) · conformité.
     session["relances_off"] = True
     n = _get_notif(session); n["enabled"] = False; session["notif"] = n
+    if (accord_store.dernier(session.get("user_id")) or {}).get("choix") == "oui":      # /rappels on ne doit pas le raviver
+        accord_store.noter(session.get("user_id"), "non", accords.TEXTE, _canal(session), "/stop")
     msg = ("🔕 *C'est noté.* Je ne t'enverrai plus de rappels ni de messages automatiques, "
            "même pour les dates limites de tes dossiers.\n"
            "Tu peux toujours m'écrire quand tu veux. Pour réactiver les offres du jour : /rappels on.")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+def _repondre_actualites(session: dict, choix: str, moyen: str) -> str:
+    """Garde la réponse, avec sa preuve, et rend ce qu'on en dit. Un accord donné par un élève n'est pas gardé."""
+    if choix == "oui" and accords.mineur(session):
+        return accords.MINEUR
+    accord_store.noter(session.get("user_id"), choix, accords.TEXTE, _canal(session), moyen)
+    if choix == "oui" and not _accepte_messages(session):
+        return accords.OUI + "\n\nLe reste de mes messages automatiques est toujours arrêté. Pour les offres du jour : /rappels on."
+    return accords.OUI if choix == "oui" else accords.NON
+
+
+def _tableau_donnees(session: dict) -> tuple:
+    """(texte, boutons) de /confidentialite. Les deux boutons, toujours : revenir sur sa réponse demande le même geste que la donner."""
+    petit = accords.mineur(session)
+    return accords.tableau(accord_store.dernier(session.get("user_id")), petit), None if petit else accords.BOUTONS
+
+
+async def _cmd_confidentialite(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    msg, session["_kb_options"] = _tableau_donnees(session)
+    _push(session, "user", t); _push(session, "assistant", "🔒 (Je lui ai montré comment voir, récupérer et effacer ses données.)")
+    session["derniere_activite"] = now
+    return msg, session
+
+
+async def _cmd_mes_donnees(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    uid = session.get("user_id")
+    try:
+        tables = await asyncio.to_thread(copie_de, uid)
+        propre = {k: v for k, v in session.items() if k not in ("_kb_options", "_show_menu")}
+        tables["sessions"] = [{"data": json.dumps(propre, ensure_ascii=False, default=str)}]        # l'état présent, pas celui du message d'avant
+        texte = copie.rediger(tables, uid, [os.path.basename(f) for f in _tool_files(uid)], datetime.now(timezone.utc))
+        envoye = await deliver_file(session, f"nexmove-mes-donnees-{now[:10]}.txt", texte.encode("utf-8-sig"),
+                                    "📦 Tout ce que je garde sur toi est dans ce fichier.")
+    except Exception as e:
+        logger.error(f"[rgpd] copie : {type(e).__name__}", exc_info=True)
+        envoye = False
+    msg = ("Il contient tes informations personnelles : garde-le pour toi. Une phrase à corriger ? Dis-le-moi. "
+           "Pour effacer un point, écris par exemple « oublie mon numéro ». Pour tout effacer : /supprimer."
+           if envoye else f"😕 Je n'ai pas réussi à t'envoyer la copie de tes données. Réessaie dans un moment, ou écris à {CREATOR_EMAIL} : "
+                          "elle sera faite à la main.")
+    _push(session, "user", t); _push(session, "assistant", "📦 (La copie de ses données lui a été envoyée.)" if envoye else msg)
+    session["derniere_activite"] = now
     return msg, session
 
 
@@ -10508,6 +10644,8 @@ _COMMANDES = {
     "note": _cmd_note,
     "status": _cmd_status,
     "stop": _cmd_stop,
+    "confidentialite": _cmd_confidentialite,
+    "mes_donnees": _cmd_mes_donnees,
     "rappels": _cmd_rappels,
     "digest": _cmd_digest,
     "candidature": _cmd_candidature,
@@ -10916,6 +11054,12 @@ async def handle_action(session, data, callback_id=None):
         return session
     if callback_id:
         await answer_callback(callback_id)
+    if data in ("info:oui", "info:non"):
+        # Le bouton appartient à sa question : il vaut réponse même des jours plus tard, quoi qu'on se soit dit depuis.
+        msg = _repondre_actualites(session, data[5:], "bouton")
+        _push(session, "assistant", msg)
+        await deliver_text(session, msg)
+        return session
     # Confirmation / choix d'onboarding / clarification d'objectif cliquables : on rejoue comme si tapé.
     if data.startswith("ori:"):
         # Bouton du test d'orientation : ori:<question>:<1-4>. Clic périmé (autre question) -> ignoré.
@@ -11812,6 +11956,27 @@ def _occupe(s: dict) -> bool:
         e.objectif_clarif, e.clarif, e.domaine))
 
 
+_ACTUS_APRES = 4         # messages : on a rendu service avant de demander quoi que ce soit
+
+
+def _peut_demander_actualites(s: dict, dit: str) -> bool:
+    """Une seule fois, après de vraies réponses, et jamais au milieu d'autre chose : ni une question en attente, ni un moment difficile."""
+    return not (s.get("actualites_demande") or int(s.get("_interactions", 0)) < _ACTUS_APRES
+                or not (s.get("onboarding_complete") or s.get("last_offers")) or not _accepte_messages(s) or accords.mineur(s)
+                or s.get("_incompris") == int(s.get("_interactions", 0)) - 1            # il vient de répondre à côté : ce n'est pas le moment
+                or s.get("a_remettre") or s.get("retour_du") or s.get("_efface") or _occupe(s) or _question_en_suspens(s) or dit.startswith("/")
+                or rt.pese(dit) or accord_store.dernier(s.get("user_id")))
+
+
+async def _demander_actualites(s: dict) -> None:
+    """Comme le bandeau d'un site : la question, le lien vers la page qui dit tout, accepter ou refuser. Pas reçue, elle se reposera."""
+    if await deliver_menu(s, accords.QUESTION, accords.BOUTONS):
+        s["_actus_a"] = int(s.get("_interactions", 0))
+        s["actualites_demande"] = datetime.now(timezone.utc).isoformat()
+        _push(s, "assistant", accords.FIL)
+        session_manager.set(s.get("user_id"), s)
+
+
 def _question_en_suspens(s: dict) -> bool:
     """Notre dernière réponse finit par une question : en poser une autre rendrait son « oui » ambigu."""
     dernier = next((str(h.get("content") or "") for h in reversed(s.get("historique") or []) if h.get("role") == "assistant"), "")
@@ -11878,6 +12043,13 @@ async def route_incoming(channel, user_id, chat_id, username, raw):
             except Exception as e2:
                 logger.error(f"[route {channel}] échec du message de repli: {e2}")
 
+def _enregistrer(user_id, session: dict) -> None:
+    """Range la session, sauf si la personne vient de tout effacer : la réécrire garderait son nom de compte, juste après avoir dit
+    que tout est supprimé. Son prochain message ouvrira un compte neuf."""
+    if not session.get("_efface"):
+        session_manager.set(user_id, session)
+
+
 async def _route_incoming(channel, user_id, chat_id, username, raw):
     session = session_manager.get(user_id) or session_manager.create_default(user_id, chat_id, username)
     session["channel"] = channel
@@ -11917,7 +12089,7 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
     if callback:
         cb_id = (raw.get("callback_query") or {}).get("id") if channel == "telegram" else None
         session = await handle_action(session, callback, cb_id)
-        session_manager.set(user_id, session)
+        _enregistrer(user_id, session)
         return
     if text is not None:
         if text == "__wa_unsupported__":
@@ -11933,10 +12105,12 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
         show_menu = session.pop("_show_menu", False)
         kb_options = session.pop("_kb_options", None)
         fb_kb = session.pop("_feedback_kb", None)
-        session_manager.set(user_id, session)
+        _enregistrer(user_id, session)
         await deliver_text(session, msg, with_menu=show_menu, options=kb_options)
         if fb_kb:
             await deliver_feedback(session, fb_kb)
+        elif not (_nudge or show_menu or kb_options) and _peut_demander_actualites(session, text):
+            await _demander_actualites(session)
 
 def _profil_txt_court(profil: dict) -> str:
     prefs = (profil.get("preferences", {}) or {})
@@ -14652,7 +14826,7 @@ async def admin_broadcast(payload: dict = Body(...), _auth: bool = Depends(verif
     for g in joignables:
         par_canal[g["channel"]] = par_canal.get(g["channel"], 0) + 1
     if not send:
-        return {"preview": True, "cibles": len(joignables), "hors_fenetre": hors, "par_canal": par_canal,
+        return {"preview": True, "cibles": len(joignables), "hors_fenetre": hors, "par_canal": par_canal, "accords": _etat_des_accords(),
                 "echantillon": [g.get("username") or g.get("user_id") for g in joignables[:8]]}
     sent, failed = await _envoyer_a_tous(joignables, message_bc)
     flt_txt = ", ".join(f"{k}={v}" for k, v in filters.items()) or "aucun"

@@ -170,6 +170,7 @@ def test_un_objectif_na_quun_nom(dits, monkeypatch):
 def test_une_diffusion_par_objectif_noublie_personne(monkeypatch, filtre, attendus):
     monkeypatch.setattr(main.session_manager, "list_all", lambda: [
         _cherche("emploi", "1"), _cherche("Travailler", "2"), _cherche("etudier", "3"), _cherche("bourse", "4"), _cherche("", "5")])
+    monkeypatch.setattr(main.accord_store, "reponses", lambda: dict.fromkeys("12345", "oui"))
     assert "".join(g["user_id"] for g in main._broadcast_targets({"objectif": filtre})) == attendus
 
 

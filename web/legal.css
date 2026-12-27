@@ -25,6 +25,8 @@ header{border-bottom:1px solid var(--bord);position:sticky;top:0;background:colo
 main{padding:36px 0 60px}
 h1{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:clamp(2.2rem,5vw,2.9rem);line-height:1;letter-spacing:-.005em;margin:.2rem 0 .4rem;text-wrap:balance}
 .updated{color:var(--gris);font-size:.9rem;margin-bottom:1.6rem}
+[id]{scroll-margin-top:5rem}
+h3{font-size:1.02rem;margin:1.6rem 0 .4rem}
 h2{font-size:1.2rem;margin:2rem 0 .5rem;border-top:1px solid var(--bord);padding-top:1.4rem}
 h2:first-of-type{border-top:0;padding-top:0}
 p,li{color:var(--texte)}

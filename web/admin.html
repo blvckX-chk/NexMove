@@ -262,7 +262,8 @@
       if(!r.ok){ res.textContent = "Erreur "+r.status+"."; return; }
       var d = await r.json();
       var hors = d.hors_fenetre ? " · "+d.hors_fenetre+" non joignable(s) : Meta interdit d'écrire après 24 h sans message reçu" : "";
-      if(d.preview){ res.textContent = "Aperçu : "+d.cibles+" destinataire(s) — "+JSON.stringify(d.par_canal)+hors; }
+      var acc = d.accords ? " · Accords : "+d.accords.oui+" oui, "+d.accords.non+" non, "+d.accords.sans_reponse+" sans réponse (seuls les « oui » reçoivent)" : "";
+      if(d.preview){ res.textContent = "Aperçu : "+d.cibles+" destinataire(s) — "+JSON.stringify(d.par_canal)+hors+acc; }
       else { res.textContent = "✅ Envoyés : "+d.envoyes+" / "+d.cibles+" ("+d.echecs+" échecs)"+hors; loadContacts(); }
     }catch(e){ res.textContent = "Impossible de joindre l'API."; }
   }

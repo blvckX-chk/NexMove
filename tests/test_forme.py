@@ -161,6 +161,7 @@ def test_un_bouton_ne_depasse_pas_la_place_de_whatsapp():
 def test_les_envois_du_matin_connaissent_la_forme(monkeypatch):
     s = {**_inscrit("f4"), "channel": "telegram", "chat_id": "44", "forme": {"est": "vous"}}
     _garde(s)
+    monkeypatch.setattr(main.accord_store, "reponses", lambda: {str(s["user_id"]): "oui"})
     cible = [c for c in main._broadcast_targets({}, 0) if str(c["chat_id"]) == "44"]
     assert cible and forme.vouvoie(cible[0])
 
