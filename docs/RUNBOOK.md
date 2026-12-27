@@ -103,6 +103,15 @@ curl -s "https://api.telegram.org/bot<TELEGRAM_TOKEN>/getWebhookInfo"
 S'il est vide ou pointe ailleurs, le redéclarer (commande admin `/setwebhook` dans le bot,
 ou voir [INSTALLATION.md](INSTALLATION.md) §5).
 
+### Un canal ne reçoit plus rien (v4.95)
+L'administrateur reçoit « 🔒 Une livraison WhatsApp a été refusée », ou `deploy.sh` s'arrête sur `META_APP_SECRET`.
+
+1. **WhatsApp ou Messenger** : la clé secrète du `.env` manque ou n'est pas celle de l'app. developers.facebook.com, ton app, Paramètres
+   de l'app, De base, Clé secrète. Corriger `META_APP_SECRET`, puis `docker compose up -d --force-recreate`.
+   WhatsApp renvoie seul les messages refusés pendant sept jours. Messenger ne les renvoie pas.
+2. **Telegram** : si `TELEGRAM_WEBHOOK_SECRET` est vide, le bot redonne son secret à Telegram en dix minutes au plus. S'il est rempli, il doit
+   être celui donné à Telegram. Le plus simple est de le vider et de relancer le conteneur.
+
 ## 3. La vitrine est inaccessible
 Elle est servie par Cloudflare, indépendamment du serveur : **le bot peut très bien
 fonctionner pendant que le site est down, et inversement.** Vérifier le build du projet

@@ -14,6 +14,7 @@ import httpx
 import db
 import pannes
 from http_client import http
+from portes import lire_borne
 from voeux import COTONOU
 
 logger = logging.getLogger("forge-nex")
@@ -196,6 +197,19 @@ async def tg_prenom(chat_id) -> str:
         return ""
 
 
+FICHIER_MAX = 20 * 1024 * 1024          # ce que le bot accepte de lire ; WhatsApp laisse envoyer cinq fois plus
+
+
+async def _telecharger(url: str, **reglages) -> Optional[bytes]:
+    """Le fichier, ou None s'il manque ou dépasse la limite. On s'arrête en route : le garder entier pour le refuser ensuite
+    prenait sa place dans la mémoire du serveur."""
+    async with http().stream("GET", url, **reglages) as r:
+        if r.status_code != 200:
+            return None
+        octets, complet = await lire_borne(r, FICHIER_MAX)
+        return octets if complet else None
+
+
 async def tg_get_file(file_id: str):
     """Télécharge un fichier Telegram (getFile puis download). Renvoie les octets ou None.
     Sert au webhook Telegram natif (réception des CV en document/photo)."""
@@ -210,9 +224,7 @@ async def tg_get_file(file_id: str):
         path = (r.json().get("result") or {}).get("file_path")
         if not path:
             return None
-        fr = await http().get(f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{path}",
-                              timeout=45.0, follow_redirects=True)
-        return fr.content if fr.status_code == 200 else None
+        return await _telecharger(f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{path}", timeout=45.0, follow_redirects=True)
     except Exception as e:
         logger.error(f"tg getFile: {e}")
         return None
@@ -453,8 +465,7 @@ async def wa_get_media(media_id) -> Optional[bytes]:
         url = meta.json().get("url")
         if not url:
             return None
-        r = await cli.get(url, headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}, timeout=30.0)
-        return r.content if r.status_code == 200 else None
+        return await _telecharger(url, headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}, timeout=30.0)
     except Exception as e:
         logger.error(f"wa get_media: {e}")
         return None

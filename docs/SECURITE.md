@@ -38,6 +38,22 @@ Limites connues : un ordre tourné autrement passe la reconnaissance (3 vus sur 
 n'est pas un piège pour l'IA mais pour la personne : les signaux d'arnaque restent la défense. Les consignes du bot ne sont pas un secret,
 ce dépôt est public.
 
+## Qui entre, et où le bot va chercher (v4.95)
+
+Les règles sont dans `api/portes.py`, les essais dans `tests/test_portes.py`.
+
+- **Meta** : toute livraison est signée avec `META_APP_SECRET`. Sans cette clé, WhatsApp et Messenger sont fermés. Un message WhatsApp refusé
+  reçoit 403 : Meta le garde et le renvoie pendant sept jours. Messenger reçoit « bien reçu », car il débranche un bot qui refuse
+  pendant une heure ([documentation](https://developers.facebook.com/documentation/business-messaging/messenger-platform/webhooks)).
+- **Telegram** : un secret à chaque livraison, choisi (`TELEGRAM_WEBHOOK_SECRET`) ou tiré du jeton du bot.
+- **Taille** : 64 Ko sans clé API, 4 Mo pour un webhook, 26 Mo avec la clé. Un fichier reçu s'arrête à 20 Mo pendant le téléchargement.
+- **Rythme** : 20 messages et 30 fichiers par minute et par personne, pour tous les workers ensemble.
+- **Liens collés et pièces jointes Messenger** : une adresse interne est refusée, à chaque redirection. On se connecte à l'adresse vérifiée,
+  sans redemander le nom ; le certificat reste contrôlé pour le nom.
+
+Reste connu : la limite par adresse IP (120 par minute) se compte encore dans chaque worker. Elle ne protège que les pages publiques, et
+l'écrire en base donnerait à un inconnu le moyen de la charger.
+
 ## La clé API (`FORGE_NEX_API_KEY`)
 Elle protège les sessions utilisateurs (`/api/session/…`), les statistiques, les contacts et le **broadcast**.
 - L'ancienne valeur d'exemple `forge_nex_secret_2026` a été publiée dans le dépôt (docs, `.env.example`,
@@ -76,8 +92,6 @@ pip install pip-audit && pip-audit -r api/requirements.txt
 ```
 
 ## Autres protections en place
-- Webhooks Meta signés (`META_APP_SECRET`), webhook Telegram authentifié (`TELEGRAM_WEBHOOK_SECRET`).
-- Droits admin désactivés sur WhatsApp/Messenger tant que `META_APP_SECRET` manque.
 - Documentation interactive de l'API (`/docs`) désactivée par défaut.
 - Panneau admin : toutes les valeurs venant des utilisateurs sont échappées ; la clé est gardée
   dans l'onglet seulement (oubliée à sa fermeture).

@@ -1304,6 +1304,38 @@ class VerrouPartage:
         self._ecrire("DELETE FROM verrous WHERE expire_a <= ?", (time.time(),))
 
 
+class Limites:
+    """Compte ce que chacun fait dans une fenêtre de temps, pour les deux workers ensemble. En mémoire, chacun comptait de son côté et
+    la limite valait le double. La clé est hachée : la table ne dit pas qui a écrit."""
+
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("CREATE TABLE IF NOT EXISTS limites (cle TEXT, fin REAL)")
+        con.execute("CREATE INDEX IF NOT EXISTS i_limites ON limites(cle, fin)")
+        con.commit(); con.close()
+
+    def passer(self, cle: str, n: int, secondes: float) -> bool:
+        """Vrai, et compté, s'il y en a eu moins de `n` dans les dernières `secondes`. Une seule instruction : SQLite départage."""
+        k, maintenant = VerrouPartage._cle(cle), time.time()
+        con = sqlite3.connect(self._path, timeout=5)
+        try:
+            pris = con.execute("INSERT INTO limites(cle, fin) SELECT ?, ? WHERE (SELECT COUNT(*) FROM limites WHERE cle=? AND fin>?) < ?",
+                               (k, maintenant + secondes, k, maintenant, n)).rowcount == 1
+            con.commit()
+            return pris
+        finally:
+            con.close()
+
+    def purger(self) -> None:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            con.execute("DELETE FROM limites WHERE fin<=?", (time.time(),))
+            con.commit()
+        finally:
+            con.close()
+
+
 class BoiteReception:
     """Messages reçus et pas encore traités. Ce qui y entre reçoit une réponse, même après un arrêt.
 
@@ -1549,6 +1581,7 @@ referral_store = ReferralStore()
 cache = Cache()
 comptes_wa = ComptesWhatsApp()
 verrous = VerrouPartage()
+limites = Limites()
 boite = BoiteReception()
 link_store = LinkStore()
 recruiter_offer_store = RecruiterOfferStore()

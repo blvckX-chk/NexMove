@@ -17,7 +17,7 @@ reste qu'à faire la **config côté Meta** — ~30 min. Suis les étapes dans l
 - ✅ Réception : texte, boutons (button_reply / list_reply), documents PDF/Word, **photos** (analyse
   vision Gemini), **notes vocales** (transcription Gemini), rejet poli vidéo/sticker
 - ✅ Traitement **en tâche de fond** (réponse immédiate à Meta → pas de timeout/retry) + vérification
-  **signature X-Hub-Signature-256** si `META_APP_SECRET` est défini
+  **signature X-Hub-Signature-256** avec `META_APP_SECRET`
 - ✅ Endpoints webhook : `GET /webhook/whatsapp` (verify) et `POST /webhook/whatsapp` (messages)
 - ✅ Menus, /commands, procédures, outils, tout fonctionne — c'est le même code métier que Telegram
 
@@ -72,13 +72,12 @@ Ajoute (ou remplace) :
 WHATSAPP_TOKEN=EAAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx     # le jeton copié à l'étape 3
 WHATSAPP_PHONE_ID=123456789012345                        # le Phone number ID
 WHATSAPP_VERIFY_TOKEN=nexmove_verify                     # secret partagé avec Meta (au choix)
-META_APP_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx         # recommandé — voir ci-dessous
+META_APP_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx         # obligatoire, voir ci-dessous
 ```
 
-> 🔒 **`META_APP_SECRET`** (recommandé en prod) : Meta **signe** chaque appel de webhook. Si tu renseignes
-> ce secret, NexMove vérifie la signature et **rejette tout faux message** envoyé à ton endpoint public.
-> Où le trouver : **Meta > Paramètres de l'app > De base > Clé secrète** (App Secret). Laisse vide en test
-> si tu veux, mais mets-le avant d'ouvrir au public.
+> 🔒 **`META_APP_SECRET`** (obligatoire depuis la v4.95) : Meta **signe** chaque livraison. Sans cette clé, on ne peut pas
+> vérifier que le message vient de Meta, et WhatsApp reste fermé. `deploy.sh` refuse de déployer tant qu'elle manque.
+> Où le trouver : **Meta > Paramètres de l'app > De base > Clé secrète** (App Secret).
 
 Puis :
 

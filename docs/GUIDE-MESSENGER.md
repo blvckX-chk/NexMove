@@ -44,10 +44,10 @@ Dans le dossier de déploiement (`~/infra/forge-nex-api/.env` ou équivalent) :
 ```
 MESSENGER_TOKEN=<le Page Access Token de l'étape 2>
 MESSENGER_VERIFY_TOKEN=nexmove_verify
-META_APP_SECRET=<App Secret de l'app Meta>   # recommandé : vérifie la signature des webhooks
+META_APP_SECRET=<App Secret de l'app Meta>   # obligatoire : sans lui, Messenger et WhatsApp restent fermés
 ```
 > `META_APP_SECRET` est le même pour WhatsApp et Messenger (c'est l'app secret de l'app Meta,
-> dans *Paramètres → De base*). Sans lui, le webhook accepte tout (OK en test, à mettre en prod).
+> dans *Paramètres → De base*). Sans lui, aucun message n'est accepté (v4.95).
 
 ### 6. Redéployer et vérifier
 ```
@@ -74,7 +74,7 @@ Pour ouvrir à tout le monde :
   ne correspond pas à `MESSENGER_VERIFY_TOKEN`. Teste : ouvre l'URL `/health` dans un navigateur.
 - **Le bot ne répond pas** → (a) la Page n'est pas abonnée au champ `messages` ;
   (b) `MESSENGER_TOKEN` absent/erroné ; (c) tu écris depuis un compte sans rôle sur l'app (mode dev) ;
-  (d) `META_APP_SECRET` erroné → signatures rejetées (regarde les logs : « signature invalide »).
+  (d) `META_APP_SECRET` erroné : signatures refusées (journaux : « livraison refusée »).
 - **Logs** : `cd <dossier-deploiement> && docker compose logs --tail=50`.
 
 ### ⭐ Test décisif : « les logs montrent GET mais jamais POST »

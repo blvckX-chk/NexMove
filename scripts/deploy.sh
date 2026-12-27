@@ -61,6 +61,18 @@ if [ -z "$DEPLOY_DIR" ]; then
 fi
 echo "   déploiement vers : $DEPLOY_DIR  (conserve .env + data/)"
 
+# Depuis la v4.95, WhatsApp et Messenger sont fermés sans la clé qui prouve que les messages viennent de Meta. On s'en aperçoit
+# ici, avant de toucher à quoi que ce soit : la version actuelle continue de tourner.
+_rempli() { grep -qE "^[[:space:]]*$1=[\"']?[^\"'[:space:]#]" "$DEPLOY_DIR/.env"; }
+if { _rempli WHATSAPP_TOKEN || _rempli MESSENGER_TOKEN; } && ! _rempli META_APP_SECRET \
+   && ! grep -q "META_APP_SECRET" "$DEPLOY_DIR/docker-compose.yml"; then
+  echo "❌ META_APP_SECRET est vide dans $DEPLOY_DIR/.env : WhatsApp et Messenger ne recevraient plus rien."
+  echo "   1. developers.facebook.com > ton app > Paramètres de l'app > De base > Clé secrète > Afficher."
+  echo "   2. nano $DEPLOY_DIR/.env   puis   META_APP_SECRET=<la clé, sans l'envoyer à personne>"
+  echo "   3. Relance ce script. Rien n'a été changé : la version actuelle tourne toujours."
+  exit 1
+fi
+
 if [ "$DEPLOY_DIR" != "$SRC_API" ]; then
   echo "➤ 3/4  Copie du code mis à jour…"
   for f in "${CODE_FILES[@]}"; do

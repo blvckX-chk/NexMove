@@ -8,13 +8,11 @@ Un outil ne peut pas deviner cette intention : il les voit « inutilisés » et 
 les `# noqa: F401`, qui ne masquent pas une négligence mais déclarent un choix.
 Avant de retirer un import d'ici, cherchez `main.<nom>` dans tests/ et les autres modules.
 """
-import os, io, json, secrets, time, asyncio, hashlib, hmac, re, textwrap, unicodedata
+import os, io, json, secrets, time, asyncio, hashlib, re, textwrap, unicodedata
 import functools
 import pathlib
 import html as _htmlmod
 from html.parser import HTMLParser
-from urllib.parse import urlparse, urljoin
-import ipaddress, socket
 from datetime import datetime, timezone, timedelta, date, time as dtime
 from typing import Optional
 from collections import deque
@@ -44,6 +42,7 @@ from documents import (
 import catalogue                # les sources, et la raison de chaque refus
 import collecte                 # lire une source ; ranger se décide ici
 import journal
+import portes                   # qui entre, combien, et où l'on va chercher
 import lecture_cv
 from annonces import (SEUIL_RECOUPEMENT, _DELAI_LECTURE_PAGE, _PLACEHOLDER_RE, _date_de_la_page, _domain, _est_page_de_liste, _etat_de_lannonce, _geo_terms_in,
                       _ouvertes_a, _parse_pays_prefs, _rank_urgent,
@@ -79,7 +78,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.94"
+VERSION = "4.95"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -232,15 +231,23 @@ CONTACT_CALENDAR    = os.getenv("CONTACT_CALENDAR", "")     # lien Calendly / pr
 # (RSS + Adzuna + EURAXESS + arbeitnow) matché par profil. L'osint complet reste dispo à la demande (/mobilite).
 COLLECT_OSINT_PER_USER = os.getenv("COLLECT_OSINT_PER_USER", "0").lower() in ("1", "true", "yes", "on")
 
-_rate_store: dict[str, list[float]] = {}
+# Par minute et par personne, pour les deux workers ensemble. Un album compte une photo par fichier.
+_PAR_MINUTE = {"message": 20, "fichier": 30}
 
-def check_rate_limit(user_id: str, max_calls: int = 20, window_sec: int = 60) -> bool:
-    now = time.time()
-    calls = [t for t in _rate_store.get(user_id, []) if now - t < window_sec]
-    if len(calls) >= max_calls:
+
+async def _trop_vite(session: dict, quoi: str) -> bool:
+    """Vrai s'il faut s'arrêter là. On le dit une fois par minute : répondre à chaque message d'une rafale la doublerait."""
+    qui = str(session.get("user_id") or session.get("chat_id") or "")
+    try:
+        if limites.passer(f"{quoi}:{qui}", _PAR_MINUTE[quoi], 60):
+            return False
+        dire = limites.passer(f"dit:{qui}", 1, 60)
+    except Exception as e:                              # une base occupée ne doit faire taire personne
+        logger.warning(f"[limite] {e}")
         return False
-    calls.append(now)
-    _rate_store[user_id] = calls
+    logger.warning(f"[limite] {quoi} : au-delà de {_PAR_MINUTE[quoi]} par minute")
+    if dire:
+        await deliver_text(session, "⚠️ Ça va trop vite pour moi. Attends une minute, puis renvoie ce qui n'a pas eu de réponse.")
     return True
 
 api_key_header = APIKeyHeader(name="X-Forge-Nex-Key", auto_error=False)
@@ -272,7 +279,7 @@ async def verify_api_key(api_key: str = Security(api_key_header)):
         return True
     if FORGE_NEX_API_KEY.lower() in _PUBLIC_API_KEYS:
         raise HTTPException(status_code=503, detail="Clé API à changer (valeur publique)")
-    if not api_key or not secrets.compare_digest(api_key, FORGE_NEX_API_KEY):
+    if not portes.memes(api_key or "", FORGE_NEX_API_KEY):
         raise HTTPException(status_code=401, detail="Clé API invalide")
     return True
 
@@ -332,6 +339,16 @@ async def _rate_limit_mw(request: Request, call_next):
     for k, v in _SEC_HEADERS.items():
         resp.headers.setdefault(k, v)
     return resp
+
+def _corps_permis(scope) -> int:
+    """Octets acceptés. Un inconnu n'a rien de long à dire ; Meta annonce 3 Mo au plus ; un fichier Telegram, 20."""
+    if scope["path"].startswith("/webhook/"):
+        return 4_000_000
+    cle = dict(scope["headers"]).get(b"x-forge-nex-key", b"").decode("latin-1")
+    return 26_000_000 if portes.memes(cle, FORGE_NEX_API_KEY) else 64_000
+
+
+app.add_middleware(portes.PlafondCorps, plafond=_corps_permis)
 
 # Client HTTP unique et partagé (pool de connexions keep-alive) : évite un handshake TCP/TLS
 # à chaque appel sortant (LLM, Tavily, Telegram, WhatsApp, Messenger). Le timeout est passé par requête.
@@ -404,7 +421,7 @@ from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_mess
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
     _mime_for, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
     _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_expediteur, wa_statut, wa_usage,
-    fb_text, fb_menu, fb_document, tg_get_file, GRAPH, GRAPH_FIN, WA_PAIEMENT,
+    fb_text, fb_menu, fb_document, tg_get_file, FICHIER_MAX, GRAPH, GRAPH_FIN, WA_PAIEMENT,
 )
 
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
@@ -423,7 +440,7 @@ import voeux                  # fêtes, vœux envoyés et reçus (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
 from db import (SessionManager, OppStore, Cache, session_manager, opp_store, cache, delete_user_data,  # noqa: F401
                 profile_store, profile_quality, usage_store, premium_store, credit_store, referral_store,
-                link_store, recruiter_offer_store, verrous, boite)
+                link_store, recruiter_offer_store, verrous, limites, boite)
 from fastapi.responses import RedirectResponse, PlainTextResponse
 
 
@@ -7984,6 +8001,36 @@ async def _cmd_procedure_france(cle: str, session: dict, t: str, low: str, now: 
     return msg, session
 
 
+def _secret_telegram() -> str:
+    return portes.secret_telegram(TELEGRAM_WEBHOOK_SECRET, TELEGRAM_TOKEN)
+
+
+async def _poser_webhook(url: str, **reglages):
+    return await http().post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/setWebhook",
+                             json={"url": url, "secret_token": _secret_telegram(), **reglages}, timeout=15.0)
+
+
+async def _donner_le_secret_a_telegram(info: Optional[dict] = None) -> None:
+    """Aucun secret dans le `.env` : on donne à Telegram celui tiré du jeton, sans changer l'adresse ni perdre un message en attente.
+    Entre-temps, Telegram garde ce qu'on refuse et le renvoie. Une adresse qui n'est pas la nôtre (n8n) n'est pas touchée."""
+    if TELEGRAM_WEBHOOK_SECRET or not TELEGRAM_TOKEN:
+        return
+    marque = "_secret_telegram:" + hashlib.sha256(_secret_telegram().encode()).hexdigest()[:12]
+    refus = "403" in str((info or {}).get("last_error_message") or "") and time.time() - ((info or {}).get("last_error_date") or 0) < 1200
+    if cache.get(marque) and not refus:
+        return
+    try:
+        if info is None:
+            r = await http().get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getWebhookInfo", timeout=10.0)
+            info = r.json().get("result", {}) if r.status_code == 200 else {}
+        url = str(info.get("url") or "")
+        if url.endswith("/webhook/telegram") and (await _poser_webhook(url)).status_code == 200:
+            cache.set(marque, True, 30 * 86400)
+            logger.info("[webhook Telegram] secret donné à Telegram")
+    except Exception as e:                              # le type seul : le message peut citer l'adresse, donc le jeton
+        logger.warning(f"[webhook Telegram] secret non donné : {type(e).__name__}")
+
+
 async def _cmd_webhook(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     if not _is_admin(session):
         msg = _refus_admin(session)
@@ -8007,12 +8054,8 @@ async def _cmd_webhook(session: dict, t: str, low: str, now: str) -> Optional[tu
         else:
             if not url.rstrip("/").endswith("/webhook/telegram"):
                 url = url.rstrip("/") + "/webhook/telegram"
-            payload = {"url": url, "allowed_updates": ["message", "edited_message", "callback_query"],
-                       "drop_pending_updates": True}
-            if TELEGRAM_WEBHOOK_SECRET:
-                payload["secret_token"] = TELEGRAM_WEBHOOK_SECRET
             try:
-                r = await http().post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/setWebhook", json=payload, timeout=15.0)
+                r = await _poser_webhook(url, allowed_updates=["message", "edited_message", "callback_query"], drop_pending_updates=True)
                 ok = r.status_code == 200 and r.json().get("ok")
                 msg = (f"✅ *Webhook mis à jour* → `{url}`\nTelegram parle maintenant DIRECTEMENT à l'API (n8n retiré). "
                        "Teste : envoie un message, puis un CV." if ok
@@ -10955,7 +10998,7 @@ def _wants_image_analysis(cap_low: str) -> bool:
 
 async def _process_general_screenshot(session, img_bytes, filename, caption):
     """Analyse GÉNÉRALE d'une image à la demande (vision) : lit la capture et répond à la question."""
-    if not img_bytes or len(img_bytes) > 20 * 1024 * 1024:
+    if not img_bytes or len(img_bytes) > FICHIER_MAX:
         await deliver_text(session, "❌ Image illisible ou trop lourde (max 20 Mo). Reprends une capture nette.")
         return
     mime = mime_image(img_bytes, filename) or "image/jpeg"
@@ -11006,7 +11049,7 @@ async def _process_general_screenshot(session, img_bytes, filename, caption):
 
 async def _process_guide_screenshot(session, img_bytes, filename="capture.jpg"):
     """Mode /guide : analyse une capture d'écran (vision Gemini) et renvoie un guidage concret."""
-    if not img_bytes or len(img_bytes) > 20 * 1024 * 1024:
+    if not img_bytes or len(img_bytes) > FICHIER_MAX:
         await deliver_text(session, "❌ Capture illisible ou trop lourde (max 20 Mo). Reprends une capture nette.")
         return
     mime = mime_image(img_bytes, filename)
@@ -11396,7 +11439,7 @@ async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
     set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
     if await _fichier_attendu(session, pdf_bytes, filename, caption):
         return
-    if not pdf_bytes or len(pdf_bytes) > 20 * 1024 * 1024:
+    if not pdf_bytes or len(pdf_bytes) > FICHIER_MAX:
         await deliver_text(session, "❌ Fichier illisible ou trop lourd (max 20 Mo).")
         return
     if _deja_analyse(session, pdf_bytes, filename) and not _document_dun_tiers(session, caption):
@@ -11505,9 +11548,10 @@ async def _download_doc(channel, doc):
         if not url:
             return None
         try:
-            r = await http().get(url, timeout=30.0, follow_redirects=True)
-            return r.content if r.status_code == 200 else None
-        except Exception:
+            p = await portes.aller_chercher(url, {}, FICHIER_MAX, delai=30.0)
+            return p.corps if p.statut == 200 and p.complet else None
+        except Exception as e:
+            logger.warning(f"[messenger] pièce jointe : {type(e).__name__}")
             return None
     return None
 
@@ -11709,6 +11753,9 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
     # callbacks et texte, ainsi que tout handler ajouté plus tard (anti-fuite premium « fail-open »).
     set_allow_premium(_user_tier(session) != "free")
     text, callback, doc = _extract_incoming(channel, raw)
+    # Avant tout téléchargement : un vocal ou une photo coûte bien plus cher qu'un mot, et y échappait.
+    if (text is not None or callback or doc) and await _trop_vite(session, "fichier" if doc and not doc.get("voice") else "message"):
+        return
     # Message vocal : on télécharge, on transcrit (Gemini), et on traite comme du texte.
     if doc and doc.get("voice"):
         ok, _ = _quota_check(session, "voice", FREE_VOICE_DAILY)
@@ -11738,9 +11785,6 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
             vocal = "" if channel == "messenger" else ", envoie un *vocal*"
             await deliver_text(session, f"Je ne sais pas lire ce type de message. Écris-moi{vocal}, ou envoie ton CV en *PDF*, "
                                         "en *Word* ou en *photo*.")
-            return
-        if not check_rate_limit(user_id):
-            await deliver_text(session, "⚠️ Trop de messages. Attends une minute.")
             return
         msg, session = await process_text_message(session, text)
         # Compteur d'interactions + nudge PROACTIF (bug / avis) après un vrai temps d'usage.
@@ -12114,12 +12158,11 @@ async def _chat_sous_verrou(request: ChatRequest) -> dict:
         session["chat_id"] = str(uid) if _valid_id(uid) else session.get("chat_id")
     if request.username and request.username != "utilisateur":
         session["username"] = request.username
+    if await _trop_vite(session, "message"):
+        return {"ok": True}
     if request.callback_data:
         session = await handle_action(session, request.callback_data, request.callback_id)
         session_manager.set(uid, session)
-        return {"ok": True}
-    if not check_rate_limit(uid):
-        await deliver_text(session, "⚠️ Trop de messages. Attends 1 minute.")
         return {"ok": True}
     logger.info(f"[chat] user={uid} : {len(request.text)} caractères")
     message, session = await process_text_message(session, request.text)
@@ -12273,81 +12316,34 @@ class _HTMLText(HTMLParser):
         return " ".join(" ".join(self._buf).split())
 
 _FETCH_MAX_BYTES = 2_000_000       # plafond de téléchargement (anti-DoS mémoire)
-_FETCH_MAX_REDIRECTS = 4
-
-def _ip_blocked(ip_str: str) -> bool:
-    """Refuse les IP non routables publiquement (anti-SSRF)."""
-    try:
-        ip = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return True
-    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-            or ip.is_multicast or ip.is_unspecified)
-
-def _host_is_safe(host: str) -> bool:
-    """Résout le nom d'hôte et vérifie qu'AUCUNE des IP n'est interne (anti-SSRF + anti-rebinding partiel)."""
-    if not host:
-        return False
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except Exception:
-        return False
-    if not infos:
-        return False
-    for info in infos:
-        if _ip_blocked(info[4][0]):
-            return False
-    return True
 
 async def fetch_url_text(url: str) -> dict:
     """Récupère une page web (anti-SSRF) et en extrait titre + texte lisible (plafonné).
-    - schémas http/https uniquement ; IP privées/loopback/link-local refusées ;
-    - redirections suivies MANUELLEMENT et re-validées à chaque saut ;
-    - corps plafonné à _FETCH_MAX_BYTES."""
+    Ce qui est refusé, et pourquoi, est dans `portes.aller_chercher` ; le corps s'arrête à _FETCH_MAX_BYTES."""
     headers = {"User-Agent": collecte._BROWSER_UA, "Accept-Language": "fr,en;q=0.8",
                "Accept": "text/html,application/xhtml+xml"}
-    cur = url
-    for _hop in range(_FETCH_MAX_REDIRECTS + 1):
-        parsed = urlparse(cur)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return {"ok": False, "reason": "url non autorisée"}
-        if not await asyncio.to_thread(_host_is_safe, parsed.hostname):
-            logger.warning(f"[lien] SSRF bloqué: {parsed.hostname}")
-            return {"ok": False, "reason": "adresse non autorisée"}
-        try:
-            async with http().stream("GET", cur, headers=headers, timeout=20.0, follow_redirects=False) as resp:
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    loc = resp.headers.get("location")
-                    if not loc:
-                        return {"ok": False, "reason": f"http {resp.status_code}"}
-                    cur = urljoin(cur, loc)
-                    continue
-                if resp.status_code >= 400:
-                    return {"ok": False, "reason": f"http {resp.status_code}"}
-                ctype = (resp.headers.get("content-type") or "").lower()
-                if "html" not in ctype and "xml" not in ctype and "text" not in ctype:
-                    return {"ok": False, "reason": "format non lisible"}
-                total, chunks = 0, []
-                async for chunk in resp.aiter_bytes():
-                    chunks.append(chunk)
-                    total += len(chunk)
-                    if total >= _FETCH_MAX_BYTES:
-                        break
-                body = b"".join(chunks)
-                final_url = str(resp.url)
-        except Exception as e:
-            logger.warning(f"[lien] fetch {_domain(cur)}: {type(e).__name__}")
-            return {"ok": False, "reason": "injoignable"}
-        try:
-            html = body.decode("utf-8", "replace")
-            p = _HTMLText(); p.feed(html)
-            texte = p.text()
-            return {"ok": True, "url": final_url, "title": " ".join(p.title.split())[:200],
-                    "text": texte[:6000], "corps": texte[:20000], "date": _date_de_la_page(html)}
-        except Exception as e:
-            logger.warning(f"[lien] parse {_domain(cur)}: {type(e).__name__}")
-            return {"ok": False, "reason": "illisible"}
-    return {"ok": False, "reason": "trop de redirections"}
+    try:
+        lue = await portes.aller_chercher(url, headers, _FETCH_MAX_BYTES, types=("html", "xml", "text"))
+    except portes.AdresseRefusee as e:
+        logger.warning(f"[lien] {e} : {_domain(url)}")
+        return {"ok": False, "reason": str(e)}
+    except Exception as e:
+        logger.warning(f"[lien] fetch {_domain(url)}: {type(e).__name__}")
+        return {"ok": False, "reason": "injoignable"}
+    if lue.statut >= 300:
+        return {"ok": False, "reason": f"http {lue.statut}"}
+    if not lue.corps and not any(x in lue.type for x in ("html", "xml", "text")):
+        return {"ok": False, "reason": "format non lisible"}
+    try:
+        html = lue.corps.decode("utf-8", "replace")
+        p = _HTMLText(); p.feed(html)
+        texte = p.text()
+        return {"ok": True, "url": lue.url, "title": " ".join(p.title.split())[:200],
+                "text": texte[:6000], "corps": texte[:20000], "date": _date_de_la_page(html)}
+    except Exception as e:
+        logger.warning(f"[lien] parse {_domain(lue.url)}: {type(e).__name__}")
+        return {"ok": False, "reason": "illisible"}
+
 
 async def _sans_les_clos(resultats: list, iso: str = "") -> list:
     """Retire les annonces closes et pose `_a_verifier` sur celles qu'on ne peut pas trancher.
@@ -14224,6 +14220,7 @@ async def _veiller_boite() -> None:
             if tour % 180 == 0:         # une fois par heure
                 boite.purger()
                 cache.purger()
+                limites.purger()
         except Exception as e:
             logger.warning(f"[boite] veille : {e}")
         tour += 1
@@ -14234,12 +14231,16 @@ async def _veiller_boite() -> None:
 async def telegram_webhook(request: Request):
     """Webhook Telegram NATIF · supprime la dépendance à n8n pour le bot Telegram.
     Pointer Telegram ici : setWebhook url=https://TON-DOMAINE/webhook/telegram (voir /setwebhook admin)."""
-    # Sécurité : si un secret est configuré, Telegram doit le renvoyer dans l'en-tête.
-    if TELEGRAM_WEBHOOK_SECRET and request.headers.get("X-Telegram-Bot-Api-Secret-Token") != TELEGRAM_WEBHOOK_SECRET:
-        return {"ok": False}
+    secret = _secret_telegram()
+    if secret and not portes.memes(request.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), secret):
+        raise _refuse("Telegram")
+    _accepte("Telegram")
+    raw = await request.body()
     try:
-        update = await request.json()
-    except Exception:
+        update = json.loads(raw or b"{}")
+    except ValueError:
+        return {"ok": True}
+    if not isinstance(update, dict):
         return {"ok": True}
     cq = update.get("callback_query")
     src = (cq or {}).get("from", {}) if cq else ((update.get("message") or update.get("edited_message") or {}).get("from", {}) or {})
@@ -14262,20 +14263,36 @@ async def wa_verify(request: Request):
     raise HTTPException(403, "verify failed")
 
 def _meta_signature_ok(raw: bytes, header: str) -> bool:
-    """Vérifie X-Hub-Signature-256 des webhooks Meta. Ouvert si META_APP_SECRET absent (dev)."""
-    if not META_APP_SECRET:
+    """Ouvert sans clé secrète seulement là où aucun canal Meta n'est branché : sur un poste de développement."""
+    if not META_APP_SECRET and not (WHATSAPP_TOKEN or MESSENGER_TOKEN):
         return True
-    if not header or not header.startswith("sha256="):
-        return False
-    expected = hmac.new(META_APP_SECRET.encode(), raw, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header.split("=", 1)[1])
+    return portes.signe_par_meta(raw, header, META_APP_SECRET)
+
+
+_vu_signe: dict = {}
+
+
+def _accepte(canal: str) -> None:
+    _vu_signe[canal] = time.time()
+
+
+def _refuse(canal: str) -> HTTPException:
+    """Prévient l'administrateur, au plus toutes les six heures, et seulement si rien de bien signé n'est arrivé depuis une heure :
+    un inconnu qui tâtonne pendant que le bot reçoit ses messages ne mérite pas une alerte."""
+    logger.warning(f"[webhook {canal}] livraison refusée : signature absente ou fausse")
+    if time.time() - _vu_signe.get(canal, 0) > 3600 and cache.prendre(f"_webhook_refuse:{canal}", ttl=6 * 3600):
+        fond.lancer(_alert_admin(
+            f"🔒 *Une livraison {canal} a été refusée* : elle n'était pas signée comme il faut.\n\n"
+            f"Écris un mot au bot sur {canal}. S'il répond, quelqu'un a tenté de se faire passer pour {canal} et n'a rien obtenu. "
+            "S'il ne répond pas, la clé secrète du `.env` est fausse ou absente : docs/RUNBOOK.md, « Un canal ne reçoit plus rien »."), "alerte")
+    return HTTPException(403, "signature")
 
 @app.post("/webhook/whatsapp")
 async def wa_webhook(request: Request):
     raw = await request.body()
     if not _meta_signature_ok(raw, request.headers.get("X-Hub-Signature-256", "")):
-        logger.warning("wa webhook: signature invalide")
-        return {"ok": True}
+        raise _refuse("WhatsApp")               # Meta garde le message et le renvoie pendant sept jours
+    _accepte("WhatsApp")
     try:
         body = json.loads(raw or b"{}")
         for entry in body.get("entry", []):
@@ -14303,8 +14320,9 @@ async def fb_verify(request: Request):
 async def fb_webhook(request: Request):
     raw = await request.body()
     if not _meta_signature_ok(raw, request.headers.get("X-Hub-Signature-256", "")):
-        logger.warning("fb webhook: signature invalide")
+        _refuse("Messenger")                    # « bien reçu » quand même : après une heure de refus, Messenger débranche le bot
         return {"ok": True}
+    _accepte("Messenger")
     try:
         body = json.loads(raw or b"{}")
         for entry in body.get("entry", []):
@@ -14368,6 +14386,7 @@ async def _soucis_du_service() -> dict:
         try:
             r = await http().get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getWebhookInfo", timeout=10.0)
             info = r.json().get("result", {}) if r.status_code == 200 else {}
+            await _donner_le_secret_a_telegram(info)
             attente = info.get("pending_update_count") or 0
             # Telegram garde sa dernière erreur en mémoire longtemps après le retour à la normale.
             recente = time.time() - (info.get("last_error_date") or 0) < 1200
@@ -14378,6 +14397,9 @@ async def _soucis_du_service() -> dict:
                                      f"{_md_clean(str(info.get('last_error_message') or 'aucune erreur donnée'))[:120]}.")
         except Exception as e:                            # le type seul : le message peut citer l'adresse, donc le jeton
             soucis["webhook"] = f"Telegram ne répond pas ({type(e).__name__})."
+    if (WHATSAPP_TOKEN or MESSENGER_TOKEN) and not META_APP_SECRET:
+        soucis["signature"] = ("WhatsApp et Messenger sont fermés : `META_APP_SECRET` manque dans le `.env`, et on ne peut pas "
+                               "vérifier que les messages viennent de Meta. WhatsApp garde les messages sept jours.")
     if not [p for p in _LLM_PROVIDERS if p["key"]]:
         soucis["ia"] = "Aucun fournisseur LLM configuré."
     return soucis
@@ -14540,6 +14562,7 @@ async def _startup_alert():
     fond.lancer(_veiller_boite(), "boite", veille=True)
     fond.lancer(_veiller_fetes(), "fetes", veille=True)
     fond.lancer(_veiller_service(), "service", veille=True)
+    fond.lancer(_donner_le_secret_a_telegram(), "secret-telegram")
     try:
         verrous.purger()
         # Un redémarrage rouvre les épisodes : mieux vaut redire une panne que la taire.
@@ -14550,10 +14573,8 @@ async def _startup_alert():
         if (_ADMIN_IDS or ADMIN_CHAT_ID) and TELEGRAM_TOKEN and cache.prendre("_startup_ping", ttl=90):
             warn = []
             if (WHATSAPP_TOKEN or MESSENGER_TOKEN) and not META_APP_SECRET:
-                warn.append("⚠️ `META_APP_SECRET` absent : webhooks WhatsApp/Messenger NON signés "
-                            "(droits admin désactivés sur ces canaux). Ajoute la *clé secrète* de l'app Meta.")
-            if not TELEGRAM_WEBHOOK_SECRET:
-                warn.append("⚠️ `TELEGRAM_WEBHOOK_SECRET` absent : webhook Telegram non authentifié.")
+                warn.append("🚨 `META_APP_SECRET` absent : *WhatsApp et Messenger sont fermés*. Ajoute la clé secrète de l'app Meta "
+                            "(docs/GUIDE-WHATSAPP.md, §4) : WhatsApp renverra les messages gardés.")
             kp = _api_key_problem()
             if kp:
                 warn.append(f"🚨 `FORGE_NEX_API_KEY` {kp} : les routes /api/* sont *bloquées* tant qu'elle "
