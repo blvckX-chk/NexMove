@@ -7,6 +7,7 @@ On fixe NEXMOVE_DB_PATH AVANT l'import de api.db (les singletons capturent le
 chemin à l'import), vers un fichier temporaire propre."""
 import os
 import tempfile
+from datetime import date, datetime
 
 import httpx
 import pytest
@@ -57,3 +58,30 @@ def _pas_d_attente_entre_deux_recherches(monkeypatch, request):
         async def _aussitot(session):
             return None
         monkeypatch.setattr(sys.modules["main"], "_laisse_souffler", _aussitot, raising=False)
+
+
+# Ces fichiers parlent de dates réelles : la fin du lancement, des bourses qui ferment. Sans jour fixe, ils
+# tombaient tous le lendemain du 1er mars, et la CI refusait toute correction ce jour-là (essayé le 27/12/2026, en
+# avançant l'horloge).
+_JOUR_FIXE = {"test_lancement.py", "test_bannieres.py", "test_voeux.py"}
+
+
+@pytest.fixture(autouse=True)
+def _un_jour_fixe(monkeypatch, request):
+    import sys
+    if request.node.path.name not in _JOUR_FIXE or "main" not in sys.modules:
+        return
+
+    class _Instant(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 27, 10, 0, tzinfo=tz)
+
+    class _Jour(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 27)
+    for m in (sys.modules["main"], sys.modules["db"], request.module):       # le bot, sa base et le test au même jour
+        for nom, faux in (("datetime", _Instant), ("date", _Jour)):
+            if hasattr(m, nom):
+                monkeypatch.setattr(m, nom, faux)

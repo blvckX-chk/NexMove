@@ -116,10 +116,15 @@ fi
 # L'image qui tourne en ce moment, pour y revenir si la nouvelle ne démarre pas.
 SERVICE="$(head -n1 <<< "$SERVICES")"
 AVANT="$(docker compose ps -q "$SERVICE" 2>/dev/null | head -n1 || true)"
-IMAGE_AVANT=""; NOM_IMAGE=""
+IMAGE_AVANT=""; NOM_IMAGE=""; SECOURS="nexmove-avant:latest"
 if [ -n "$AVANT" ]; then
   IMAGE_AVANT="$(docker inspect -f '{{.Image}}' "$AVANT")"
   NOM_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$AVANT")"
+  # Un nom à elle : dès que la nouvelle prend le sien, Docker peut effacer une image qui n'en a plus (vu en CI le 27/12/2026).
+  if ! docker tag "$IMAGE_AVANT" "$SECOURS"; then
+    echo "   ⚠️  Version actuelle introuvable dans Docker : pas de retour automatique possible cette fois."
+    IMAGE_AVANT=""
+  fi
 fi
 
 docker compose build                                    # s'il échoue, le script s'arrête et la version d'avant tourne toujours
@@ -150,9 +155,16 @@ else
   if [ -n "$IMAGE_AVANT" ]; then
     echo "↩️  Retour à la version d'avant…"
     [ "$NEUVE" = "0" ] || mv "$SURCHARGE" "$SURCHARGE.refuse"
-    docker tag "$IMAGE_AVANT" "$NOM_IMAGE"
-    docker compose up -d --no-build --force-recreate
-    echo "   La version d'avant est relancée. Envoie les journaux ci-dessus avant de recommencer."
+    docker tag "$SECOURS" "$NOM_IMAGE"
+    docker compose up -d --no-build --force-recreate || true
+    for i in 1 2 3 4 5 6; do
+      sleep 5
+      if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
+        echo "   ✅ La version d'avant répond de nouveau. Envoie les journaux ci-dessus avant de recommencer."
+        exit 1
+      fi
+    done
+    echo "   ❌ La version d'avant ne répond pas non plus : docs/RUNBOOK.md, §2."
   fi
   exit 1
 fi
