@@ -20,6 +20,7 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import intentions
 import main
 
 
@@ -171,8 +172,8 @@ def test_la_taille_visee_voyage_avec_la_commande():
 
 def test_un_poids_actuel_nest_pas_une_cible():
     """« mon pdf fait 8 Mo » dit où on EST. Compresser vers 8 Mo ne ferait rien."""
-    assert main._poids_cible_ko("mon pdf fait 8 Mo") == ""
-    assert main._poids_cible_ko("il pèse 3 Mo") == ""
+    assert intentions._poids_cible_ko("mon pdf fait 8 Mo") == ""
+    assert intentions._poids_cible_ko("il pèse 3 Mo") == ""
 
 
 def test_les_pages_demandees_voyagent_aussi():

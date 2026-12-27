@@ -23,6 +23,7 @@ SORTIS = {                                     # module : les autres modules du 
     "annonces": {"dates", "pertinence", "routage", "sources_officielles"},
     "recherche": {"accueil", "annonces", "catalogue", "dates", "pertinence", "routage", "sources_officielles", "texte"},
     "catalogue": {"sources_officielles"},
+    "intentions": {"orientation", "recherche", "routage", "sources_officielles"},
     "collecte": {"dates", "employeurs", "http_client", "pannes", "routage", "sources_officielles"},
 }
 
