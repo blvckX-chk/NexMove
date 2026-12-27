@@ -5,6 +5,7 @@ qu'on en garde se décident dans `main.py`.
 """
 import re
 
+import garde
 from texte import _TRAIL_STOP, _looks_truncated, _md_clean, _tidy_frag
 
 
@@ -274,7 +275,7 @@ def consigne(persona: str, document: str) -> tuple:
                "(ex. « CV Moderne », « Français Simple Moderne », « Bleu », « Resume Template »), ni un intitulé "
                "de poste, ni un nom de fichier. Si le vrai nom n'est pas clair, laisse identite.nom vide. "
                "Réponds en JSON uniquement.")
-    return systeme, f"Analyse ce document:\n{FORME_PROFIL}\nDocument: {document}"
+    return systeme, f"Analyse ce document:\n{FORME_PROFIL}\n{garde.bloc('DOCUMENT', document)}"
 
 
 def est_un_cv(profil: dict) -> bool:

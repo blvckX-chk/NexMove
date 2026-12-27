@@ -25,6 +25,19 @@ Le verrou des fichiers demande un noyau 5.13 et l'option Landlock ; celui du ré
 ancien, restent les plafonds de mémoire et de temps, et l'absence de secret. Pour savoir :
 `docker exec forge-nex-api python -c "import atelier; print(atelier.verrou_du_noyau())"` (0 : aucun verrou ; 4 ou plus : les deux).
 
+## Ce qu'un texte piégé peut obtenir (v4.94)
+
+Aucune consigne ne rend un modèle d'IA incorruptible. On suppose donc qu'il peut se laisser prendre, et on borne ce que cela donne :
+
+1. **Ce qu'il lance** : une liste d'actions sans effacement ni paiement (`_VALID_INTENTS`). Changer le profil demande un « oui ».
+2. **Ce qu'il dit** : relu par `api/garde.py` avant l'envoi (secrets, argent, adresses jamais lues).
+3. **Ce qu'il lit** : séparé de nos consignes, nettoyé du texte invisible, entre deux bornes tirées au hasard.
+4. **Ce que la personne voit** : un avertissement et pas de note, quand un ordre écrit pour une IA est reconnu.
+
+Limites connues : un ordre tourné autrement passe la reconnaissance (3 vus sur 14 phrases neuves). Un mensonge ordinaire (« organisme agréé »)
+n'est pas un piège pour l'IA mais pour la personne : les signaux d'arnaque restent la défense. Les consignes du bot ne sont pas un secret,
+ce dépôt est public.
+
 ## La clé API (`FORGE_NEX_API_KEY`)
 Elle protège les sessions utilisateurs (`/api/session/…`), les statistiques, les contacts et le **broadcast**.
 - L'ancienne valeur d'exemple `forge_nex_secret_2026` a été publiée dans le dépôt (docs, `.env.example`,

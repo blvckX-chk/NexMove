@@ -12,6 +12,7 @@ from typing import Optional
 
 import accueil
 import catalogue
+import garde as gd
 import pertinence
 import routage as rt
 import sources_officielles as so
@@ -824,7 +825,7 @@ def ecarter(dem: Demande, sources: list, jour: date) -> list:
 
 def consigne(dem: Demande, sources: list, jour: date) -> tuple:
     """(rôle, demande) pour le modèle, qui choisit par INDEX : il ne peut donc inventer ni titre ni adresse."""
-    lignes = "\n".join(f"[{i}] {s.get('title', '')}{_faits_officiels(s, dem.candidat['iso'])} · {(s.get('content') or '')[:200]}"
+    lignes = "\n".join(f"[{i}] {gd.desamorcer(s.get('title', ''))}{_faits_officiels(s, dem.candidat['iso'])} · {gd.desamorcer((s.get('content') or '')[:200])}"
                        for i, s in enumerate(sources))
     systeme = ("Tu es expert en orientation, emploi et mobilité (LOCALE ou internationale). On te fournit des "
                "RÉSULTATS WEB numérotés. Choisis UNIQUEMENT ceux vraiment PERTINENTS pour le PARCOURS RÉEL du "
