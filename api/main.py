@@ -78,7 +78,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.92"
+VERSION = "4.92.1"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -6846,7 +6846,8 @@ def _accord_profil(session: dict, t: str) -> str:
 
 
 async def _ai_accord_profil(session: dict, t: str, low: str, now: str, valeur):
-    neuf = session.pop("profil_propose")["prefs"]
+    propose = session.pop("profil_propose")
+    neuf = propose["prefs"]
     quoi = "Tes offres du matin" if _accepte_offres(session) else "Ton profil"
     if valeur == "non":
         msg = f"👍 *D'accord, je ne change rien.* {quoi}\u00a0: {_vise_en_bref(session)}."
@@ -6859,6 +6860,9 @@ async def _ai_accord_profil(session: dict, t: str, low: str, now: str, valeur):
         msg = f"✅ *C'est noté.* {quoi}\u00a0: *{_vise_en_bref(session, neuf)}*."
         if neuf.get("mots_cles") and (q := _reconv_ask_if_needed(session, f"/mobilite {neuf['mots_cles']}")):
             msg += "\n\n" + q
+        if propose.get("montrer") and (offres := await _montrer_tout_de_suite(session)):
+            msg += "\n\n" + offres
+            _ouvrir_reprise(session, _faits_du_profil(session), msg, "matin")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -12210,6 +12214,12 @@ def _occupe(s: dict) -> bool:
         e.objectif_clarif, e.clarif, e.domaine))
 
 
+def _question_en_suspens(s: dict) -> bool:
+    """Notre dernière réponse finit par une question : en poser une autre rendrait son « oui » ambigu."""
+    dernier = next((str(h.get("content") or "") for h in reversed(s.get("historique") or []) if h.get("role") == "assistant"), "")
+    return "?" in dernier[-200:]
+
+
 async def _au_retour(user_id, recu: str) -> None:
     """La personne vient d'écrire : elle reçoit, en un seul message, ce que Meta nous interdisait de lui
     envoyer. Appelée sous son verrou, après sa réponse. Au milieu d'un questionnaire, tout attend la fin."""
@@ -12229,6 +12239,11 @@ async def _au_retour(user_id, recu: str) -> None:
         rappels = [r for r in _rappels_dus(jour, user_id)] if _accepte_messages(s) else []
         offres, ids, montrees = _digest(s, jour) if _accepte_offres(s) else ("", [], [])
     textes += [r[3] for r in rappels] + ([offres] if offres else [])
+    if s.get("retour_du") and not textes and _accepte_offres(s) and not _question_en_suspens(s) and not _suivre_ses_criteres(s) and _semaine_sans_offre(s):
+        rien, propose = await _rien_cette_semaine(s)
+        if not await deliver_text(s, rien):
+            return
+        _semaine_dite(s, rien, propose)
     if textes and not await deliver_text(s, "📬 *Pendant ton absence*\n\n" + "\n\n━━━━━━━━━━━━━━━━━━\n\n".join(textes)):
         return
     opp_store.mark_notified(ids)
@@ -14029,6 +14044,64 @@ async def api_banniere_refresh(_auth: bool = Depends(verify_api_key)):
     return await _banniere_rafraichir()
 
 
+async def _choisir_ses_offres(s: dict, profil: dict) -> list:
+    """Les offres du pool pour ces critères, prêtes à ranger. `profil` peut différer de celui de la personne : on essaie
+    des critères plus larges avant de les lui proposer."""
+    prefs, choisies = profil.get("preferences", {}) or {}, []
+    # La même règle que /veille : le métier choisit, les compétences départagent.
+    metier, atouts = rc.metier_et_atouts(profil)
+    # Filtrage adaptatif : privilégie le périmètre visé (local si job local, sinon intl).
+    _inc, _exc = _parse_pays_prefs(str(prefs.get("pays_cibles") or ""))
+    _exc |= {str(x).lower() for x in (prefs.get("pays_exclus") or [])}
+    _exc_iso = {so.iso_du_nom(x) for x in _exc} - {""}
+    _cand = _candidat(profil, s.get("user_id") or "", s.get("channel") or "")
+    _pays_c = so.nom_pays(_cand["iso"])
+    prefer = "local" if (_cand["residence"] or _cand["iso"]) and _is_travail(prefs.get("objectif")) \
+        and not _vise_international(prefs) else None
+    vises = so.zone_visee(" ".join(sorted(_inc)) or str(prefs.get("pays_cibles") or "")) - _exc_iso
+    # Personne n'a rien demandé ce matin : une offre hors des pays visés, ou déjà montrée, ne part pas. Qui
+    # avait répondu « Bénin » recevait des postes d'hôpitaux anglais (26/12/2026).
+    vues = _mem_seen(s)
+    def _garde(o, _exc=_exc, _exc_iso=_exc_iso, _pays_c=_pays_c, _vises=vises, _vues=vues):
+        vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
+        return ((not _vises or not o.get("pays") or o["pays"] in _vises) and o.get("url") not in _vues
+                and o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)
+                and not _restriction_de_nationalite(vue, _pays_c))
+    srcs = await asyncio.to_thread(
+        opp_store.search_sources, metier, atouts=atouts, voisins=False, prefer_scope=prefer, types=_TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or "")),
+        vises=vises, candidat=_cand, langues=_langues_du_profil(profil), garde=_garde,
+        a_distance=_is_remote_profil(prefs, ""))
+    comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
+    # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux
+    # autres chaînes de profil). Celle-ci n'alimente pas un juge d'éligibilité mais
+    # `semantic_scores`, une mesure de PROXIMITÉ de sens. « béninoise » y ajouterait
+    # du bruit : les offres mentionnant le Bénin remonteraient par ressemblance de
+    # mots, pas par pertinence. L'éligibilité se filtre ailleurs, avec une règle.
+    profil_txt = (f"{profil.get('resume_profil','')} | objectif: {prefs.get('objectif','')} | "
+                  f"domaine: {prefs.get('mots_cles','')} | pays: {prefs.get('pays_cibles','')} | compétences: {comps}")
+    sims = await semantic_scores(profil_txt, srcs, lambda x: f"{x.get('titre','')} {(x.get('resume') or '')[:300]}") if srcs else None
+    for i, src in enumerate(srcs):
+        sim = sims[i] if sims else None
+        if sim is not None and sim < 0.5:   # trop éloigné du profil → on n'inonde pas l'utilisateur
+            continue
+        # Le rang, pas une note : il ordonne l'envoi et ne s'affiche jamais. Sans IA, chaque offre recevait 62,
+        # montré « 62/100 », et l'ordre du classement (le métier, puis le pays) était perdu.
+        score = 75 - i if sim is None else round((120 - i + sim * 55) / 2)
+        styp = src.get("type", "bourse")
+        orga = src.get("organisme") or ("Offre d'emploi" if styp == "emploi" else "Source vérifiée")
+        opp = {"titre": src["titre"], "organisation": orga, "type": styp,
+               "url": src["url"], "raison": (src.get("resume") or "")[:150], "score_composite": score,
+               "deadline_iso": src.get("deadline_iso") or "", "deadline": _date_fr_courte(src.get("deadline_iso") or ""),
+               "pays": so.nom_pays(src.get("pays") or "")}
+        delta = opp_store.feedback_delta(s.get("user_id"), _offer_signal(opp))
+        if delta <= -20:      # l'utilisateur a rejeté ce type d'offres à répétition
+            continue
+        # Un seul 👎 passait l'offre sous 60, donc hors de tout envoi : il la recule, trois l'écartent.
+        opp["score_composite"] = max(60, min(100, score + delta))
+        choisies.append(opp)
+    return choisies
+
+
 @app.post("/api/collect")
 @surveillance.suivie("collect")
 async def collect(_auth: bool = Depends(verify_api_key)):
@@ -14056,7 +14129,7 @@ async def collect(_auth: bool = Depends(verify_api_key)):
             if _refaire_la_devinette(s):              # `s` pour cette tournée, la session fraîche pour la suite
                 await _maj_session(s.get("user_id"), _refaire_la_devinette)
             profil = s.get("profil", {}) or {}
-            prefs, pour = profil.get("preferences", {}) or {}, rc.empreinte(profil)
+            pour = rc.empreinte(profil)
             if COLLECT_OSINT_PER_USER:
                 try:
                     res = await run_osint(profil, "", s.get("user_id"), alertes=s.get("alertes", []),
@@ -14067,56 +14140,7 @@ async def collect(_auth: bool = Depends(verify_api_key)):
                 except Exception as e:
                     logger.error(f"[collect] osint user={s.get('user_id')}: {e}")
             try:
-                # La même règle que /veille : le métier choisit, les compétences départagent.
-                metier, atouts = rc.metier_et_atouts(profil)
-                # Filtrage adaptatif : privilégie le périmètre visé (local si job local, sinon intl).
-                _inc, _exc = _parse_pays_prefs(str(prefs.get("pays_cibles") or ""))
-                _exc |= {str(x).lower() for x in (prefs.get("pays_exclus") or [])}
-                _exc_iso = {so.iso_du_nom(x) for x in _exc} - {""}
-                _cand = _candidat(profil, s.get("user_id") or "", s.get("channel") or "")
-                _pays_c = so.nom_pays(_cand["iso"])
-                prefer = "local" if (_cand["residence"] or _cand["iso"]) and _is_travail(prefs.get("objectif")) \
-                    and not _vise_international(prefs) else None
-                vises = so.zone_visee(" ".join(sorted(_inc)) or str(prefs.get("pays_cibles") or "")) - _exc_iso
-                # Personne n'a rien demandé ce matin : une offre hors des pays visés, ou déjà montrée, ne part pas. Qui
-                # avait répondu « Bénin » recevait des postes d'hôpitaux anglais (26/12/2026).
-                vues = _mem_seen(s)
-                def _garde(o, _exc=_exc, _exc_iso=_exc_iso, _pays_c=_pays_c, _vises=vises, _vues=vues):
-                    vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
-                    return ((not _vises or not o.get("pays") or o["pays"] in _vises) and o.get("url") not in _vues
-                            and o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)
-                            and not _restriction_de_nationalite(vue, _pays_c))
-                srcs = await asyncio.to_thread(
-                    opp_store.search_sources, metier, atouts=atouts, voisins=False, prefer_scope=prefer, types=_TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or "")),
-                    vises=vises, candidat=_cand, langues=_langues_du_profil(profil), garde=_garde,
-                    a_distance=_is_remote_profil(prefs, ""))
-                comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
-                # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux
-                # autres chaînes de profil). Celle-ci n'alimente pas un juge d'éligibilité mais
-                # `semantic_scores`, une mesure de PROXIMITÉ de sens. « béninoise » y ajouterait
-                # du bruit : les offres mentionnant le Bénin remonteraient par ressemblance de
-                # mots, pas par pertinence. L'éligibilité se filtre ailleurs, avec une règle.
-                profil_txt = (f"{profil.get('resume_profil','')} | objectif: {prefs.get('objectif','')} | "
-                              f"domaine: {prefs.get('mots_cles','')} | pays: {prefs.get('pays_cibles','')} | compétences: {comps}")
-                sims = await semantic_scores(profil_txt, srcs, lambda x: f"{x.get('titre','')} {(x.get('resume') or '')[:300]}") if srcs else None
-                for i, src in enumerate(srcs):
-                    sim = sims[i] if sims else None
-                    if sim is not None and sim < 0.5:   # trop éloigné du profil → on n'inonde pas l'utilisateur
-                        continue
-                    # Le rang, pas une note : il ordonne l'envoi et ne s'affiche jamais. Sans IA, chaque offre recevait 62,
-                    # montré « 62/100 », et l'ordre du classement (le métier, puis le pays) était perdu.
-                    score = 75 - i if sim is None else round((120 - i + sim * 55) / 2)
-                    styp = src.get("type", "bourse")
-                    orga = src.get("organisme") or ("Offre d'emploi" if styp == "emploi" else "Source vérifiée")
-                    opp = {"titre": src["titre"], "organisation": orga, "type": styp,
-                           "url": src["url"], "raison": (src.get("resume") or "")[:150], "score_composite": score,
-                           "deadline_iso": src.get("deadline_iso") or "", "deadline": _date_fr_courte(src.get("deadline_iso") or ""),
-                           "pays": so.nom_pays(src.get("pays") or "")}
-                    delta = opp_store.feedback_delta(s.get("user_id"), _offer_signal(opp))
-                    if delta <= -20:      # l'utilisateur a rejeté ce type d'offres à répétition
-                        continue
-                    # Un seul 👎 passait l'offre sous 60, donc hors de tout envoi : il la recule, trois l'écartent.
-                    opp["score_composite"] = max(60, min(100, score + delta))
+                for opp in await _choisir_ses_offres(s, profil):
                     if opp_store.add(s.get("user_id"), opp, pour=pour):
                         n += 1
             except Exception as e:
@@ -14136,7 +14160,7 @@ async def score(_auth: bool = Depends(verify_api_key)):
 @surveillance.suivie("notify")
 async def notify(_auth: bool = Depends(verify_api_key)):
     jour = datetime.now(timezone.utc).date()
-    notified = rappels = attendent = 0
+    notified = rappels = attendent = sans_offre = 0
     for s in session_manager.list_active():               # tout le monde : le plafond de 50 en oubliait
         uid, n = s.get("user_id"), _get_notif(s)
         if not s.get("chat_id") or not _accepte_offres(s):
@@ -14144,8 +14168,10 @@ async def notify(_auth: bool = Depends(verify_api_key)):
         if n["freq"] == "hebdo" and jour.weekday() != JOURS.get(n["jour"], 0):
             continue  # digest hebdomadaire : seulement le jour choisi
         try:
+            if _suivre_ses_criteres(s):              # `s` pour cette tournée, la session fraîche pour la suite
+                await _maj_session(uid, _suivre_ses_criteres)
             if not _fenetre_ouverte(s):
-                if opp_store.pending(uid, 60):
+                if opp_store.pending(uid, 60) or _semaine_sans_offre(s):
                     attendent += 1
                     await _attendre_le_retour(s)
                 continue
@@ -14156,6 +14182,11 @@ async def notify(_auth: bool = Depends(verify_api_key)):
             if msg:
                 await _maj_session(uid, lambda x, m=msg, o=offres: _offres_envoyees(x, m, o))
             notified += bool(msg)
+            if not msg and _semaine_sans_offre(s) and not _occupe(s):
+                texte, propose = await _rien_cette_semaine(s)
+                if await _pousser(s, texte):
+                    await _maj_session(uid, lambda x, t=texte, p=propose: _semaine_dite(x, t, p))
+                    sans_offre += 1
         except Exception as e:                            # un profil abîmé ne prive pas les suivants
             logger.warning(f"[notify] {uid}: {e}")
     for cid, uid, palier, texte in _rappels_dus(jour):
@@ -14170,8 +14201,100 @@ async def notify(_auth: bool = Depends(verify_api_key)):
     if (GRAPH_FIN - jour).days < 60 and cache.prendre("_graph_fin", ttl=30 * 86400):
         await _alert_admin(f"⚠️ L'API de Meta utilisée par WhatsApp et Messenger s'arrête le {GRAPH_FIN:%d/%m/%Y}. "
                            "Change la version dans `api/channels.py`.")
-    logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent}")
-    return {"ok": True, "users_notifies": notified, "rappels_deadline": rappels, "attendent_leur_retour": attendent}
+    logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent} sans_offre={sans_offre}")
+    return {"ok": True, "users_notifies": notified, "sans_offre": sans_offre, "rappels_deadline": rappels, "attendent_leur_retour": attendent}
+
+
+# ── Une semaine sans offre (v4.92.1, décision du Propriétaire du 27/12/2026) ─────────────────
+def _suivre_ses_criteres(s: dict) -> bool:
+    """Des critères neufs ? La semaine repart de zéro : une recherche d'hier ne permet pas de dire « cette semaine »."""
+    pour = rc.empreinte(s.get("profil") or {})
+    if (s.get("sans_offre") or {}).get("pour") == pour:
+        return False
+    s["sans_offre"] = {"pour": pour, "depuis": datetime.now(timezone.utc).isoformat()}
+    return True
+
+
+def _semaine_sans_offre(s: dict) -> bool:
+    """Sept matins de recherche sur ces critères, et aucune offre montrée ? Trois messages sans réponse, et on se tait :
+    la règle de toutes nos relances."""
+    if not s.get("onboarding_complete") or not _faits_du_profil(s)["domaine"]:
+        return False                                      # sans métier, « rien ne correspond » ne voudrait rien dire
+    ici, e = datetime.now(timezone.utc), s.get("sans_offre") or {}
+    # Une demi-journée de marge : le cron ne passe jamais deux fois à la même seconde.
+    if max(e.get("depuis") or "9", s.get("offres_le") or "") > (ici - timedelta(days=6, hours=12)).isoformat():
+        return False
+    if (surveillance.etat("collect").get("reussie") or "") < (ici - timedelta(days=2)).isoformat():
+        return False                                      # collecte en panne : « j'ai cherché » serait faux
+    if (s.get("relance_sent") or "") > (ici - timedelta(days=2)).isoformat():
+        return False                                      # pas deux messages de nous dans les mêmes jours
+    return _relance_cap(s, "sans_offre_le", "sans_offre_sans_reponse")[0]
+
+
+async def _elargir(s: dict) -> tuple[dict, list]:
+    """Les critères un peu plus larges qui donnent vraiment quelque chose, et ce qu'ils donnent. On essaie avant de
+    proposer : « j'élargis au Togo ? » pour n'y rien trouver ferait perdre une semaine de plus."""
+    profil = s.get("profil") or {}
+    prefs, e = profil.get("preferences") or {}, s.get("sans_offre") or {}
+    vises = so.zone_visee(str(prefs.get("pays_cibles") or ""))
+    if not vises:
+        return {}, []
+    bourse = _faits_du_profil(s)["objectif"] in ("bourse", "étudier")
+    for zone in ["partout"] if bourse else so.autour(vises):
+        large = {**prefs, "pays_cibles": zone if bourse else ", ".join(so.nom_pays(x) for x in sorted(zone))}
+        par_pays: dict = {}
+        for o in await _choisir_ses_offres(s, {**profil, "preferences": large}):
+            if o["pays"] or bourse:
+                par_pays.setdefault("partout" if bourse else o["pays"], []).append(o["titre"])
+        neufs = {x: v for x, v in par_pays.items() if x not in (e.get("proposes") or [])}
+        if neufs:
+            ou = max(neufs, key=lambda x: len(neufs[x]))
+            cibles = ou if bourse else ", ".join([*(so.nom_pays(x) for x in sorted(vises)), ou])
+            return {"pays_cibles": cibles, "ou": ou}, neufs[ou]
+    return {}, []
+
+
+async def _rien_cette_semaine(s: dict) -> tuple[str, dict]:
+    """Le message, et la question qu'il pose. Le profil ne change qu'après un « oui »."""
+    neuf, titres = await _elargir(s)
+    msg = ("🔎 *Rien de nouveau pour toi cette semaine*\n"
+           f"Je cherche chaque matin\u00a0: {_vise_en_bref(s)}. Aucune nouvelle offre n'y correspond.")
+    if not neuf:
+        msg += "\n\nJe continue. Si tu veux, change un point\u00a0: un autre métier, un autre pays."
+        return msg + "\n\n_/stop pour ne plus recevoir ces messages._", {}
+    ou = neuf.pop("ou")
+    question = f"📌 *J'élargis {'à tous les pays' if ou == 'partout' else so.dans_pays(so.iso_du_nom(ou))}\u00a0?*"
+    msg += (f"\n\n{question}\nEn ce moment, j'y vois\u00a0:\n" + "\n".join(f"• {_md_clean(x)[:70]}" for x in dict.fromkeys(titres[:3]))
+            + "\n\nRéponds *oui* ou *non*, ou dis-moi quoi changer\u00a0: un autre métier, un autre pays."
+            + "\n\n_/stop pour ne plus recevoir ces messages._")
+    return msg, {"prefs": neuf, "question": question[:60], "ou": ou, "montrer": True}
+
+
+def _semaine_dite(s: dict, msg: str, propose: dict) -> None:
+    ici, e = datetime.now(timezone.utc), s.get("sans_offre") or {}
+    ou = [propose.pop("ou")] if propose.get("ou") else []
+    s["sans_offre"] = {**e, "depuis": ici.isoformat(), "proposes": [*(e.get("proposes") or []), *ou][-12:]}
+    _noter_relance(s, "sans_offre_le", "sans_offre_sans_reponse", ici)
+    s.pop("profil_propose", None)
+    if propose:
+        s["profil_propose"] = propose
+    _push(s, "assistant", msg)
+    _ouvrir_reprise(s, _faits_du_profil(s), msg, "matin")
+
+
+async def _montrer_tout_de_suite(session: dict) -> str:
+    """Elle vient de dire oui à des offres qu'on a vues : elle les reçoit maintenant, pas demain."""
+    profil = session.get("profil") or {}
+    try:
+        for opp in await _choisir_ses_offres(session, profil):
+            opp_store.add(session.get("user_id"), opp, pour=rc.empreinte(profil))
+    except Exception as e:                                # son « oui » est noté, les offres viendront demain matin
+        logger.error(f"[sans_offre] {e}")
+        return ""
+    texte, ids, offres = _digest(session, datetime.now(timezone.utc).date())
+    opp_store.mark_notified(ids)
+    _attach_feedback(session, offres)
+    return texte
 
 
 async def _attendre_le_retour(s: dict) -> None:

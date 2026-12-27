@@ -2,6 +2,26 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.92.1 — Une semaine sans offre, et le bot le dit
+
+Depuis la v4.91.1, on n'envoie plus que ce qui correspond. Le revers : un infirmier au Bénin pouvait ne rien recevoir et croire que
+le bot l'avait oublié. Décision du Propriétaire (27/12/2026) : le dire.
+
+Au bout de sept jours sans une seule offre, la personne reçoit : « Rien de nouveau pour toi cette semaine. Je cherche chaque matin :
+emploi · infirmier · Bénin. » Le bot essaie alors plus large, du plus proche au plus lointain (UEMOA ou CEMAC, CEDEAO, continent ; tous
+les pays pour une bourse). S'il trouve, il montre les titres et demande « J'élargis au Niger ? ». S'il ne trouve pas, il le dit aussi.
+- **Le profil ne change qu'après un « oui »**, et les offres arrivent aussitôt. Un pays refusé n'est pas reproposé.
+- **Une fois par semaine au plus, trois fois sans réponse au plus.** Jamais après /stop, jamais dans les deux jours d'une relance, jamais
+  si la collecte est en panne : « j'ai cherché » serait faux.
+- **WhatsApp** : Meta interdit d'écrire après 24 heures. Le message attend que la personne revienne, et s'efface si le bot vient de lui
+  poser une question.
+
+Essayé sur 24 profils et les 6 079 annonces d'un relevé réel : sept n'avaient rien. Pour quatre d'entre eux, il y avait quelque chose un
+peu plus loin ; parfois une seule annonce, parfois en anglais. Le titre est affiché pour que la personne juge.
+
+**Des tests qui auraient bloqué toute correction le 2 mars.** En avançant l'horloge, douze tests tombaient le lendemain de la fin du
+lancement, et deux autres sept jours après leur écriture. Ils ont maintenant un jour fixe.
+
 ## v4.92 — Une panne se voit en six minutes, et un fichier piégé n'atteint rien
 
 **La surveillance extérieure tient enfin son horaire.** GitHub devait regarder le bot quatre fois par heure. Relevé le 27/12 : cinq
@@ -21,6 +41,9 @@ n'arrête plus que lui-même. Coût mesuré : 0,4 seconde par fichier.
 
 **Un déploiement raté revient en arrière tout seul.** Si la nouvelle version ne démarre pas, `deploy.sh` montre ses journaux et relance
 la précédente. La CI joue maintenant la mise à jour entière : la version de `main`, celle-ci par-dessus, puis une version cassée exprès.
+
+**Trouvé par cette répétition** : selon la version de Docker, l'image d'avant disparaît dès que la nouvelle prend son nom, et il n'y a
+plus où revenir. Elle garde désormais son propre nom, et `deploy.sh` vérifie qu'elle répond de nouveau avant de le dire.
 
 **Trouvé en l'essayant dans un vrai conteneur** : `/fusionner` ne retrouvait plus ses fichiers, rangés sous un chemin relatif. Corrigé
 avant publication, avec son test.

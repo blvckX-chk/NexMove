@@ -262,6 +262,7 @@ _REGIONS = {
     "amerique": {i for i, p in PAYS.items() if p["continent"] == "AM"},
     "cedeao": {"bj", "cv", "ci", "gm", "gh", "gn", "gw", "lr", "ng", "sn", "sl", "tg"},
     "uemoa": {"bj", "bf", "ci", "gw", "ml", "ne", "sn", "tg"},
+    "cemac": {"cm", "cf", "cg", "ga", "gq", "td"},
 }
 
 
@@ -428,6 +429,11 @@ def zone_visee(texte: str) -> set:
         if any(sens == "vise" for _, sens in lieux_lus(re.compile(rf"(?<![a-z]){region}"), t)):
             out |= isos
     return out
+
+
+def autour(pays: set) -> list:
+    """Les régions qui contiennent un de ces pays, sans eux, de la plus proche à la plus large : UEMOA, CEDEAO, Afrique."""
+    return [r - pays for r in sorted((r for r in _REGIONS.values() if r & pays), key=len) if r - pays]
 
 
 _NATIONALITES = {}

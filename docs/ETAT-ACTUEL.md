@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.92** · 27 décembre 2026
+> **Statut : À JOUR** · version applicative **v4.92.1** · 27 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,8 +47,8 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **3368**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 91, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **3387**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 92, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -64,6 +64,7 @@ API      api-nexmove.blvckunlimited.space
 | Vérifier la source ONG filtrée par pays | `python3 -m pytest tests/test_reliefweb.py -q` (v4.62), et en production le champ `reliefweb_configured` de `/api/admin/health`. L'API v2 de ReliefWeb exige un **appname approuvé**, obtenu le 21/12/2026 ; il vit dans `RELIEFWEB_APPNAME` du `.env` **du serveur**, jamais dans le dépôt (le dépôt est public). Sans lui, `fetch_reliefweb()` n'émet **aucun appel** — on ne frappe pas leur API sans être identifié. Pourquoi l'API et pas le flux RSS déjà au catalogue : mesuré le 21/12/2026, le flux sert 20 entrées **mondiales** et **zéro mention du Bénin** ; l'API filtre par pays et rend **62 offres ouvertes** sur les 12 pays configurés. Un seul appel couvre toute la région, et le filtre `type.name == "Job"` écarte les appels d'offres, que ReliefWeb range dans le même endpoint. |
 | Vérifier que les offres du matin correspondent, et qu'une plainte est entendue | `python3 -m pytest tests/test_offres_du_matin.py -q` (v4.91.1). Le métier vient de `recherche.metier_et_atouts` : ce que la personne a dit, sinon son dernier poste et ses études, jamais ses compétences. L'envoi du matin ne sort ni du métier ni des pays visés (`voisins=False`, `_garde` dans `collect`). Les phrases de mécontentement sont dans `accueil._REFUS` (les offres) et `routage._REPROCHE` (le bot) |
 | Vérifier que le profil ne change pas sans accord | `python3 -m pytest tests/test_accord_profil.py -q` (v4.91.2). Une recherche ne modifie jamais ce que la personne vise : `_demander_avant_de_changer` pose la question, `_ai_accord_profil` écrit après un « oui ». Toute nouvelle recherche en texte libre passe par `_chercher_puis_demander` |
+| Vérifier ce que reçoit quelqu'un sans offre | `python3 -m pytest tests/test_semaine_sans_offre.py -q` (v4.92.1). Après sept jours vides, `_rien_cette_semaine` le dit et propose un pays où il a vu quelque chose. Le nombre de messages partis est dans le journal de `/api/notify` (`sans_offre=`). |
 | Envoyer les vœux | Rien à lancer : le matin d'une fête (Noël, Nouvel An), le bot montre à l'administrateur son propre message, ce qui change pour les autres, le nombre de destinataires et un bouton. Rien ne part sans ce clic. `/voeux` montre la même chose à la demande, ou les prochains vœux. WhatsApp d'abord, pour qui a écrit depuis moins de 24 h (règle de Meta), puis Telegram ; comptes actifs depuis 30 jours, une fois par personne. `/voeux` plus tard reprend ceux qui ont écrit entre-temps. Chacun reçoit le sien : son prénom s'il est sûr, ce qu'il cherche, jamais sa religion supposée. Ajouter une fête : `api/voeux.py` |
 | Écrire à quelqu'un qui n'a pas écrit depuis 24 h (WhatsApp, Messenger) | Rien à faire : offres, rappels, annonces et `/repondre` attendent, puis partent quand la personne réécrit (v4.81). `/api/notify` dit combien attendent : `attendent_leur_retour`. Tout nouvel envoi automatique passe par `_pousser` ou `_faire_savoir` ; un test le vérifie. |
 | Compter les réponses WhatsApp | `/stats` : réponses remises dans le mois, sur les 1 000 que Meta offre (v4.80). Alerte à 800, puis quand le quota est épuisé. Le chiffre qui fait foi est chez Meta : Business Suite, Plus d'options, Gestionnaire WhatsApp, Statistiques |
