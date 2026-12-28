@@ -766,6 +766,20 @@ ORGANISMES = [
 ]
 
 
+# Où déposer un projet, soumis par le Propriétaire et vérifié le 28/12/2026. On y ENVOIE la personne, on n'y lit rien : les conditions de
+# VC4A et de Hub Africa interdisent la copie automatique, fundsforngos refuse nos lectures, et les autres publient surtout leurs
+# actualités. Hors d'ORGANISMES : ce ne sont pas tous des sites officiels, et leurs adresses ne doivent pas passer pour telles.
+FINANCEMENTS = [
+    {"titre": "VC4A, programmes pour entreprises", "url": "https://vc4a.com/programs/", "pour": "entreprise"},
+    {"titre": "Hub Africa, fonds et subventions", "url": "https://hub.africa/browse?category=opportunities&type=startup-funding", "pour": "entreprise"},
+    {"titre": "Africa Enterprise Challenge Fund, appels", "url": "https://www.aecfafrica.org/approach/competitions/", "pour": "entreprise"},
+    {"titre": "Portail des partenaires de l'ONU, appels aux ONG", "url": "https://www.unpartnerportal.org/cfei/open", "pour": "association"},
+    {"titre": "Union européenne, appels à projets",
+     "url": "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/calls-for-proposals", "pour": "association"},
+    {"titre": "Funds for NGOs (en anglais)", "url": "https://www.fundsforngos.org/", "pour": "association"},
+]
+
+
 def portails(iso: str, besoin: str = "") -> list:
     """Portails d'État vérifiés de ce pays, ceux du besoin demandé d'abord."""
     tous = PORTAILS.get(iso, [])

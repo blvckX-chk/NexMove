@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.1"
+VERSION = "4.99.2"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -880,24 +880,30 @@ def _rapport_testeurs(jours: int = 7) -> str:
     d'autre ne peut les lire. Le propriétaire reçoit le fichier, le transmet à qui corrige,
     et les lignes « sans route » sont déjà au format du jeu d'évaluation — zéro recopie.
     """
-    depuis = (datetime.now(timezone.utc) - timedelta(days=max(1, jours))).isoformat()
+    premier = datetime.now(timezone.utc).date() - timedelta(days=max(1, jours))      # des jours entiers : les compteurs sont par jour
+    depuis = premier.isoformat()
     d = f"{jours} jour" + ("s" if jours > 1 else "")
     out = [f"# NexMove · rapport terrain ({d})",
            f"_Généré le {datetime.now(timezone.utc).strftime('%d/%m/%Y à %H:%M UTC')} · v{VERSION}_", ""]
 
     # 1. Compréhension
-    vu = _routage_totaux()
+    vu, debut = _routage_depuis(premier)
     compris = max(0, vu["vu"] - vu["sans_route"])
     out.append("## 1. Compréhension du langage naturel")
+    if debut and debut > premier:
+        out.append(f"_Compté jour par jour depuis le {debut:%d/%m/%Y} seulement : la période n'est pas complète._")
     if vu["vu"]:
         out.append(f"- **{compris}/{vu['vu']}** messages libres compris (**{compris / vu['vu']:.0%}**)")
         out.append(f"- {vu['sans_route']} sans route · {vu['acquit']} bonjour/merci écartés")
     else:
-        out.append("- Aucun message libre reçu sur la période.")
+        out.append("- Aucun message libre compté sur la période.")
+    if (tout := _routage_totaux())["vu"]:
+        ok = max(0, tout["vu"] - tout["sans_route"])
+        out.append(f"- Depuis le premier jour : {ok}/{tout['vu']} ({ok / tout['vu']:.0%})")
     out.append("")
 
     # 2. Ce qui n'a pas été compris, au format du jeu d'évaluation
-    misses = [m for m in _misses_recent(60) if str(m.get("ts", "")) >= depuis]
+    misses = [m for m in _misses_recent(1000) if str(m.get("ts", "")) >= depuis]
     out.append("## 2. Messages sans route")
     if not misses:
         out.append("_Aucun._")
@@ -911,6 +917,8 @@ def _rapport_testeurs(jours: int = 7) -> str:
         for m in misses[:40]:
             raison = _donnee_personnelle(str(m.get("text", "")))
             (ecartes if raison else collables).append((m, raison))
+        if vu["sans_route"] > len(misses):
+            out.append("_Une phrase répétée compte à chaque fois dans le taux, mais n'est écrite qu'une fois ici._")
         out.append(f"{len(collables)} message(s) sur {len(misses)}. "
                    "**À coller dans `tests/jeu_routage.jsonl`**, "
                    "en remplissant `attendu` (`[]` si le conseiller doit répondre lui-même) :")
@@ -1450,13 +1458,30 @@ def _note_routage(quoi: str) -> None:
         return
     _ROUTAGE_VU[quoi] += 1
     try:
+        jour = datetime.now(timezone.utc).date()
         opp_store.bump_counter("routage_" + quoi)
+        opp_store.bump_counter(f"routage_{quoi}:{jour}")
+        opp_store.poser_compteur("routage_jours_depuis", jour.toordinal())
     except Exception as e:
         logger.warning(f"[routage] compteur non enregistré : {e}")
 
 
+def _routage_depuis(premier: date) -> tuple:
+    """(totaux depuis ce jour, premier jour réellement compté). Le rapport « 7 jours » du 27/12/2026 affichait le total
+    depuis le premier jour : 10 messages sans route annoncés, 4 montrés."""
+    try:
+        c = opp_store.get_counters()
+    except Exception as e:
+        logger.warning(f"[routage] lecture compteurs : {e}")
+        c = {}
+    tot = {k: sum(n for nom, n in c.items() if nom.startswith(f"routage_{k}:") and nom.split(":")[1] >= premier.isoformat())
+           for k in _ROUTAGE_VU}
+    debut = c.get("routage_jours_depuis")
+    return tot, max(premier, date.fromordinal(debut)) if debut else None
+
+
 def _routage_totaux() -> dict:
-    """Totaux persistants, avec repli sur la mémoire du worker courant."""
+    """Totaux depuis le premier jour, avec repli sur la mémoire du worker courant."""
     try:
         c = opp_store.get_counters()
         tot = {k: int(c.get("routage_" + k, 0)) for k in _ROUTAGE_VU}
@@ -4962,7 +4987,44 @@ def _orient_memo_text(session: dict) -> str:
         lignes.append(f"- Objectif déclaré : {prefs['objectif']}")
     if prefs.get("pays_cibles"):
         lignes.append(f"- Pays visés : {prefs['pays_cibles']}")
+    if dit := _dit_a_laccueil(session):
+        lignes.append(f"- Dit à l'accueil : {accueil.resume(dit)}")
     return "\n".join(lignes)
+
+
+def _dit_a_laccueil(session: dict) -> dict:
+    """Ce qu'elle a dit d'elle avant l'inscription ; rien quand elle parlait d'un proche."""
+    dits = (session.get("accueil") or {}).get("dits") or {}
+    return {} if session.get("onboarding_complete") or dits.get("tiers") else dits
+
+
+_IA_MUETTE = "⏳ Mon modèle d'analyse ne répond"
+
+
+def _orientation_sans_ia(session: dict, question: str) -> str:
+    """Quand aucun modèle ne répond : redire ce qu'on sait, et proposer ce qui marche sans lui.
+
+    Une étudiante en santé publique, année dite, domaine dit, s'entendait redemander trois fois « dis-moi où tu en es »
+    (conversation du 21/12/2026 rejouée sans modèle)."""
+    memo, dits = _orient_memo(session), _dit_a_laccueil(session)
+    sujet = accueil._domaine(question, ori._fold(question)) or dits.get("domaine") or ""
+    ou = accueil._SITUATION_DITE.get(dits.get("situation") or "", "") or re.sub(r"\s*\(.*", "", str(memo.get("niveau") or ""))
+    test = "/testorientation : 6 questions, 2 minutes" if not memo.get("riasec") else ""
+    if not (sujet or ou):
+        return ("Je veux bien t'aider à y voir clair 🙂 Dis-moi où tu en es (classe, diplôme ou métier actuel) "
+                "et ce qui t'attire, même vaguement. Tu peux aussi faire le /testorientation (6 questions, 2 min · « long » pour 12).")
+    su = _md_clean(" · ".join(x for x in (ou, sujet) if x))[:90]
+    avant = next((str(h.get("content") or "") for h in reversed(session.get("historique") or []) if h.get("role") == "assistant"), "")
+    if avant.startswith(_IA_MUETTE):
+        return (f"{_IA_MUETTE} toujours pas. J'ai noté : *{su}*.\n\nRéécris-moi dans quelques minutes : je reprendrai avec ce que tu m'as "
+                "déjà dit.")
+    en_etudes = dits.get("situation") in ("lycee", "bachelier", "etudiant", "diplome") or "tudiant" in ou or not ou
+    pistes = [p for p in (f"« bourse {_md_clean(sujet)[:40]} » : je lis les annonces de mes sources" if sujet and en_etudes else "", test) if p]
+    return (f"{_IA_MUETTE} pas en ce moment. Je ne peux donc pas te répondre en détail, et je préfère ne rien inventer.\n\n"
+            f"J'ai bien noté : *{su}*. Tu n'auras pas à le répéter.\n\n"
+            + ("Ce qui marche sans lui :\n" + "\n".join("• " + p for p in pistes) + "\n\n" if pistes else "")
+            + "Repose-moi ta question dans quelques minutes.")
+
 
 def _orient_merge(session: dict, upd) -> None:
     """Fusionne ce que l'IA a relevé (UNIQUEMENT ce que la personne a dit) dans la mémoire d'orientation."""
@@ -5010,8 +5072,7 @@ async def _orientation_reply(session: dict, question: str) -> str:
     if not rep or _looks_truncated(rep):
         rep = await _gen_text(CONSEILLER_PERSONA + ORIENT_METHOD, user, max_tokens=700, temperature=0.4, tier="smart") or rep
     _orient_touch(session)
-    rep = rep or ("Je veux bien t'aider à y voir clair 🙂 Dis-moi où tu en es (classe, diplôme ou métier actuel) "
-                  "et ce qui t'attire, même vaguement. Tu peux aussi faire le /testorientation (6 questions, 2 min · « long » pour 12).")
+    rep = rep or _orientation_sans_ia(session, question)
     return rep + _orient_jeune_note(session)
 
 # Public scolaire assumé (v4.00) : NexMove conseille aussi des collégiens. La politique de
@@ -9694,7 +9755,7 @@ async def _cmd_rates(session: dict, t: str, low: str, now: str) -> Optional[tupl
     rows = _misses_recent(25)
     _vu = _routage_totaux()
     _routes = max(0, _vu["vu"] - _vu["sans_route"])
-    _taux = (f"📊 *{_routes}/{_vu['vu']}* messages libres compris (*{_routes / _vu['vu']:.0%}*) "
+    _taux = (f"📊 *{_routes}/{_vu['vu']}* messages libres compris (*{_routes / _vu['vu']:.0%}*) depuis le premier jour "
              f"· {_vu['acquit']} bonjour/merci mis de côté.\n"
              if _vu["vu"] else
              "📊 *Aucun message libre reçu pour l'instant.*\n"
@@ -9725,7 +9786,7 @@ async def _cmd_rates(session: dict, t: str, low: str, now: str) -> Optional[tupl
     # au lieu de comparer à un total qui traîne depuis des semaines.
     if low.split()[1:2] in (["reset"], ["zero"], ["raz"]):
         try:
-            opp_store.reset_counters(["routage_vu", "routage_sans_route", "routage_acquit"])
+            opp_store.reset_counters([n for n in opp_store.get_counters() if n.startswith("routage_")])
             _ROUTAGE_VU.update({"vu": 0, "sans_route": 0, "acquit": 0})
             msg = ("🔄 *Compteurs de routage remis à zéro.*\n"
                    "Le journal des messages sans route est conservé : c'est lui qui alimente "
@@ -14490,11 +14551,12 @@ async def rapport_terrain(jours: int = 7, _auth: bool = Depends(verify_api_key))
     if not (ADMIN_CHAT_ID and TELEGRAM_TOKEN):
         return {"ok": False, "raison": "admin Telegram non configuré"}
     try:
-        vu = _routage_totaux()
-        misses = _misses_recent(60)
+        premier = datetime.now(timezone.utc).date() - timedelta(days=jours)
+        vu, _ = _routage_depuis(premier)
+        misses = [m for m in _misses_recent(1000) if str(m.get("ts", "")) >= premier.isoformat()]
         try:
-            retours = [r for r in opp_store.list_contacts(60)
-                       if str(r[3] or "").startswith(("[RETOUR-", "[BUG]", "[AVIS]"))]
+            retours = [r for r in opp_store.list_contacts(120) if str(r[5] or "") >= premier.isoformat()
+                       and str(r[3] or "").startswith(("[RETOUR-", "[BUG]", "[AVIS]"))]
         except Exception:
             retours = []
         if not (vu["vu"] or misses or retours):

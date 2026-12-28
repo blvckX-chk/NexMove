@@ -2,6 +2,25 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.2 — Un rapport qui compte sa semaine, et une orientation qui se souvient
+
+Le rapport terrain du 27/12/2026 annonçait « 7 jours » et 10 messages sans route, puis n'en montrait que 4.
+
+- **Le taux portait sur tout l'historique.** Les messages sont maintenant comptés jour par jour. Le rapport donne le taux de sa période, puis celui
+  depuis le premier jour. Les journées d'avant cette version n'existent pas : le rapport dit depuis quand il compte.
+- **Une semaine sans rien n'envoie plus de rapport** : l'ancien contrôle regardait aussi tout l'historique. Et la limite de 60 messages est levée.
+- **L'orientation sans modèle d'IA ne redemande plus ce qui a été dit.** Rejouée sans modèle, l'étudiante en santé publique s'entendait demander trois
+  fois où elle en était. Le bot redit ce qu'il sait, avoue que son modèle ne répond pas, et propose ce qui marche sans lui. Quand le modèle répond, il
+  reçoit aussi ce qui a été dit à l'accueil.
+- **Financer un projet** : six sites où déposer un dossier, selon qu'on porte une entreprise ou une association. Le bot dit qu'il ne les lit pas.
+
+**Les dix sites proposés par le Propriétaire, vérifiés le 28/12/2026.** Déjà lus : Opportunity Desk (par rubriques), Opportunities for Africans et Terra
+Viva Grants. Greatyop reste dans la recherche web : son flux ne sert que cinq bourses chinoises. Donnés en lien seulement : VC4A et Hub Africa, dont les
+conditions interdisent la copie automatique ; Funds for NGOs, qui refuse nos lectures et publie des modèles de dossier ; l'AECF, dont le flux
+ne sert que des actualités ; le portail des partenaires de l'ONU et celui de l'Union européenne, réservés pour l'essentiel aux organisations.
+
+25 défauts remis exprès : 23 vus au premier passage, tous après ajout de tests.
+
 ## v4.99.1 — La question des actualités revient, sur tous les canaux
 
 `/diffuser` ne part qu'à ceux qui ont accepté. La question n'était posée qu'une fois, à qui écrivait encore.

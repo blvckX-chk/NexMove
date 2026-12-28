@@ -624,7 +624,8 @@ _TYPES_PAR_BESOIN = {
 }
 # « Un financement pour mon commerce » rendait une bourse d'école et un poste de directeur financier (27/12/2026).
 _PROJET = re.compile(r"\bfinancement\s+projet\b|\b(?:subvention|incubateur|accelerateur)|\b(?:financement|financer|fonds|argent|pret)\b.{0,20}\b(?:mon|ma|mes|notre|un|une|d')\s*"
-                     r"(?:petite?\s+)?(?:commerce|entreprise|projet|activite|boutique|business|start-?up|elevage|ferme|atelier|restaurant|magasin|pme|societe)\b")
+                     r"(?:petite?\s+)?(?:commerce|entreprise|projet|activite|boutique|business|start-?up|elevage|ferme|atelier|restaurant|magasin|pme|societe|association|ong|cooperative|asso)\b")
+_ASSOCIATION = re.compile(r"\b(?:associations?|asso|ongs?|cooperatives?|projet\s+(?:social|communautaire)|humanitaire)\b")
 # Prix, concours et accélérateurs arrivent rangés en « bourse » ou en « formation » : pour qui monte une entreprise, c'est le titre qui tranche.
 _ENTREPRENDRE = re.compile(r"\b(?:start-?ups?|entrepreneur\w*|incuba\w+|accelerat\w+|pme|smes?|ventures?|business\s+plan|innovat\w+|(?:seed|impact)\s+fund\w*|elumelu)\b")
 _DE_L_ARGENT = re.compile(r"\b(?:prizes?|prix|grants?|funding|seed|accelerat\w+|incubat\w+|concours|awards?|competition|challenge)\b|[$€£]|\bwin\b")
@@ -1059,8 +1060,17 @@ def du_bon_type(offres: list, dem: Demande) -> list:
     return [o for o in offres if _du_type_voulu(dem, o.get("type"))] or offres
 
 
+def _ou_deposer(dem: Demande) -> list:
+    """Les sites où déposer un projet, selon qu'on porte une entreprise ou une association."""
+    pour = "association" if _ASSOCIATION.search(so.plie(dem.cible)) else "entreprise"
+    return [f for f in so.FINANCEMENTS if f["pour"] == pour]
+
+
 def portails_de_secours(dem: Demande) -> list:
     """Rien d'ouvert : les vrais portails du pays, plutôt qu'une opportunité inventée."""
+    if dem.type_mot == "financement":
+        return [dict(_portail(f, "financement"), confiance="", raison="Les appels y sont affichés avec leurs conditions.")
+                for f in _ou_deposer(dem)]
     dit = so.plie(f"{dem.domaine} {dem.cible} {' '.join(dem.themes)}")
     bourse = dem.type_voulu == "bourse" or (dem.type_voulu != "emploi" and re.search(
         r"bourse|etude|master|licence|doctorat|formation|universit|scholarship|fellowship|campus", dit) is not None)
@@ -1163,6 +1173,9 @@ def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "")
               for p in so.portails(i, dem.besoin)[:1]]
     if etat != "portails" and portes:
         msg += "🏛️ *Portail officiel :*\n" + "\n".join(f"   {_md_clean(p['titre'])} · {lien(p['url'], True)}" for p in portes) + "\n\n"
+    if etat != "portails" and dem.type_mot == "financement":
+        msg += ("🚪 *À parcourir toi-même, je ne lis pas ces sites :*\n"
+                + "\n".join(f"   {f['titre']} · {lien(f['url'], True)}" for f in _ou_deposer(dem)) + "\n\n")
     # Une fois, en bas : répété à chaque ligne, l'avertissement deviendrait invisible.
     signaux = sorted({x for o in offres for x in signaux_arnaque_offre(o)})
     if signaux:
@@ -1175,6 +1188,6 @@ def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "")
     if not dem.local and not dem.vises_large and not dem.a_distance and not dem.tiers:
         msg += ("🌍 _Dis-moi dans quel pays tu vis et ta nationalité : je trierai ce qui est près de toi et ce qui t'est "
                 "vraiment ouvert._\n")
-    msg += ("✅ _Portails officiels réels, aucune opportunité inventée. Colle-moi le lien d'une annonce et je l'analyse._"
+    msg += (f"✅ _{'Sites' if dem.type_mot == 'financement' else 'Portails officiels'} réels, aucune opportunité inventée. Colle-moi le lien d'une annonce et je l'analyse._"
             if etat == "portails" else "🌐 _Sources réelles · vérifie les conditions et la date limite sur chaque lien._")
     return msg, rien
