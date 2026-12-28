@@ -228,6 +228,12 @@ def test_messenger_lit_aussi_les_photos(genre, nom):
     assert texte is None and doc == {"url": "https://a.test/x", "filename": nom, "caption": ""}
 
 
-def test_un_vocal_messenger_recoit_une_reponse():
+def test_un_vocal_messenger_est_un_vocal():
     piece = {"type": "audio", "payload": {"url": "https://a.test/x"}}
+    texte, _, doc = main._extract_incoming("messenger", {"message": {"attachments": [piece]}})
+    assert texte is None and doc == {"url": "https://a.test/x", "voice": True}
+
+
+def test_une_video_messenger_recoit_une_reponse():
+    piece = {"type": "video", "payload": {"url": "https://a.test/x"}}
     assert main._extract_incoming("messenger", {"message": {"attachments": [piece]}})[0] == "__wa_unsupported__"

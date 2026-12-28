@@ -66,7 +66,7 @@ def main() -> int:
         cibles = [(i, u) for i, u in so.PORTAILS_NON_LUS.items()]
     else:
         cibles = [(i, p["url"]) for i, ps in so.PORTAILS.items() for p in ps]
-        cibles += [("org", o["url"]) for o in so.ORGANISMES]
+        cibles += [("org", o["url"]) for o in so.ORGANISMES + so.FINANCEMENTS]
     with ThreadPoolExecutor(16) as ex:
         res = list(ex.map(lambda c: dict(sonde(c[1]), pays=c[0]), cibles))
     if "--json" in sys.argv:

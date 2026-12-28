@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # nex-cron.sh — appelle un endpoint cron de l'API NexMove en LOCAL (clé lue depuis .env).
-# Usage : nex-cron.sh <collect|notify|relances|nudge|rappel-testeurs|banniere|rapport|sauvegarde>
+# Usage : nex-cron.sh <collect|notify|relances|accords|nudge|rappel-testeurs|banniere|rapport|sauvegarde>
 # L'API écoute sur 127.0.0.1:8000 (pas besoin du tunnel pour les tâches internes).
 #
 # Le crontab complet (crontab -e). Garde tes heures si une ligne y est déjà ; une seule ligne par tâche.
@@ -9,6 +9,7 @@
 #   10 5 * * *    /root/infra/nexmove-src/scripts/nex-cron.sh collect          # collecte des offres
 #   30 6 * * *    /root/infra/nexmove-src/scripts/nex-cron.sh notify           # offres du jour et rappels de date limite
 #   20 16 * * *   /root/infra/nexmove-src/scripts/nex-cron.sh relances         # personnes devenues silencieuses
+#   25 7-19/3 * * * /root/infra/nexmove-src/scripts/nex-cron.sh accords        # « veux-tu nos actualités ? », avant que WhatsApp ne ferme
 #   40 9 * * *    /root/infra/nexmove-src/scripts/nex-cron.sh nudge            # recruteurs dont l'offre attend des crédits
 #   15 17 * * 2,5 /root/infra/nexmove-src/scripts/nex-cron.sh rappel-testeurs  # mardi et vendredi
 #   40 6 * * 1,4  /root/infra/nexmove-src/scripts/nex-cron.sh banniere         # file de bannières (lundi, jeudi)
@@ -24,13 +25,13 @@ PORT="${API_PORT:-8000}"
 EP="${1:-}"
 QS=""
 case "$EP" in
-  collect|notify|relances|nudge|rappel-testeurs) ;;
+  collect|notify|relances|accords|nudge|rappel-testeurs) ;;
   sauvegarde)     exec "$(dirname "$0")/backup.sh" ;;
   # Le compte rendu de backup.sh, pas la sauvegarde elle-même : c'est lui qui l'envoie.
   compte-rendu)   EP="sauvegarde"; QS="?${2:-}" ;;
   banniere)       EP="banniere/refresh" ;;
   rapport|rapport-hebdo) EP="rapport"; QS="?jours=7" ;;
-  *) echo "usage: $0 <collect|notify|relances|nudge|rappel-testeurs|banniere|rapport|sauvegarde>"; exit 2;;
+  *) echo "usage: $0 <collect|notify|relances|accords|nudge|rappel-testeurs|banniere|rapport|sauvegarde>"; exit 2;;
 esac
 KEY="$(grep -E '^FORGE_NEX_API_KEY=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d "\"' ")"
 # En-tête attendu par l'API : X-Forge-Nex-Key (voir api_key_header dans main.py).

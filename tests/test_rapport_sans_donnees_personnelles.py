@@ -21,6 +21,7 @@ Elle ne verra pas un nom glissé dans une phrase (« je m'appelle Jean Dupont »
 postale. Le test `test_un_nom_dans_une_phrase_nest_pas_attrape` l'écrit explicitement, pour
 que personne ne prenne ce garde-fou pour une anonymisation.
 """
+from datetime import datetime, timedelta, timezone
 import os
 import pathlib
 import sys
@@ -89,6 +90,10 @@ def test_le_biais_est_de_retenir_en_cas_de_doute():
 
 # ── Le rapport lui-même : le bloc à coller doit être propre ─────────────────────────────────
 
+# Le rapport lit les sept derniers jours : une date écrite ici expirait en une semaine (27/12/2026).
+_HIER = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+
+
 def _bloc_jsonl(rapport: str) -> list:
     """Extrait les lignes du bloc ```jsonl``` — celui que le rapport dit de coller."""
     lignes, dedans = [], False
@@ -106,9 +111,9 @@ def _bloc_jsonl(rapport: str) -> list:
 def test_le_bloc_a_coller_ne_contient_aucune_donnee_personnelle(monkeypatch):
     """Le test de bout en bout : on injecte de vrais ratés, dont un nom, et on lit le rapport."""
     faux = [
-        {"text": "ABLO KOSSI MAWULI SEDJRO BENOIT", "ts": "2026-12-20T10:00:00", "kind": "sans_route"},
-        {"text": "mon numero est 0197123456", "ts": "2026-12-20T10:01:00", "kind": "sans_route"},
-        {"text": "Ce que tu m'as envoyé est-il pour les devops ?", "ts": "2026-12-20T10:02:00",
+        {"text": "ABLO KOSSI MAWULI SEDJRO BENOIT", "ts": _HIER, "kind": "sans_route"},
+        {"text": "mon numero est 0197123456", "ts": _HIER, "kind": "sans_route"},
+        {"text": "Ce que tu m'as envoyé est-il pour les devops ?", "ts": _HIER,
          "kind": "sans_route"},
     ]
     monkeypatch.setattr(main, "_misses_recent", lambda n=60: faux)
@@ -124,7 +129,7 @@ def test_le_bloc_a_coller_ne_contient_aucune_donnee_personnelle(monkeypatch):
 
 def test_le_rapport_ne_recopie_pas_ce_qu_il_a_retire(monkeypatch):
     """Retirer du bloc et recopier juste en dessous ne protégerait rien."""
-    faux = [{"text": "ABLO KOSSI MAWULI SEDJRO BENOIT", "ts": "2026-12-20T10:00:00",
+    faux = [{"text": "ABLO KOSSI MAWULI SEDJRO BENOIT", "ts": _HIER,
              "kind": "sans_route"}]
     monkeypatch.setattr(main, "_misses_recent", lambda n=60: faux)
     rapport = main._rapport_testeurs(7)
@@ -137,7 +142,7 @@ def test_le_taux_de_comprehension_ne_ment_pas(monkeypatch):
     Sinon le garde-fou de vie privée gonflerait le taux de réussite — on se féliciterait
     d'avoir compris ce qu'on a seulement choisi de ne pas afficher.
     """
-    faux = [{"text": "ABLO KOSSI MAWULI SEDJRO BENOIT", "ts": "2026-12-20T10:00:00",
+    faux = [{"text": "ABLO KOSSI MAWULI SEDJRO BENOIT", "ts": _HIER,
              "kind": "sans_route"}]
     monkeypatch.setattr(main, "_misses_recent", lambda n=60: faux)
     rapport = main._rapport_testeurs(7)

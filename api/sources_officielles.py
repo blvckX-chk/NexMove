@@ -262,6 +262,7 @@ _REGIONS = {
     "amerique": {i for i, p in PAYS.items() if p["continent"] == "AM"},
     "cedeao": {"bj", "cv", "ci", "gm", "gh", "gn", "gw", "lr", "ng", "sn", "sl", "tg"},
     "uemoa": {"bj", "bf", "ci", "gw", "ml", "ne", "sn", "tg"},
+    "cemac": {"cm", "cf", "cg", "ga", "gq", "td"},
 }
 
 
@@ -412,6 +413,11 @@ def destinations(texte: str) -> list:
                               if sens == "vise" and m.group(1) not in _AMBIGUS_DANS_UNE_PHRASE))
 
 
+def pays_cites(texte: str) -> set:
+    """Tous les pays nommés, sans juger le sens : une liste de pays éligibles n'est pas une phrase."""
+    return {_VERS_ISO[m.group(1)] for m in _RE_PAYS.finditer(plie(texte))}
+
+
 def ecartes(texte: str) -> list:
     """Pays nommés pour être ÉCARTÉS : « non, oublie le Maroc »."""
     return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m, sens in lieux_lus(_RE_PAYS, plie(texte)) if sens == "ecarte"))
@@ -428,6 +434,11 @@ def zone_visee(texte: str) -> set:
         if any(sens == "vise" for _, sens in lieux_lus(re.compile(rf"(?<![a-z]){region}"), t)):
             out |= isos
     return out
+
+
+def autour(pays: set) -> list:
+    """Les régions qui contiennent un de ces pays, sans eux, de la plus proche à la plus large : UEMOA, CEDEAO, Afrique."""
+    return [r - pays for r in sorted((r for r in _REGIONS.values() if r & pays), key=len) if r - pays]
 
 
 _NATIONALITES = {}
@@ -755,6 +766,20 @@ ORGANISMES = [
 ]
 
 
+# Où déposer un projet, soumis par le Propriétaire et vérifié le 28/12/2026. On y ENVOIE la personne, on n'y lit rien : les conditions de
+# VC4A et de Hub Africa interdisent la copie automatique, fundsforngos refuse nos lectures, et les autres publient surtout leurs
+# actualités. Hors d'ORGANISMES : ce ne sont pas tous des sites officiels, et leurs adresses ne doivent pas passer pour telles.
+FINANCEMENTS = [
+    {"titre": "VC4A, programmes pour entreprises", "url": "https://vc4a.com/programs/", "pour": "entreprise"},
+    {"titre": "Hub Africa, fonds et subventions", "url": "https://hub.africa/browse?category=opportunities&type=startup-funding", "pour": "entreprise"},
+    {"titre": "Africa Enterprise Challenge Fund, appels", "url": "https://www.aecfafrica.org/approach/competitions/", "pour": "entreprise"},
+    {"titre": "Portail des partenaires de l'ONU, appels aux ONG", "url": "https://www.unpartnerportal.org/cfei/open", "pour": "association"},
+    {"titre": "Union européenne, appels à projets",
+     "url": "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/calls-for-proposals", "pour": "association"},
+    {"titre": "Funds for NGOs (en anglais)", "url": "https://www.fundsforngos.org/", "pour": "association"},
+]
+
+
 def portails(iso: str, besoin: str = "") -> list:
     """Portails d'État vérifiés de ce pays, ceux du besoin demandé d'abord."""
     tous = PORTAILS.get(iso, [])
@@ -849,7 +874,7 @@ haitian:ht jamaican:jm mexican:mx peruvian:pe irish:ie italian:it polish:pl scot
 """.split())
 _DEMONYMES_EN["south african"] = "za"
 _QUI = (r"students?|citizens?|nationals?|residents?|youths?|entrepreneurs?|startups?|graduates?|"
-        r"women|girls|applicants?|farmers?|teachers?|researchers?|undergraduates?|scholars?")
+        r"women|girls|founders?|professionals?|leaders?|journalists?|artists?|writers?|applicants?|farmers?|teachers?|researchers?|undergraduates?|scholars?")
 _RE_DEMONYME = re.compile(
     r"(?<!-)\b(?:for\s+(?:young\s+)?(" + "|".join(d.replace(" ", r"[\s-]+") for d in _DEMONYMES_EN) + r")s?\b(?!\s+(?:language|studies|history|art|law))|("
     + "|".join(d.replace(" ", r"[\s-]+") for d in _DEMONYMES_EN) + r")\s+(?:" + _QUI + r"))\b", re.I)
@@ -951,10 +976,16 @@ def pays_exiges(texte: str, corps: bool = False) -> tuple:
     return isos, vu.strip()
 
 
+# « Empowering youths across ASEAN » partait à une Togolaise. Nos trois ensembles africains, eux, s'écrivent aussi comme employeurs.
+_RE_ENSEMBLE_TITRE = re.compile(r"\b(?:across|for|from)\s+(?:the\s+)?asean\b(?!\s+(?:secretariat|centre|center))|\basean\s+(?:youths?|students?|citizens?|nationals?)\b")
+
+
 def pays_reserves(texte: str) -> tuple:
     """(codes ISO nommés comme destinataires, fragment lu). Vide si l'annonce ne le dit pas."""
     isos, vu = pays_exiges(texte)
     t = plie(texte)
+    if m := _RE_ENSEMBLE_TITRE.search(t):
+        isos, vu = isos | dict(_ENSEMBLES)["asean"], vu or m.group(0)
     if _MOTS_DEM.isdisjoint(re.findall(r"[a-z]+", t)):
         return isos, vu
     for m in _RE_DEMONYME.finditer(t):

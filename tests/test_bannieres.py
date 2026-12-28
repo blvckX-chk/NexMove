@@ -336,9 +336,8 @@ def test_l_api_renvoie_la_liste_et_les_champs_de_compatibilite(store, monkeypatc
     """La vitrine 4.20 lit un seul programme à la racine ; la 4.21 lit `items`. L'API et la
     vitrine ne sont pas déployées au même moment : les deux ordres doivent marcher."""
     monkeypatch.setattr(main, "opp_store", store)
-    import datetime as _dt
-    hui = _dt.datetime.now(_dt.timezone.utc).date()
-    fin = (hui + _dt.timedelta(days=40)).isoformat()
+    hui = main.datetime.now(main.timezone.utc).date()
+    fin = (hui + main.timedelta(days=40)).isoformat()
     _add(store, "Maroc", "AMCI", fin, debut=hui.isoformat())
     r = _run(main.api_banniere(_Rep()))
     assert r["items"] and r["items"][0]["pays"] == "Maroc"

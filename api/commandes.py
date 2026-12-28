@@ -86,6 +86,8 @@ COMMANDES: dict[str, tuple[str, ...]] = {
     "rappels": ("/rappels", "/notifications"),
     "digest": ("/digest",),
     "stop": ("/stop",),
+    "confidentialite": ("/confidentialit", "/vieprivee", "/privacy", "/rgpd"),
+    "mes_donnees": ("/mesdonn", "/mes_donn", "/exporter"),
     "credits": ("/credit", "/mescredits"),
     "premium": ("/premium", "/activer", "/code"),
     "abonnement": ("/monabo", "/statut"),

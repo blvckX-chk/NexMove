@@ -8,10 +8,14 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from itertools import zip_longest
 from typing import Optional
 
 import accueil
 import catalogue
+import conditions
+import fiches
+import garde as gd
 import pertinence
 import routage as rt
 import sources_officielles as so
@@ -202,7 +206,15 @@ def _candidat(profil: dict, user_id: str = "", channel: str = "", demande: str =
                         if isinstance(f, dict))
     return {"iso": iso, "residence": vit or iso,
             "niveaux": so.niveaux_vises(f"{diplomes} {niveau}", demande),
-            "annees_max": 2 if "debut" in niveau else 7 if "intermed" in niveau else None}
+            "annees_max": 2 if "debut" in niveau else 7 if "intermed" in niveau else _annees_possibles(profil)}
+
+
+def _annees_possibles(profil: dict) -> Optional[int]:
+    """Au plus, l'expérience qu'on peut avoir depuis son premier diplôme connu, avec trois ans de marge : un poste P-5 (dix ans
+    exigés) partait à une comptable diplômée en 2022. Le Bac ne dit rien : on travaille souvent avant de reprendre des études."""
+    annees = [int(m[0]) for f in (profil or {}).get("formation") or [] if isinstance(f, dict) and "bac" not in so.plie(f.get("diplome"))
+              and (m := re.search(r"\b(?:19|20)\d\d\b", str(f.get("annee") or "")))]
+    return max(0, datetime.now(timezone.utc).year - min(annees)) + 3 if annees else None
 
 
 def _langues_du_profil(profil: dict) -> set:
@@ -369,6 +381,12 @@ opportunite opportunites offre offres emploi emplois job jobs poste postes trava
 formation formations bourse bourses stage stages concours alternance apprentissage
 possibilite possibilites chose choses truc trucs
 pour avec sans dans sur sous vers chez par en et ou mais donc or ni car que qui dont si
+fellowship fellowships scholarship scholarships internship internships grant grants
+master masters licence licences bachelor
+doctorat doctorale doctorales doctoral doctorant doctorante phd programme programmes
+auquel auxquels auxquelles laquelle lequel lesquels lesquelles avant apres fin debut mi date dates limite deadline ouvert ouverts ouverte ouvertes
+correspond correspondent correspondant convient conviennent adapte adaptes adaptee adaptees possible possibles accessible accessibles eligible eligibles
+janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre
 plus moins tres bien mal bon bonne grand petit autre autres meme
 merci stp svp salut bonjour bonsoir coucou hello
 """.split())
@@ -391,7 +409,8 @@ def _sujet_de_la_demande(texte: str) -> tuple:
     retombe sur le profil. On ne remplace jamais une information par une devinette.
     """
     # « recrutement gendarmerie » cherche la gendarmerie ; « chargé de recrutement » est un métier.
-    brut = re.sub(r"^recrutements?\s+(?=\w)", "", accueil.au_propre(texte), flags=re.I)
+    # Et « entièrement financé » n'est pas le métier de la finance : on rendait des postes de comptable (27/12/2026).
+    brut = _TOUT_PAYE.sub(" ", re.sub(r"^recrutements?\s+(?=\w)", "", accueil.au_propre(texte), flags=re.I))
     if not brut:
         return "", []
     mots = []
@@ -403,6 +422,7 @@ def _sujet_de_la_demande(texte: str) -> tuple:
         m = m.strip("'-")
         if len(m) < 3:
             continue
+        m = re.sub(r"(?<=\w)-(?:moi|nous|lui|leur|le|la|les|en|y|vous|toi|tu|il|elle|ils|elles|on|je)$", "", m, flags=re.I)      # « trouve-moi »
         plie = rt._plie(m)
         # « quelqu'un » n'est pas une élision (« qu' » n'est pas en tête) : il traverse le
         # découpage entier. On compare donc sans apostrophe, la liste étant écrite ainsi.
@@ -419,7 +439,8 @@ def _sujet_de_la_demande(texte: str) -> tuple:
     if dits:
         deja = " ".join(rt._plie(d) for d in dits)
         return dits[0], (dits + [m for m in mots if rt._plie(m) not in deja])[:6]
-    if not mots:
+    # « Stage à l'international » : rien là-dedans n'est un métier. Le profil, lui, en a un (27/12/2026).
+    if all(re.fullmatch(r"internationa(?:l|le|ux|les)|loca(?:l|le|ux|les)|mobilites?|universites?", rt._plie(m)) for m in mots):
         return "", []
     # Un métier reconnu passe devant : c'est le mot qui décrit le mieux ce qu'on cherche.
     metier = next((m for m in mots if rt._plie(m) in _METIERS_ET_DOMAINES), "")
@@ -451,6 +472,18 @@ def _separe(mots_cles: str) -> list:
     return [b.strip() for b in out if b.strip() and b.strip().lower() not in ("tous", "aucun", "aucune", "-")]
 
 
+_BOUT_DE_PHRASE = re.compile(r"(?:\s+(?:à|a|au|aux|en|dans|sur|vers|chez|de|du)|\s+(?:à|a|en)\s+(?:distance|remote|t[ée]l[ée]travail))+(?=\s*(?:[,;/]|$))", re.I)
+
+
+def metier_sans_lieu(texte: str) -> str:
+    """« banque à Cotonou » → « banque ». La ville restait collée au métier : aucun métier reconnu, donc aucun tri."""
+    texte = str(texte or "")
+    propre = so.retire_lieux(texte)
+    if propre == texte.strip():
+        return _BOUT_DE_PHRASE.sub("", texte)
+    return re.sub(r"\s+", " ", _BOUT_DE_PHRASE.sub("", propre)).strip(" ,;/") or texte
+
+
 def metier_et_atouts(profil: dict) -> tuple:
     """(ce que la personne cherche, ce qu'elle sait faire). Le premier choisit les offres, le second les départage.
 
@@ -458,7 +491,7 @@ def metier_et_atouts(profil: dict) -> tuple:
     Une seule règle pour la recherche à la demande et pour les offres du matin : chacune avait la sienne, et toutes deux
     comptaient « Excel » comme un métier. Un chauffeur recevait des postes d'ingénieur mécanique (26/12/2026)."""
     prefs, comp = profil.get("preferences") or {}, profil.get("competences") or {}
-    dits = [] if (ecrit := str(prefs.get("mots_cles") or "").strip()) and ecrit == devinette_du_cv(profil) else _separe(ecrit)
+    dits = [] if (ecrit := str(prefs.get("mots_cles") or "").strip()) and ecrit == devinette_du_cv(profil) else _separe(metier_sans_lieu(ecrit))
     exp, forme = profil.get("experience") or [], profil.get("formation") or []
     poste = str(exp[0].get("poste") or "").strip() if exp and isinstance(exp[0], dict) else ""
     etudes = next((str(f["domaine"]).strip() for f in forme if isinstance(f, dict) and f.get("domaine")), "")
@@ -466,6 +499,9 @@ def metier_et_atouts(profil: dict) -> tuple:
     savoirs = [str(c).strip() for k in ("techniques", "securite", "outils") for c in comp.get(k) or [] if str(c).strip()]
     if (profil.get("profil_plus") or {}).get("reconversion_active") and dits:
         return _uniques(dits), []            # reconversion confirmée : rien de l'ancien métier, même pour départager
+    # Elle a répondu « santé » et elle est aide-soignante : cherché seul, « santé » lui rendait des économistes de la santé (27/12/2026).
+    if poste and not _cherche_des_etudes(prefs.get("objectif")) and any(pertinence.precise(poste, d) for d in dits):
+        dits = [poste, *(d for d in dits if not pertinence.precise(poste, d))]     # il remplace le domaine, que le lexique connaît déjà
     for metier in (dits, parcours, [s for s in savoirs if s.lower() not in _BUREAUTIQUE]):
         # « Stagiaire » ou « tous » ne disent aucun métier : pris au mot, ils laissaient passer toutes les offres.
         if metier := [m for m in _uniques(metier) if pertinence.termes([m])]:
@@ -584,8 +620,48 @@ _TYPES_PAR_BESOIN = {
     "formation": ("formation",),
     "emploi": ("emploi", "stage", "ong", "both"),
     "bourse": ("bourse", "fellowship", "both"),
-    "financement": ("financement", "fellowship", "concours"),
+    "financement": ("financement", "fellowship", "concours", "bourse", "formation"),
 }
+# « Un financement pour mon commerce » rendait une bourse d'école et un poste de directeur financier (27/12/2026).
+_PROJET = re.compile(r"\bfinancement\s+projet\b|\b(?:subvention|incubateur|accelerateur)|\b(?:financement|financer|fonds|argent|pret)\b.{0,20}\b(?:mon|ma|mes|notre|un|une|d')\s*"
+                     r"(?:petite?\s+)?(?:commerce|entreprise|projet|activite|boutique|business|start-?up|elevage|ferme|atelier|restaurant|magasin|pme|societe|association|ong|cooperative|asso)\b")
+_ASSOCIATION = re.compile(r"\b(?:associations?|asso|ongs?|cooperatives?|projet\s+(?:social|communautaire)|humanitaire)\b")
+# Prix, concours et accélérateurs arrivent rangés en « bourse » ou en « formation » : pour qui monte une entreprise, c'est le titre qui tranche.
+_ENTREPRENDRE = re.compile(r"\b(?:start-?ups?|entrepreneur\w*|incuba\w+|accelerat\w+|pme|smes?|ventures?|business\s+plan|innovat\w+|(?:seed|impact)\s+fund\w*|elumelu)\b")
+_DE_L_ARGENT = re.compile(r"\b(?:prizes?|prix|grants?|funding|seed|accelerat\w+|incubat\w+|concours|awards?|competition|challenge)\b|[$€£]|\bwin\b")
+_PAYE = re.compile(r"\b(?:fully|entierement|integralement|totalement)[ -](?:funded|financ\w+)|\bfull\s+(?:scholarship|funding|tuition)|\btous\s+(?:les\s+)?frais\b|\ball\s+(?:expenses|costs)\b|\bcovers?\s+(?:all|full|travel)")
+
+# « Trouve-moi des opportunités » : un poste, une bourse, un programme. Cherchés ensemble, les postes (cinq annonces sur
+# six) prenaient toutes les places ; on cherche donc chaque famille, puis on alterne (v4.99).
+_POSTES, _ETUDES, _PROGRAMMES = ("emploi", "stage", "ong", "both"), ("bourse", "fellowship"), ("formation", "benevolat")
+FAMILLES = (_POSTES, _ETUDES, _PROGRAMMES)
+_LARGE = re.compile(r"\bopportunit\w*|\bprogram(?:me)?s?\b|\b(?:tout|n'importe quoi)\b")
+_TOUT_PAYE = re.compile(r"\b(?:enti[eè]rement|totalement|int[eé]gralement|compl[eè]tement|100\s?%)\s+(?:financ[eé]\w*|pay[eé]\w*|pris\w*\s+en\s+charge)|"
+                        r"\bfully[ -]funded\b|\btous\s+frais\s+(?:pay[eé]s|pris\s+en\s+charge)", re.I)
+
+
+def _familles(cible: str, type_voulu: str, type_mot: str, dite: bool) -> tuple:
+    """Les familles d'annonces à mêler, () quand la demande n'en veut qu'une."""
+    p, nommes = so.plie(cible), _requested_type(cible, "")
+    if re.search(r"\bstages?\b|\binternships?\b", p) and nommes == "emploi" and not dite:
+        return (("stage",), _POSTES)
+    if type_mot in ("financement", "formation", "fellowship"):
+        return ()
+    if _TOUT_PAYE.search(cible):
+        return () if nommes == "emploi" else (_ETUDES, _PROGRAMMES)
+    if type_voulu == "bourse":
+        return (_ETUDES, _PROGRAMMES) if _LARGE.search(p) else ()
+    return FAMILLES if not type_voulu and (not dite or _LARGE.search(p)) else ()
+
+
+def varier(sources: list, familles: tuple) -> list:
+    """Une annonce de chaque famille à tour de rôle, sans changer l'ordre à l'intérieur d'une famille."""
+    if not familles:
+        return sources
+    files = [[] for _ in range(len(familles) + 1)]
+    for s in sources:
+        files[next((i for i, f in enumerate(familles) if (s.get("type") or "") in f), len(familles))].append(s)
+    return [s for rang in zip_longest(*files) for s in rang if s is not None]
 
 
 _FORME_FORMATION = re.compile(
@@ -622,6 +698,8 @@ def _faits_officiels(s: dict, iso: str) -> str:
         bouts.append(f"clôture {s['deadline_iso']}")
     if iso and iso in str(s.get("eligibles") or "").split(","):
         bouts.append("nationalité du candidat admise")
+    if s.get("tous_domaines"):
+        bouts.append("pas réservé à un métier")
     return f" [{' · '.join(bouts)}]" if bouts else ""
 
 
@@ -672,6 +750,12 @@ class Demande:
     langues: set
     profil: str                 # le profil en une ligne, critères durs en tête
     titre: str = ""
+    sans_test: bool = False     # ne veut pas d'annonce qui exige l'IELTS ou le TOEFL
+    avant: Optional[date] = None  # veut postuler avant cette date
+    niveau: str = ""            # le niveau d'études demandé, tel qu'elle l'écrit
+    tout_paye: bool = False     # « entièrement financé »
+    familles: tuple = ()        # les familles d'annonces à mêler (voir _familles)
+    dits: str = ""              # ce qu'elle a dit d'elle : âge, année du Bac, test refusé
 
     @property
     def besoin(self) -> str:
@@ -693,11 +777,18 @@ def ecarter_pays(prefs: dict, exclus: set, rouverts=frozenset()) -> None:
 
 
 _SANS_SUJET = "opportunités"
+# « J'ai une licence et je cherche un master » : le premier est son diplôme, le second ce qu'elle vise.
+_A_DEJA = re.compile(r"\b(?:j'ai|titulaire|diplome\w*)\s+(?:deja\s+|eu\s+|obtenu\s+)?(?:(?:d'un|d'une|un|une|mon|ma|de|en)\s+|d')\w+")
+
+
+def parcours(profil: dict, messages: str = "") -> str:
+    """Ce qu'elle a dit d'elle, pour y lire un âge ou une année de Bac : ses messages, puis ses diplômes datés."""
+    return f"{messages} . " + " . ".join(f"{f.get('diplome') or ''} {f.get('annee') or ''}" for f in profil.get("formation") or [] if isinstance(f, dict))
 
 
 def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = "", pour_un_tiers: bool = False,
-               dits: Optional[dict] = None) -> Demande:
-    """Qui cherche, quoi, où. `dits` : ce qu'une personne pas encore inscrite a dit pour un proche."""
+               dits: Optional[dict] = None, messages: str = "") -> Demande:
+    """Qui cherche, quoi, où. `dits` : ce qu'une personne pas encore inscrite a dit pour un proche. `messages` : ses derniers messages."""
     prefs, dits, cible = profil.get("preferences") or {}, dits or {}, (cible or "").strip()
     objectif, cibles = prefs.get("objectif") or "tous", str(prefs.get("pays_cibles") or "")
     voulus, exclus = _parse_pays_prefs(cible)
@@ -720,7 +811,7 @@ def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = 
     nationalite = prefs.get("nationalite") or ""
     local = so.nom_pays(_residence({} if pour_un_tiers else profil, user_id, channel)) or _pays_from_nat(nationalite)
     candidat = _candidat({"preferences": {"nationalite": nationalite}} if pour_un_tiers else profil, user_id, channel,
-                         cible if dite else "")
+                         _A_DEJA.sub(" ", so.plie(cible)))
     if dits.get("vit"):                      # « on est au Togo » : l'indicatif du parent ne décide plus
         local = so.nom_pays(dits["vit"])
         candidat = {**candidat, "iso": dits["vit"], "residence": dits["vit"]}
@@ -737,8 +828,9 @@ def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = 
 
     type_voulu = _requested_type(cible, objectif)
     # « un financement » pour ouvrir un élevage rendait des postes de coordonnateur de projet.
-    if not type_voulu and re.search(r"\bfinancement\s+projet\b|\b(?:subvention|incubateur|accelerateur)", so.plie(cible)):
+    if not type_voulu and (_PROJET.search(so.plie(cible)) or (so.plie(objectif) in ("entreprendre", "financement") and not _requested_type(cible, ""))):
         type_mot = "financement"
+        termes["mots_list"] = [*termes["mots_list"][:5], "entrepreneur"]     # ces appels parlent de « founders », rarement du commerce visé
     else:
         type_mot = type_voulu or {"fellowship": "fellowship"}.get(objectif, "bourse OR emploi OR formation")
     noms = " ".join(so.nom_pays(i) for i in vises[:3])
@@ -750,16 +842,21 @@ def comprendre(profil: dict, cible: str = "", user_id: str = "", channel: str = 
     portee = "intl" if a_distance else (None if vises or _vise_international(prefs) or not local_iso
                                         else ("local" if _is_travail(objectif) else None))
     # « livreur ou gardien » : la recherche couvre les deux, le titre n'en nommait qu'un.
-    ensemble = accueil.lire(cible).get("domaine", "").split(", ")
+    ensemble = accueil.lire(_TOUT_PAYE.sub(" ", cible)).get("domaine", "").split(", ")
     titre = " ou ".join(ensemble) if len(ensemble) > 1 and domaine in ensemble else domaine
-    titre = _md_clean(noms if titre == _SANS_SUJET and noms else titre)[:40]
+    dit = _A_DEJA.sub(" ", so.plie(cible))
+    niveau = m[0] if (m := re.search(r"\b(?:licence|bachelor|master|doctorat|phd|post-?doctorat)\b", dit)) else ""
+    titre = _md_clean((niveau or noms or titre) if titre == _SANS_SUJET else titre)[:40]
     return Demande(
+        niveau=niveau, tout_paye=bool(_TOUT_PAYE.search(cible)), familles=_familles(cible, type_voulu, type_mot, dite), dits=f"{cible} . {'' if pour_un_tiers else parcours(profil, messages)}",
         cible=cible or f"{domaine} {pays_eff}".strip(), domaine=domaine, mots=termes["mots_list"],
         atouts=termes.get("atouts", []), themes=termes["mots_list"],
         dite=dite, tiers=pour_un_tiers, objectif=objectif, type_voulu=type_voulu, type_mot=type_mot,
         type_emploi=prefs.get("type_emploi") or "", a_distance=a_distance, vises=vises, vises_large=vises_large,
         exclus=exclus, exclus_iso=exclus_iso, zone=zone, lieu=lieu, local=local, veut_local=veut_local, portee=portee, candidat=candidat,
-        langues=_langues_du_profil(profil), profil=_profil_en_une_ligne(profil), titre=titre)
+        langues=_langues_du_profil(profil), profil=_profil_en_une_ligne(profil), titre=titre,
+        sans_test=conditions.sans_test(cible) or (not pour_un_tiers and conditions.sans_test(messages)),
+        avant=conditions.horizon(cible, datetime.now(timezone.utc).date()))
 
 
 def _profil_en_une_ligne(profil: dict) -> str:
@@ -778,19 +875,35 @@ def _profil_en_une_ligne(profil: dict) -> str:
 
 def requetes(dem: Demande, combien: int) -> list:
     officiels = [_domain(p["url"]) for i in dem.vises[:2] for p in so.portails(i, dem.besoin)]
-    sujet = {"domaine": "" if dem.domaine == _SANS_SUJET else dem.domaine, "keywords": dem.mots + dem.atouts}
+    sujet = {"domaine": f"{dem.niveau} {'' if dem.domaine == _SANS_SUJET else dem.domaine}".strip(), "keywords": dem.mots + dem.atouts}
     return _build_osint_queries(sujet, dem.objectif, dem.type_mot, dem.zone, dem.local, dem.type_emploi, dem.veut_local,
                                 dem.a_distance, officiels=list(dict.fromkeys(officiels)))[:combien]
 
 
-def garde(dem: Demande, sauf=frozenset()):
-    """Le filtre du pool, appliqué par la base AVANT la coupe à dix. `sauf` : adresses déjà montrées."""
+def _conditions(s: dict, dem: Demande) -> tuple:
+    """(verdict, raisons) de la fiche lue à la collecte, face à ce que la personne a dit d'elle."""
+    fiche = fiches.lire(s.get("conditions"))
+    return conditions.juger(fiche, dem.dits, datetime.now(timezone.utc).date(), dem.candidat["iso"]) if fiche else ("❔", [])
+
+
+def garde(dem: Demande, sauf=frozenset(), payees: bool = False):
+    """Le filtre du pool, appliqué par la base AVANT la coupe à dix. `sauf` : adresses déjà montrées.
+    `payees` : seulement ce que l'annonce dit entièrement financé."""
     nation = so.nom_pays(dem.candidat["iso"])
 
     def _ok(o: dict) -> bool:
         vue = {"title": o.get("titre"), "url": o.get("url"), "content": o.get("resume")}
+        texte = so.plie(f"{vue['title']}. {vue['content']}")
+        if payees and not _PAYE.search(texte):
+            return False
+        if dem.type_mot == "financement" and o.get("type") not in ("financement", "concours"):
+            t = so.plie(vue["title"])
+            if not _ENTREPRENDRE.search(t) or (o.get("type") == "formation" and not _DE_L_ARGENT.search(t)):     # un cours sur l'entrepreneuriat ne finance rien
+                return False
         return (o.get("url") not in sauf and o.get("pays") not in dem.exclus_iso and not _result_pays_exclu(vue, dem.exclus)
-                and not _restriction_de_nationalite(vue, nation))
+                and not _restriction_de_nationalite(vue, nation)
+                and not (dem.sans_test and conditions.exige_test(f"{vue['title']}. {vue['content']}"))
+                and _conditions(o, dem)[0] != "❌")
     return _ok
 
 
@@ -804,15 +917,18 @@ def ecarter(dem: Demande, sources: list, jour: date) -> list:
         titre, contenu = str(s.get("title") or ""), str(s.get("content") or "")
         fin = str(s.get("deadline_iso") or "")[:10] or _echeance_du_corps(titre, contenu)
         if (fin and fin < jour.isoformat()) or _deadline_is_past(titre, jour) or _result_pays_exclu(s, dem.exclus) \
-                or not _opp_quality_ok({"titre": titre, "url": s.get("url")}):
+                or not _opp_quality_ok({"titre": titre, "url": s.get("url")}) \
+                or (dem.sans_test and conditions.exige_test(f"{titre}. {contenu}")):
             continue
         out.append({**s, "deadline_iso": fin})
+    if dem.avant:           # « avant fin janvier » : celles qui ferment d'ici là d'abord. Les autres restent, on peut y postuler aussi.
+        out.sort(key=lambda s: not (s["deadline_iso"] and s["deadline_iso"] <= dem.avant.isoformat()))
     return _ouvertes_a(out, dem.candidat["iso"]) if out else []
 
 
 def consigne(dem: Demande, sources: list, jour: date) -> tuple:
     """(rôle, demande) pour le modèle, qui choisit par INDEX : il ne peut donc inventer ni titre ni adresse."""
-    lignes = "\n".join(f"[{i}] {s.get('title', '')}{_faits_officiels(s, dem.candidat['iso'])} · {(s.get('content') or '')[:200]}"
+    lignes = "\n".join(f"[{i}] {gd.desamorcer(s.get('title', ''))}{_faits_officiels(s, dem.candidat['iso'])} · {gd.desamorcer((s.get('content') or '')[:200])}"
                        for i, s in enumerate(sources))
     systeme = ("Tu es expert en orientation, emploi et mobilité (LOCALE ou internationale). On te fournit des "
                "RÉSULTATS WEB numérotés. Choisis UNIQUEMENT ceux vraiment PERTINENTS pour le PARCOURS RÉEL du "
@@ -830,6 +946,9 @@ def consigne(dem: Demande, sources: list, jour: date) -> tuple:
     if len(dem.themes) > 1:
         criteres += ("MOTS-CLÉS À COUVRIR (varie les résultats entre ces thèmes, pas tous sur le même) : "
                      f"{', '.join(dem.themes)}.\n")
+    if len(dem.familles) > 1:
+        criteres += ("La demande est LARGE : mêle les genres (un emploi ou un stage, une bourse ou un fellowship, un programme) "
+                     "quand la liste le permet. Un programme « pas réservé à un métier » est pertinent s'il est ouvert à ce profil.\n")
     if dem.type_emploi:
         criteres += f"TYPE DE POSTE souhaité : {dem.type_emploi}.\n"
     if dem.veut_local and dem.local:
@@ -865,16 +984,21 @@ def _note(x) -> int:
 def _offre(source: dict, dem: Demande, **choix) -> dict:
     """Une source retenue, au format d'une offre. Ce que la source affirme prime sur ce que le modèle en dit."""
     url, titre, contenu, fin = source["url"], source.get("title") or "", source.get("content") or "", source.get("deadline_iso") or ""
-    genre = source.get("type") if source.get("type") in ("emploi", "stage", "bourse", "fellowship", "formation") else ""
+    genre = source.get("type") if source.get("type") in ("emploi", "stage", "bourse", "fellowship", "formation", "benevolat", "financement") else ""
     o = {**choix, "titre": titre, "url": url, "content": contenu, "organisation": source.get("organisme") or _domain(url),
          "_feed": source.get("_feed"), "_officiel": bool(source.get("officiel")) or so.est_officiel(url),
          "type": genre or choix.get("type") or "", "deadline_iso": fin, "deadline": _date_fr_courte(fin),
          # Parle-t-elle de ce qu'on a demandé ? Sinon, pas de note de correspondance à l'affichage.
-         "_hors_sujet": dem.dite and not _mentionne_le_sujet(dem.domaine, dem.mots, titre, contenu[:400])}
+         "_hors_sujet": dem.dite and not source.get("tous_domaines") and not _mentionne_le_sujet(dem.domaine, dem.mots, titre, contenu[:400])}
+    if dem.dite and source.get("tous_domaines") and not _mentionne_le_sujet(dem.domaine, dem.mots, titre, contenu[:400]):
+        o["_a_verifier"] = f"Pas propre à « {_md_clean(dem.domaine)[:28]} » : vérifie que ton domaine y est."
     if source.get("_a_verifier"):
         o["_a_verifier"] = source["_a_verifier"]
     if source.get("pays"):
         o["pays"] = so.nom_pays(source["pays"])
+    verdict, raisons = _conditions(source, dem)
+    if raisons and verdict != "❌":
+        o["_condition"] = f"{verdict if verdict != '❔' else 'ℹ️'} {raisons[0]}"
     return o
 
 
@@ -903,7 +1027,7 @@ def choisir_sans_ia(sources: list, dem: Demande, combien: int = 4) -> list:
     Sans note ni raison : personne n'a jugé ce qu'elles valent pour elle, et on ne le laisse pas croire."""
     offres = [_offre(s, dem, _sans_note=True) for s in sorted(sources, key=lambda s: not s.get("_feed"))
               if not _est_page_de_liste(s.get("title"), s.get("url"))
-              and _mentionne_le_sujet(dem.domaine, dem.mots, s.get("title") or "", (s.get("content") or "")[:400])
+              and (s.get("tous_domaines") or _mentionne_le_sujet(dem.domaine, dem.mots, s.get("title") or "", f"{(s.get('content') or '')[:400]} {s.get('domaines') or ''}"))
               and _du_type_voulu(dem, s.get("type"))]
     return departager(offres)[:combien]
 
@@ -936,8 +1060,17 @@ def du_bon_type(offres: list, dem: Demande) -> list:
     return [o for o in offres if _du_type_voulu(dem, o.get("type"))] or offres
 
 
+def _ou_deposer(dem: Demande) -> list:
+    """Les sites où déposer un projet, selon qu'on porte une entreprise ou une association."""
+    pour = "association" if _ASSOCIATION.search(so.plie(dem.cible)) else "entreprise"
+    return [f for f in so.FINANCEMENTS if f["pour"] == pour]
+
+
 def portails_de_secours(dem: Demande) -> list:
     """Rien d'ouvert : les vrais portails du pays, plutôt qu'une opportunité inventée."""
+    if dem.type_mot == "financement":
+        return [dict(_portail(f, "financement"), confiance="", raison="Les appels y sont affichés avec leurs conditions.")
+                for f in _ou_deposer(dem)]
     dit = so.plie(f"{dem.domaine} {dem.cible} {' '.join(dem.themes)}")
     bourse = dem.type_voulu == "bourse" or (dem.type_voulu != "emploi" and re.search(
         r"bourse|etude|master|licence|doctorat|formation|universit|scholarship|fellowship|campus", dit) is not None)
@@ -984,6 +1117,8 @@ def _fiche(o: dict, dem: Demande, lien) -> tuple:
     lignes = [f"{emoji} *{titre}*", f"   {meta}"]
     if o.get("_a_verifier"):
         lignes.append(f"   ⚠️ {o['_a_verifier']}")
+    if o.get("_condition") and not sommaire:
+        lignes.append(f"   {_md_clean(_coupe_lisible(o['_condition'], 170))}")
     if raison:
         lignes.append(f"   {raison}")
     if o["url"]:
@@ -1038,6 +1173,9 @@ def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "")
               for p in so.portails(i, dem.besoin)[:1]]
     if etat != "portails" and portes:
         msg += "🏛️ *Portail officiel :*\n" + "\n".join(f"   {_md_clean(p['titre'])} · {lien(p['url'], True)}" for p in portes) + "\n\n"
+    if etat != "portails" and dem.type_mot == "financement":
+        msg += ("🚪 *À parcourir toi-même, je ne lis pas ces sites :*\n"
+                + "\n".join(f"   {f['titre']} · {lien(f['url'], True)}" for f in _ou_deposer(dem)) + "\n\n")
     # Une fois, en bas : répété à chaque ligne, l'avertissement deviendrait invisible.
     signaux = sorted({x for o in offres for x in signaux_arnaque_offre(o)})
     if signaux:
@@ -1050,6 +1188,6 @@ def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "")
     if not dem.local and not dem.vises_large and not dem.a_distance and not dem.tiers:
         msg += ("🌍 _Dis-moi dans quel pays tu vis et ta nationalité : je trierai ce qui est près de toi et ce qui t'est "
                 "vraiment ouvert._\n")
-    msg += ("✅ _Portails officiels réels, aucune opportunité inventée. Colle-moi le lien d'une annonce et je l'analyse._"
+    msg += (f"✅ _{'Sites' if dem.type_mot == 'financement' else 'Portails officiels'} réels, aucune opportunité inventée. Colle-moi le lien d'une annonce et je l'analyse._"
             if etat == "portails" else "🌐 _Sources réelles · vérifie les conditions et la date limite sur chaque lien._")
     return msg, rien

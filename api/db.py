@@ -4,10 +4,12 @@ Base : `data/sessions.db` (mono-fichier, WAL). Toutes les méthodes ouvrent leur
 propre connexion (timeout 10s) et la referment ; c'est le pattern historique.
 """
 from __future__ import annotations
-import os, json, sqlite3, hashlib, time, secrets
+import os, json, re, sqlite3, hashlib, time, secrets
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+from urllib.parse import urlparse
 
+import fiches
 import pertinence
 
 # Alphabet du code de récupération : sans caractères ambigus (0/O, 1/I/L).
@@ -173,6 +175,9 @@ class OppStore:
                     "ALTER TABLE sources_offres ADD COLUMN organisme TEXT DEFAULT ''",
                     "ALTER TABLE sources_offres ADD COLUMN eligibles TEXT DEFAULT ''",
                     "ALTER TABLE sources_offres ADD COLUMN niveaux TEXT DEFAULT ''",
+                    # Ce que l'article exige (âge, langue, domaines), en JSON : voir fiches.py. « lue_le » = page déjà ouverte.
+                    "ALTER TABLE sources_offres ADD COLUMN conditions TEXT DEFAULT ''",
+                    "ALTER TABLE sources_offres ADD COLUMN lue_le TEXT DEFAULT ''",
                     # Dernier jour où la source publiait encore cette annonce.
                     "ALTER TABLE sources_offres ADD COLUMN vu_le TEXT DEFAULT ''"):
             try:
@@ -200,6 +205,8 @@ class OppStore:
         deja = str((it or {}).get("deadline_iso", "") or "").strip()[:10]
         if deja:
             return deja
+        if fin := fiches.lire((it or {}).get("conditions")).get("fin"):
+            return fin
         fn = getattr(self, "_echeance_fn", None)
         if not fn:
             return ""
@@ -210,7 +217,7 @@ class OppStore:
             return ""
 
     # ---- sources (pool global de veille) ----
-    _FAITS = ("officiel", "national", "tous_domaines", "pays", "organisme", "eligibles", "niveaux")
+    _FAITS = ("officiel", "national", "tous_domaines", "pays", "organisme", "eligibles", "niveaux", "conditions")
     # Une annonce SANS date limite n'est servie que si sa source la publiait encore récemment.
     # Avant, elle l'était indéfiniment : seul le hasard de la fenêtre de 80 lignes la cachait.
     _JOURS_SANS_DATE = 45
@@ -233,7 +240,8 @@ class OppStore:
                 if ((deja[0] or "") < (jour - timedelta(days=3)).isoformat() or (fin and fin != deja[1])
                         or (it.get("pays") and not deja[2])):
                     con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, "
-                                + ", ".join(f"{k}=?" for k in self._FAITS) + " WHERE id=?",
+                                # La fiche d'une page lue la nuit ne s'efface pas quand le flux, lui, n'en donne pas.
+                                + ", ".join("conditions=COALESCE(NULLIF(?,''),conditions)" if k == "conditions" else f"{k}=?" for k in self._FAITS) + " WHERE id=?",
                                 (jour.isoformat(), fin or deja[1] or "", *faits, oid))
                     con.commit()
                 return False
@@ -291,7 +299,44 @@ class OppStore:
         offres = [dict(zip(colonnes, r, strict=True)) for r in rows]
         for o in offres:
             o["type"], o["scope"] = o["type"] or "bourse", o["scope"] or "both"
+            fiches.completer(o)
         return pertinence.classe(offres, keywords, limite=limit, prefer_scope=prefer_scope, **profil)
+
+    def par_nom(self, mots: list, limite: int = 5) -> list:
+        """[(titre, url, échéance)] des annonces datées qui portent TOUS ces mots, deux au moins dans le titre."""
+        con = sqlite3.connect(self._path, timeout=10)
+        lignes = con.execute("SELECT titre,url,deadline_iso,resume FROM sources_offres WHERE deadline_iso!='' ORDER BY vu_le DESC, created_at DESC").fetchall()
+        con.close()
+        motifs, out = [re.compile(rf"(?<![a-z0-9]){re.escape(pertinence.plie(m))}") for m in mots], []
+        for titre, url, fin, resume in lignes:
+            t = pertinence.plie(titre)
+            if sum(bool(m.search(t)) for m in motifs) >= 2 and all(m.search(t) or m.search(pertinence.plie(resume)) for m in motifs):
+                out.append((titre, url, fin))
+        return out[:limite]
+
+    # Les pages à ouvrir : les programmes dont l'article n'est pas dans le flux. Un cours en ligne n'a ni âge ni date à lire.
+    def a_lire(self, limite: int = 60, par_site: int = 8) -> list:
+        """[(id, titre, url)] des programmes récents, sans fiche, jamais ouverts. `par_site` : on ne charge pas un petit site."""
+        con = sqlite3.connect(self._path, timeout=10)
+        lignes = con.execute("SELECT id,titre,url FROM sources_offres WHERE type IN ('bourse','fellowship','formation','financement','benevolat') AND officiel=0 "
+                             "AND COALESCE(conditions,'')='' AND COALESCE(lue_le,'')='' AND url NOT LIKE '%fun-mooc%' AND created_at>=? ORDER BY created_at DESC",
+                             ((datetime.now(timezone.utc) - timedelta(days=self._JOURS_SANS_DATE)).isoformat(),)).fetchall()
+        con.close()
+        par, out = {}, []
+        for oid, titre, url in lignes:
+            hote = urlparse(url).netloc
+            par[hote] = par.get(hote, 0) + 1
+            if par[hote] <= par_site and len(out) < limite:
+                out.append((oid, titre, url))
+        return out
+
+    def ranger_fiche(self, oid: str, conditions: str = "") -> None:
+        """La fiche d'une page ouverte, ou seulement le jour où on l'a ouverte : une page muette ne se relit pas chaque nuit."""
+        fin = fiches.lire(conditions).get("fin") or ""
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("UPDATE sources_offres SET conditions=?, lue_le=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?",
+                    (conditions, datetime.now(timezone.utc).date().isoformat(), fin, oid))
+        con.commit(); con.close()
 
     # ---- candidatures (dossiers suivis) ----
     def add_candidature(self, user_id, cible, deadline="", deadline_iso=""):
@@ -476,6 +521,12 @@ class OppStore:
                      row.get("kind", ""), row.get("etape", ""), str(row.get("text", ""))[:200]))
         # Rétention bornée : on garde les 2000 derniers.
         con.execute("DELETE FROM misses WHERE id <= (SELECT MAX(id) FROM misses) - 2000")
+        con.commit(); con.close()
+
+    def oublier_misses(self, uid: str, depuis: str = "") -> None:
+        """Les phrases mal comprises de cette personne, toutes ou à partir de `depuis`."""
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("DELETE FROM misses WHERE uid=? AND ts>=?", (str(uid), depuis))
         con.commit(); con.close()
 
     def list_misses(self, limit: int = 40) -> list:
@@ -793,6 +844,9 @@ class OppStore:
         return rows
 
 
+VERSIONS_GARDEES = 5
+
+
 class ProfileStore:
     """Persistance des profils par IDENTIFIANT (code de récupération).
     - Chaque utilisateur reçoit un code stable (NEX-XXXXX) à la 1re sauvegarde.
@@ -809,6 +863,11 @@ class ProfileStore:
         con.execute("""CREATE TABLE IF NOT EXISTS profile_versions (
             id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, user_id TEXT,
             data TEXT, quality INTEGER DEFAULT 0, created_at TEXT)""")
+        con.execute("CREATE INDEX IF NOT EXISTS i_profile_versions ON profile_versions(code, id)")
+        # Jusqu'à la v4.97, chaque enregistrement ajoutait une copie entière de la session, sans fin.
+        con.execute("""DELETE FROM profile_versions WHERE id IN (SELECT id FROM (
+            SELECT id, ROW_NUMBER() OVER (PARTITION BY code ORDER BY id DESC) AS rang FROM profile_versions) WHERE rang > ?)""",
+                    (VERSIONS_GARDEES,))
         con.commit(); con.close()
 
     def code_for(self, user_id: str) -> Optional[str]:
@@ -836,9 +895,11 @@ class ProfileStore:
             code = row[0] if row else self._fresh_code(con)
             if not row:
                 con.execute("INSERT OR REPLACE INTO profile_user_map(user_id,code) VALUES(?,?)", (str(user_id), code))
-            # Historique (toujours archivé)
+            # Historique, borné : la plus riche est déjà dans `profiles`, celles-ci ne servent qu'à réparer.
             con.execute("INSERT INTO profile_versions(code,user_id,data,quality,created_at) VALUES(?,?,?,?,?)",
                         (code, str(user_id), payload, q, now))
+            con.execute("""DELETE FROM profile_versions WHERE code=? AND id NOT IN (
+                SELECT id FROM profile_versions WHERE code=? ORDER BY id DESC LIMIT ?)""", (code, code, VERSIONS_GARDEES))
             # Ligne principale : on ne remplace que si la nouvelle version est AU MOINS aussi riche.
             cur = con.execute("SELECT quality, version FROM profiles WHERE code=?", (code,)).fetchone()
             if cur is None:
@@ -849,6 +910,31 @@ class ProfileStore:
                             (str(user_id), payload, q, int(cur[1] or 1) + 1, now, code))
             con.commit()
             return code
+        finally:
+            con.close()
+
+    def oublier(self, user_id: str, data: dict) -> int:
+        """Remplace la copie par `data` et jette les anciennes versions, même plus riches : `best` rendrait ce que la personne vient de
+        faire oublier. Rend le nombre d'autres comptes reliés au même code (WhatsApp et Telegram, par exemple)."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            row = con.execute("SELECT code FROM profile_user_map WHERE user_id=?", (str(user_id),)).fetchone()
+            if not row:
+                return 0
+            con.execute("DELETE FROM profile_versions WHERE code=?", row)
+            con.execute("UPDATE profiles SET data=?, quality=?, version=version+1, updated_at=? WHERE code=?",
+                        (json.dumps(data, ensure_ascii=False), profile_quality(data), datetime.now(timezone.utc).isoformat(), row[0]))
+            con.commit()
+            return con.execute("SELECT COUNT(*) FROM profile_user_map WHERE code=? AND user_id<>?", (row[0], str(user_id))).fetchone()[0]
+        finally:
+            con.close()
+
+    def relies(self, user_id: str) -> int:
+        """Le nombre d'autres comptes qui partagent son code : ils gardent leur copie du profil."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return con.execute("SELECT COUNT(*) FROM profile_user_map WHERE user_id<>? AND code=(SELECT code FROM profile_user_map WHERE user_id=?)",
+                               (str(user_id), str(user_id))).fetchone()[0]
         finally:
             con.close()
 
@@ -1242,6 +1328,50 @@ class ComptesWhatsApp:
             con.close()
 
 
+class Accords:
+    """Ce que chacun a répondu quand on lui a demandé s'il accepte nos annonces.
+
+    La loi béninoise (Code du numérique, art. 332) met la preuve de l'accord à notre charge : chaque réponse est une ligne de plus, avec
+    sa date, le texte montré et la façon de répondre. La dernière compte. Rien n'est recopié dans la session : deux vérités finiraient
+    par se contredire, et c'est celle-ci qui autorise un envoi.
+    """
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("""CREATE TABLE IF NOT EXISTS accords (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, choix TEXT NOT NULL,
+            texte TEXT, canal TEXT, moyen TEXT, le TEXT NOT NULL)""")
+        con.execute("CREATE INDEX IF NOT EXISTS i_accords ON accords(user_id, id)")
+        con.commit(); con.close()
+
+    def noter(self, user_id: str, choix: str, texte: str, canal: str, moyen: str) -> None:
+        if choix not in ("oui", "non") or not str(user_id or ""):
+            raise ValueError("accord illisible")
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            con.execute("INSERT INTO accords(user_id,choix,texte,canal,moyen,le) VALUES(?,?,?,?,?,?)",
+                        (str(user_id), choix, texte, canal, moyen, datetime.now(timezone.utc).isoformat()))
+            con.commit()
+        finally:
+            con.close()
+
+    def dernier(self, user_id: str) -> Optional[dict]:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            lu = con.execute("SELECT choix, le FROM accords WHERE user_id=? ORDER BY id DESC LIMIT 1", (str(user_id),)).fetchone()
+        finally:
+            con.close()
+        return {"choix": lu[0], "le": lu[1]} if lu else None
+
+    def reponses(self) -> dict:
+        """{identifiant: « oui » ou « non »} : la dernière réponse de chacun."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return dict(con.execute("SELECT user_id, choix FROM accords WHERE id IN (SELECT MAX(id) FROM accords GROUP BY user_id)"))
+        finally:
+            con.close()
+
+
 class VerrouPartage:
     """Verrou par utilisateur PARTAGÉ entre les deux workers uvicorn.
 
@@ -1302,6 +1432,38 @@ class VerrouPartage:
     def purger(self) -> None:
         """Retire les verrous laissés par un worker tué. Appelé au démarrage."""
         self._ecrire("DELETE FROM verrous WHERE expire_a <= ?", (time.time(),))
+
+
+class Limites:
+    """Compte ce que chacun fait dans une fenêtre de temps, pour les deux workers ensemble. En mémoire, chacun comptait de son côté et
+    la limite valait le double. La clé est hachée : la table ne dit pas qui a écrit."""
+
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("CREATE TABLE IF NOT EXISTS limites (cle TEXT, fin REAL)")
+        con.execute("CREATE INDEX IF NOT EXISTS i_limites ON limites(cle, fin)")
+        con.commit(); con.close()
+
+    def passer(self, cle: str, n: int, secondes: float) -> bool:
+        """Vrai, et compté, s'il y en a eu moins de `n` dans les dernières `secondes`. Une seule instruction : SQLite départage."""
+        k, maintenant = VerrouPartage._cle(cle), time.time()
+        con = sqlite3.connect(self._path, timeout=5)
+        try:
+            pris = con.execute("INSERT INTO limites(cle, fin) SELECT ?, ? WHERE (SELECT COUNT(*) FROM limites WHERE cle=? AND fin>?) < ?",
+                               (k, maintenant + secondes, k, maintenant, n)).rowcount == 1
+            con.commit()
+            return pris
+        finally:
+            con.close()
+
+    def purger(self) -> None:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            con.execute("DELETE FROM limites WHERE fin<=?", (time.time(),))
+            con.commit()
+        finally:
+            con.close()
 
 
 class BoiteReception:
@@ -1549,6 +1711,8 @@ referral_store = ReferralStore()
 cache = Cache()
 comptes_wa = ComptesWhatsApp()
 verrous = VerrouPartage()
+limites = Limites()
+accord_store = Accords()
 boite = BoiteReception()
 link_store = LinkStore()
 recruiter_offer_store = RecruiterOfferStore()
@@ -1571,6 +1735,7 @@ _DELETE_BY_USER = [          # (table, colonne identifiant)
     ("feedback",          "user_id"),   # ses 👍/👎 sur les offres
     ("usage",             "user_id"),   # compteurs d'usage quotidiens
     ("contacts",          "user_id"),   # messages envoyés à l'équipe
+    ("accords",           "user_id"),   # ses réponses à « acceptes-tu nos annonces ? »
     ("comptes_wa",        "user_id"),   # son identifiant WhatsApp
     ("recus",             "user_id"),   # messages reçus, pas encore traités
     ("misses",            "uid"),       # messages non compris, journalisés avec leur texte
@@ -1585,7 +1750,21 @@ _ANONYMIZE_BY_USER = [       # (table, colonne) — la ligne reste, l'identifian
     ("referrals",     "referrer_user"),   # garde le parrainage des AUTRES intact
     ("premium_codes", "used_by"),         # garde le code « utilisé » (anti-réutilisation)
     ("credit_codes",  "used_by"),
+    ("broadcasts",    "admin_id"),        # une diffusion a eu lieu ; qui l'a lancée peut s'effacer
+    ("recruiter_offers", "decided_by"),
 ]
+# Les tables qui ne parlent de personne, et pourquoi. `tests/test_donnees.py` refuse une table qui n'est ni ici, ni au-dessus :
+# une table oubliée survivrait à /supprimer et manquerait à la copie.
+SANS_PERSONNE = {
+    "sources_offres": "offres publiques collectées",
+    "recoupements": "annonces en double",
+    "compteurs": "totaux, sans qui",
+    "bannieres": "affiches du site",
+    "cache": "réponses de sites publics et états du service",
+    "links": "liens courts et nombre de clics",
+    "verrous": "empreinte irréversible, effacée en moins d'une minute",
+    "limites": "empreinte irréversible, effacée quand la limite expire",
+}
 
 
 def delete_user_data(user_id: str, path: str = DB_PATH) -> dict:
@@ -1619,3 +1798,47 @@ def delete_user_data(user_id: str, path: str = DB_PATH) -> dict:
     finally:
         con.close()
     return detail
+
+
+def traces(user_id: str, path: str = DB_PATH) -> list:
+    """Où cette personne apparaît encore : ["table.colonne", …]. Vide : elle n'y est plus.
+
+    Relit la base telle qu'elle est, sans se fier à la liste des tables à effacer : c'est cette liste qu'on vérifie."""
+    uid = str(user_id or "").strip()
+    if not uid:
+        raise ValueError("traces : user_id vide")
+    con = sqlite3.connect(path, timeout=30)
+    try:
+        restes = []
+        for (table,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
+            if table in SANS_PERSONNE:
+                continue
+            for col in [c[1] for c in con.execute(f"PRAGMA table_info({table})")]:
+                # Entier, ou comme valeur d'un JSON. Un numéro de neuf chiffres peut se trouver par hasard dans l'adresse d'une offre.
+                if con.execute(f"SELECT 1 FROM {table} WHERE {col} = ? OR instr({col}, ?) OR instr({col}, ?) LIMIT 1",
+                               (uid, f'"{uid}"', f'": {uid}')).fetchone():
+                    restes.append(f"{table}.{col}")
+        return restes
+    finally:
+        con.close()
+
+
+def copie_de(user_id: str, path: str = DB_PATH) -> dict:
+    """Tout ce que la base garde sur cette personne : {table: [{colonne: valeur}, …]}. Les mêmes tables que l'effacement, par construction."""
+    uid = str(user_id or "").strip()
+    if not uid:
+        raise ValueError("copie_de : user_id vide")
+    con = sqlite3.connect(path, timeout=30)
+    con.row_factory = sqlite3.Row
+    out: dict = {}
+    try:
+        for table, col in [*_DELETE_BY_USER, *_ANONYMIZE_BY_USER]:
+            try:
+                lignes = [dict(x) for x in con.execute(f"SELECT * FROM {table} WHERE {col} = ?", (uid,))]
+            except sqlite3.OperationalError:       # table pas encore créée sur cette instance
+                continue
+            if lignes:
+                out.setdefault(table, []).extend(x for x in lignes if x not in out.get(table, []))
+    finally:
+        con.close()
+    return out

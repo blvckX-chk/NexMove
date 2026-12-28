@@ -7,6 +7,7 @@ On fixe NEXMOVE_DB_PATH AVANT l'import de api.db (les singletons capturent le
 chemin à l'import), vers un fichier temporaire propre."""
 import os
 import tempfile
+from datetime import date, datetime
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ os.environ["NEXMOVE_DB_PATH"] = os.path.join(_tmp, "test_sessions.db")
 
 
 def pytest_configure(config):
+    config.addinivalue_line("markers", "atelier: ouvre les fichiers dans le vrai processus à part")
     config.addinivalue_line("markers", "souffle: vérifie l'attente entre deux recherches, coupée ailleurs")
 
 
@@ -26,6 +28,16 @@ def _aucun_test_ne_sort_sur_internet(monkeypatch):
     async def _coupe(self, request):
         raise httpx.ConnectError("réseau coupé pendant les tests", request=request)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _coupe)
+
+
+@pytest.fixture(autouse=True)
+def _fichiers_ouverts_sur_place(monkeypatch, request):
+    """Beaucoup de tests remplacent un lecteur de fichiers par un faux, qu'un autre processus ne verrait pas. Ceux qui
+    portent la marque `atelier` passent par le vrai."""
+    import asyncio
+    import sys
+    if "main" in sys.modules and "atelier" not in request.keywords:
+        monkeypatch.setattr(sys.modules["main"], "a_part", asyncio.to_thread)
 
 
 @pytest.fixture(autouse=True)
@@ -46,3 +58,30 @@ def _pas_d_attente_entre_deux_recherches(monkeypatch, request):
         async def _aussitot(session):
             return None
         monkeypatch.setattr(sys.modules["main"], "_laisse_souffler", _aussitot, raising=False)
+
+
+# Ces fichiers parlent de dates réelles : la fin du lancement, des bourses qui ferment. Sans jour fixe, ils
+# tombaient tous le lendemain du 1er mars, et la CI refusait toute correction ce jour-là (essayé le 27/12/2026, en
+# avançant l'horloge).
+_JOUR_FIXE = {"test_lancement.py", "test_bannieres.py", "test_voeux.py"}
+
+
+@pytest.fixture(autouse=True)
+def _un_jour_fixe(monkeypatch, request):
+    import sys
+    if request.node.path.name not in _JOUR_FIXE or "main" not in sys.modules:
+        return
+
+    class _Instant(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 27, 10, 0, tzinfo=tz)
+
+    class _Jour(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 27)
+    for m in (sys.modules["main"], sys.modules["db"], request.module):       # le bot, sa base et le test au même jour
+        for nom, faux in (("datetime", _Instant), ("date", _Jour)):
+            if hasattr(m, nom):
+                monkeypatch.setattr(m, nom, faux)

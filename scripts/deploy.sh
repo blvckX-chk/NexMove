@@ -61,6 +61,18 @@ if [ -z "$DEPLOY_DIR" ]; then
 fi
 echo "   déploiement vers : $DEPLOY_DIR  (conserve .env + data/)"
 
+# Depuis la v4.95, WhatsApp et Messenger sont fermés sans la clé qui prouve que les messages viennent de Meta. On s'en aperçoit
+# ici, avant de toucher à quoi que ce soit : la version actuelle continue de tourner.
+_rempli() { grep -qE "^[[:space:]]*$1=[\"']?[^\"'[:space:]#]" "$DEPLOY_DIR/.env"; }
+if { _rempli WHATSAPP_TOKEN || _rempli MESSENGER_TOKEN; } && ! _rempli META_APP_SECRET \
+   && ! grep -q "META_APP_SECRET" "$DEPLOY_DIR/docker-compose.yml"; then
+  echo "❌ META_APP_SECRET est vide dans $DEPLOY_DIR/.env : WhatsApp et Messenger ne recevraient plus rien."
+  echo "   1. developers.facebook.com > ton app > Paramètres de l'app > De base > Clé secrète > Afficher."
+  echo "   2. nano $DEPLOY_DIR/.env   puis   META_APP_SECRET=<la clé, sans l'envoyer à personne>"
+  echo "   3. Relance ce script. Rien n'a été changé : la version actuelle tourne toujours."
+  exit 1
+fi
+
 if [ "$DEPLOY_DIR" != "$SRC_API" ]; then
   echo "➤ 3/4  Copie du code mis à jour…"
   for f in "${CODE_FILES[@]}"; do
@@ -83,7 +95,52 @@ echo "➤ 4/4  Reconstruction et redémarrage du conteneur…"
 grep -q "max-size" "$DEPLOY_DIR/docker-compose.yml" \
   || echo "   ℹ️  Journaux sans limite de taille : recopier le bloc « logging » de api/docker-compose.yml dans $DEPLOY_DIR/docker-compose.yml"
 unset COMPOSE_FILE || true
-( cd "$DEPLOY_DIR" && docker compose -f docker-compose.yml up -d --build )
+cd "$DEPLOY_DIR"
+
+# Mémoire et droits du conteneur, dans un fichier à part que `docker compose` ajoute tout seul au premier. Sans plafond,
+# un fichier trop lourd épuisait les 2 Go du serveur : c'est alors le système qui choisissait quoi arrêter, tunnel compris.
+MARQUE="# Écrit par deploy.sh (NexMove)"
+SURCHARGE="docker-compose.override.yml"
+SERVICES="$(docker compose -f docker-compose.yml config --services)"
+NEUVE=0
+if grep -q "mem_limit" docker-compose.yml; then
+  echo "   limites déjà posées dans docker-compose.yml"
+elif [ -f "$SURCHARGE" ] && ! grep -qF "$MARQUE" "$SURCHARGE"; then
+  echo "   ℹ️  $SURCHARGE est à toi : limites non posées. Le bloc à recopier est dans api/docker-compose.yml."
+elif [ "$(wc -w <<< "$SERVICES")" != "1" ]; then
+  echo "   ℹ️  Plusieurs services dans docker-compose.yml : limites non posées. Le bloc à recopier est dans api/docker-compose.yml."
+else
+  [ -f "$SURCHARGE" ] || NEUVE=1
+  cat > "$SURCHARGE" <<YML
+$MARQUE. Refait à chaque déploiement : pour tes propres réglages, enlève cette ligne.
+services:
+  $SERVICES:
+    init: true
+    mem_limit: 1400m
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+YML
+  echo "   ✓ limites du conteneur ($SURCHARGE)"
+fi
+
+# L'image qui tourne en ce moment, pour y revenir si la nouvelle ne démarre pas.
+SERVICE="$(head -n1 <<< "$SERVICES")"
+AVANT="$(docker compose ps -q "$SERVICE" 2>/dev/null | head -n1 || true)"
+IMAGE_AVANT=""; NOM_IMAGE=""; SECOURS="nexmove-avant:latest"
+if [ -n "$AVANT" ]; then
+  IMAGE_AVANT="$(docker inspect -f '{{.Image}}' "$AVANT")"
+  NOM_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$AVANT")"
+  # Un nom à elle : dès que la nouvelle prend le sien, Docker peut effacer une image qui n'en a plus (vu en CI le 27/12/2026).
+  if ! docker tag "$IMAGE_AVANT" "$SECOURS"; then
+    echo "   ⚠️  Version actuelle introuvable dans Docker : pas de retour automatique possible cette fois."
+    IMAGE_AVANT=""
+  fi
+fi
+
+docker compose build                                    # s'il échoue, le script s'arrête et la version d'avant tourne toujours
+docker compose up -d || echo "   ⚠️  Le conteneur n'a pas démarré."
 
 echo "   Vérification de la santé de l'API…"
 ok=0
@@ -99,6 +156,27 @@ if [ "$ok" = "1" ]; then
   grep -q '"whatsapp_configured":[[:space:]]*true' /tmp/nex_health.json && echo "   WhatsApp : configuré ✓" || true
 else
   echo "⚠️  L'API ne répond pas encore sur $HEALTH_URL."
-  echo "   Logs :  (cd $DEPLOY_DIR && docker compose logs --tail=50)"
+  # Vivante de l'intérieur : c'est le tunnel, et revenir en arrière ne changerait rien.
+  if docker compose exec -T "$SERVICE" python -c \
+      "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=10)" 2>/dev/null; then
+    echo "   Elle répond pourtant dans son conteneur : regarde le tunnel (docs/RUNBOOK.md, §2)."
+    exit 1
+  fi
+  echo "   Ses derniers journaux :"
+  docker compose logs --tail=50 "$SERVICE" || true
+  if [ -n "$IMAGE_AVANT" ]; then
+    echo "↩️  Retour à la version d'avant…"
+    [ "$NEUVE" = "0" ] || mv "$SURCHARGE" "$SURCHARGE.refuse"
+    docker tag "$SECOURS" "$NOM_IMAGE"
+    docker compose up -d --no-build --force-recreate || true
+    for i in 1 2 3 4 5 6; do
+      sleep 5
+      if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
+        echo "   ✅ La version d'avant répond de nouveau. Envoie les journaux ci-dessus avant de recommencer."
+        exit 1
+      fi
+    done
+    echo "   ❌ La version d'avant ne répond pas non plus : docs/RUNBOOK.md, §2."
+  fi
   exit 1
 fi

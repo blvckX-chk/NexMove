@@ -790,6 +790,10 @@ def test_check_health_probleme_llm(monkeypatch):
 def test_check_health_ok(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_TOKEN", "")
     monkeypatch.setattr(main, "_LLM_PROVIDERS", [{"name": "groq", "key": "k"}])
+
+    async def _site_en_ligne():
+        return ""
+    monkeypatch.setattr(main, "_souci_du_site", _site_en_ligne)
     res = _run(main._check_health())
     assert res["ok"] is True and res["problems"] == []
 
@@ -1131,6 +1135,16 @@ def test_pendant_le_lancement_on_ne_vend_rien(monkeypatch):
     for moment in ("quota", "tool", "success", "generic") * 6:
         line = main._upsell_line({"user_id": "u", "chat_id": "1"}, moment)
         assert "/testeur" in line and "gratuit" in line and "Premium" not in line and "%" not in line
+
+def test_apres_le_lancement_aucune_remise_inventee(monkeypatch):
+    """« Tarif de lancement : -40 % (durée limitée) » ne correspondait à aucun prix, et serait revenu seul le 2 mars 2027."""
+    monkeypatch.setattr(main, "_lancement_actif", lambda *a: False)
+    monkeypatch.setattr(main.secrets, "choice", "\n".join)                      # toutes les phrases possibles
+    dits = [main._quota_exceeded_msg("la recherche")] + [
+        main._upsell_line({"user_id": "u", "chat_id": "1"}, m) for m in ("quota", "tool", "success", "generic")]
+    for dit in dits:
+        assert "/offres" in dit and "%" not in dit and "durée limitée" not in dit and "Tarif de lancement" not in dit
+
 
 def test_upsell_admin_vide(monkeypatch):
     monkeypatch.setattr(main, "_ADMIN_IDS", {"42"})
@@ -1700,20 +1714,6 @@ def test_focus_dans_contexte(monkeypatch):
     assert "PROCHAINE ÉTAPE" in ctx and "/postuler" in ctx
 
 # ── Anti-SSRF + verrou de session (v2.69) ──
-def test_ssrf_ip_blocked():
-    for bad in ("127.0.0.1", "10.0.0.5", "169.254.169.254", "192.168.1.1", "172.16.0.1", "::1", "0.0.0.0"):
-        assert main._ip_blocked(bad), bad
-    for good in ("8.8.8.8", "1.1.1.1", "93.184.216.34"):
-        assert not main._ip_blocked(good), good
-    assert main._ip_blocked("pas-une-ip")  # invalide -> bloqué
-
-def test_host_is_safe(monkeypatch):
-    assert main._host_is_safe("169.254.169.254") is False      # IP interne littérale
-    monkeypatch.setattr(main.socket, "getaddrinfo", lambda h, p: [(2, 1, 6, "", ("93.184.216.34", 0))])
-    assert main._host_is_safe("example.com") is True           # résout public
-    monkeypatch.setattr(main.socket, "getaddrinfo", lambda h, p: [(2, 1, 6, "", ("10.1.2.3", 0))])
-    assert main._host_is_safe("evil.internal") is False        # résout privé (rebinding)
-
 def test_fetch_url_ssrf_refuse():
     r = _run(main.fetch_url_text("http://169.254.169.254/latest/meta-data"))
     assert r["ok"] is False and "autoris" in r["reason"]
@@ -2572,6 +2572,7 @@ def test_parse_broadcast_args_tous():
 
 def test_broadcast_targets_filtre(monkeypatch):
     import datetime as _dt
+    monkeypatch.setattr(main.accord_store, "reponses", lambda: dict.fromkeys("123", "oui"))
     now = _dt.datetime.now(_dt.timezone.utc).isoformat()
     monkeypatch.setattr(main.session_manager, "list_all", lambda: [
         {"user_id": "1", "chat_id": "1", "channel": "telegram", "derniere_activite": now,
@@ -2586,6 +2587,7 @@ def test_broadcast_targets_filtre(monkeypatch):
 
 def test_broadcast_targets_exclut_dormants(monkeypatch):
     import datetime as _dt
+    monkeypatch.setattr(main.accord_store, "reponses", lambda: dict.fromkeys("123", "oui"))
     vieux = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=90)).isoformat()
     monkeypatch.setattr(main.session_manager, "list_all", lambda: [
         {"user_id": "1", "chat_id": "1", "channel": "telegram", "derniere_activite": vieux, "profil": {}},
@@ -3789,8 +3791,8 @@ def test_active_switch_sans_cv_relance_recherche(monkeypatch):
     s = {"user_id": "sw1", "etape": "ACTIF", "onboarding_complete": True, "historique": [],
          "profil": {"preferences": {"objectif": "travailler", "mots_cles": "comptabilité"}}}
     msg, s = _run(main.process_text_message(s, "finalement je préfère le marketing"))
-    assert s["profil"]["preferences"]["mots_cles"] == "marketing"   # profil mis à jour
-    assert seen["osint"] == 1 and "recentre" in msg.lower()          # recherche relancée + accusé
+    assert s["profil"]["preferences"]["mots_cles"] == "comptabilité"   # le profil attend un « oui » (v4.91.2)
+    assert seen["osint"] == 1 and "Je change ton profil" in msg        # recherche relancée + question
 
 def test_active_switch_reconversion_pose_la_question(monkeypatch):
     seen = {"osint": 0}
@@ -3803,9 +3805,10 @@ def test_active_switch_reconversion_pose_la_question(monkeypatch):
          "profil": {"formation": [{"domaine": "Informatique"}], "competences": {"techniques": ["Python"]},
                     "preferences": {"objectif": "travailler", "mots_cles": "développement"}}}
     msg, s = _run(main.process_text_message(s, "en fait je veux travailler dans la finance"))
+    assert s["profil"]["preferences"]["mots_cles"] == "développement" and seen["osint"] == 1
+    msg, s = _run(main.process_text_message(s, "oui"))
     assert s["profil"]["preferences"]["mots_cles"] == "finance"
-    assert s.get("reconv_pending") is True and seen["osint"] == 0   # on clarifie avant de chercher
-    assert "reconversion" in msg.lower() and "recentre" in msg.lower()
+    assert s.get("reconv_pending") is True and "reconversion" in msg.lower()      # la question vient une fois le changement voulu
 
 def test_reconversion_detectee_par_mot_explicite():
     # Même si les domaines se recoupent, un « je me reconvertis » explicite suffit.

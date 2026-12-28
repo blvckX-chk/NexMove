@@ -16,6 +16,44 @@ Le dépôt GitHub est **public**. Tout ce qui y est écrit doit être considér�
 `WHATSAPP_TOKEN`, `MESSENGER_TOKEN`, `META_APP_SECRET`, clés des fournisseurs IA.
 Un historique de 267 commits a été analysé (motifs de jetons Telegram, Meta, Google, OpenAI, Groq, etc.) : aucun secret réel trouvé.
 
+## Ce qu'un fichier piégé peut atteindre (v4.92)
+Le bot ouvre des PDF, des photos et des Word envoyés par des inconnus. Ils s'ouvrent dans un processus à part
+(`api/atelier.py`), qui ne reçoit aucun secret et que le noyau empêche de voir la base, le bot et le réseau. Les tests
+essaient chaque évasion pour de vrai (`tests/test_atelier.py`). L'API elle-même tourne sans droits d'administrateur
+(`api/demarrer.py`).
+Le verrou des fichiers demande un noyau 5.13 et l'option Landlock ; celui du réseau, un noyau 6.7. Sur un noyau plus
+ancien, restent les plafonds de mémoire et de temps, et l'absence de secret. Pour savoir :
+`docker exec forge-nex-api python -c "import atelier; print(atelier.verrou_du_noyau())"` (0 : aucun verrou ; 4 ou plus : les deux).
+
+## Ce qu'un texte piégé peut obtenir (v4.94)
+
+Aucune consigne ne rend un modèle d'IA incorruptible. On suppose donc qu'il peut se laisser prendre, et on borne ce que cela donne :
+
+1. **Ce qu'il lance** : une liste d'actions sans effacement ni paiement (`_VALID_INTENTS`). Changer le profil demande un « oui ».
+2. **Ce qu'il dit** : relu par `api/garde.py` avant l'envoi (secrets, argent, adresses jamais lues).
+3. **Ce qu'il lit** : séparé de nos consignes, nettoyé du texte invisible, entre deux bornes tirées au hasard.
+4. **Ce que la personne voit** : un avertissement et pas de note, quand un ordre écrit pour une IA est reconnu.
+
+Limites connues : un ordre tourné autrement passe la reconnaissance (3 vus sur 14 phrases neuves). Un mensonge ordinaire (« organisme agréé »)
+n'est pas un piège pour l'IA mais pour la personne : les signaux d'arnaque restent la défense. Les consignes du bot ne sont pas un secret,
+ce dépôt est public.
+
+## Qui entre, et où le bot va chercher (v4.95)
+
+Les règles sont dans `api/portes.py`, les essais dans `tests/test_portes.py`.
+
+- **Meta** : toute livraison est signée avec `META_APP_SECRET`. Sans cette clé, WhatsApp et Messenger sont fermés. Un message WhatsApp refusé
+  reçoit 403 : Meta le garde et le renvoie pendant sept jours. Messenger reçoit « bien reçu », car il débranche un bot qui refuse
+  pendant une heure ([documentation](https://developers.facebook.com/documentation/business-messaging/messenger-platform/webhooks)).
+- **Telegram** : un secret à chaque livraison, choisi (`TELEGRAM_WEBHOOK_SECRET`) ou tiré du jeton du bot.
+- **Taille** : 64 Ko sans clé API, 4 Mo pour un webhook, 26 Mo avec la clé. Un fichier reçu s'arrête à 20 Mo pendant le téléchargement.
+- **Rythme** : 20 messages et 30 fichiers par minute et par personne, pour tous les workers ensemble.
+- **Liens collés et pièces jointes Messenger** : une adresse interne est refusée, à chaque redirection. On se connecte à l'adresse vérifiée,
+  sans redemander le nom ; le certificat reste contrôlé pour le nom.
+
+Reste connu : la limite par adresse IP (120 par minute) se compte encore dans chaque worker. Elle ne protège que les pages publiques, et
+l'écrire en base donnerait à un inconnu le moyen de la charger.
+
 ## La clé API (`FORGE_NEX_API_KEY`)
 Elle protège les sessions utilisateurs (`/api/session/…`), les statistiques, les contacts et le **broadcast**.
 - L'ancienne valeur d'exemple `forge_nex_secret_2026` a été publiée dans le dépôt (docs, `.env.example`,
@@ -54,8 +92,6 @@ pip install pip-audit && pip-audit -r api/requirements.txt
 ```
 
 ## Autres protections en place
-- Webhooks Meta signés (`META_APP_SECRET`), webhook Telegram authentifié (`TELEGRAM_WEBHOOK_SECRET`).
-- Droits admin désactivés sur WhatsApp/Messenger tant que `META_APP_SECRET` manque.
 - Documentation interactive de l'API (`/docs`) désactivée par défaut.
 - Panneau admin : toutes les valeurs venant des utilisateurs sont échappées ; la clé est gardée
   dans l'onglet seulement (oubliée à sa fermeture).

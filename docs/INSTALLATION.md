@@ -190,6 +190,11 @@ Le script met le dépôt à jour, synchronise **tous** les modules, reconstruit 
 conteneur et vérifie `/health`. Le volume `./data` (sessions, dossiers) est conservé à chaque rebuild.
 Tu reçois un message Telegram au démarrage, avec une alerte si un secret manque.
 
+Depuis la v4.92, le script fait deux choses de plus :
+- il pose les limites du conteneur (mémoire, droits) dans `docker-compose.override.yml`, à côté du tien, qu'il ne touche
+  pas. `docker compose` lit les deux tout seul ;
+- si la nouvelle version ne démarre pas, il affiche ses journaux et relance la précédente.
+
 ---
 
 ## 9. Dépannage (cas réels rencontrés)

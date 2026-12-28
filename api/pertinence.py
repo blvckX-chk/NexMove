@@ -44,7 +44,7 @@ audit*;controle interne;internal control|finance*;comptab*;accounting;compliance
 banque*;bancaire*;banking;microfinance;analyste* credit;credit analyst*|finance*;credit*
 droit;juriste*;juridique*;avocat*;legal;lawyer*;law|justice;human rights;droits de l'homme
 ressources humaines;rh;human resources;hr;recruteur*;recruitment officer|administrati*;talent
-secretaire*;secretariat;assistant* de direction;assistant* administrati*;administrative assistant*;administrative associate*;executive assistant*|administrati*;office
+secretaire*;secretariat;assistanat;assistant* de direction;assistant* administrati*;administrative assistant*;administrative associate*;executive assistant*|administrati*;office
 administrat*;administration publique;public administration|gouvernance;governance;office
 gestion;gestion d'entreprise*;gestion des entreprises;gestionnaire*;management;business administration;administration des affaires|comptab*;accountant*;financ*;administrati*;ressources humaines;office manager*
 macon*;ouvrier* du batiment;mason*;bricklay*|btp;batiment;construction;chantier*;civil works
@@ -60,7 +60,7 @@ frigoriste*;climatisation;froid;refrigeration;hvac|maintenance;electric*
 couture;couturier*;couturiere*;tailor*;sewing;seamstress*;styliste*;stylisme;la mode;mode et;fashion design*;textile*;garment*|artisan*
 coiffure;coiffeu*;hairdress*;esthetique;esthetic*;beauty|artisan*
 agricult*;agricole*;farm*;agripreneur*|rural;food security;securite alimentaire;agro*
-agronom*;agrono*;agroecolog*|agricult*;agricole*;rural;food security;environnement
+agronom*;agrono*;agroecolog*;agricult*|agricole*;rural;food security;environnement
 elevage;eleveu*;livestock;animal production;avicult*;poultry;poulet*;poulailler;volaille*;porcherie;zootechn*|agricult*;veterinar*;rural
 veterinar*|elevage;livestock;animal health;sante animale
 peche*;pecheu*;pisciculture;aquacult*;fisher*|agricult*;maritime
@@ -71,7 +71,7 @@ livreur*;livreuse*;coursier*;coursiere*;delivery driver*;delivery rider*;courier
 taxi moto*;zemidjan*;moto taxi*|chauffeur*;livreur*;transport*
 manutentionnaire*;agent de quai;warehouse worker*;dock worker*|magasin*;logisti*;warehouse*
 caissier*;caissiere*;cashier*;employe de caisse;employee de caisse;employe(e) de caisse;agent* de caisse;hotesse* de caisse|vente*;vendeu*;retail
-serveuse*;serveur de restaurant;barman;barmaid;waiter*;waitress*|restaura*;hotel*;catering
+serveuse*;serveur de restaurant;chef de rang;barman;barmaid;waiter*;waitress*|restaura*;hotel*;catering
 nounou*;garde d'enfant*;baby sitter*;babysitter*;nanny;auxiliaire de vie|menage;petite enfance
 carreleur*;carrelage;etancheur*;staffeur*;vitrier*;ferrailleur*|construction;batiment
 teleconseiller*;teleoperateur*;call center;centre d'appel*;customer support|relation client;customer service
@@ -79,7 +79,7 @@ transitaire*;declarant en douane;agent de transit;freight forward*;customs broke
 banquier*;banquiere*|banque*;finance*;credit
 kinesitherapeute*;physiotherap*|sante;health
 dentiste*;dentaire;dentist*;dental|sante;health
-bibliothecaire*;archiviste*;documentaliste*;librarian*;archivist*|documentation
+bibliothecaire*;bibliotheque*;library;libraries;archiviste*;documentaliste*;librarian*;archivist*|documentation
 enqueteur*;enquetrice*;enumerator*;agent de collecte*|collecte de donnees;survey*;sondage*
 sociologue*;sociolog*;anthropolog*|sciences sociales;social science*;recherche
 electronicien*;electronique|electric*;maintenance
@@ -105,7 +105,7 @@ enseignant*;enseignement;professeur*;professor*;tutor;repetiteur*;instituteur*;i
 education*;pedagog*;educat*|enseign*;teacher*;school*;formation;training
 formateur*;formatrice*;trainer*;capacity building|education*;training
 informatique*;informaticien*;information technolog*;ict;tic;it officer*;it support;computer*|software;systeme*;system*;digital;numerique
-developpeu*;developer*;software;programmeu*;programmation;full stack;frontend;backend|informatique*;ict;digital;web
+developpeu*;developpement web;developpement mobile;developpement d'application*;developpement logiciel*;web development;developer*;software;programmeu*;programmation;full stack;frontend;backend|informatique*;ict;digital;web
 devops;sysadmin;administrateur systeme*;system administrator*;cloud;linux|ict;informatique*;reseau*;network*;infrastructure
 cybersecurite;cyber securite;cybersecurity;cyber security;information security;soc;pentest*;hacking;hacker*;piratage;securite informatique|ict;informatique*;information technolog*;reseau*
 reseau*;network engineer*;network administrator*;telecom*|ict;informatique*;system*
@@ -121,10 +121,22 @@ humanitaire*;humanitarian;emergency;urgence*|protection;refug*;relief
 droits de l'homme;droits humains;human rights|juridique*;legal;protection
 genre;gender;femmes;women;vbg;gbv|protection;social
 economi*;economist*|finance*;development;developpement;policy
-relations internationales;international relations;diplomat*;political affairs;science politique;political science|governance;gouvernance;policy
+relations internationales;international relations;diplomat*;political affairs;science politique;sciences politiques;political science|governance;gouvernance;policy
 traduct*;traductrice*;translator*;interpret*|langue*;language*;linguist*
 artisan*;artisanat;craft*|couture;menuiserie;design
 sport*;coach sportif|jeunesse;youth
+biologie;biologi*;biology;life science*;biotechnolog*;microbiolog*;biochim*;biochem*;genetique;genetics;genomic*|sante;health;science*;recherche;laborat*
+chimie;chimiste*;chemistry;chemist*;chemical*|laborat*;science*
+physique;physicien*;physics;physicist*|science*;recherche
+mathemati*|statisti*;data;science*
+langues;linguist*;lettres modernes;languages|traduct*;translator*;interpret*;enseign*
+import export;import-export;commerce international;commerce exterieur;international trade|douane*;customs;logisti*;transit
+musique;musicien*;music;musician*;chanteu*|art;arts;culture;cultural
+cinema;cineaste*;film;films;filmmak*;filmmaking;realisateur*;realisatrice*|audiovisuel*;video*;media*
+art;arts;artiste*;artist*;culture;culturel*;cultural;patrimoine;heritage;musee*;museum*|creati*
+entrepreneur*;startup*;start-up*;incubat*;creation d'entreprise;business plan*|innovat*;pme;sme
+aeronautique*;aviation;aerospace;aerospatial*;airport*;aircraft;pilote de ligne|maintenance;mecani*
+maritime*;marin;marins;shipping;naval*;seafarer*|logisti*;peche*;transport*
 recherche;chercheu*;researcher*;research|science*;scientifi*;universit*
 """
 
@@ -169,6 +181,8 @@ teletravail remote distance urgent gestion charge responsable assistant agent te
 mobilite programme candidature postuler entreprise secteur domaine
 stagiaire stagiaires benevole benevoles volontaire volontaires employe employee employes
 """.split())
+# Seul, ce bout d'expression désigne autre chose : « développement web » ramenait « développement des compétences » (27/12/2026).
+_VAGUES = frozenset("developpement development international internationales affaires sciences general generale".split())
 _VIDES = frozenset("de des du la le les l d et en a au aux un une pour avec dans sur ou the of and for in".split())
 
 
@@ -214,7 +228,7 @@ class Terme:
         self.exact = _motif([self.mot])
         self.voisin = _motif(exacts) if exacts else None
         bouts = [w for w in re.split(r"[^a-z0-9+#]+", self.mot)
-                 if len(w) >= 4 and w not in _VIDES and w not in _GENERIQUES]
+                 if len(w) >= 4 and w not in _VIDES and w not in _GENERIQUES and w not in _VAGUES]
         self.partiel = (_motif([b + ("*" if len(b) >= 6 else "") for b in bouts])
                         if bouts and not entiers else None)
         self.large = _motif(larges) if larges else None
@@ -262,6 +276,18 @@ _PAS_UN_SUJET = frozenset(("projet projets genre genres urgence urgences femme f
 def est_un_metier(mot: str) -> bool:
     """Le lexique connaît-il ce mot, entier, comme un métier ou un domaine ?"""
     return any(r.fullmatch(plie(mot)) for r in _RECO)
+
+
+def precise(metier: str, domaine: str) -> bool:
+    """« Aide-soignante » précise « santé » : le domaine dit est celui de ce métier."""
+    m, d = plie(metier), plie(domaine)
+    return bool(d) and any(r.search(m) and not r.fullmatch(d) and larges and _motif(larges).fullmatch(d)
+                           for r, (_, larges) in zip(_RECO, _GROUPES, strict=True))
+
+
+def nomme_un_metier(titre_plie: str) -> bool:
+    """Le titre cite-t-il un métier ou un domaine que nous connaissons ?"""
+    return any((m := r.search(titre_plie)) and m.group(0) not in _GENERIQUES for r in _RECO)
 
 
 def parle_de(titre: str, texte: str, mots) -> bool:
@@ -340,6 +366,8 @@ _APPUI = re.compile(r"\b(?:assistant|assistante|associate|driver|clerk|chauffeur
 _A_DISTANCE = ("weworkremotely.com", "jobicy.com", "remoteok.com", "remotive.com", "himalayas.app",
                "workingnomads.com", "arbeitnow.com")
 _POSTES = ("emploi", "stage", "ong")
+_FINANCE = re.compile(r"\b(?:fully|entierement|integralement)[ -](?:funded|financ\w+)")
+_AFRICAIN = re.compile(r"\b(?:africa|africans?|afrique|africaine?s?|developing countr\w+)\b")
 # « Recrutement multipostes », « recrute (02 postes) » : le titre ne nomme aucun poste, le métier est dans le texte.
 _TITRE_MUET = re.compile(r"\bmulti-?postes?\b|\bplusieurs (?:postes|profils|domaines)\b|\b\d+\s+(?:postes|profils)\b|"
                          r"\brecrute(?:nt|ment)?\s*(?:$|[-(:0-9]|pour\b|dans\b)")
@@ -376,7 +404,7 @@ def pas_une_offre(titre: str, url: str = "") -> bool:
 def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = None,
            vises=(), candidat: dict | None = None, langues=None, garde=None,
            refuses: list | None = None, a_distance: bool = False, atouts=(),
-           voisins: bool = True) -> list:
+           voisins: bool = True, metier_dabord: bool = False) -> list:
     """Les `limite` meilleures offres pour cette personne.
 
     offres    : dicts titre, url, resume, type, scope, officiel, pays, eligibles, niveaux…
@@ -388,6 +416,8 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
                 « Excel », compté comme un métier, envoyait à un infirmier « LEAD (Learn, Excel, Achieve…) Field
                 Engineer » (26/12/2026).
     voisins   : faux = le métier seulement, jamais son domaine. Pour ce qu'on envoie sans qu'on nous l'ait demandé.
+    metier_dabord : elle a écrit « soudeur », rien de plus. Les programmes ouverts à tous complètent une réponse
+                maigre, comme les offres du domaine voisin : ils prenaient neuf places sur dix (27/12/2026).
     """
     if not mots:
         return []
@@ -399,7 +429,7 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
     crible = _motif(sorted(noms)) if noms else None
     notes, df = [], [0] * len(ts)
     for o in offres:
-        titre, resume = _plis(str(o.get("titre") or ""), str(o.get("resume") or ""))
+        titre, resume = _plis(str(o.get("titre") or ""), f"{o.get('resume') or ''} {o.get('domaines') or ''}")
         if crible and not o.get("tous_domaines") and not crible.search(titre) and not crible.search(resume):
             continue
         f = [t.force(titre, resume) for t in ts]
@@ -415,7 +445,11 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
     poids = [min(1.0, max(0.35, math.log((n + 1) / (d + 1)) / math.log(n + 1) * 1.5)) for d in df]
     scores = []
     for rang, (o, f, ouvert) in enumerate(notes):
-        base = max(sum(sorted((x * p for x, p in zip(f, poids, strict=True)), reverse=True)[:3]), ouvert) if ts else 0.4
+        base = max(sum(sorted((x * p for x, p in zip(f, poids, strict=True)), reverse=True)[:3]), ouvert) if ts else 0.4 if ouvert else 0.25
+        if ouvert:                            # entre dix programmes ouverts à tous : le daté, le financé, celui qui vise le continent
+            t_plie = plie(o.get("titre"))
+            base += (0.1 * bool(o.get("deadline_iso")) + 0.1 * bool(_FINANCE.search(t_plie))
+                     + 0.15 * bool(_AFRICAIN.search(t_plie) and chez_lui & so.zone_visee("afrique")))
         raison = so.refus(o, candidat)
         if not raison and langues:
             lg = langue_du_titre(str(o.get("titre") or ""))
@@ -457,21 +491,28 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
             # même quand l'annonce ne le dit pas. Un indice, donc un recul, pas une exclusion.
             if lieu and lieu not in chez_lui and not o.get("national") and _APPUI.search(plie(o.get("titre"))):
                 base -= 0.45
+        if len(candidat.get("niveaux") or ()) == 1 and o.get("niveaux") and o.get("type") not in _POSTES:
+            base += 0.3                       # « bourse de doctorat » : celle qui dit PhD, avant celle qui ne dit rien
         if o.get("eligibles") and candidat.get("iso"):
             base += 0.3                       # la liste officielle le nomme : c'est un vrai oui
         if plus:
             base += 0.15 * max(t.force(*_plis(str(o.get("titre") or ""), str(o.get("resume") or ""))) for t in plus)
+        # Une bourse dit ses domaines dans sa page, un poste dit son métier dans son titre.
+        du_domaine = o.get("type") not in _POSTES and max(f, default=0) >= 0.45
+        if du_domaine:
+            base += 0.2                       # celle de son domaine, avant celle qui s'ouvre à tous
         if ts and base < _NOTE_MIN:
             continue
         # Le métier d'abord, le domaine ensuite : aucun bonus de pays ne doit faire passer un
         # poste de comptable « à la Société de la Logistique » devant un poste de chauffeur.
-        large = bool(ts) and max(f, default=0) <= _LARGE and not ouvert
+        large = bool(ts) and max(f, default=0) <= _LARGE and not ouvert and not du_domaine
         # Le métier écrit dans le texte suffit chez soi quand le titre ne nomme aucun poste ; sinon il faut qu'il soit le poste.
         # Une bourse, elle, dit ses domaines dans son texte : elle n'est pas concernée.
         if large and not voisins and o.get("type") in _POSTES and not (
                 max(f) >= 0.45 and lieu and lieu in (vises or chez_lui) and _TITRE_MUET.search(plie(o.get("titre")))):
             continue
-        scores.append((large, -base, rang, o))
+        en_plus = metier_dabord and bool(ts) and bool(ouvert) and not du_domaine and max(f, default=0) <= _LARGE
+        scores.append((large or en_plus, -base, rang, o))
     scores.sort(key=lambda x: x[:3])
     out, par_hote, vus = [], {}, set()
     for large, _, _, o in scores:

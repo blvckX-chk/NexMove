@@ -5,8 +5,9 @@ sauvegarde : le bot répond toujours, et rien ne le montre. L'audit du 25/12/202
 autocontrôle complet (`/api/selfcheck`) que personne n'appelait. La veille tourne donc avec le worker,
 sans ligne à ajouter dans le crontab.
 
-Elle ne peut pas dire que le serveur est mort. C'est le travail de `scripts/vigie.py`, chez GitHub, qui
-lit `/health`.
+Elle ne peut pas dire que le serveur est mort. C'est le travail de la vigie, chez Cloudflare (`vigie/vigie.mjs`), qui
+lit `/health` toutes les cinq minutes, et de `scripts/vigie.py`, chez GitHub, quelques fois par jour. Chacune surveille
+l'autre : la vigie signe ses passages, et la veille prévient s'ils cessent.
 """
 from __future__ import annotations
 import functools
@@ -33,6 +34,7 @@ TACHES = {
     "notify": Tache("Envoi des offres du jour", 30, True),
     "sauvegarde": Tache("Sauvegarde", 30, True),
     "relances": Tache("Relances", 30),
+    "accords": Tache("Demande d'accord aux actualités", 15),
     "nudge": Tache("Rappel aux recruteurs", 30),
     "rappel-testeurs": Tache("Rappel aux testeurs", 5 * 24),
     "banniere": Tache("Recherche de bannières", 5 * 24),
@@ -116,6 +118,39 @@ def ligne_sauvegarde() -> str:
         e.get("copie"), "⚠️ reste sur le serveur (docs/SAUVEGARDE.md)")
     quand = "il y a moins d'une heure" if heures < 1 else f"il y a {heures} h" if heures < 48 else f"il y a {heures // 24} jours"
     return f"🗄️ Sauvegarde : {quand} · {e.get('octets', 0) / 1e6:.1f} Mo · {copie}"
+
+
+# ── La vigie ────────────────────────────────────────────────────────────────────────────────
+
+_VIGIE_MIN = 60                # douze passages manqués : ce n'est plus un incident chez Cloudflare
+
+
+def noter_vigie(signe: str) -> None:
+    """La vigie vient de lire `/health`. `signe` vaut « telegram », ou « muette » si elle n'a personne à prévenir."""
+    if signe in ("telegram", "muette"):
+        noter("vigie", canal=signe)
+
+
+def _age_vigie() -> float | None:
+    vue = etat("vigie").get("reussie")
+    return (_maintenant() - datetime.fromisoformat(vue)).total_seconds() / 60 if vue else None
+
+
+def souci_de_la_vigie() -> dict:
+    """Rien tant qu'elle n'est jamais passée : elle commence avec la publication du site."""
+    age = _age_vigie()
+    return {"vigie": "La vigie de Cloudflare ne passe plus : si le bot tombe, personne ne prévient "
+                     "(docs/RUNBOOK.md, « La vigie »)."} if age is not None and age > _VIGIE_MIN else {}
+
+
+def ligne_vigie() -> str:
+    age = _age_vigie()
+    if age is None:
+        return "🛰️ Vigie extérieure : aucune vue pour l'instant."
+    quand = f"il y a {int(age)} min" if age < 120 else f"il y a {int(age // 60)} h"
+    return f"🛰️ Vigie extérieure : {quand} · " + (
+        "prévient sur Telegram ✅" if etat("vigie").get("canal") == "telegram"
+        else "⚠️ ne peut prévenir personne (docs/RUNBOOK.md, « La vigie »)")
 
 
 # ── Les sources d'offres ────────────────────────────────────────────────────────────────────

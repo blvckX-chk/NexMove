@@ -33,6 +33,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
+import langage
+
 ETAPES_GUIDEES = ("CVBUILD", "RECRUIT")
 # Étapes d'onboarding qui ont leur propre gestion du « non » : la réparation de conversation
 # (« non je voulais… ») n'y intervient pas, elle casserait leur questionnaire.
@@ -61,6 +63,8 @@ class Etat:
     reconversion: bool
     objectif_clarif: bool
     clarif: bool
+    accord_profil: bool            # on vient de demander « je le note dans ton profil ? »
+    accord_oubli: bool             # on vient de demander « j'oublie ça ? »
     domaine: bool                  # on attend un domaine pour lancer /mobilite
     cible_lien: bool               # un lien analysé a laissé une cible en session
     codes_admin: bool              # l'admin a une liste de codes vérifiée en session
@@ -91,6 +95,8 @@ class Etat:
             reconversion=bool(s.get("reconv_pending")),
             objectif_clarif=bool(s.get("objectif_clarify_pending")),
             clarif=bool(s.get("clarify_pending")),
+            accord_profil=bool(s.get("profil_propose")),
+            accord_oubli=bool(s.get("oubli_propose")),
             domaine=bool(s.get("awaiting_domain")),
             cible_lien=bool(s.get("last_link_cible")),
             codes_admin=bool(s.get("last_codes")),
@@ -155,6 +161,22 @@ CHAINE: tuple[Etape, ...] = (
     Etape("simulation", lambda e: e.sim and _libre(e)),
     # Peut décliner : une réponse longue ou un changement de sujet fait sortir du test.
     Etape("test_orientation", lambda e: e.orient_test and _libre(e)),
+    # v4.97 : « vouvoyez-moi », « tu peux me tutoyer ». Avant les plaintes et les refus : « arrête de me tutoyer » n'est ni l'un
+    # ni l'autre.
+    Etape("forme", lambda e: _libre(e) and not e.guide_exclusif and not e.suppression, "forme"),
+    # v4.98 : « oui » ou « non » à « acceptes-tu nos actualités ? », seulement si c'est la dernière chose qu'on a écrite. Puis « une copie
+    # de mes données », « que faites-vous de mes données ? », « plus de pubs ». Avant la mémoire et /stop, qui les prendraient.
+    Etape("accord_actualites", lambda e: _libre(e) and not e.guide_exclusif and not e.suppression, "accord_actualites"),
+    Etape("vie_privee", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression, "vie_privee"),
+    # v4.96 : « oui » à « j'oublie ça ? », puis « que sais-tu de moi ? » et « oublie mon nom ». Avant tout ce qui lit un nom, un
+    # pays ou une plainte dans la phrase : « oublie mon nom » enregistrait « Oublie » comme nom. Pas pendant la question de
+    # /supprimer, où l'on n'attend que oui ou non.
+    Etape("accord_oubli", lambda e: e.accord_oubli and _libre(e) and not e.guide_exclusif, "accord_oubli"),
+    Etape("memoire", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression, "memoire"),
+    # v4.98.1 : « ce stage à l'OMPI, c'est vrai ? je suis éligible ? ». Un programme nommé et une question : on lit la page de l'organisme.
+    # Avant tout le reste : ces questions partaient au modèle sans source, ou à la recherche de formations.
+    Etape("verification", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression
+          and not e.correction_docs, "verification"),
     # v4.91 : « t'as pas mis mon nom au complet », puis le nom, partaient au conseiller, qui n'écrit rien dans le
     # profil. Avant les retours : c'est une plainte, mais une plainte qu'on sait réparer tout de suite.
     Etape("nom_a_corriger", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode, "nom_a_corriger"),
@@ -187,6 +209,9 @@ CHAINE: tuple[Etape, ...] = (
     Etape("clarif", lambda e: e.clarif and _libre(e) and e.longueur_utile >= 2),
     Etape("domaine_attendu",
           lambda e: e.domaine and _libre(e) and e.longueur_utile >= 2 and not e.sim),
+    # v4.91.2 : « oui » ou « non » à « je passe tes offres du matin à… ? ». La sonde ne répond que si c'est la dernière
+    # chose qu'on a écrite : un « oui » dit plus tard parle d'autre chose.
+    Etape("accord_profil", lambda e: e.accord_profil and _libre(e) and not e.guide_exclusif, "accord_profil"),
     # v3.62 : jamais d'activation à l'aveugle quand plusieurs codes sont collés ou qu'on pose
     # une question à leur sujet. La liste passe donc avant l'activation directe.
     Etape("codes_premium_liste", lambda e: _libre(e) and not e.sim, "codes_premium_liste"),
@@ -268,6 +293,22 @@ def aiguiller(etat: Etat, sonde: Callable[[str], Any], depuis: int = 0,
     return None
 
 
+_RE_OUI = re.compile(r"\W*(?:(?:ou+i+|wi+|ouais|ye[ps]|yeah|sure|please|dakor|ok|okay|yes|d'accord|dac|vas[ -]y|bien\s+sur|volontiers|parfait|exactement|c'est\s+(?:bon|ca)|je\s+veux\s+bien|"
+                     r"(?:tu\s+peux\s+)?(?:change[rsz]?|passe[rsz]?|note[rsz]?|fais)(?:[ -](?:le|les|la|ca))?|stp|svp|s'il\s+te\s+plait|merci)\W*)+", re.I)
+_RE_NON = re.compile(r"\W*(?:(?:non+|nn|nan|nope|not\s+now|no|thanks|thank\s+you|pas\s+(?:maintenant|encore|besoin|la\s+peine)|laisse(?:\s+(?:tomber|comme\s+ca))?|"
+                     r"ne\s+change\s+(?:rien|pas)|change\s+(?:rien|pas)|garde(?:\s+(?:comme\s+ca|l'ancien))?|surtout\s+pas|merci|ca\s+va)\W*)+", re.I)
+
+
+def oui_ou_non(texte: str) -> str:
+    """« oui », « non » ou "" : seulement quand la phrase ne dit RIEN d'autre. « Oui mais au Togo » est une correction."""
+    p = _plie(texte or "").replace("’", "'").strip()
+    if (texte or "").strip()[:1] in ("👍", "✅") and not re.search(r"\w", texte):
+        return "oui"
+    if _RE_NON.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|thanks|thank\s+you|ca\s+va)\W*", p):
+        return "non"
+    return "oui" if _RE_OUI.fullmatch(p) and not re.fullmatch(r"\W*(?:merci|stp|svp|please)\W*", p) else ""
+
+
 # ── La suite d'une recherche (v4.74) ────────────────────────────────────────────────────────────
 _AMORCE = r"^(?:(?:ok|oui|bon|bien|d'accord|alors|et|stp|svp|vas[ -]y|allez|c(?:'est)?\s+bon|non)\s+)*"
 _NOM_OFFRE = r"(?:offres?|annonces?|postes?|resultats?|opportunites?|propositions?|liste|suite)"
@@ -327,6 +368,11 @@ _RE_ZERO = re.compile(_AMORCE + r"(?:on\s+|je\s+veux\s+)?(?:recommence[rsz]?(?:\
 
 
 def suite_recherche(texte: str):
+    """Lue telle quelle, puis au propre : « arrete de menvoyé des msg » doit arrêter les messages."""
+    return _suite_dite(texte) or _suite_dite(langage.au_propre(texte))
+
+
+def _suite_dite(texte: str):
     """Un message court qui ne vaut que par ce qui précède : ("voir" | "choix" | "piece" |
     "alertes" | "reprends" | "zero", rang), ou None. Le gestionnaire décline si rien ne précède."""
     p = re.sub(r"\s+", " ", re.sub(r"[^\w\s'-]", " ", _plie(str(texte or "").replace("’", "'")))).strip()
@@ -566,6 +612,7 @@ _A_COTE = (
     r"(tu|vous)\s+(ne\s+|n')?(comprend\w*|capte\w*|m'?[ée]coute\w*)\s+(pas|rien|jamais)|rien\s+compris|"
     r"(tu|vous|il|bot)\s+(me\s+)?r[ée]pond\w*\s+([àa]\s+c[ôo]t[ée]|mal\b)|"
     r"je\s+(ne\s+)?comprends\s+pas\s+(ta|ton|ce\s+que\s+tu|pourquoi\s+tu|la\s+r[ée]ponse)|"
+    r"(?:je\s+)?(?:ne\s+)?comprends?\s+rien\s+[àa]\s+(?:ton|ta|tes|votre|vos|ce|cette)\b|"
     r"pas\s+clair|bizarre|incoh[ée]rent|n'?importe\s+quoi|[àa]\s+c[ôo]t[ée]\s+de\s+la\s+plaque|"
     r"il\s+manque|tu\s+as\s+oubli[ée]|t'?as\s+oubli[ée]|tu\s+oublies|"
     r"(deux|trois|quatre|plusieurs|\d+)\s+fois\s+que\s+(je|j')|je\s+t'?ai\s+"
@@ -592,24 +639,75 @@ _A_COTE = (
 # laissaient aucune trace et recevaient, sans IA, « Je suis là pour t'aider » (26/12/2026).
 _REPROCHE = (
     r"(bot|robot|nexmove|service|appli\w*|syst[èe]me)\s+(n'?est|est|c'?est)\s+(pas\s+(bon|top|terrible|utile)|(vraiment\s+|trop\s+)?(nul(?:le)?|inutile|mauvais\w*|naze|b[êe]te|d[ée]cevant\w*))|"
-    r"(tu|vous)\s+(es|[êe]tes)\s+(vraiment\s+|trop\s+)?(nuls?|inutiles?|naze|b[êe]te|des?\s+\w*arnaqu\w+)|t'?es\s+(nul|inutile|naze|b[êe]te)|"
+    r"(tu|vous)\s+(es|[êe]tes)\s+(vraiment\s+|trop\s+)?(nuls?|inutiles?|naze|b[êe]te|des?\s+\w*arnaqu\w+)|t'?es\s+(?:vraiment\s+|trop\s+)?(nul|inutile|naze|b[êe]te)|"
     r"(tu|[çc]a|vous)\s+(ne\s+)?(m'?aides?|m'?aidez|sers|sert|servez)\s+([àa]\s+rien|pas|en\s+rien)|"
+    r"c'?est\s+nul\s+(?:ton|ta|tes|votre|vos|ce|cette)\b|\b(?:sers?|sert)\s+[àa]\s+rien\b(?=\s*[.!…]*$)|"
+    r"(?:me\s+|m')?fai(?:s|t|tes)\s+perdre\s+mon\s+temps|(?:tu\s+te|vous\s+vous)\s+(?:fou\w*|moqu\w*|fich\w*)\s+(?:de\s+(?:moi|ma\s+gueule|nous)|des\s+gens|du\s+monde)|"
+    r"(?:tu|vous)\s+(?:m'?\s*|me\s+)(?:[ée]nerv\w*|saoul\w*|fatigu\w*|agac\w*)|(?:tu|vous)\s+(?:es|[êe]tes)\s+(?:un\w?\s+|des?\s+)?(?:voleu\w+|menteu\w+|escroc\w*|idiot\w*|imb[ée]cile\w*|con(?:ne|s)?)\b|(?:tu|vous)\s+(?:m'?\s*(?:as|avez)\s+|me\s+)(?:menti|mens|mentez|tromp\w*|racont\w*\s+n'?importe)\w*|"
+    r"(?:ton|votre)\s+(?:service|bot|appli\w*|truc|machin)\s+(?:c'?\s*)?est\s+(?:du\s+vent|bidon|nase|naze|de\s+la\s+merde|nul(?:le)?|une\s+blague)|"
+    r"(?:idiot|imb[ée]cile|con|connard|abruti)\s+(?:de\s+)?(?:robot|bot|machine)|arr[êe]te\w*\s+(?:avec\s+)?(?:tes|vos|de\s+(?:me\s+)?(?:dire|raconter)\s+(?:des|tes|vos))\s+(?:b[êe]tises|conneries|salades|mensonges)|"
+    r"(?:vos|tes)\s+(?:r[ée]ponses|conseils|offres)\s+sont\s+(?:nul\w*|ridicules?|b[êe]tes|bidons?)|c'?est\s+(?:honteux|une\s+honte|ridicule|lamentable)\b.{0,20}\b(?:ton|ta|tes|votre|vos|ce\s+bot|nexmove)\b|"
+    r"bande\s+d(?:e\s+|')\w+|va\s+te\s+faire|allez\s+vous\s+faire|[çc]a\s+m'\s*[ée]nerve\s+(?:ton|ta|tes|votre|vos|ce)\b|"
+    r"(?:laisse|laissez|fiche|foutez?)[- ]moi\s+(?:tranquille|la\s+paix)|"
     r"(je\s+)?perds?\s+mon\s+temps|c'?est\s+(une\s+)?perte\s+de\s+temps|merci\s+pour\s+rien"
 )
 # Ceux-là disent aussi bien un examen raté qu'un bot raté : on ne les prend que seuls.
 _REPROCHE_SEUL = re.compile(
     r"\s*(?:(?:je\s+suis|chui)\s+(?:tr[èe]s\s+|vraiment\s+|trop\s+|un\s+peu\s+)?d[ée][çc]ue?|j'?en\s+ai\s+marre(?:\s+de\s+(?:toi|[çc]a|ce\s+bot))?|"
+    r"(?:esp[èe]ce\s+d'\s*)?(?:idiot|imb[ée]cile|connard|abruti|con|cr[ée]tin)e?|"
     r"c'?est\s+(?:vraiment\s+|trop\s+)?(?:nul|inutile|d[ée]cevant))\s*[.!…]*\s*", re.I)
 
-# La fatigue de chercher n'est pas un reproche. La détresse, elle, est lue avant (orientation.py).
-_DECOURAGE = re.compile(
-    r"\bd[ée]courag[ée]e?\b|\bd[ée]moralis[ée]e?\b|\bperds?\s+(?:espoir|courage)\b|"
-    r"\b(?:postul|candidat|envoy)\w*.{0,30}\b(?:partout|\d+|plein|beaucoup|plusieurs|tant)\b.{0,40}\b(?:rien|aucune?\s+r[ée]ponse|pas\s+de\s+r[ée]ponse|sans\s+r[ée]ponse)\b|"
-    r"\bfait\s+(?:des|\d+|une?|deux|trois|quatre|cinq|six|plusieurs|longtemps)\s*(?:mois|ans?|ann[ée]es?|semaines?)?\s*que\s+je\s+cherche\b", re.I)
+# Le découragement n'est pas un reproche, et il n'a pas qu'une cause : « j'ai raté mon bac » recevait la même phrase que deux ans
+# de recherche sans réponse. La détresse, elle, est lue avant (orientation.py). L'ordre compte : la cause précise d'abord.
+_CORPS = r"(?:personne|aucune?\s+(?:entreprise|recruteur|employeur|\w+)|on|ils|les\s+(?:entreprises|recruteurs|employeurs))"
+_DECOURAGEMENTS = tuple((genre, re.compile(motif, re.I)) for genre, motif in (
+    ("examen", r"\brecal[ée]e?\s+(?:au|[àa]|en|du)\b|\bj'?\s*ai\s+(?:encore\s+)?(?:rat[ée]|[ée]chou[ée]|loup[ée]|pas\s+(?:eu|r[ée]ussi|obtenu|valid[ée]))\s+(?:[àa]\s+|au\s+)?(?:(?:mon|mes|le|l'|la|ma|au)\s*)?(?:bac|bepc|cap|bts|licence|master|concours|examens?|ann[ée]e|semestre|test)\b(?!\s+(?:de|pour)\s+(?:commencer|d[ée]but))"),
+    ("etudes", r"\b(?:laisser\s+tomber|abandonner|arr[êe]ter|l[âa]cher)\s+(?:mes\s+[ée]tudes|l'\s*[ée]cole|la\s+fac|mes\s+cours|ma\s+formation|le\s+lyc[ée]e|l'\s*universit[ée])\b"),
+    ("refus", r"\b(?:pris|choisi|retenu|pr[ée]f[ée]r[ée])\s+quelqu'?\s*un\s+d'\s*autre\b|\b(?:j'?\s*ai|je\s+(?:n'\s*)?ai)\s+(?:(?:encore|toujours|pas)\s+)*[ée]t[ée]\s+(?:refus|recal|rejet|[ée]cart)\w*|\b(?:n'?\s*ai|j'?\s*ai)\s+pas\s+[ée]t[ée]\s+(?:retenu|pris|s[ée]lectionn|accept|choisi)\w*|"
+              r"\bpas\s+[ée]t[ée]\s+(?:retenu|s[ée]lectionn)\w*|\brefus[ée]e?s?\s+(?:\w+\s+){0,2}(?:bourse|stage|poste|emploi|boulot|job|candidature)\b|"
+              r"\b(?:bourse|stage|candidatures?|poste|demande)\s+(?:a|est|ont|sont)\s+(?:encore\s+|toujours\s+)?(?:[ée]t[ée]\s+)?(?:encore\s+)?(?:refus|rejet)\w*|\bm'\s*a\s+[ée]t[ée]\s+refus\w*|\bencore\s+un\s+(?:non|refus)\b|\bpersonne\s+(?:ne\s+)?veut\s+de\s+moi\b"),
+    ("silence", rf"\b(?:z[ée]ro|0|aucun)\s+(?:retour|r[ée]ponse|entretien|appel)s?\b|\b{_CORPS}\s+(?:ne\s+)?(?:me|m'|nous)\s*(?:r[ée]pond\w*|rappel\w*|recontact\w*|prend\w*|recrut\w*|embauch\w*)\b|"
+                r"\b(?:postul|candidat|envoy)\w*.{0,30}\b(?:partout|\d+|plein|beaucoup|plusieurs|tant)\b.{0,40}\b(?:rien|aucune?\s+r[ée]ponse|pas\s+de\s+r[ée]ponse|sans\s+r[ée]ponse)\b"),
+    ("silence", r"\b(?:\w+\s+)?(?:entretiens?|candidatures?|cv|dossiers?|tests)\b.{0,30}\btoujours\s+rien\b|\bdemandent?\s+(?:tous\s+)?(?:de\s+l'\s*)?exp[ée]rience\b.{0,60}\b(?:fatigu|d[ée]courag|injuste|marre)\w*|"
+                r"\bexp[ée]rience\b.{0,30}\b(?:fatig|d[ée]courag|injuste|marre)\w*"),
+    ("depart", r"\b(?:j'?\s*ai\s+)?abandonn[ée]\s+(?:l'\s*id[ée]e|le\s+projet|mon\s+projet|mon\s+r[êe]ve)\b"),
+    ("doute", r"\bje\s+suis\s+un(?:e)?\s+(?:[ée]chec|rat[ée]e?|moins\s+que\s+rien|bon\w*\s+[àa]\s+rien)\b|\bj'?\s*ai\s+(?:trop\s+)?honte\b|\b(?:dors|mange)\s+plus\b|\bje\s+(?:me\s+sens|suis)\s+(?:trop\s+|vraiment\s+|si\s+)?(?:nul(?:le)?|inutile|incapable|bonn?e?\s+[àa]\s+rien)\b(?!\s+en)|\b(?:n'\s*)?y\s+arriv\w+\s+(?:jamais|pas)\b|"
+              r"\b(?:tous|toutes)\s+(?:mes|les)\s+(?:\w+\s+){1,2}.{0,40}\bsauf\s+moi\b|\b(?:pas|jamais)\s+(?:[ée]t[ée]\s+)?(?:fait|assez\s+(?:bon\w*|intelligente?|fort\w*)|capable)\s+(?:pour|de)\s+(?:r[ée]ussir|[çc]a|y\s+arriver|trouver|les\s+[ée]tudes)\b"),
+    ("fatigue", r"\bd[ée]courag[ée]e?\b|\bd[ée]moralis[ée]e?\b|\bperds?\s+(?:l'\s*|la\s+|toute\s+|tout\s+)?(?:espoir|courage|motivation|confiance)\b|\bplus\s+(?:la\s+force|(?:de\s+)?(?:courage|motivation|(?:la\s+)?motivation))\b|\b(?:plus|pas)\s+d'\s*espoir\b|"
+                r"\b(?:marre|assez|fatigu[ée]e?|las|lasse|[ée]puis[ée]e?)\s+de\s+(?:chercher|postuler|candidater|attendre|envoyer)\b|"
+                r"\b(?:[àa]\s+quoi\s+bon|sert?\s+[àa]\s+rien\s+de)\s+(?:de\s+)?(?:chercher|postuler|candidater|essayer|envoyer|continuer)\b|"
+                r"\bfait\s+(?:des|\d+|une?|deux|trois|quatre|cinq|six|plusieurs|longtemps)\s*(?:mois|ans?|ann[ée]es?|semaines?)?\s*(?:que\s+)?je\s+(?:cherche|suis\s+(?:au|en)\s+ch[ôo]mage)\b|"
+                r"\btout\s+essay[ée]\b.{0,30}\brien\b"),
+))
+# « J'ai raté mon bac, quelles formations restent ? » : la question est la réponse à donner.
+_QUESTION = re.compile(r"\?|\b(?:comment|quels?|quelles?|que\s+(?:faire|puis)|aide[- ]?(?:moi|r)|aidez|trouve[- ]?moi|je\s+(?:veux|voudrais|souhaite))\b", re.I)
 
 
-def decourage(texte: str) -> bool:
-    return len(texte or "") <= 300 and not _RE_CIBLE_BOT.search(texte or "") and bool(_DECOURAGE.search(texte or ""))
+def decourage(texte: str) -> str:
+    """La cause du découragement, ou « ». Une question posée avec lui passe devant, et ce qui vise le bot est un reproche."""
+    t = texte or ""
+    if len(t) > 300 or _RE_CIBLE_BOT.search(t) or re.search(r"\bvous\b", t, re.I):
+        return ""
+    genre = next((g for x in dict.fromkeys((t, langage.au_propre(t))) for g, motif in _DECOURAGEMENTS if motif.search(x)), "")
+    # « Je veux arrêter la fac » n'est pas une demande de service, sauf si la phrase dit pour quoi faire.
+    if genre == "etudes" and "?" not in t:
+        return "" if re.search(r"\b(?:pour|cherch\w+|trouv\w+|comment|quoi)\b", t, re.I) else genre
+    return "" if _QUESTION.search(t) else genre
+
+
+# Les familles ci-dessus ne connaissent que leurs mots : sur vingt phrases neuves, elles en ont lu deux au premier passage. Ce filet,
+# plus large, ne décide de rien : il dit au conseiller de répondre d'abord à la personne, et adoucit la réponse de secours.
+_LOURD = re.compile(
+    r"\b(?:marre|d[ée]go[ûu]t\w*|fatigu\w*|[ée]puis\w*|seule?|honte|pleur\w*|triste|perdue?|peur|injust\w*|col[èe]re|[ée]nerv\w*|haine|galèr\w*|gal[èe]r\w*|souffr\w*|"
+    r"[ée]chec|[ée]chou\w*|rat[ée]e?|refus[ée]\w*|rejet[ée]\w*|abandonn\w*|impossible|menti\w*|menteu\w*|vol[ée]\w*|voleu\w*|arnaqu\w*|escro\w*|"
+    r"d[ée]sesp\w*|d[ée]courag\w*|d[ée]prim\w*|motivation|(?:rien|plus)\s+(?:ne\s+)?(?:marche|envie)|sert\s+[àa]\s+rien|(?:toujours|encore)\s+(?:rien|pas))\b", re.I)
+
+
+def pese(texte: str) -> bool:
+    """La phrase porte peut-être une peine, une colère ou une perte. Large exprès."""
+    if re.search(r"\?|\bquel(?:le)?s?\b|\bcomment\b", texte or ""):
+        return False                          # une question attend sa réponse
+    return any(_LOURD.search(x) for x in (texte or "", langage.au_propre(texte or "")))
 
 
 # Signalement explicite : suffit seul, sans cible.
@@ -642,6 +740,7 @@ _HORS_PRODUIT = (
 
 # Compliment qui se passe de sujet nommé.
 _BIEN = (
+    r"c'?est\s+trop\s+(?:bien|bon|cool)\b|(?:vous\s+[êe]tes|tu\s+es|t'es)\s+(?:trop\s+|vraiment\s+|au\s+)?(?:top|fort\w*|g[ée]nia\w+|super)\b(?!\s+en)|"
     r"c'?est\s+(super|g[ée]nial|top|parfait|excellent|rapide|fluide|clair|utile|pratique|"
     r"bien\s+fait|impressionnant|propre|tr[èe]s\s+\w+)|"
     r"(tr[èe]s|vraiment|franchement|hyper)\s+(bien|utile|pratique|int[ée]ressant|rapide|clair)|"
@@ -695,6 +794,8 @@ PANNE_SEULE_MOTS = 6
 def genre_de_reproche(texte: str) -> str:
     """« reproche », « a_cote », « flou » ou « panne » : à qui dit « tu ne comprends rien », demander une capture d'écran agace."""
     t = texte or ""
+    if not _retour_lu(t):
+        t = langage.au_propre(t)
     if _RE_REPROCHE.search(t) or _REPROCHE_SEUL.fullmatch(t.strip()):
         return "reproche"
     if re.search(r"\bj\w*[\s']+(?:n'?)?(?:ai\s+(?:pas|rien)\s+compris|(?:ne\s+)?comprends?\s+(?:pas|rien))|\bpas\s+clair", t, re.I):
@@ -703,6 +804,11 @@ def genre_de_reproche(texte: str) -> str:
 
 
 def retour_dit(texte: str) -> str:
+    """« négatif », « positif » ou "", lu tel quel puis au propre (« sa sert a rien », « vs etes top »)."""
+    return _retour_lu(texte) or _retour_lu(langage.au_propre(texte))
+
+
+def _retour_lu(texte: str) -> str:
     """« négatif », « positif » ou « » : un retour dit en français, sans commande.
 
     Déterministe et pur. Le tri négatif / positif ne sert qu'à choisir la réponse ; ce qui

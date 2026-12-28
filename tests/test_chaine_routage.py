@@ -190,7 +190,8 @@ def test_la_chaine_laisse_passer_les_messages_du_jeu_de_routage(capsys):
     voles, appels_llm = [], []
     for d in _lignes(JEU_ROUTAGE):
         got = _aiguille(_session({}), d["msg"], appels_llm)
-        if got is None or (got == "version" and "/version" in d["attendu"]):
+        # « efface mes données » : l'étape de la mémoire mène au même /supprimer, avec sa confirmation (v4.96).
+        if got is None or (got == "version" and "/version" in d["attendu"]) or (got == "memoire" and "/supprimer" in d["attendu"]):
             continue
         voles.append((d["msg"], got))
     with capsys.disabled():

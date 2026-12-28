@@ -17,6 +17,8 @@ pour un résultat. La corriger demande deux choses, et ce fichier vérifie les d
 
 Aucun test ici ne touche au réseau.
 """
+import pytest
+
 import os
 import pathlib
 import sys
@@ -219,7 +221,9 @@ def test_le_chemin_trouve_sexecute_sans_planter(monkeypatch):
     assert "Vérifie toujours l'échéance" in msg
 
 
-def test_le_modele_nest_pas_appele_si_le_web_ne_confirme_pas_le_nom(monkeypatch):
+@pytest.mark.parametrize("nom,dit", [("Zorglub Connect", "rien trouvé de fiable"),
+                                     ("ICP Connect", "Je n'ai pas pu lire sa page officielle")])     # connu depuis la v4.98.1 : son lien est donné
+def test_le_modele_nest_pas_appele_si_le_web_ne_confirme_pas_le_nom(monkeypatch, nom, dit):
     """La règle de fer : on ne répond jamais de mémoire. Si aucune source ne contient les
     mots du nom, le modèle ne doit même pas être sollicité — sinon il résume les résultats
     voisins et les attribue au programme demandé, ce qui est exactement le défaut d'origine."""
@@ -234,6 +238,10 @@ def test_le_modele_nest_pas_appele_si_le_web_ne_confirme_pas_le_nom(monkeypatch)
         appels.append(1)
         return {}
 
+    async def _page_en_panne(url):
+        return {"ok": False}
+
+    monkeypatch.setattr(main, "fetch_url_text", _page_en_panne)
     monkeypatch.setattr(main, "tavily_search", _faux_tavily)
     monkeypatch.setattr(main, "call_groq", _faux_groq)
     sess = {"user_id": "t", "chat_id": "t", "historique": [], "profil": {},
@@ -241,11 +249,11 @@ def test_le_modele_nest_pas_appele_si_le_web_ne_confirme_pas_le_nom(monkeypatch)
     loop = asyncio.new_event_loop()
     try:
         msg, _ = loop.run_until_complete(
-            main.process_text_message(sess, "/programme ICP Connect"))
+            main.process_text_message(sess, f"/programme {nom}"))
     finally:
         loop.close()
     assert not appels, "le modèle a été appelé alors qu'aucune source ne confirme le nom"
-    assert "rien trouvé de fiable" in msg
+    assert dit in msg
     assert "71/100" not in msg and "Bourses au Bénin" not in msg
 
 

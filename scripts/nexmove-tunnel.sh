@@ -18,6 +18,10 @@ log() { echo "[nexmove-tunnel $(date -u +%H:%M:%S)] $*"; }
 while true; do
   TOKEN="$(_val TELEGRAM_TOKEN)"
   SECRET="$(_val TELEGRAM_WEBHOOK_SECRET)"
+  # Aucun secret choisi : le même que l'API, tiré du jeton (api/portes.py, secret_telegram). Sans lui, elle refuserait tout.
+  if [ -z "$SECRET" ] && [ -n "$TOKEN" ]; then
+    SECRET="$(printf '%s' "nexmove-webhook" | openssl dgst -sha256 -hmac "$TOKEN" -r | cut -d' ' -f1)"
+  fi
   if [ -z "$TOKEN" ]; then log "TELEGRAM_TOKEN introuvable ($ENV_FILE)"; sleep 15; continue; fi
 
   # attend que l'API réponde (utile au boot, avant le tunnel)

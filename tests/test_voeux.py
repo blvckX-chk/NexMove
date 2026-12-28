@@ -502,7 +502,9 @@ def test_aucun_envoi_automatique_noublie_stop():
     assert MAIN.count('get("relances_off"') == 2, "le drapeau se lit par _accepte_messages (et par « reprends »)"
 
 
-def test_diffusion_et_offres_respectent_le_silence(monde):
+def test_diffusion_et_offres_respectent_le_silence(monde, monkeypatch):
+    """/stop écrit « non » (voir test_donnees) : un « oui » plus ancien ne survit pas."""
+    monkeypatch.setattr(main.accord_store, "reponses", lambda: {"ok": "oui", "stop": "non", "off": "oui"})
     monde.ajoute(_membre("ok"), _membre("stop", relances_off=True), _membre("off", notif={"enabled": False}))
     assert [g["user_id"] for g in main._broadcast_targets({}, actif_jours=0)] == ["ok", "off"]
     assert [g["user_id"] for g in main._recruit_targets(tous=True, actif_jours=0)] == ["ok"]

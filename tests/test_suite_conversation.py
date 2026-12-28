@@ -20,6 +20,7 @@ import pytest
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import forme
 import main
 
 
@@ -119,7 +120,7 @@ def test_le_conseil_vouvoyant_est_converti():
     reel = ("Commencez par les certifications gratuites listées ci-dessus pour enrichir "
             "rapidement votre CV. Une fois ces bases acquises, vous pourrez envisager "
             "des certifications payantes.")
-    out = main._tutoie(reel)
+    out = forme.tutoyer(reel)
     assert "vous" not in out.lower()
     assert "votre" not in out.lower()
     assert out.startswith("Commence "), out          # la majuscule est gardée
@@ -128,7 +129,7 @@ def test_le_conseil_vouvoyant_est_converti():
 
 def test_un_texte_deja_tutoye_nest_pas_touche():
     t = "Vise d'abord les parcours gratuits, tu gagneras du temps."
-    assert main._tutoie(t) == t
+    assert forme.tutoyer(t) == t
 
 
 def test_un_vouvoiement_non_convertible_nest_pas_massacre():
@@ -137,10 +138,10 @@ def test_un_vouvoiement_non_convertible_nest_pas_massacre():
     Si une seule forme résiste, on rend le texte d'origine plutôt qu'un mélange des deux.
     """
     t = "Veuillez nous contacter par l'intermédiaire de votre conseiller référent."
-    assert main._tutoie(t) == t
+    assert forme.tutoyer(t) == t
 
 
 def test_le_tutoiement_est_applique_aux_syntheses():
     """La règle est dans le code, pas seulement dans l'invite — une invite n'est pas un garde-fou."""
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    assert src.count("_tutoie(r['conseil'])") >= 3, "une synthèse échappe encore au garde-fou"
+    assert src.count("forme.tutoyer(r['conseil'])") >= 3, "une synthèse échappe encore au garde-fou"

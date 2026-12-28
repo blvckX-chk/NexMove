@@ -13,6 +13,8 @@ from typing import Any, Optional
 from fastapi import HTTPException
 
 import fond
+import forme
+import garde
 from http_client import http
 from db import cache
 from dates import _date_ecrite
@@ -306,8 +308,8 @@ async def _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_
     return r.json()["choices"][0]["message"]["content"] or ""
 
 
-async def _gemini(model, parts, max_tokens, temperature, json_mode=False, delai=45.0) -> str:
-    """Le seul appel de génération à Gemini : texte, image ou voix."""
+async def _gemini(model, parts, max_tokens, temperature, json_mode=False, delai=45.0, systeme="") -> str:
+    """Le seul appel de génération à Gemini : texte, image ou voix. `systeme` : nos consignes, à part du reste."""
     gen = {"maxOutputTokens": max_tokens}
     if model.startswith("gemini-2."):
         gen["temperature"] = temperature
@@ -318,7 +320,8 @@ async def _gemini(model, parts, max_tokens, temperature, json_mode=False, delai=
         gen["responseMimeType"] = "application/json"
     # La clé voyage dans un en-tête : dans l'adresse, elle finissait recopiée dans les messages d'erreur.
     r = await http().post(f"{GEMINI_URL}/{model}:generateContent", headers={"x-goog-api-key": GEMINI_API_KEY},
-                          json={"contents": [{"parts": parts}], "generationConfig": gen}, timeout=delai)
+                          json={"contents": [{"role": "user", "parts": parts}], "generationConfig": gen,
+                                **({"systemInstruction": {"parts": [{"text": systeme}]}} if systeme else {})}, timeout=delai)
     _refuser("gemini", model, r)
     cands = r.json().get("candidates") or [{}]
     morceaux = (cands[0].get("content") or {}).get("parts") or []
@@ -326,21 +329,31 @@ async def _gemini(model, parts, max_tokens, temperature, json_mode=False, delai=
 
 
 async def _llm_gemini(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode):
-    return await _gemini(model, [{"text": f"{system_prompt}\n\n{user_prompt}"}], max_tokens, temperature, json_mode, 28.0)
+    return await _gemini(model, [{"text": user_prompt}], max_tokens, temperature, json_mode, 28.0, system_prompt)
 
 
 async def _appeler(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode) -> str:
+    """Le passage obligé de tout appel de texte, l'extraction du profil comprise : la consigne de sécurité est posée ici."""
     appel = _llm_gemini if prov["api"] == "gemini" else _llm_openai
-    return await appel(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode)
+    return await appel(prov, model, garde.CONSIGNE + garde.sans_invisibles(forme.accorder(system_prompt)), garde.sans_invisibles(user_prompt),
+                       temperature, max_tokens, json_mode)
+
+
+def _relue(sortie, entree=None):
+    """La réponse après relecture. Le journal dit qu'un passage a sauté, jamais lequel."""
+    propre = garde.relire(sortie, entree)
+    if propre != sortie:
+        logger.warning("[garde] réponse d'IA corrigée avant l'envoi")
+    return propre
 
 
 async def _lire(quoi: str, modeles: tuple, consigne: str, octets: bytes, mime: str, max_tokens: int,
-                temperature: float = 0.0, json_mode: bool = False) -> str:
-    """Image ou voix : essaie les modèles dans l'ordre. '' si aucun ne répond."""
-    parts = [{"text": consigne}, {"inline_data": {"mime_type": mime, "data": base64.b64encode(octets).decode()}}]
+                temperature: float = 0.0, json_mode: bool = False, dit: str = "") -> str:
+    """Image ou voix : essaie les modèles dans l'ordre. '' si aucun ne répond. `dit` : les mots de la personne."""
+    parts = [{"text": garde.sans_invisibles(dit) or "Voici le fichier."}, {"inline_data": {"mime_type": mime, "data": base64.b64encode(octets).decode()}}]
     for model in dict.fromkeys(modeles):
         try:
-            lu = await _gemini(model, parts, max_tokens, temperature, json_mode)
+            lu = await _gemini(model, parts, max_tokens, temperature, json_mode, systeme=garde.CONSIGNE + forme.accorder(consigne))
         except _LLMBloque as b:
             logger.error(f"[{quoi}] {b}")
             _signaler(b.nom, b.code, b.detail)
@@ -384,10 +397,11 @@ def bloc_date() -> str:
 
 async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0.2,
                     max_tokens: int = 1000, json_mode: bool = True, retries: int = 2,
-                    tier: str = "smart") -> Any:
+                    tier: str = "smart", fidele: bool = False) -> Any:
     """Routeur LLM multi-fournisseurs. tier="fast" = petit modèle (conversation) ;
     tier="smart" (défaut) = haut de gamme (analyse, sélection) ;
-    tier="quality" = passe par le modèle PREMIUM OpenRouter EN PREMIER (rédaction CV/lettre), sinon smart."""
+    tier="quality" = passe par le modèle PREMIUM OpenRouter EN PREMIER (rédaction CV/lettre), sinon smart.
+    `fidele` : rendre le texte tel quel (une traduction ne se censure pas)."""
     # La date du jour en tête de CHAQUE prompt système — voir bloc_date().
     system_prompt = bloc_date() + system_prompt
     approx = (len(system_prompt) + len(user_prompt)) // 4 + max_tokens
@@ -455,7 +469,7 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
                 logger.info(f"[llm] via {prov['name']} ({model}) · {ms} ms · tier={tier} · ~{approx} tk")
                 global LAST_PROVIDER, LAST_MODEL
                 LAST_PROVIDER, LAST_MODEL = prov["name"], model
-                return out
+                return out if fidele else _relue(out, f"{system_prompt}\n{user_prompt}")
             except _LLMFallback as f:
                 last = f; c["bascules"] += 1
                 c["dernier_echec"] = f"{type(f).__name__}: {str(f)[:100]}"
@@ -664,7 +678,7 @@ async def _extract_on(name: str, system_prompt: str, user_prompt: str, temperatu
         return None
     try:
         d = _llm_parse_json(await _appeler(prov, prov["model"], system_prompt, user_prompt, temperature, max_tokens, True))
-        return d if isinstance(d, dict) and d else None
+        return _relue(d, f"{system_prompt}\n{user_prompt}") if isinstance(d, dict) and d else None
     except Exception as e:
         logger.warning(f"[consensus] {name} échec: {e}")
         return None
@@ -841,9 +855,8 @@ async def analyze_screenshot_vision(img_bytes: bytes, mime: str = "image/jpeg", 
         "Si l'image est illisible ou hors sujet, dis-le et demande une capture plus nette. "
         "Réponds en texte court et actionnable (pas de JSON, pas de Markdown lourd)."
     )
-    if context:
-        system += f"\nContexte fourni par l'utilisateur : {context[:300]}"
-    return await _lire("guide-vision", (GEMINI_MODEL, GEMINI_VISION_MODEL), system, img_bytes, mime, 900, 0.3)
+    dit = f"Ce que la personne en dit : {context[:300]}" if context else ""
+    return _relue(await _lire("guide-vision", (GEMINI_MODEL, GEMINI_VISION_MODEL), system, img_bytes, mime, 900, 0.3, dit=dit))
 
 
 # Prompt VISION structuré : lit l'image et répond de façon PRÉSENTABLE (contexte -> réponse -> suite).
@@ -871,9 +884,9 @@ async def _vision_tchavi(img_bytes: bytes, mime: str, question: str) -> str:
         return ""
     data_uri = f"data:{mime};base64,{base64.b64encode(img_bytes).decode()}"
     payload = {"model": TCHAVI_VISION_MODEL,
-               "messages": [{"role": "system", "content": _VISION_SYSTEM},
+               "messages": [{"role": "system", "content": garde.CONSIGNE + forme.accorder(_VISION_SYSTEM)},
                             {"role": "user", "content": [
-                                {"type": "text", "text": (question or "Analyse cette image.")[:500]},
+                                {"type": "text", "text": garde.sans_invisibles(question or "Analyse cette image.")[:500]},
                                 {"type": "image_url", "image_url": {"url": data_uri}}]}],
                "temperature": 0.3, "max_tokens": 900}
     try:
@@ -883,7 +896,7 @@ async def _vision_tchavi(img_bytes: bytes, mime: str, question: str) -> str:
             logger.warning(f"[img-q] tchavi {TCHAVI_VISION_MODEL} {r.status_code}: {r.text[:150]}")
             return ""
         txt = (r.json().get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
-        return txt.strip()
+        return _relue(txt.strip())
     except Exception as e:
         logger.warning(f"[img-q] tchavi {e}")
         return ""
@@ -892,8 +905,8 @@ async def _vision_gemini(img_bytes: bytes, mime: str, question: str) -> str:
     """Repli : analyse d'image via Gemini (inline_data). '' si indisponible."""
     if not GEMINI_API_KEY:
         return ""
-    sys_q = _VISION_SYSTEM + (f"\n\nQUESTION : {question[:400]}" if question else "")
-    return await _lire("img-q", (GEMINI_VISION_MODEL, GEMINI_MODEL), sys_q, img_bytes, mime, 900, 0.3)
+    return _relue(await _lire("img-q", (GEMINI_VISION_MODEL, GEMINI_MODEL), _VISION_SYSTEM, img_bytes, mime, 900, 0.3,
+                              dit=f"QUESTION : {question[:400]}" if question else ""))
 
 async def analyze_image_question(img_bytes: bytes, mime: str = "image/jpeg", question: str = "") -> str:
     """Analyse GÉNÉRALE d'une image/capture à la demande (vision) : lit le contenu et répond à la QUESTION,

@@ -1,0 +1,321 @@
+{"lot": "reponse1", "dit": "oui", "veut": "oui"}
+{"lot": "reponse1", "dit": "Oui", "veut": "oui"}
+{"lot": "reponse1", "dit": "OUI !", "veut": "oui"}
+{"lot": "reponse1", "dit": "oui merci", "veut": "oui"}
+{"lot": "reponse1", "dit": "oui j'accepte", "veut": "oui"}
+{"lot": "reponse1", "dit": "J’accepte", "veut": "oui"}
+{"lot": "reponse1", "dit": "ok j'accepte", "veut": "oui"}
+{"lot": "reponse1", "dit": "d'accord", "veut": "oui"}
+{"lot": "reponse1", "dit": "je suis d'accord", "veut": "oui"}
+{"lot": "reponse1", "dit": "yes", "veut": "oui"}
+{"lot": "reponse1", "dit": "volontiers", "veut": "oui"}
+{"lot": "reponse1", "dit": "avec plaisir", "veut": "oui"}
+{"lot": "reponse1", "dit": "oui ça m'intéresse", "veut": "oui"}
+{"lot": "reponse1", "dit": "ouiii", "veut": "oui"}
+{"lot": "reponse1", "dit": "je veux bien", "veut": "oui"}
+{"lot": "reponse1", "dit": "oui bien sûr", "veut": "oui"}
+{"lot": "reponse1", "dit": "non", "veut": "non"}
+{"lot": "reponse1", "dit": "Non merci", "veut": "non"}
+{"lot": "reponse1", "dit": "nan", "veut": "non"}
+{"lot": "reponse1", "dit": "je refuse", "veut": "non"}
+{"lot": "reponse1", "dit": "non je refuse", "veut": "non"}
+{"lot": "reponse1", "dit": "pas intéressé", "veut": "non"}
+{"lot": "reponse1", "dit": "je ne veux pas", "veut": "non"}
+{"lot": "reponse1", "dit": "non pas besoin", "veut": "non"}
+{"lot": "reponse1", "dit": "pas maintenant", "veut": "non"}
+{"lot": "reponse1", "dit": "ça ne m'intéresse pas", "veut": "non"}
+{"lot": "reponse1", "dit": "no", "veut": "non"}
+{"lot": "reponse1", "dit": "non ça ira", "veut": "non"}
+{"lot": "reponse1", "dit": "ok", "veut": ""}
+{"lot": "reponse1", "dit": "merci", "veut": ""}
+{"lot": "reponse1", "dit": "👍", "veut": ""}
+{"lot": "reponse1", "dit": "oui mais pas trop souvent", "veut": ""}
+{"lot": "reponse1", "dit": "c'est quoi ?", "veut": ""}
+{"lot": "reponse1", "dit": "oui je cherche un stage", "veut": ""}
+{"lot": "reponse1", "dit": "non je cherche un emploi", "veut": ""}
+{"lot": "reponse1", "dit": "quel genre d'actualités ?", "veut": ""}
+{"lot": "reponse1", "dit": "ok merci", "veut": ""}
+{"lot": "reponse1", "dit": "", "veut": ""}
+{"lot": "donnees1", "dit": "je veux une copie de mes données", "veut": "copie"}
+{"lot": "donnees1", "dit": "télécharger mes données", "veut": "copie"}
+{"lot": "donnees1", "dit": "exporter mes données personnelles", "veut": "copie"}
+{"lot": "donnees1", "dit": "envoyez-moi mes données", "veut": "copie"}
+{"lot": "donnees1", "dit": "je voudrais récupérer toutes mes données", "veut": "copie"}
+{"lot": "donnees1", "dit": "export my data", "veut": "copie"}
+{"lot": "donnees1", "dit": "envoie moi une copie de toutes mes informations", "veut": "copie"}
+{"lot": "donnees1", "dit": "c'est quoi votre politique de confidentialité", "veut": "page"}
+{"lot": "donnees1", "dit": "que faites-vous de mes données ?", "veut": "page"}
+{"lot": "donnees1", "dit": "vous vendez mes données ?", "veut": "page"}
+{"lot": "donnees1", "dit": "mes données sont en sécurité ?", "veut": "page"}
+{"lot": "donnees1", "dit": "où sont stockées mes données", "veut": "page"}
+{"lot": "donnees1", "dit": "vous gardez mes informations combien de temps ?", "veut": "page"}
+{"lot": "donnees1", "dit": "est-ce que mes infos sont confidentielles", "veut": "page"}
+{"lot": "donnees1", "dit": "rgpd", "veut": "page"}
+{"lot": "donnees1", "dit": "je ne veux plus de vos pubs", "veut": "actus_non"}
+{"lot": "donnees1", "dit": "arrêtez vos pubs", "veut": "actus_non"}
+{"lot": "donnees1", "dit": "stop les promos nexmove", "veut": "actus_non"}
+{"lot": "donnees1", "dit": "plus de publicité svp", "veut": "actus_non"}
+{"lot": "donnees1", "dit": "je ne veux pas recevoir de messages publicitaires", "veut": "actus_non"}
+{"lot": "donnees1", "dit": "désabonnez-moi de vos newsletters", "veut": "actus_non"}
+{"lot": "donnees1", "dit": "arrête de m'envoyer tes promotions", "veut": "actus_non"}
+{"lot": "donnees1", "dit": "je veux recevoir vos nouveautés", "veut": "actus"}
+{"lot": "donnees1", "dit": "inscris-moi à vos actualités", "veut": "actus"}
+{"lot": "donnees1", "dit": "tenez-moi au courant, activez les actualités", "veut": "actus"}
+{"lot": "donnees1", "dit": "j'accepte vos actualités", "veut": "actus_oui"}
+{"lot": "donnees1", "dit": "j'accepte de recevoir les promotions de nexmove", "veut": "actus_oui"}
+{"lot": "donnees1", "dit": "je cherche un emploi dans la pub", "veut": ""}
+{"lot": "donnees1", "dit": "arrête de m'envoyer des offres", "veut": ""}
+{"lot": "donnees1", "dit": "je veux travailler dans la publicité", "veut": ""}
+{"lot": "donnees1", "dit": "une formation en protection des données", "veut": ""}
+{"lot": "donnees1", "dit": "je veux recevoir les annonces d'emploi", "veut": ""}
+{"lot": "donnees1", "dit": "analyste de données", "veut": ""}
+{"lot": "donnees1", "dit": "mes informations : licence en droit", "veut": ""}
+{"lot": "donnees1", "dit": "corrige mes informations", "veut": ""}
+{"lot": "donnees1", "dit": "un poste de délégué à la protection des données", "veut": ""}
+{"lot": "donnees1", "dit": "quelles sont les actualités sur les visas", "veut": ""}
+{"lot": "donnees1", "dit": "clause de confidentialité dans mon contrat", "veut": ""}
+{"lot": "donnees1", "dit": "base de données pour mon mémoire", "veut": ""}
+{"lot": "donnees1", "dit": "y a t-il des promotions chez mtn", "veut": ""}
+{"lot": "donnees1", "dit": "supprime mes données", "veut": ""}
+{"lot": "reponse2", "dit": "oui pas de souci", "veut": "oui"}
+{"lot": "reponse2", "dit": "Oui j'accepte avec plaisir", "veut": "oui"}
+{"lot": "reponse2", "dit": "ok oui", "veut": "oui"}
+{"lot": "reponse2", "dit": "oui oui", "veut": "oui"}
+{"lot": "reponse2", "dit": "moi j'accepte", "veut": "oui"}
+{"lot": "reponse2", "dit": "bien sûr que oui", "veut": "oui"}
+{"lot": "reponse2", "dit": "oui vous pouvez", "veut": "oui"}
+{"lot": "reponse2", "dit": "accepté", "veut": "oui"}
+{"lot": "reponse2", "dit": "j'accepte volontiers", "veut": "oui"}
+{"lot": "reponse2", "dit": "oui je veux", "veut": "oui"}
+{"lot": "reponse2", "dit": "ok d'accord", "veut": "oui"}
+{"lot": "reponse2", "dit": "yes please", "veut": "oui"}
+{"lot": "reponse2", "dit": "non pas pour moi", "veut": "non"}
+{"lot": "reponse2", "dit": "nn merci", "veut": "non"}
+{"lot": "reponse2", "dit": "je refuse svp", "veut": "non"}
+{"lot": "reponse2", "dit": "non je n'en veux pas", "veut": "non"}
+{"lot": "reponse2", "dit": "pas du tout", "veut": "non"}
+{"lot": "reponse2", "dit": "jamais", "veut": "non"}
+{"lot": "reponse2", "dit": "non désolé", "veut": "non"}
+{"lot": "reponse2", "dit": "non, ça ne m'intéresse pas du tout", "veut": "non"}
+{"lot": "reponse2", "dit": "refusé", "veut": "non"}
+{"lot": "reponse2", "dit": "non c'est bon", "veut": "non"}
+{"lot": "reponse2", "dit": "je réfléchis", "veut": ""}
+{"lot": "reponse2", "dit": "oui si c'est gratuit", "veut": ""}
+{"lot": "reponse2", "dit": "non mais j'ai une question", "veut": ""}
+{"lot": "reponse2", "dit": "ça marche", "veut": ""}
+{"lot": "reponse2", "dit": "lol", "veut": ""}
+{"lot": "reponse2", "dit": "bonjour", "veut": ""}
+{"lot": "reponse2", "dit": "plus tard", "veut": ""}
+{"lot": "reponse2", "dit": "oui et trouve-moi une bourse", "veut": ""}
+{"lot": "donnees2", "dit": "puis-je avoir une copie de mes infos ?", "veut": "copie"}
+{"lot": "donnees2", "dit": "je veux télécharger tout mon dossier", "veut": "copie"}
+{"lot": "donnees2", "dit": "donne moi toutes les données que tu as sur moi", "veut": "copie"}
+{"lot": "donnees2", "dit": "comment récupérer mes données", "veut": "copie"}
+{"lot": "donnees2", "dit": "sauvegarder mes données sur mon téléphone", "veut": "copie"}
+{"lot": "donnees2", "dit": "est-ce que vous partagez mon numéro ?", "veut": "page"}
+{"lot": "donnees2", "dit": "qui a accès à mes informations ?", "veut": "page"}
+{"lot": "donnees2", "dit": "mon CV est-il partagé avec d'autres ?", "veut": "page"}
+{"lot": "donnees2", "dit": "je peux vous faire confiance avec mes données ?", "veut": "page"}
+{"lot": "donnees2", "dit": "confidentialité", "veut": "page"}
+{"lot": "donnees2", "dit": "vous revendez nos infos ?", "veut": "page"}
+{"lot": "donnees2", "dit": "c'est sûr de vous envoyer mon CV ?", "veut": "page"}
+{"lot": "donnees2", "dit": "mes données vont où ?", "veut": "page"}
+{"lot": "donnees2", "dit": "enlevez-moi de vos promotions", "veut": "actus_non"}
+{"lot": "donnees2", "dit": "je refuse vos publicités", "veut": "actus_non"}
+{"lot": "donnees2", "dit": "marre de vos pubs", "veut": "actus_non"}
+{"lot": "donnees2", "dit": "ne m'envoyez plus vos promos", "veut": "actus_non"}
+{"lot": "donnees2", "dit": "je ne souhaite plus recevoir vos actualités", "veut": "actus_non"}
+{"lot": "donnees2", "dit": "comment recevoir vos promotions ?", "veut": "actus"}
+{"lot": "donnees2", "dit": "abonnez-moi à votre newsletter", "veut": "actus"}
+{"lot": "donnees2", "dit": "je veux m'inscrire à votre newsletter", "veut": "actus"}
+{"lot": "donnees2", "dit": "je veux une promotion dans mon entreprise", "veut": ""}
+{"lot": "donnees2", "dit": "la promotion 2024 de mon école", "veut": ""}
+{"lot": "donnees2", "dit": "je suis chargé de publicité", "veut": ""}
+{"lot": "donnees2", "dit": "le secteur de la data m'intéresse", "veut": ""}
+{"lot": "donnees2", "dit": "entrer mes données sur campus france", "veut": ""}
+{"lot": "donnees2", "dit": "comment protéger les données d'une entreprise", "veut": ""}
+{"lot": "donnees2", "dit": "mon patron refuse ma promotion", "veut": ""}
+{"lot": "donnees2", "dit": "saisie de données à domicile", "veut": ""}
+{"lot": "donnees2", "dit": "j'ai perdu mes données sur mon pc", "veut": ""}
+{"lot": "donnees2", "dit": "fais-moi une lettre pour récupérer mon dossier", "veut": ""}
+{"lot": "donnees2", "dit": "plus d'informations sur mes offres", "veut": ""}
+{"lot": "donnees2", "dit": "je n'accepte pas ce salaire", "veut": ""}
+{"lot": "donnees2", "dit": "donne-moi les informations sur la bourse", "veut": ""}
+{"lot": "reponse3", "dit": "oui allez-y", "veut": "oui"}
+{"lot": "reponse3", "dit": "Oui ! Merci beaucoup", "veut": "oui"}
+{"lot": "reponse3", "dit": "j'accepte de recevoir vos actualités", "veut": "oui"}
+{"lot": "reponse3", "dit": "ouais pourquoi pas", "veut": "oui"}
+{"lot": "reponse3", "dit": "oui je suis intéressée", "veut": "oui"}
+{"lot": "reponse3", "dit": "je suis partant", "veut": "oui"}
+{"lot": "reponse3", "dit": "oui monsieur", "veut": "oui"}
+{"lot": "reponse3", "dit": "sans problème", "veut": "oui"}
+{"lot": "reponse3", "dit": "oui je le souhaite", "veut": "oui"}
+{"lot": "reponse3", "dit": "okay oui", "veut": "oui"}
+{"lot": "reponse3", "dit": "ça m'intéresse vraiment", "veut": "oui"}
+{"lot": "reponse3", "dit": "je n'accepte pas", "veut": "non"}
+{"lot": "reponse3", "dit": "non pas vraiment", "veut": "non"}
+{"lot": "reponse3", "dit": "non merci bien", "veut": "non"}
+{"lot": "reponse3", "dit": "je suis pas intéressée", "veut": "non"}
+{"lot": "reponse3", "dit": "non je ne souhaite pas recevoir", "veut": "non"}
+{"lot": "reponse3", "dit": "aucun intérêt", "veut": "non"}
+{"lot": "reponse3", "dit": "nope", "veut": "non"}
+{"lot": "reponse3", "dit": "non ça va", "veut": "non"}
+{"lot": "reponse3", "dit": "plus maintenant", "veut": "non"}
+{"lot": "reponse3", "dit": "non monsieur", "veut": "non"}
+{"lot": "reponse3", "dit": "jamais de la vie", "veut": "non"}
+{"lot": "reponse3", "dit": "je dis non", "veut": "non"}
+{"lot": "reponse3", "dit": "oui mais non", "veut": ""}
+{"lot": "reponse3", "dit": "peut-être", "veut": ""}
+{"lot": "reponse3", "dit": "oui mais une fois par mois", "veut": ""}
+{"lot": "reponse3", "dit": "d'accord et mes offres ?", "veut": ""}
+{"lot": "reponse3", "dit": "je verrai", "veut": ""}
+{"lot": "reponse3", "dit": "non je voulais dire une bourse", "veut": ""}
+{"lot": "reponse3", "dit": "super", "veut": ""}
+{"lot": "reponse3", "dit": "oui le Canada m'intéresse", "veut": ""}
+{"lot": "reponse3", "dit": "hum", "veut": ""}
+{"lot": "reponse3", "dit": "je veux bien un stage", "veut": ""}
+{"lot": "reponse3", "dit": "vas-y", "veut": ""}
+{"lot": "reponse3", "dit": "bien reçu", "veut": ""}
+{"lot": "reponse3", "dit": "pourquoi pas", "veut": ""}
+{"lot": "donnees3", "dit": "peux-tu m'envoyer toutes mes données ?", "veut": "copie"}
+{"lot": "donnees3", "dit": "je demande une copie de mes données personnelles", "veut": "copie"}
+{"lot": "donnees3", "dit": "exporte mon historique", "veut": "copie"}
+{"lot": "donnees3", "dit": "je veux avoir mes données dans un fichier", "veut": "copie"}
+{"lot": "donnees3", "dit": "recevoir mes données personnelles", "veut": "copie"}
+{"lot": "donnees3", "dit": "télécharge mes infos", "veut": "copie"}
+{"lot": "donnees3", "dit": "qu'est-ce que vous faites de mes infos personnelles ?", "veut": "page"}
+{"lot": "donnees3", "dit": "mes informations sont-elles protégées ?", "veut": "page"}
+{"lot": "donnees3", "dit": "vous n'allez pas partager mon numéro ?", "veut": "page"}
+{"lot": "donnees3", "dit": "où est stocké mon CV ?", "veut": "page"}
+{"lot": "donnees3", "dit": "combien de temps gardez-vous mes messages ?", "veut": "page"}
+{"lot": "donnees3", "dit": "qui peut voir mes données ?", "veut": "page"}
+{"lot": "donnees3", "dit": "est-ce que mon CV est en sécurité avec vous ?", "veut": "page"}
+{"lot": "donnees3", "dit": "tu vends mes infos ?", "veut": "page"}
+{"lot": "donnees3", "dit": "vie privée ?", "veut": "page"}
+{"lot": "donnees3", "dit": "je ne veux pas de vos pubs", "veut": "actus_non"}
+{"lot": "donnees3", "dit": "stop pub", "veut": "actus_non"}
+{"lot": "donnees3", "dit": "je veux plus vos promos", "veut": "actus_non"}
+{"lot": "donnees3", "dit": "retirez moi de la newsletter", "veut": "actus_non"}
+{"lot": "donnees3", "dit": "arrêtez de m'envoyer de la publicité", "veut": "actus_non"}
+{"lot": "donnees3", "dit": "plus de messages publicitaires merci", "veut": "actus_non"}
+{"lot": "donnees3", "dit": "je veux être inscrit à vos actualités", "veut": "actus"}
+{"lot": "donnees3", "dit": "je souhaite recevoir les nouveautés de nexmove", "veut": "actus"}
+{"lot": "donnees3", "dit": "activer les actualités", "veut": "actus"}
+{"lot": "donnees3", "dit": "oui j'accepte de recevoir vos promotions", "veut": "actus_oui"}
+{"lot": "donnees3", "dit": "j'accepte les actualités", "veut": "actus_oui"}
+{"lot": "donnees3", "dit": "mon dossier est-il complet ?", "veut": ""}
+{"lot": "donnees3", "dit": "où envoyer mon CV ?", "veut": ""}
+{"lot": "donnees3", "dit": "comment améliorer mon profil", "veut": ""}
+{"lot": "donnees3", "dit": "mon numéro a changé", "veut": ""}
+{"lot": "donnees3", "dit": "tu peux garder mon CV en mémoire", "veut": ""}
+{"lot": "donnees3", "dit": "est-ce que mon profil correspond ?", "veut": ""}
+{"lot": "donnees3", "dit": "vous avez reçu mes documents ?", "veut": ""}
+{"lot": "donnees3", "dit": "comment faire légaliser mes documents ?", "veut": ""}
+{"lot": "donnees3", "dit": "quelles informations sur mon CV faut-il changer ?", "veut": ""}
+{"lot": "donnees3", "dit": "la publicité digitale recrute-t-elle ?", "veut": ""}
+{"lot": "donnees3", "dit": "je refuse cette offre", "veut": ""}
+{"lot": "donnees3", "dit": "où faire mon passeport ?", "veut": ""}
+{"lot": "donnees3", "dit": "mes infos ont changé", "veut": ""}
+{"lot": "donnees3", "dit": "refais mon cv", "veut": ""}
+{"lot": "donnees3", "dit": "je veux voir mon profil", "veut": ""}
+{"lot": "donnees3", "dit": "mon diplôme est-il reconnu au canada ?", "veut": ""}
+{"lot": "donnees3", "dit": "comment protéger mon ordinateur ?", "veut": ""}
+{"lot": "reponse4", "dit": "oui c'est d'accord", "veut": "oui"}
+{"lot": "reponse4", "dit": "Oui, je veux recevoir vos actualités", "veut": "oui"}
+{"lot": "reponse4", "dit": "d'accord merci", "veut": "oui"}
+{"lot": "reponse4", "dit": "oui s'il vous plaît", "veut": "oui"}
+{"lot": "reponse4", "dit": "j'accepte tout", "veut": "oui"}
+{"lot": "reponse4", "dit": "oui oui merci", "veut": "oui"}
+{"lot": "reponse4", "dit": "oui chef", "veut": "oui"}
+{"lot": "reponse4", "dit": "OK J'ACCEPTE", "veut": "oui"}
+{"lot": "reponse4", "dit": "je suis d'accord merci", "veut": "oui"}
+{"lot": "reponse4", "dit": "non je ne suis pas intéressé", "veut": "non"}
+{"lot": "reponse4", "dit": "merci mais non", "veut": "non"}
+{"lot": "reponse4", "dit": "ça ne m'intéresse vraiment pas", "veut": "non"}
+{"lot": "reponse4", "dit": "non, merci beaucoup", "veut": "non"}
+{"lot": "reponse4", "dit": "je préfère pas", "veut": "non"}
+{"lot": "reponse4", "dit": "je ne suis pas d'accord", "veut": "non"}
+{"lot": "reponse4", "dit": "non jamais", "veut": "non"}
+{"lot": "reponse4", "dit": "je n'ai pas besoin", "veut": "non"}
+{"lot": "reponse4", "dit": "oui j'ai déjà un CV", "veut": ""}
+{"lot": "reponse4", "dit": "non j'ai pas de CV", "veut": ""}
+{"lot": "reponse4", "dit": "je ne comprends pas", "veut": ""}
+{"lot": "reponse4", "dit": "accepté à l'université de Lomé", "veut": ""}
+{"lot": "reponse4", "dit": "oui pour le stage", "veut": ""}
+{"lot": "reponse4", "dit": "ok on continue", "veut": ""}
+{"lot": "reponse4", "dit": "je refuse le poste", "veut": ""}
+{"lot": "reponse4", "dit": "je ne sais pas", "veut": ""}
+{"lot": "reponse4", "dit": "j'accepte l'offre", "veut": ""}
+{"lot": "reponse4", "dit": "merci pour tout", "veut": ""}
+{"lot": "donnees4", "dit": "puis-je télécharger mes données ?", "veut": "copie"}
+{"lot": "donnees4", "dit": "envoie-moi toutes les infos que tu as sur moi", "veut": "copie"}
+{"lot": "donnees4", "dit": "je veux récupérer mes informations personnelles", "veut": "copie"}
+{"lot": "donnees4", "dit": "une copie de mes informations svp", "veut": "copie"}
+{"lot": "donnees4", "dit": "est-ce que mes données sont vendues ?", "veut": "page"}
+{"lot": "donnees4", "dit": "vous utilisez mes données pour quoi ?", "veut": "page"}
+{"lot": "donnees4", "dit": "à qui vous donnez mes informations ?", "veut": "page"}
+{"lot": "donnees4", "dit": "est-ce que quelqu'un lit mes messages ?", "veut": "page"}
+{"lot": "donnees4", "dit": "comment vous protégez mes données ?", "veut": "page"}
+{"lot": "donnees4", "dit": "c'est sûr d'envoyer mon passeport ici ?", "veut": "page"}
+{"lot": "donnees4", "dit": "mes conversations sont privées ?", "veut": "page"}
+{"lot": "donnees4", "dit": "je veux plus recevoir vos newsletters", "veut": "actus_non"}
+{"lot": "donnees4", "dit": "supprimez-moi de vos promos", "veut": "actus_non"}
+{"lot": "donnees4", "dit": "pas de pub s'il vous plaît", "veut": "actus_non"}
+{"lot": "donnees4", "dit": "je ne veux aucune publicité de votre part", "veut": "actus_non"}
+{"lot": "donnees4", "dit": "je veux envoyer mon CV à une ambassade", "veut": ""}
+{"lot": "donnees4", "dit": "faut-il envoyer mes documents par mail ?", "veut": ""}
+{"lot": "donnees4", "dit": "mon nom est mal écrit", "veut": ""}
+{"lot": "donnees4", "dit": "comment partager mon CV sur whatsapp ?", "veut": ""}
+{"lot": "donnees4", "dit": "comment utiliser mon CV pour postuler ?", "veut": ""}
+{"lot": "donnees4", "dit": "mon cv est trop long", "veut": ""}
+{"lot": "donnees4", "dit": "il faut quoi pour mon dossier de visa ?", "veut": ""}
+{"lot": "donnees4", "dit": "lis mon cv", "veut": ""}
+{"lot": "donnees4", "dit": "tu peux voir mon CV ?", "veut": ""}
+{"lot": "donnees4", "dit": "je vole vers le Canada avec mon dossier", "veut": ""}
+{"lot": "donnees4", "dit": "le recruteur a gardé mon passeport", "veut": ""}
+{"lot": "donnees4", "dit": "on m'a volé mon passeport", "veut": ""}
+{"lot": "donnees4", "dit": "mon employeur garde mes documents", "veut": ""}
+{"lot": "reponse5", "dit": "oui j'accepte bien sûr", "veut": "oui"}
+{"lot": "reponse5", "dit": "moi je suis d'accord", "veut": "oui"}
+{"lot": "reponse5", "dit": "yes merci", "veut": "oui"}
+{"lot": "reponse5", "dit": "oui madame", "veut": "oui"}
+{"lot": "reponse5", "dit": "oui avec grand plaisir", "veut": "oui"}
+{"lot": "reponse5", "dit": "volontiers merci", "veut": "oui"}
+{"lot": "reponse5", "dit": "ouais j'accepte", "veut": "oui"}
+{"lot": "reponse5", "dit": "non pas intéressé merci", "veut": "non"}
+{"lot": "reponse5", "dit": "je ne veux rien recevoir", "veut": "non"}
+{"lot": "reponse5", "dit": "non jamais merci", "veut": "non"}
+{"lot": "reponse5", "dit": "pas envie", "veut": "non"}
+{"lot": "reponse5", "dit": "désolé non", "veut": "non"}
+{"lot": "reponse5", "dit": "no thank you", "veut": "non"}
+{"lot": "reponse5", "dit": "non plus maintenant", "veut": "non"}
+{"lot": "reponse5", "dit": "oui un emploi", "veut": ""}
+{"lot": "reponse5", "dit": "non en France", "veut": ""}
+{"lot": "reponse5", "dit": "j'accepte de déménager", "veut": ""}
+{"lot": "reponse5", "dit": "ok ok", "veut": ""}
+{"lot": "reponse5", "dit": "d'accord je t'envoie mon CV", "veut": ""}
+{"lot": "reponse5", "dit": "oui demain", "veut": ""}
+{"lot": "reponse5", "dit": "compris", "veut": ""}
+{"lot": "reponse5", "dit": "je suis disponible", "veut": ""}
+{"lot": "reponse5", "dit": "bien", "veut": ""}
+{"lot": "reponse5", "dit": "merci bien", "veut": ""}
+{"lot": "reponse5", "dit": "tout va bien", "veut": ""}
+{"lot": "donnees5", "dit": "je veux une copie de mon compte", "veut": "copie"}
+{"lot": "donnees5", "dit": "envoyez toutes les données que vous avez sur moi", "veut": "copie"}
+{"lot": "donnees5", "dit": "peut-on télécharger ses données ?", "veut": "copie", "pas_encore": true}
+{"lot": "donnees5", "dit": "mes messages sont-ils lus par quelqu'un ?", "veut": "page"}
+{"lot": "donnees5", "dit": "pourquoi gardez-vous mes informations ?", "veut": "page"}
+{"lot": "donnees5", "dit": "mon numéro va être partagé ?", "veut": "page"}
+{"lot": "donnees5", "dit": "vous faites quoi avec mes données ?", "veut": "page"}
+{"lot": "donnees5", "dit": "c'est quoi vos règles de confidentialité ?", "veut": "page"}
+{"lot": "donnees5", "dit": "aucune promo svp", "veut": "actus_non"}
+{"lot": "donnees5", "dit": "j'en ai marre de vos publicités", "veut": "actus_non"}
+{"lot": "donnees5", "dit": "ne m'envoie plus de promos", "veut": "actus_non"}
+{"lot": "donnees5", "dit": "aucune formation ne me plaît", "veut": ""}
+{"lot": "donnees5", "dit": "pas de poste à Cotonou ?", "veut": ""}
+{"lot": "donnees5", "dit": "supprime mon numéro", "veut": ""}
+{"lot": "donnees5", "dit": "je donne mon CV où ?", "veut": ""}
+{"lot": "donnees5", "dit": "qui peut lire mon CV et me conseiller ?", "veut": "", "pas_encore": true}
+{"lot": "donnees5", "dit": "envoie mes documents au recruteur", "veut": ""}
+{"lot": "donnees5", "dit": "mes échanges avec le recruteur se passent bien", "veut": ""}
+{"lot": "donnees5", "dit": "mon profil est-il bon ?", "veut": ""}
