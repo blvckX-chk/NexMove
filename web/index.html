@@ -345,6 +345,7 @@
   <div class="wrap nav">
     <a class="brand" href="#top"><span class="logo"><svg viewBox="0 0 1471 1362" aria-hidden="true"><path fill="#FFFFFF" fill-rule="evenodd" d="M446,65 L33,474 L32,1325 L248,1325 L248,570 L451,371 L943,864 L946,1170 L938,1173 L455,697 L453,997 L786,1330 L1155,1329 L1159,765 Z"/><path fill="#E0A020" fill-rule="evenodd" d="M953,36 L955,196 L1163,205 L951,427 L955,445 L1051,539 L1068,536 L1270,343 L1282,485 L1437,484 L1433,32 Z"/></svg></span> NexMove</a>
     <nav class="nav-links" id="navLinks">
+      <a href="/offres">Offres</a>
       <a href="#orientation">Orientation</a>
       <a href="#fonctions">Fonctions</a>
       <a href="#prix">Tarifs</a>
@@ -680,13 +681,14 @@
   </section>
 
   <!-- TÉMOIGNAGES -->
-  <!-- Témoignages : UNIQUEMENT de vrais retours d'utilisateurs (verbatim, anonymisés). -->
+  <!-- Témoignages : UNIQUEMENT de vrais retours, mot pour mot. Les nouveaux arrivent de /api/temoignages : leur auteur a accepté le texte et le
+       nom affichés dans le bot, et les retire quand il veut (/avis retirer). Ne pas en ajouter à la main. -->
   <section id="temoignages">
     <div class="wrap">
       <div class="kicker">Ils avancent avec NexMove</div>
       <h2>Ce qu'en disent les premiers utilisateurs</h2>
       <p class="sub">De vrais retours de candidats accompagnés. Tu peux ajouter le tien.</p>
-      <div class="price" style="margin-top:28px">
+      <div class="price" id="avisListe" style="margin-top:28px">
         <div class="plan">
           <p style="color:var(--txt);font-size:1.02rem;line-height:1.5">« Il m'a refait mon CV dans un format plus utile à partir de la version que je lui avais donnée, et m'a même créé une lettre de motivation. Ensuite il m'a donné les directives pour postuler à des postes et à des bourses. »</p>
           <div style="display:flex;align-items:center;gap:.6rem;margin-top:1.1rem">
@@ -708,9 +710,9 @@
             <div><strong>Hermione</strong><br><small style="color:var(--gris)">Testeuse · Bénin</small></div>
           </div>
         </div>
-        <div class="plan" style="display:flex;flex-direction:column;justify-content:center;text-align:center;border-style:dashed">
-          <p style="color:var(--gris);font-size:1rem;line-height:1.5">Les prochains retours s'afficheront ici.<br>Ton expérience peut aider d'autres candidats.</p>
-          <div style="margin-top:1rem"><a class="btn btn-ghost js-pay" data-msg="Bonjour, je veux laisser un témoignage sur mon expérience NexMove :" href="https://wa.me/22994078765">Laisser mon témoignage</a></div>
+        <div class="plan" id="avisLaisser" style="display:flex;flex-direction:column;justify-content:center;text-align:center;border-style:dashed">
+          <p style="color:var(--gris);font-size:1rem;line-height:1.5">Ton expérience peut aider d'autres candidats. Dans le bot, tape <code>/avis</code> suivi de ton message. Il ne paraît ici que si tu l'acceptes, avec ou sans ton prénom.</p>
+          <div style="margin-top:1rem"><a class="btn btn-ghost" href="https://nexmove.blvckunlimited.space/wa/src_tous_webavis">Donner mon avis</a></div>
         </div>
       </div>
     </div>
@@ -748,27 +750,26 @@
   <section id="recruteurs" style="background:var(--bg2);border-top:1px solid var(--bord);border-bottom:1px solid var(--bord)">
     <div class="wrap">
       <div class="kicker">Recruteurs &amp; entreprises</div>
-      <h2>Diffuse ton offre aux bons candidats</h2>
-      <p class="sub">Tu recrutes ? Publie ton offre sur NexMove : elle est diffusée aux candidats dont le profil correspond, directement dans leur messagerie. La diffusion fonctionne avec des <strong>crédits</strong> que tu achètes à l'avance.</p>
+      <h2>Ta première annonce est gratuite</h2>
+      <p class="sub">Tu recrutes ? Ton annonce part dans la messagerie des candidats dont le profil correspond, et paraît sur <a href="/offres" style="color:var(--bleu2)">notre page d'offres</a>.</p>
       <div class="price" style="margin-top:28px">
-        <div class="plan">
-          <h3>1. Dépose ton offre</h3>
-          <p style="color:var(--gris)">Dans le bot, tape <code>/publier</code> (ou écris « je veux publier une offre »). On te pose quelques questions et c'est prêt.</p>
-          <a class="btn btn-ghost js-start" data-src="src_recr_webrecruteurs" href="https://t.me/nex_move_bot?start=src_recr_webrecruteurs" style="width:100%;justify-content:center">Ouvrir le bot</a>
-        </div>
         <div class="plan pop">
-          <span class="tag">Crédits de diffusion</span>
-          <h3>2. Achète tes crédits</h3>
-          <p style="color:var(--gris)">Écris-nous sur WhatsApp : on te remet un code de crédits et on règle le paiement ensemble. 1 diffusion = quelques crédits selon l'audience.</p>
-          <a class="btn btn-blue js-pay" data-msg="Bonjour, je suis recruteur et je veux acheter des crédits de diffusion d'offres sur NexMove." href="https://wa.me/22994078765" style="width:100%;justify-content:center">Acheter des crédits</a>
+          <span class="tag">Première annonce gratuite</span>
+          <h3>1. Dépose ton annonce</h3>
+          <p style="color:var(--gris)">Dans le bot, tape <code>/publier</code>, ou écris « je veux publier une offre ». Il te pose quelques questions, une par une.</p>
+          <a class="btn btn-blue" href="https://nexmove.blvckunlimited.space/wa/src_recr_webrecruteurs" style="width:100%;justify-content:center">Publier sur WhatsApp</a>
         </div>
         <div class="plan">
-          <h3>3. On diffuse</h3>
-          <p style="color:var(--gris)">Ton offre est vérifiée puis envoyée aux candidats correspondants. Tu reçois une confirmation avec le nombre de candidats touchés.</p>
-          <a class="btn btn-ghost js-pay" data-msg="Bonjour, j'ai une question sur la diffusion d'offres NexMove." href="https://wa.me/22994078765" style="width:100%;justify-content:center">Nous écrire</a>
+          <h3>2. Nous la relisons</h3>
+          <p style="color:var(--gris)">Quelqu'un lit chaque annonce avant qu'elle parte. Une annonce qui demande de l'argent aux candidats est refusée.</p>
+          <a class="btn btn-ghost js-pay" data-msg="Bonjour, j'ai une question sur la publication d'une offre sur NexMove." href="https://wa.me/22994078765" style="width:100%;justify-content:center">Poser une question</a>
+        </div>
+        <div class="plan">
+          <h3>3. Les candidats te contactent</h3>
+          <p style="color:var(--gris)">Directement, par le moyen que tu as choisi. Le site n'affiche pas ton contact : le bot le donne aux personnes qui veulent répondre. Tu reçois le nombre de candidats touchés.</p>
         </div>
       </div>
-      <p class="sub" style="margin-top:18px;font-size:.92rem">Les offres sont vérifiées avant diffusion. Paiement par mobile money / contact WhatsApp. Le coût exact d'une diffusion dépend de l'audience visée (candidats ciblés ou diffusion large).</p>
+      <p class="sub" style="margin-top:18px;font-size:.92rem">Les annonces d'apprentissage et de métiers manuels restent toujours gratuites. Pour les autres, à partir de la deuxième : <span id="prixAnnonce">le prix t'est dit avant que tu ne paies quoi que ce soit</span>. Paiement par Mobile Money.</p>
     </div>
   </section>
 
@@ -830,6 +831,7 @@
       </div>
       <div style="display:flex;gap:1.4rem;flex-wrap:wrap;align-items:center">
         <a href="comment-ca-marche.html">Comment ça marche</a>
+        <a href="/offres">Offres</a>
         <a href="guides.html">Guides</a>
         <a href="cgu.html">CGU</a>
         <a href="confidentialite.html">Confidentialité</a>
@@ -854,6 +856,7 @@
        campagne, combien de personnes étaient venues par le site, ni par quel bouton.
        Convention src_<cible>_<canal> ; data-src précise l'emplacement quand il compte. */
     document.querySelectorAll('.js-start').forEach(function(a){
+      if(/\/wa\//.test(a.getAttribute('href') || '')) return;   // « Ouvrir le bot sur WhatsApp » ouvrait Telegram
       var src = a.getAttribute('data-src') || 'src_tous_web';
       a.setAttribute('href', url + '?start=' + encodeURIComponent(src));
     });
@@ -1228,6 +1231,31 @@
       peindre();
     })();
   })();
+</script>
+<script>
+/* Les avis acceptés par leurs auteurs et le prix d'une annonce viennent du bot : écrits ici, ils finiraient par ne plus être vrais.
+   Sans réponse, la page garde ce qu'elle affiche. */
+(function(){
+  var api = 'https://api-nexmove.blvckunlimited.space/api/';
+  function lire(chemin, suite){ fetch(api + chemin, {mode:'cors'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d) suite(d); }).catch(function(){}); }
+  lire('temoignages', function(d){
+    var liste = document.getElementById('avisListe'), fin = document.getElementById('avisLaisser');
+    (d.avis || []).forEach(function(a){
+      var carte = document.createElement('div'), texte = document.createElement('p'), nom = document.createElement('strong'), quand = document.createElement('small');
+      carte.className = 'plan';
+      texte.style.cssText = 'color:var(--txt);font-size:1.02rem;line-height:1.5;overflow-wrap:anywhere';
+      texte.textContent = '«\u00a0' + a.texte + '\u00a0»';
+      nom.textContent = a.nom || 'Utilisateur de NexMove';
+      quand.style.color = 'var(--gris)';
+      quand.textContent = a.quand;
+      carte.append(texte, nom, document.createElement('br'), quand);
+      liste.insertBefore(carte, fin);
+    });
+  });
+  lire('prix', function(d){
+    if(d.annonce_fcfa > 0) document.getElementById('prixAnnonce').textContent = Number(d.annonce_fcfa).toLocaleString('fr-FR') + ' FCFA par annonce, quel que soit le nombre de candidats';
+  });
+})();
 </script>
 </body>
 </html>

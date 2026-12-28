@@ -132,8 +132,9 @@ def test_un_retour_negatif_est_enregistre_avec_ce_qui_precede(monkeypatch):
 
 
 def test_un_retour_positif_demande_ce_qui_pourrait_etre_mieux():
-    msg, _ = _run(main.process_text_message(_sess(), "en fait ça facilite vraiment tout !"))
-    assert "merci" in msg.lower()
+    msg, s = _run(main.process_text_message(_sess(), "en fait ça facilite vraiment tout !"))
+    assert "merci" in msg.lower() and "publier" in msg          # d'abord l'accord : deux questions à la fois, et on ne sait plus à laquelle elle répond
+    msg, _ = _run(main.process_text_message(s, "non merci"))
     assert "meilleure" in msg.lower() or "mieux" in msg.lower()
 
 

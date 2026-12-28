@@ -3,3 +3,4 @@ Allow: /
 Disallow: /admin.html
 
 Sitemap: https://nexmove.blvckunlimited.space/sitemap.xml
+Sitemap: https://nexmove.blvckunlimited.space/offres/sitemap.xml

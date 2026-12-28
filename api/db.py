@@ -221,6 +221,7 @@ class OppStore:
     # Une annonce SANS date limite n'est servie que si sa source la publiait encore récemment.
     # Avant, elle l'était indéfiniment : seul le hasard de la fenêtre de 80 lignes la cachait.
     _JOURS_SANS_DATE = 45
+    _OUVERTE = "(deadline_iso>=? OR (deadline_iso='' AND COALESCE(NULLIF(vu_le,''),substr(created_at,1,10))>=?))"
 
     def add_source(self, it) -> bool:
         """Ajoute une annonce. Rend False si on la connaissait (sa présence est alors rafraîchie)."""
@@ -285,8 +286,7 @@ class OppStore:
         # dire « aucune date sûre lue » : on garde tant que la source la publiait récemment.
         auj = datetime.now(timezone.utc).date()
         colonnes = ("titre", "url", "resume", "type", "scope", "deadline_iso", *self._FAITS)
-        sql = (f"SELECT {','.join(colonnes)} FROM sources_offres WHERE (deadline_iso>=? OR (deadline_iso='' AND"
-               " COALESCE(NULLIF(vu_le,''),substr(created_at,1,10))>=?))")
+        sql = f"SELECT {','.join(colonnes)} FROM sources_offres WHERE {self._OUVERTE}"
         args = [auj.isoformat(), (auj - timedelta(days=self._JOURS_SANS_DATE)).isoformat()]
         if types:
             sql += f" AND type IN ({','.join('?' * len(types))})"
@@ -301,6 +301,18 @@ class OppStore:
             o["type"], o["scope"] = o["type"] or "bourse", o["scope"] or "both"
             fiches.completer(o)
         return pertinence.classe(offres, keywords, limite=limit, prefer_scope=prefer_scope, **profil)
+
+    def offres_ouvertes(self) -> list:
+        """Tout le pool encore servable, pour la page publique. Même règle d'ouverture que `search_sources`."""
+        auj = datetime.now(timezone.utc).date()
+        colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles")
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            rows = con.execute(f"SELECT {','.join(colonnes)} FROM sources_offres WHERE {self._OUVERTE} LIMIT 12000",
+                               (auj.isoformat(), (auj - timedelta(days=self._JOURS_SANS_DATE)).isoformat())).fetchall()
+        finally:
+            con.close()
+        return [dict(zip(colonnes, r, strict=True)) for r in rows]
 
     def par_nom(self, mots: list, limite: int = 5) -> list:
         """[(titre, url, échéance)] des annonces datées qui portent TOUS ces mots, deux au moins dans le titre."""
@@ -1372,6 +1384,68 @@ class Accords:
             con.close()
 
 
+class Temoignages:
+    """Les avis que leurs auteurs acceptent de voir publiés, avec la preuve de cet accord. Un refus ne laisse rien ici.
+
+    `statut` : « propose » (question posée), « accorde » (elle a dit oui), « publie » (relu, visible sur le site).
+    """
+    _COLONNES = ("id", "user_id", "texte", "nom", "statut", "version", "canal", "moyen", "demande_le", "accorde_le", "publie_le")
+
+    def __init__(self, path: str = DB_PATH):
+        self._path = path
+        con = sqlite3.connect(self._path)
+        con.execute("""CREATE TABLE IF NOT EXISTS temoignages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, texte TEXT NOT NULL, nom TEXT DEFAULT '',
+            statut TEXT NOT NULL, version TEXT, canal TEXT, moyen TEXT, demande_le TEXT, accorde_le TEXT, publie_le TEXT)""")
+        con.commit(); con.close()
+
+    def _ecrire(self, sql: str, args: tuple) -> int:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            n = con.execute(sql, args).rowcount
+            con.commit()
+            return n
+        finally:
+            con.close()
+
+    def proposer(self, user_id: str, texte: str, version: str, canal: str) -> None:
+        """Une seule question en cours par personne : la nouvelle remplace celle restée sans réponse."""
+        self._ecrire("DELETE FROM temoignages WHERE user_id=? AND statut='propose'", (str(user_id),))
+        self._ecrire("INSERT INTO temoignages(user_id,texte,statut,version,canal,demande_le) VALUES(?,?,'propose',?,?,?)",
+                     (str(user_id), texte, version, canal, datetime.now(timezone.utc).isoformat()))
+
+    def accorder(self, user_id: str, nom: str, moyen: str) -> int:
+        """Son numéro, 0 s'il n'y avait pas de question en cours."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            lu = con.execute("SELECT id FROM temoignages WHERE user_id=? AND statut='propose' ORDER BY id DESC LIMIT 1", (str(user_id),)).fetchone()
+        finally:
+            con.close()
+        return lu[0] if lu and self._ecrire("UPDATE temoignages SET statut='accorde', nom=?, moyen=?, accorde_le=? WHERE id=? AND statut='propose'",
+                                            (nom, moyen, datetime.now(timezone.utc).isoformat(), lu[0])) else 0
+
+    def refuser(self, user_id: str) -> int:
+        return self._ecrire("DELETE FROM temoignages WHERE user_id=? AND statut='propose'", (str(user_id),))
+
+    def retirer(self, user_id: str = "", ident: int = 0) -> int:
+        """Tous ceux d'une personne, ou un seul. La ligne part : un avis retiré n'a plus à être gardé."""
+        return (self._ecrire("DELETE FROM temoignages WHERE id=? AND statut!='propose'", (ident,)) if ident
+                else self._ecrire("DELETE FROM temoignages WHERE user_id=? AND statut!='propose'", (str(user_id),)))
+
+    def publier(self, ident: int) -> bool:
+        return bool(self._ecrire("UPDATE temoignages SET statut='publie', publie_le=? WHERE id=? AND statut='accorde'",
+                                 (datetime.now(timezone.utc).isoformat(), ident)))
+
+    def liste(self, statut: str, limite: int = 30) -> list:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            rows = con.execute(f"SELECT {','.join(self._COLONNES)} FROM temoignages WHERE statut=? ORDER BY COALESCE(publie_le,accorde_le) DESC LIMIT ?",
+                               (statut, limite)).fetchall()
+        finally:
+            con.close()
+        return [dict(zip(self._COLONNES, x, strict=True)) for x in rows]
+
+
 class VerrouPartage:
     """Verrou par utilisateur PARTAGÉ entre les deux workers uvicorn.
 
@@ -1624,7 +1698,12 @@ class RecruiterOfferStore:
             titre TEXT, entreprise TEXT, lieu TEXT, contrat TEXT, description TEXT,
             profil_recherche TEXT, remuneration TEXT, postuler TEXT, deadline TEXT,
             status TEXT DEFAULT 'en_attente', created_at TEXT,
-            decided_at TEXT, decided_by TEXT, broadcast_count INTEGER DEFAULT 0)""")
+            decided_at TEXT, decided_by TEXT, broadcast_count INTEGER DEFAULT 0, en_ligne INTEGER DEFAULT 0)""")
+        # Les annonces d'avant la v4.99.3 n'ont pas été prévenues qu'elles paraîtraient sur le site : elles gardent 0.
+        try:
+            con.execute("ALTER TABLE recruiter_offers ADD COLUMN en_ligne INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         con.commit(); con.close()
 
     def add(self, recruiter: dict, offer: dict) -> int:
@@ -1635,14 +1714,14 @@ class RecruiterOfferStore:
                 """INSERT INTO recruiter_offers
                 (recruiter_id, recruiter_channel, recruiter_chat_id, recruiter_name,
                  titre, entreprise, lieu, contrat, description, profil_recherche,
-                 remuneration, postuler, deadline, status, created_at)
-                VALUES (?,?,?,?, ?,?,?,?,?,?, ?,?,?, 'en_attente', ?)""",
+                 remuneration, postuler, deadline, status, created_at, en_ligne)
+                VALUES (?,?,?,?, ?,?,?,?,?,?, ?,?,?, 'en_attente', ?, ?)""",
                 (str(recruiter.get("user_id", "")), recruiter.get("channel", ""),
                  str(recruiter.get("chat_id", "")), recruiter.get("name", ""),
                  offer.get("titre", ""), offer.get("entreprise", ""), offer.get("lieu", ""),
                  offer.get("contrat", ""), offer.get("description", ""),
                  offer.get("profil_recherche", ""), offer.get("remuneration", ""),
-                 offer.get("postuler", ""), offer.get("deadline", ""), now))
+                 offer.get("postuler", ""), offer.get("deadline", ""), now, int(bool(offer.get("en_ligne")))))
             con.commit()
             return int(cur.lastrowid)
         finally:
@@ -1652,7 +1731,7 @@ class RecruiterOfferStore:
         cols = ("id", "recruiter_id", "recruiter_channel", "recruiter_chat_id", "recruiter_name",
                 "titre", "entreprise", "lieu", "contrat", "description", "profil_recherche",
                 "remuneration", "postuler", "deadline", "status", "created_at",
-                "decided_at", "decided_by", "broadcast_count")
+                "decided_at", "decided_by", "broadcast_count", "en_ligne")
         return {c: r[i] for i, c in enumerate(cols)}
 
     def get(self, offer_id: int) -> Optional[dict]:
@@ -1660,6 +1739,16 @@ class RecruiterOfferStore:
         r = con.execute("SELECT * FROM recruiter_offers WHERE id=?", (int(offer_id),)).fetchone()
         con.close()
         return self._row_to_dict(r) if r else None
+
+    def validees(self, recruiter_id: str = "", en_ligne: bool = False) -> list:
+        """Les annonces acceptées : celles d'un recruteur, ou celles qui paraissent sur le site."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            rows = con.execute("SELECT * FROM recruiter_offers WHERE status='validee' AND (?='' OR recruiter_id=?) AND en_ligne>=? ORDER BY id DESC",
+                               (str(recruiter_id), str(recruiter_id), int(en_ligne))).fetchall()
+        finally:
+            con.close()
+        return [self._row_to_dict(r) for r in rows]
 
     def list_by_status(self, status: Optional[str] = None, limit: int = 30) -> list:
         con = sqlite3.connect(self._path, timeout=10)
@@ -1713,6 +1802,7 @@ comptes_wa = ComptesWhatsApp()
 verrous = VerrouPartage()
 limites = Limites()
 accord_store = Accords()
+temoin_store = Temoignages()
 boite = BoiteReception()
 link_store = LinkStore()
 recruiter_offer_store = RecruiterOfferStore()
@@ -1736,6 +1826,7 @@ _DELETE_BY_USER = [          # (table, colonne identifiant)
     ("usage",             "user_id"),   # compteurs d'usage quotidiens
     ("contacts",          "user_id"),   # messages envoyés à l'équipe
     ("accords",           "user_id"),   # ses réponses à « acceptes-tu nos annonces ? »
+    ("temoignages",       "user_id"),   # son avis publié, et l'accord qui va avec
     ("comptes_wa",        "user_id"),   # son identifiant WhatsApp
     ("recus",             "user_id"),   # messages reçus, pas encore traités
     ("misses",            "uid"),       # messages non compris, journalisés avec leur texte

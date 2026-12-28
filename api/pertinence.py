@@ -290,6 +290,12 @@ def nomme_un_metier(titre_plie: str) -> bool:
     return any((m := r.search(titre_plie)) and m.group(0) not in _GENERIQUES for r in _RECO)
 
 
+def metiers_du_titre(titre: str) -> list:
+    """Les métiers que ce titre nomme, sous le premier nom de leur ligne du lexique (« infirmier* »)."""
+    t = _plis(str(titre or ""), "")[0]
+    return [e[0] for r, (e, _) in zip(_RECO, _GROUPES, strict=True) if (m := r.search(t)) and m.group(0) not in _GENERIQUES]
+
+
 def parle_de(titre: str, texte: str, mots) -> bool:
     """Cette annonce parle-t-elle d'un de ces métiers ? Même seuil que `classe`."""
     vu = _plis(str(titre or ""), str(texte or ""))

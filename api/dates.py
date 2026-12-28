@@ -173,7 +173,7 @@ def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
 # offre parfaitement ouverte. C'est l'erreur chère — celle que personne ne voit.
 _MOTS_ECHEANCE = re.compile(
     r"(date\s+limite|dernier\s+d[ée]lai|cl[ôo]ture|expire|avant\s+le|jusqu['’]au|au\s+plus\s+tard"
-    r"|deadline|closing\s+date|closes?\s+on|apply\s+(?:before|by)|application\s+deadline"
+    r"|deadline|closing\s+date|closes?\s+on|applications?\s+close|apply\s+(?:before|by)|application\s+deadline"
     r"|last\s+date|due\s+(?:by|date))", re.I)
 _FENETRE_ECHEANCE = 120      # caractères lus APRÈS le mot d'échéance
 

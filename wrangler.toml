@@ -1,9 +1,11 @@
 # Cloudflare Workers — publie la vitrine statique (dossier web/) via "Static Assets".
 # Le projet "nexmove" (Workers & Pages) utilise `npx wrangler deploy` comme Deploy command ;
-# ce fichier lui dit quoi publier. Les pages sont servies sans passer par du code. Depuis la v4.92, le même projet
+# ce fichier lui dit quoi publier. Les pages sont servies sans passer par du code, sauf /offres et /o/… (vigie/offres.mjs). Depuis la v4.92, le même projet
 # porte la vigie (vigie/vigie.mjs) : elle regarde le bot toutes les cinq minutes et prévient sur Telegram.
 name = "nexmove"
 main = "vigie/vigie.mjs"
+# NE PAS dépasser le 31/03/2025 : ensuite, Cloudflare sert la page 404 à un navigateur sans passer par le code, et /offres disparaît pour les
+# visiteurs alors que curl et Google la voient encore (essayé avec `wrangler dev` le 28/12/2026).
 compatibility_date = "2025-01-01"
 
 [assets]
