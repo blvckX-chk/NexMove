@@ -131,6 +131,7 @@ def test_le_depot_dune_offre_qualifiee_parle_toujours_de_credits(monkeypatch):
         return True
     monkeypatch.setattr(main, "_alert_admin", _noop)
     monkeypatch.setattr(main.recruiter_offer_store, "add", lambda rec, data: 43)
+    monkeypatch.setattr(main.recruiter_offer_store, "validees", lambda *a, **k: [{"id": 1}])      # sa deuxième annonce
     sess = {"user_id": "r2", "channel": "telegram", "chat_id": "r2", "username": "Boîte",
             "etape": "RECRUIT", "historique": [], "profil": {},
             "recruit_data": {"titre": "Développeur Python senior", "contrat": "CDI",

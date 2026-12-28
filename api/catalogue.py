@@ -622,7 +622,9 @@ SOURCE_CATALOG = [
     # Agences nationales de l'emploi des pays voisins : c'est là que vivent les métiers manuels
     # que les organismes internationaux ne publient jamais.
     {"url": "https://anpetogo.org/offres", "type": "emploi", "scope": "both", "kind": "html",
-     "motif": r"/offres/[a-z0-9-]{8,}$", "officiel": 1, "national": 1, "pays": "tg", "organisme": "ANPE Togo"},
+     "motif": r"/offres/[a-z0-9-]{8,}$", "officiel": 1, "national": 1, "pays": "tg", "organisme": "ANPE Togo",
+     # Elle relaie aussi des postes à Genève ou Brasilia, notés « Autre pays » : ils passaient pour des postes togolais.
+     "ailleurs": r"([^,()]{3,40}), Autre pays"},
     {"url": "https://fnecm.org/offres", "type": "emploi", "scope": "both", "kind": "html",
      "motif": r"/offre/[A-Z0-9-]{4,}$", "officiel": 1, "national": 1, "pays": "cm", "organisme": "FNE Cameroun"},
     {"url": "https://nelex.gov.ng/jobs", "type": "emploi", "scope": "both", "kind": "html",

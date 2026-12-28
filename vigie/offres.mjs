@@ -1,0 +1,203 @@
+// Les pages d'offres du site : /offres, /offres/benin, /offres/benin/finance, /o/<offre>, et leur plan (v4.99.3).
+//
+// L'API choisit les offres et connaît les métiers, les pays et les adresses qui existent. Ici, on met en page, côté serveur :
+// Google et l'aperçu d'un lien WhatsApp lisent la page sans exécuter de code. Rien de ce qui vient de l'API n'est écrit sans `e()`.
+//
+// Le site se met en ligne dès la fusion, l'API plus tard : tant qu'elle ne connaît pas ces adresses, ou si elle ne répond pas, la page
+// le dit (503, « revenez plus tard » pour les moteurs) et garde ouvert le chemin vers WhatsApp.
+
+const API = "https://api-nexmove.blvckunlimited.space/api/offres";
+const SITE = "https://nexmove.blvckunlimited.space";
+const GARDER_S = 900;
+
+// `_headers` ne s'applique qu'aux fichiers : une page fabriquée ici doit porter les mêmes protections.
+const ENTETES = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Strict-Transport-Security": "max-age=31536000",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests",
+};
+
+const e = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const adresse = (chemin, page = 1) => `/offres${chemin ? "/" + chemin : ""}${page > 1 ? "?page=" + page : ""}`;
+const nombre = (n) => Number(n).toLocaleString("fr-FR");
+
+/** Le JSON de l'API, ou null si elle ne peut pas répondre maintenant. */
+async function demander(suite, appeler) {
+  try {
+    const r = await appeler(API + suite, {
+      headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000),
+      cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": GARDER_S, "300-599": 0 } },
+    });
+    return r.status === 200 ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function habiller({ titre, description, canonique, indexer, corps }) {
+  return `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${e(titre)} · NexMove</title>
+<meta name="description" content="${e(description)}">
+<meta name="robots" content="${indexer ? "index,follow,max-image-preview:large" : "noindex,follow"}">
+<meta name="theme-color" content="#f7f9fc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1629" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="${SITE}${e(canonique)}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${e(titre)}">
+<meta property="og:description" content="${e(description)}">
+<meta property="og:url" content="${SITE}${e(canonique)}">
+<meta property="og:site_name" content="NexMove">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:image" content="${SITE}/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<script>(function(){try{var t=localStorage.getItem('nex-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/blog.css">
+<link rel="stylesheet" href="/offres.css">
+</head>
+<body>
+<div class="motif" aria-hidden="true"></div>
+<header><div class="wrap nav">
+  <a class="brand" href="/"><span class="logo"><svg viewBox="0 0 1471 1362" aria-hidden="true"><path fill="#FFFFFF" fill-rule="evenodd" d="M446,65 L33,474 L32,1325 L248,1325 L248,570 L451,371 L943,864 L946,1170 L938,1173 L455,697 L453,997 L786,1330 L1155,1329 L1159,765 Z"/><path fill="#E0A020" fill-rule="evenodd" d="M953,36 L955,196 L1163,205 L951,427 L955,445 L1051,539 L1068,536 L1270,343 L1282,485 L1437,484 L1433,32 Z"/></svg></span> NexMove</a>
+  <a class="back" href="/">← Accueil</a>
+</div></header>
+<div class="kente" aria-hidden="true"></div>
+<main><div class="wrap">
+${corps}
+</div></main>
+<footer><div class="wrap">
+  <a href="/">Accueil</a><a href="/offres">Offres</a><a href="/guides.html">Guides</a><a href="/#recruteurs">Publier une offre</a><a href="/confidentialite.html">Confidentialité</a><a href="/cgu.html">CGU</a>
+  <p>© ${new Date().getFullYear()} NexMove</p>
+</div></footer>
+</body>
+</html>`;
+}
+
+const rendre = (html, statut = 200, entetes = {}) =>
+  new Response(html, { status: statut, headers: { ...ENTETES, "Cache-Control": `public, max-age=${GARDER_S}`, ...entetes } });
+
+const appel = (ref, titre, texte) => `<div class="cta">
+  <h2>${titre}</h2>
+  <p>${texte}</p>
+  <p class="boutons"><a class="btn" href="/wa/${ref}">Ouvrir WhatsApp</a><a class="btn second" href="/tg/${ref}">Telegram</a></p>
+</div>`;
+
+const faits = (o, entiere) => [
+  o.genre && `<span class="puce">${e(o.genre)}</span>`, o.lieu && `<span>${e(o.lieu)}</span>`,
+  o.fin_dite ? `<span class="${o.bientot ? "fin bientot" : "fin"}">Jusqu'au ${e(o.fin_dite)}</span>` : entiere && `<span>Date limite à vérifier sur l'annonce</span>`,
+  o.reserve && `<span class="reserve">${e(o.reserve)}</span>`,
+].filter(Boolean).join("");
+
+const carte = (o) => `<li><a class="offre" href="/o/${e(o.id)}">
+  <strong>${e(o.titre)}</strong>
+  ${o.organisme ? `<span class="chez">${e(o.organisme)}</span>` : ""}
+  <span class="faits">${faits(o)}</span>
+</a></li>`;
+
+/** Un groupe de liens. Les plus fournis d'abord ; le reste se déplie, sans script. */
+function filtre(nom, choix, montres = 8) {
+  if (!choix?.length) return "";
+  const lien = (c) => `<a href="${e(adresse(c.chemin))}"${c.ici ? ' class="ici" aria-current="page"' : ""}>${e(c.nom)} <small>${nombre(c.n)}</small></a>`;
+  const [vus, plies] = [choix.slice(0, montres), choix.slice(montres)];
+  return `<div class="filtre"><h2>${nom}</h2><div class="choix">${vus.map(lien).join("")}</div>${
+    plies.length ? `<details><summary>${plies.length} de plus</summary><div class="choix">${plies.map(lien).join("")}</div></details>` : ""}</div>`;
+}
+
+function pageListe(d) {
+  const accueil = !d.chemin && d.page === 1;
+  const suite = d.pages > 1 ? `<nav class="pages" aria-label="Pages">
+  ${d.page > 1 ? `<a rel="prev" href="${e(adresse(d.chemin, d.page - 1))}">← Précédentes</a>` : "<span></span>"}
+  <span>Page ${d.page} sur ${d.pages}</span>
+  ${d.page < d.pages ? `<a rel="next" href="${e(adresse(d.chemin, d.page + 1))}">Suivantes →</a>` : "<span></span>"}
+</nav>` : "";
+  return habiller({
+    titre: d.titre + (d.page > 1 ? `, page ${d.page}` : ""), description: d.description,
+    canonique: adresse(d.chemin, d.page), indexer: !d.maigre,
+    corps: `<nav class="crumb"><a href="/">Accueil</a> › ${accueil ? "Offres" : `<a href="/offres">Offres</a> › ${e(d.titre)}`}</nav>
+<h1>${e(d.titre)}</h1>
+<p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}. Chacune renvoie à la page où elle a été publiée.</p>
+<div class="filtres">${filtre("Que cherches-tu ?", d.filtres?.rubriques)}${filtre("Où ?", d.filtres?.pays, 10)}${filtre("Quel métier ?", d.filtres?.metiers)}</div>
+<ul class="offres">${d.offres.map(carte).join("\n")}</ul>
+${suite}
+${appel("src_offres", "Celles qui te vont, seulement", "Dis à NexMove ton métier ou ton diplôme, et où tu vis. Il cherche pour toi, vérifie les conditions et t'aide à candidater.")}
+<p class="note">NexMove ne reçoit pas les candidatures de ces annonces : tu postules auprès de l'organisme. Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>`,
+  });
+}
+
+function pageOffre(brute) {
+  const o = { ...brute, url: /^https?:\/\//.test(brute.url ?? "") ? brute.url : "" };
+  const ref = `src_offre_${o.id}`;
+  return habiller({
+    titre: o.titre, canonique: `/o/${o.id}`, indexer: false,
+    description: [o.organisme, o.lieu, o.fin_dite && `Jusqu'au ${o.fin_dite}`].filter(Boolean).join(" · ") || "Offre ouverte sur NexMove",
+    corps: `<nav class="crumb"><a href="/">Accueil</a> › <a href="/offres">Offres</a></nav>
+<h1 class="titre-offre">${e(o.titre)}</h1>
+${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
+<p class="faits grands">${faits(o, true)}</p>
+${o.details?.length ? `<dl class="details">${o.details.map((d) => `<dt>${e(d.nom)}</dt><dd>${e(d.texte)}</dd>`).join("")}</dl>` : ""}
+<p class="boutons">
+  <a class="btn plein" href="/wa/${e(ref)}">${o.url ? "Préparer ma candidature sur WhatsApp" : "Répondre sur WhatsApp"}</a>
+  ${o.url ? `<a class="btn bord" href="${e(o.url)}" rel="noopener">Lire l'annonce sur ${e(o.source)}</a>` : `<a class="btn bord" href="/tg/${e(ref)}">Ou sur Telegram</a>`}
+</p>
+<p class="note">${o.url ? `Annonce publiée par <strong>${e(o.source)}</strong>. Les conditions et la date limite qui comptent sont celles de sa page. NexMove t'aide à vérifier que tu les remplis, puis à écrire ton CV et ta lettre.`
+    : "Annonce déposée par un recruteur et relue par NexMove. Son contact t'est donné par le bot."} Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>
+${o.voisins?.length ? `<div class="related"><h2>D'autres offres ouvertes</h2>${o.voisins.map((v) => `<a href="${e(adresse(v.chemin))}"><span>◆</span>${e(v.nom)}</a>`).join("")}</div>` : ""}`,
+  });
+}
+
+const message = (titre, texte, ref) => habiller({
+  titre, description: texte, canonique: "/offres", indexer: false,
+  corps: `<nav class="crumb"><a href="/">Accueil</a> › <a href="/offres">Offres</a></nav><h1>${e(titre)}</h1><p class="lead">${e(texte)}</p>
+${appel(ref, "NexMove peut chercher pour toi", "Dis-lui ton métier ou ton diplôme, et où tu vis. Il te répond avec les offres ouvertes.")}`,
+});
+
+const indisponible = () => rendre(message("Les offres reviennent bientôt", "La liste ne s'affiche pas pour l'instant. Réessaie dans quelques minutes, ou demande directement au bot.", "src_offres"),
+  503, { "Cache-Control": "no-store", "Retry-After": "600" });
+
+/** La réponse pour une adresse d'offres, ou null si ce n'en est pas une. */
+export async function servirOffres(requete, appeler = fetch) {
+  const url = new URL(requete.url);
+  const chemin = url.pathname.replace(/\/+$/, "");
+  const liste = /^\/offres(?:\/(.+))?$/.exec(chemin), une = /^\/o\/([a-z0-9]{2,20})$/i.exec(chemin);
+  if (!liste && !une) return null;
+  if (requete.method !== "GET" && requete.method !== "HEAD") return new Response("Méthode refusée", { status: 405, headers: { Allow: "GET, HEAD" } });
+
+  if (une) {
+    const o = await demander(`/${une[1].toLowerCase()}`, appeler);
+    if (!o) return indisponible();
+    if (o.inconnu) return rendre(message("Cette offre n'est plus en ligne", "Elle est close, ou sa source l'a retirée. D'autres sont ouvertes.", "src_offres"), 410);
+    return rendre(pageOffre(o));
+  }
+  if (liste[1] === "sitemap.xml") {
+    const p = await demander("/plan", appeler);
+    if (!p?.chemins) return new Response("", { status: 503, headers: { "Retry-After": "600" } });
+    const lignes = p.chemins.map((c) => `<url><loc>${SITE}${e(adresse(c))}</loc><changefreq>daily</changefreq></url>`).join("\n");
+    return new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lignes}\n</urlset>\n`,
+      { headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": `public, max-age=${GARDER_S}` } });
+  }
+  const page = Math.max(1, Math.min(999, parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
+  let demande;
+  try { demande = decodeURIComponent(liste[1] ?? "").toLowerCase(); } catch { return "introuvable"; }
+  const d = await demander(`?${new URLSearchParams({ chemin: demande, page })}`, appeler);
+  if (!d) return indisponible();
+  if (d.inconnu) return "introuvable";
+  // Une seule adresse par page : « /offres/finance/benin » et « /offres/BENIN/ » mènent à « /offres/benin/finance ».
+  const juste = adresse(d.chemin, d.page);
+  if (url.pathname + (url.searchParams.has("page") ? `?page=${url.searchParams.get("page")}` : "") !== juste)
+    return new Response(null, { status: 301, headers: { Location: juste } });
+  return rendre(pageListe(d));
+}

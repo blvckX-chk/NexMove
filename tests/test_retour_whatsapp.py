@@ -256,6 +256,8 @@ def test_trop_de_messages_gardes_ne_ment_pas(m):
 def _offre(monkeypatch, tmp_path, **plus):
     magasin = db.RecruiterOfferStore(str(tmp_path / "r.db"))
     monkeypatch.setattr(main, "recruiter_offer_store", magasin)
+    # Il a déjà publié : sa première annonce, gratuite (v4.99.3), est derrière lui.
+    magasin.set_status(magasin.add({"user_id": RECRUTEUR}, {"titre": "Magasinier"}), "validee")
     return magasin, magasin.add({"user_id": RECRUTEUR, "channel": "whatsapp", "chat_id": RECRUTEUR, "name": "RH"},
                                 {"titre": "Comptable", "entreprise": "Atelier Exemple", "postuler": "rh@exemple.org", **plus})
 

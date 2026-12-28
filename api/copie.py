@@ -17,6 +17,7 @@ _TITRES = {                          # dans l'ordre du fichier
     "offres": "OFFRES TROUVÉES",
     "candidatures": "CANDIDATURES SUIVIES",
     "accords": "RÉPONSES SUR LES ACTUALITÉS DE NEXMOVE",
+    "temoignages": "AVIS ACCEPTÉS POUR LE SITE",
     "contacts": "MESSAGES ENVOYÉS À L'ÉQUIPE",
     "misses": "MESSAGES QUE LE BOT N'A PAS COMPRIS",
     "feedback": "AVIS DONNÉS SUR DES OFFRES (1 : bon, -1 : mauvais)",

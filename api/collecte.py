@@ -12,7 +12,7 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urljoin, urlparse
 
 import httpx
@@ -316,8 +316,22 @@ async def fetch_rss(url: str) -> list:
         logger.warning(f"RSS {url}: {type(e).__name__} {e}")   # un délai dépassé n'a pas de texte
         return []
 
+_RESTE = re.compile(r"\b(?:expire dans|plus que|clôture dans|encore)\s+(\d{1,3})\s+jours?\b|\b(\d{1,3})\s+jours?\s+restants?\b", re.I)
+
+
+def _cloture_de_la_carte(carte: str, jour: date) -> str:
+    """La date limite écrite à côté du lien, dans la liste même : « Clôture : 18 Nov 2026 », « Expire dans 8 jours ».
+
+    gouv.bj garde ses avis en ligne après leur clôture. On ne lisait que le lien : le 28/12/2026, ses trente « offres ouvertes »
+    étaient toutes closes, certaines depuis avril, et le bot les proposait aux Béninois.
+    """
+    if m := _RESTE.search(carte):
+        return (jour + timedelta(days=int(m[1] or m[2]))).isoformat()
+    return _echeance_de_loffre("", carte)
+
+
 async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_requete: bool = False,
-                             titre_adresse: str = "") -> list:
+                             titre_adresse: str = "", ailleurs: str = "") -> list:
     """Lit une page de LISTE et en extrait les offres, pour les sites sans flux RSS.
 
     La plupart des sites d'emploi ouest-africains n'ont pas de RSS. Ceux dont la liste est
@@ -330,6 +344,7 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
     `garde_requete` : la requête EST l'identifiant (« jobdescription.aspx?job_id=326761 »).
     `titre_adresse` : motif dont le groupe 1 est le titre. Quand le lien enveloppe toute la carte,
     son texte colle l'intitulé, l'employeur et le début de l'annonce : l'adresse, elle, est nette.
+    `ailleurs` : motif dont le groupe 1 est le lieu d'un poste situé hors du pays de la source.
     """
     try:
         r = await _page(url, 20.0)
@@ -337,17 +352,22 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
             return []
         vus, out = set(), []
         _href = r'<a[^>]+href="([^"#?]+)' + (r'([?#][^"]*)?' if requete or garde_requete else "()") + r'"[^>]*>(.*?)</a>'
-        for m in re.finditer(_href, r.text, re.S | re.I):
+        liens = [m for m in re.finditer(_href, r.text, re.S | re.I) if re.search(motif, m.group(1))]
+        jour = datetime.now(timezone.utc).date()
+        for i, m in enumerate(liens):
             lien, texte = m.group(1), m.group(3)
-            if not re.search(motif, lien):
-                continue
+            # La carte va de ce lien au premier lien d'une AUTRE offre : elle porte souvent deux liens, le titre et « En savoir plus ».
+            suivant = next((n for n in liens[i + 1:i + 8] if (n.group(1), n.group(2)) != (m.group(1), m.group(2))), None)
+            fin = min(suivant.start() if suivant else len(r.text), m.start() + 6000)
+            autour = _texte_de_flux(re.sub(r"<(style|script|noscript)\b.*?</\1>", " ", r.text[m.start():fin], flags=re.S | re.I))
+            cloture = _cloture_de_la_carte(autour, jour)
             # `urljoin` et non `base + lien` : « emploi-societe-34626… », sans barre au début,
             # donnait « mediacongo.netemploi-societe… ».
             lien = urljoin(url, lien) + (_htmlmod.unescape(m.group(2) or "") if garde_requete else "")
             # Certains sites glissent leur feuille de style DANS le lien (hôtellerie, 23/12) : le titre
             # devenait « .res-1cmogz{box-sizing… ».
             texte = re.sub(r"<(style|script|noscript)\b.*?</\1>", " ", texte, flags=re.S | re.I)
-            titre = re.sub(r"\s*\((?:nouvelle fenêtre|new window)\)$", "", _texte_de_flux(texte), flags=re.I)
+            titre = re.sub(r"\s*\((?:nouvelle fenêtre|nouvel onglet|new window)\)$", "", _texte_de_flux(texte), flags=re.I)
             carte = ""
             if titre_adresse and (n := re.search(titre_adresse, lien)):
                 carte, titre = titre, unquote(n.group(1)).replace("-", " ").strip()
@@ -355,8 +375,13 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
             # Un lien de catégorie ou de pagination n'a pas de titre d'offre : on l'écarte.
             if len(titre) < (6 if carte else 15) or lien in vus:
                 continue
+            faits = {"deadline_iso": cloture} if cloture else {}
+            if ailleurs and (n := re.search(ailleurs, autour)):
+                if not (ou := so.pays_dans(n[1], phrase=False)):
+                    continue                      # hors du pays, sans qu'on sache où : on ne l'annonce pas comme un poste local
+                faits |= {"pays": ou[0], "national": 0}
             vus.add(lien)
-            out.append({"titre": titre[:180], "url": lien, "resume": carte[:300], "date": ""})
+            out.append({"titre": titre[:180], "url": lien, "resume": carte[:300], "date": "", **faits})
             if len(out) >= 30:
                 break
         return out
@@ -485,7 +510,7 @@ async def lire_source(s: dict) -> list:
         return await fetch_rss(url)
     if kind == "html":
         # Les options ne sont passées que si elles servent.
-        return await fetch_html_listing(url, s["motif"], **{k: s[k] for k in ("requete", "garde_requete", "titre_adresse")
+        return await fetch_html_listing(url, s["motif"], **{k: s[k] for k in ("requete", "garde_requete", "titre_adresse", "ailleurs")
                                                             if s.get(k)})
     if kind == "json":
         return await fetch_json_listing(url, s.get("chemin", "objects"), s.get("champs", {}),
@@ -568,7 +593,7 @@ def _enrichit(it: dict, meta: dict) -> dict:
     it.setdefault("type", meta.get("type", "bourse"))
     it.setdefault("scope", meta.get("scope", "both"))
     for k in _FAITS_DE_SOURCE:
-        if meta.get(k) and not it.get(k):
+        if meta.get(k) and it.get(k) in (None, ""):      # un 0 est une réponse : « pas national »
             it[k] = meta[k]
     if it.get("pays"):
         return it

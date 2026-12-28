@@ -3606,6 +3606,7 @@ def test_nudge_cible_recruteur_sans_credits(monkeypatch):
     # Base isolée
     path = _os.path.join(tempfile.mkdtemp(), "n.db")
     rstore = _db.RecruiterOfferStore(path)
+    rstore.set_status(rstore.add({"user_id": "recN"}, {"titre": "Déjà parue"}), "validee")      # la première est gratuite : rien à relancer
     rid = rstore.add({"user_id": "recN", "channel": "whatsapp", "chat_id": "22990", "name": "DRH"},
                      {"titre": "Dev", "entreprise": "ACME"})
     monkeypatch.setattr(main, "recruiter_offer_store", rstore)

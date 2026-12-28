@@ -2,6 +2,34 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.3 — Les offres se lisent sur le site, et trente annonces closes disparaissent
+
+**À faire au déploiement : déployer l'API juste après la fusion.** Le site, lui, se met en ligne tout seul. Entre les deux, `/offres` dit que la liste
+revient bientôt et renvoie vers WhatsApp.
+
+- **`/offres` : une page publique**, par métier, par pays et par genre (emplois, stages, bourses, formations, financements). Chaque offre a son adresse,
+  son lien vers l'annonce d'origine et un bouton qui ouvre WhatsApp. Le bot parle alors de cette offre-là, pas de lui-même. Les pages vides ou presque
+  ne vont pas sur Google ; les autres sont dans `/offres/sitemap.xml`.
+- **On ne montre que ce qu'on a le droit de montrer.** Une liste dit quels sites l'autorisent, lesquels refusent, et pourquoi. Tout le reste est
+  absent. Sur la base du 26/12, 1 704 offres paraissent sur 5 985 ouvertes, dont **trois au Bénin** : les grands sites béninois interdisent la reprise.
+- **gouv.bj garde ses avis après leur clôture, et on ne lisait pas la date écrite à côté.** Le 28/12/2026, les trente annonces que nous en tirions
+  étaient toutes closes, et le bot les proposait comme ouvertes. La date limite se lit maintenant dans la liste même : gouv.bj, CICR, Expertise France,
+  ANPE Togo, FNE Cameroun. Les anciennes lignes se corrigent à la collecte suivante.
+- **L'ANPE Togo relaie des postes à Genève ou Brasilia** : ils passaient pour des postes togolais.
+- **Toutes les nouvelles offres du matin, prêtes à coller dans une chaîne WhatsApp.** Le bot les envoie à l'administrateur après les alertes de 6 h 30,
+  en messages de moins de 4 000 caractères, rangées par région. `/chaine` les redemande. Il ne publie pas lui-même : Meta n'ouvre pas les chaînes aux
+  programmes. Au-delà de douze messages, le dernier dit combien d'offres restent sur le site.
+- **Recruteurs : la première annonce est gratuite**, et le bot comme le site le disent. Une annonce refusée ne la consomme pas. Les suivantes ont un prix
+  unique dès que `RECRUIT_PRIX_FCFA` est réglé ; d'ici là, le bot dit que le prix est annoncé avant de payer. L'annonce paraît sur le site sans le
+  contact, que le bot donne. `/refuser` retire aussi une annonce déjà parue.
+- **Un avis ne se publie qu'avec l'accord de son auteur.** Le bot promettait « réponds ok » et n'écoutait pas la réponse. Il montre maintenant le texte
+  exact et propose trois boutons : avec mon prénom, sans mon nom, non merci. L'administrateur relit (`/temoignages`) et ne peut pas corriger. `/avis
+  retirer` l'enlève, `/supprimer` aussi. Rien n'est proposé aux élèves, ni quand l'avis contient un numéro, un e-mail ou un reproche.
+- **Site** : « Ouvrir le bot sur WhatsApp » ouvrait Telegram, un script réécrivait le lien.
+
+38 défauts remis exprès : 32 vus au premier passage, tous après ajout de tests. Les pages ont été essayées dans le moteur local de Cloudflare. Pas essayé :
+la vraie mise en ligne, un vrai envoi WhatsApp, et le nombre réel de nouvelles offres par matin.
+
 ## v4.99.2 — Un rapport qui compte sa semaine, et une orientation qui se souvient
 
 Le rapport terrain du 27/12/2026 annonçait « 7 jours » et 10 messages sans route, puis n'en montrait que 4.
