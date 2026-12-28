@@ -3,14 +3,14 @@
 Module PUR (aucun réseau, aucune base) : `main.py` lit le pool et sert le résultat, `vigie/offres.mjs` le met en page.
 
 CE QUI Y PARAÎT, et trois règles le décident :
-- **la source l'autorise.** Afficher publiquement n'est pas répondre à une personne. Des sites d'emploi interdisent qu'on republie leurs
-  annonces ; `SITES` ne nomme que ceux dont les conditions ont été lues, et ce qui n'y est pas ne paraît pas. Un site ajouté au catalogue
-  reste donc réservé au bot tant que personne n'a lu ses conditions ;
+- **la source décide de ce qu'on en montre.** `SITES` nomme ceux dont les conditions, lues, permettent la reprise : leurs annonces ont une page
+  chez nous (`/o/<id>`), l'essentiel de leur contenu, et un bouton vers le bot. Tous les autres, qui refusent (`REFUSES`) ou dont personne n'a lu
+  les conditions, n'ont qu'un titre et un lien qui mène chez eux (décision du Propriétaire, 28/12/2026) ;
 - **elle peut servir à un lecteur du site.** Un poste réservé aux Américains n'intéresse personne à Cotonou : on garde l'Afrique, les postes
   internationaux des organisations publiques, et les programmes (bourses, formations, financements) ;
 - **elle est encore ouverte**, au sens de `db.offres_ouvertes`, et rien n'y ressemble à une arnaque.
 
-On montre des faits (titre, organisme, lieu, date) et le lien vers la page d'origine. Jamais le texte de l'annonce, qui est à son auteur.
+L'essentiel d'une annonce reprise vient de `extraits.py` : quelques lignes par rubrique, avec le lien vers l'original. Jamais son texte entier.
 On n'écrit pas « offre vérifiée » : personne n'a appelé l'employeur.
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ PAR_PAGE = 30
 MAIGRE = 3                 # en dessous, la page existe mais on demande aux moteurs de ne pas la retenir
 
 # Relevé le 28/12/2026. Les employeurs et les institutions publient eux-mêmes leurs postes pour qu'ils circulent. Les autres ont écrit
-# qu'on pouvait reprendre leurs annonces, ou diffusent un flux public sans rien interdire. Un doute se règle en ne les affichant pas.
+# qu'on pouvait reprendre leurs annonces, ou diffusent un flux public sans rien interdire. Un doute se règle en ne donnant que le lien.
 LOGICIELS_DES_EMPLOYEURS = ("greenhouse.io", "ashbyhq.com", "lever.co", "breezy.hr", "recruitee.com")
 SITES = {
     "unvacancies.org": "assemble les postes officiels des organisations, conditions sans interdiction",
@@ -129,12 +129,19 @@ def _du_site(hote: str, noms) -> bool:
 ARCHIVES = ("gouv.bj",)
 
 
-def affichable(o: dict) -> bool:
-    """La source accepte-t-elle qu'on montre son annonce à tous ? `organisme` ne vaut rien ici : un site relais peut le remplir."""
+# Une annonce venue d'un réseau social a été collée par quelqu'un pour le bot : elle ne sort pas du bot.
+_RESEAUX = ("linkedin.com", "lnkd.in", "facebook.com", "fb.com", "fb.me", "instagram.com", "x.com", "twitter.com", "tiktok.com", "t.me", "whatsapp.com")
+
+
+def reprise_permise(o: dict) -> bool:
+    """Peut-on reprendre l'annonce chez nous ? Sinon, un lien seulement. `organisme` ne vaut rien ici : un site relais peut le remplir."""
     hote = _site(o.get("url"))
-    if not hote or _du_site(hote, REFUSES):
-        return False
-    return bool(o.get("officiel")) or _du_site(hote, (*LOGICIELS_DES_EMPLOYEURS, *SITES))
+    return not _du_site(hote, REFUSES) and (bool(o.get("officiel")) or _du_site(hote, (*LOGICIELS_DES_EMPLOYEURS, *SITES)))
+
+
+def affichable(o: dict) -> bool:
+    hote = _site(o.get("url"))
+    return bool(hote) and not _du_site(hote, _RESEAUX)
 
 
 # « Principal Biostatistician - Anywhere in Europe » n'est pas ouvert à tous : le mot doit être seul.
@@ -159,8 +166,13 @@ def _court(t: str, n: int) -> str:
     return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
 
 
+# Emplois Bénin colle ses étiquettes au titre : « EXCLUSIF Niveau BAC+5 UNOPS recrute… ».
+_ETIQUETTES = re.compile(r"^(?:(?:EXCLUSIF|International|Multiple|Non Précisé|Niveau (?:BAC(?:\s?\+\s?\d)?|BEPC|CEP|CAP))\s+)+(?=\S.*\brecrute)")
+
+
 def titre_propre(titre: str, organisme: str = "") -> str:
     t = re.sub(r"\s+", " ", str(titre or "")).strip().removesuffix("(nouvel onglet)").strip()
+    t = _ETIQUETTES.sub("", t)
     if organisme and " · " in t and so.plie(t.rsplit(" · ", 1)[1]) == so.plie(organisme):
         t = t.rsplit(" · ", 1)[0]
     t = _SUFFIXE.sub("", t).strip(" -–—|·:") or t
@@ -181,12 +193,22 @@ def _paru(brut) -> str:
         return ""
 
 
+def _bref(o: dict, titre: str) -> str:
+    """Les premières lignes que la source donne dans son flux. "" quand elles ne disent rien de plus que le titre."""
+    t = re.sub(r"\s+", " ", str(o.get("resume") or "")).strip()
+    if len(t) < 60 or _CONTACT.search(t) or so.plie(t) in so.plie(titre):
+        return ""
+    return t if t[-1] in ".!?…" else t.rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"          # la collecte coupe à 300 signes, souvent au milieu d'un mot
+
+
 def _une(o: dict) -> dict:
     """Ce que le site a le droit de savoir d'une annonce, et rien d'autre."""
     orga = re.sub(r"\s*\(via [^)]*\)$", "", str(o.get("organisme") or "")).strip()
     titre, pays = titre_propre(o["titre"], orga), o.get("pays") or ""
     pour = [i for i in str(o.get("eligibles") or "").split(",") if i]
+    direct = bool(o["url"]) and not reprise_permise(o)
     return {
+        "direct": direct, "bref": "" if direct else _bref(o, titre),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "genre": _GENRES[o["type"]],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
         "pour": pour, "source": _site(o["url"]), "url": o["url"],
@@ -215,7 +237,8 @@ def des_recruteurs(deposees: list) -> list:
 def choisir(pool: list, jour: date) -> list:
     """Les offres du pool que tout le monde peut voir, sans doublon, le plus récent d'abord."""
     out, vus = [], set()
-    for o in sorted(pool, key=lambda x: str(x.get("created_at") or ""), reverse=True):
+    # Les annonces reprises d'abord : quand deux sites publient la même, on garde celle qu'on peut montrer.
+    for o in sorted(sorted(pool, key=lambda x: str(x.get("created_at") or ""), reverse=True), key=lambda x: not reprise_permise(x)):
         titre, url = str(o.get("titre") or ""), str(o.get("url") or "")
         if (o.get("type") not in _GENRES or not affichable(o) or not utile(o) or not annonces._opp_quality_ok(o)
                 or pertinence.pas_une_offre(titre, url) or annonces._est_page_de_liste(titre, url) or fiches._LISTE.search(so.plie(titre))
@@ -229,7 +252,7 @@ def choisir(pool: list, jour: date) -> list:
         if (cle := (so.plie(une["titre"]), une["pays"], _GENRES[une["type"]])) not in vus:
             vus.add(cle)
             out.append(une)
-    return out
+    return sorted(out, key=lambda x: x["vue"], reverse=True)
 
 
 # ── Une page ─────────────────────────────────────────────────────────────────────────────────
@@ -302,7 +325,7 @@ def _filtres(offres: list, lu: dict) -> dict:
             "metiers": compte("famille", lambda o: o["familles"])}
 
 
-_MONTRE = ("id", "titre", "organisme", "genre", "lieu", "fin", "source")
+_MONTRE = ("id", "titre", "organisme", "genre", "lieu", "fin", "source", "direct")
 
 
 def _reserve(o: dict) -> str:
@@ -313,7 +336,8 @@ def _reserve(o: dict) -> str:
 
 def _a_montrer(o: dict, jour: date) -> dict:
     fin = date.fromisoformat(o["fin"]) if o["fin"] else None
-    return {**{k: o[k] for k in _MONTRE}, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o)}
+    return {**{k: o[k] for k in _MONTRE}, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o),
+            **({"url": o["url"]} if o["direct"] else {})}
 
 
 def page(offres: list, chemin: str, numero: int, jour: date) -> dict:
@@ -327,20 +351,20 @@ def page(offres: list, chemin: str, numero: int, jour: date) -> dict:
     numero = min(max(1, numero), pages)
     titre = _titre(lu)
     return {"chemin": ecrire_chemin(lu), "titre": titre, "total": len(ici), "page": numero, "pages": pages, "maigre": len(ici) < MAIGRE,
-            "description": f"{titre} : {len(ici)} annonce{'s' if len(ici) > 1 else ''} encore ouverte{'s' if len(ici) > 1 else ''}, avec le lien vers la page d'origine"
+            "description": f"{titre} : {len(ici)} annonce{'s' if len(ici) > 1 else ''} encore ouverte{'s' if len(ici) > 1 else ''}, avec le lien vers la source"
                            " et la date limite quand elle est connue.",
             "offres": [_a_montrer(o, jour) for o in ici[(numero - 1) * PAR_PAGE:numero * PAR_PAGE]], "filtres": _filtres(offres, lu)}
 
 
-def fiche(offres: list, ident: str, jour: date) -> dict:
-    """Une offre, avec son lien d'origine et deux chemins pour continuer."""
+def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -> dict:
+    """Une offre, avec son lien d'origine et deux chemins pour continuer. `rubriques` : ce qu'`extraits.tirer` a lu sur sa page."""
     o = next((x for x in offres if x["id"] == ident), None)
     if o is None:
         return {"inconnu": True}
     lu = {"pays": _CHEMIN_DU_PAYS.get(o["pays"], AILLEURS)} if o["type"] in _POSTES else {
         "rubrique": next(r for r, (t, _) in RUBRIQUES.items() if o["type"] in t)}
     voisins = [lu] + [{**lu, "famille": f} for f in o["familles"][:2]]
-    return {**_a_montrer(o, jour), "url": o["url"], "details": o.get("details") or [],
+    return {**_a_montrer(o, jour), "url": o["url"], "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
             "voisins": [{"chemin": ecrire_chemin(v), "nom": _titre(v)} for v in voisins]}
 
 
@@ -391,7 +415,8 @@ def pour_la_chaine(offres: list, jour: date) -> list:
     for g in _ORDRE:
         for o in groupes.get(g, []):
             fin = f"avant le {_date_ecrite(date.fromisoformat(o['fin']))}" if o["fin"] else ""
-            details = [d for d in (_court(o["organisme"], 50), o["lieu"] if o["pays"] != "bj" else "", _reserve(o) if g != _ORDRE[0] else "", fin) if d]
+            details = [d for d in (_court(o["organisme"], 50), o["lieu"] if o["pays"] != "bj" else "", _reserve(o) if g != _ORDRE[0] else "", fin,
+                                   f"sur {o['source']}" if o["direct"] else "") if d]
             blocs.append((f"*{g} ({len(groupes[g])})*", f"▪️ {_court(o['titre'], 90)}" + (f"\n{' · '.join(details)}" if details else "") + f"\n{SITE}/o/{o['id']}"))
     s = "s" if len(offres) > 1 else ""
     pied = f"\n\nToutes les offres ouvertes : {SITE}/offres\nPour postuler, NexMove t'aide sur WhatsApp : {SITE}/wa/src_chaine_wa"

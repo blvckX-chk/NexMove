@@ -2,6 +2,24 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.4 — Toutes les offres sur le site : un lien pour les unes, l'essentiel pour les autres
+
+Demandé par le Propriétaire le 28/12/2026. **Déployer l'API après la fusion**, comme pour la v4.99.3.
+
+- **Les sites qui refusent la reprise ont leur lien.** Un titre, le pays, la date, et le lien va chez eux ; ni résumé, ni page chez nous. Ceux dont
+  personne n'a lu les conditions suivent la même règle. Sur la base du 26/12, la page passe de 1 704 à 2 675 offres, et de 3 à 29 au Bénin.
+- **Les autres annonces ont leur essentiel sur le site** : missions, profil demandé, avantages, façon de candidater (`api/extraits.py`). Le bot ouvre
+  la page la première fois que quelqu'un regarde l'offre, puis garde le résultat. Une rubrique absente de l'annonce est absente chez nous.
+- **Leur bouton mène au bot**, qui montre le profil demandé et s'en sert pour `/postuler` et `/chances`. Le lien vers l'original reste, plus discret :
+  c'est là que la candidature s'envoie, et plusieurs sites l'exigent en échange de la reprise.
+- **Une annonce collée dans le bot depuis un réseau social n'en sort pas.** Emplois Bénin colle ses étiquettes au titre : elles tombent.
+- **WhatsApp passe devant Telegram** sur l'accueil du site.
+
+L'extraction a été essayée sur 23 vraies pages, une par site : 18 donnent au moins une rubrique, 5 non, car elles s'affichent par un script (ONU, OIM, UNFPA, Campus
+France…) ou écrivent tout d'un bloc. Celles-là montrent les premières lignes de leur flux quand il y en a.
+
+20 défauts remis exprès : 19 vus au premier passage, tous après ajout de tests.
+
 ## v4.99.3 — Les offres se lisent sur le site, et trente annonces closes disparaissent
 
 **À faire au déploiement : déployer l'API juste après la fusion.** Le site, lui, se met en ligne tout seul. Entre les deux, `/offres` dit que la liste
