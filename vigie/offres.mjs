@@ -6,6 +6,8 @@
 // Le site se met en ligne dès la fusion, l'API plus tard : tant qu'elle ne connaît pas ces adresses, ou si elle ne répond pas, la page
 // le dit (503, « revenez plus tard » pour les moteurs) et garde ouvert le chemin vers WhatsApp.
 
+import { entete, pied, tete } from "./cadre.mjs";
+
 const API = "https://api-nexmove.blvckunlimited.space/api/offres";
 const SITE = "https://nexmove.blvckunlimited.space";
 const GARDER_S = 900;
@@ -62,27 +64,16 @@ function habiller({ titre, description, canonique, indexer, corps }) {
 <meta property="og:locale" content="fr_FR">
 <meta property="og:image" content="${SITE}/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<script>(function(){try{var t=localStorage.getItem('nex-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+${tete}
 <link rel="stylesheet" href="/blog.css">
 <link rel="stylesheet" href="/offres.css">
 </head>
 <body>
-<div class="motif" aria-hidden="true"></div>
-<header><div class="wrap nav">
-  <a class="brand" href="/"><span class="logo"><svg viewBox="0 0 1471 1362" aria-hidden="true"><path fill="#FFFFFF" fill-rule="evenodd" d="M446,65 L33,474 L32,1325 L248,1325 L248,570 L451,371 L943,864 L946,1170 L938,1173 L455,697 L453,997 L786,1330 L1155,1329 L1159,765 Z"/><path fill="#E0A020" fill-rule="evenodd" d="M953,36 L955,196 L1163,205 L951,427 L955,445 L1051,539 L1068,536 L1270,343 L1282,485 L1437,484 L1433,32 Z"/></svg></span> NexMove</a>
-  <a class="back" href="/">← Accueil</a>
-</div></header>
-<div class="kente" aria-hidden="true"></div>
-<main><div class="wrap">
+${entete("offres")}
+<main id="contenu"><div class="wrap">
 ${corps}
 </div></main>
-<footer><div class="wrap">
-  <a href="/">Accueil</a><a href="/offres">Offres</a><a href="/guides.html">Guides</a><a href="/#recruteurs">Publier une offre</a><a href="/confidentialite.html">Confidentialité</a><a href="/cgu.html">CGU</a>
-  <p>© ${new Date().getFullYear()} NexMove</p>
-</div></footer>
+${pied}
 </body>
 </html>`;
 }

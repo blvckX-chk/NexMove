@@ -24,6 +24,8 @@ test("une liste s'affiche, se référence et pagine", async () => {
   assert.match(t, /href="\/o\/a1b2c3d4e5f6"/);
   assert.match(t, /href="\/offres\/benin\?page=2"/);
   assert.match(t, /href="\/wa\/src_offres"/);
+  assert.match(t, /<a href="\/offres" aria-current="page">Offres<\/a>/);   // le menu du site, onglet courant marqué
+  assert.match(t, /href="\/recruteurs"/);
   assert.match(r.headers.get("Content-Security-Policy"), /frame-ancestors 'none'/);
 });
 

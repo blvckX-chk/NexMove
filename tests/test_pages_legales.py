@@ -42,7 +42,7 @@ def test_balises_bien_fermees(page):
     from html.parser import HTMLParser
 
     class P(HTMLParser):
-        VIDES = {"meta", "link", "br", "img", "hr", "input"}
+        VIDES = {"meta", "link", "br", "wbr", "img", "hr", "input"}
 
         def __init__(self):
             super().__init__(); self.pile = []; self.erreurs = []
@@ -70,7 +70,7 @@ def test_le_public_scolaire_est_assume_partout():
         "l'ancienne formulation contredit le module d'orientation"
     for mot in ("lycéen", "collégien", "16 ans"):
         assert mot in conf.lower() or mot in conf, f"politique : « {mot} » attendu en §9"
-    assert "16 ans" in cgu and "confidentialite.html" in cgu, \
+    assert "16 ans" in cgu and 'href="/confidentialite"' in cgu, \
         "les CGU doivent cadrer le public et renvoyer à la politique"
 
 

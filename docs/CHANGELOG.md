@@ -2,6 +2,25 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.5 — Le site réorganisé : un menu, un accueil court, de vraies offres
+
+Accepté par le Propriétaire le 29/12/2026. **À fusionner après le déploiement de l'API** : l'accueil lit les offres dans l'API, et sans elle il ne montre
+qu'une invitation à écrire sur WhatsApp.
+
+- **Cinq onglets, les mêmes partout** : Offres, Orientation, Guides, Tarifs, Recruteurs. Il y en avait huit sur l'accueil, et un simple lien de retour
+  ailleurs. Le reste est en bas de page. Le menu et le pied s'écrivent dans `vigie/cadre.mjs` ; les couleurs, dans `web/site.css`.
+- **L'accueil tient en six parties** : promesse, offres, trois étapes, tarifs, avis, questions. Sur un téléphone, il passe de 19 651 à 8 940 pixels de haut.
+- **Il montre les offres ouvertes**, triables par genre, à la place d'offres inventées.
+- **Une page pour les recruteurs**, `/recruteurs`, à envoyer telle quelle. Elle vouvoie. Une page `/participer` pour les testeurs et ceux qui soutiennent.
+- **« Le plus choisi » devient « Conseillé »** : personne ne l'avait mesuré.
+- **Le bouton d'un guide ouvre WhatsApp.** Il ramenait à l'accueil. WhatsApp passe avant Telegram sur toutes les pages, y compris après le test d'orientation.
+- **Les anciennes adresses marchent encore** : `/#recruteurs`, `/#testeurs`, `/#soutenir`, `/#orientation` et `/#fonctions` mènent à leur nouvelle page.
+- **Les liens internes n'ont plus de « .html »** : cette forme répondait par une redirection à chaque clic, et c'est elle qu'on donnait à Google.
+- Les pages légales reçoivent le menu et suivent le thème sombre. Leur texte n'a pas changé.
+
+Tests : `tests/test_site.py` (menu à jour partout, aucun lien mort, anciennes adresses, dates, offres réelles). Vingt défauts remis exprès, tous vus ; deux
+ne l'étaient pas au premier essai, et leurs tests ont été resserrés.
+
 ## v4.99.4 — Toutes les offres sur le site : un lien pour les unes, l'essentiel pour les autres
 
 Demandé par le Propriétaire le 28/12/2026. **Déployer l'API après la fusion**, comme pour la v4.99.3.
