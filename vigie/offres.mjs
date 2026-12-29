@@ -131,6 +131,7 @@ function pageListe(d) {
 <ul class="offres">${d.offres.map(carte).join("\n")}</ul>
 ${suite}
 ${appel("src_offres", "Celles qui te vont, seulement", "Dis à NexMove ton métier ou ton diplôme, et où tu vis. Il cherche pour toi, vérifie les conditions et t'aide à candidater.")}
+<p class="note">Les nouvelles offres passent aussi sur <a href="/chaine">la chaîne WhatsApp de NexMove</a>.</p>
 <p class="note">NexMove ne reçoit pas les candidatures de ces annonces : tu postules auprès de l'organisme. Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>`,
   });
 }

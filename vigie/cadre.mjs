@@ -48,7 +48,7 @@ export const pied = `<div class="kente" aria-hidden="true"></div>
     <nav aria-label="Avec nous"><strong>Avec nous</strong>
       <a href="/recruteurs">Publier une offre</a><a href="/participer">Devenir testeur</a><a href="/participer#soutenir">Soutenir le projet</a></nav>
     <nav aria-label="Ouvrir NexMove"><strong>Ouvrir NexMove</strong>
-      <a href="/wa/src_tous_webpiedwa">WhatsApp</a><a href="/tg/src_tous_webpied">Telegram</a></nav>
+      <a href="/wa/src_tous_webpiedwa">WhatsApp</a><a href="/tg/src_tous_webpied">Telegram</a><a href="/chaine">Chaîne WhatsApp</a></nav>
     <nav id="contact" aria-label="Contacter l'équipe"><strong>Contacter l'équipe</strong>
       <a href="https://wa.me/22994078765?text=Bonjour%2C%20je%20souhaite%20contacter%20l%27%C3%A9quipe%20NexMove%20%3A">WhatsApp de l'équipe</a><a href="mailto:contact@blvckunlimited.space">contact@<wbr>blvckunlimited.space</a></nav>
   </div>

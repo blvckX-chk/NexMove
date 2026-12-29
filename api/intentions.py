@@ -37,6 +37,12 @@ _NL_INTENTS = [
      re.compile(r"(pr[ée]pare\w*[ -]?(moi\s+)?(" + _PREP + r"\s+)?(" + _ENTR + r")|conseils?\s+(" + _PREP + r"\s+)?(" + _ENTR + r")|"
                 r"pr[ée]paration\s+(" + _PREP + r"\s+)?(" + _ENTR + r")|r[ée]ussir\s+(mon\s+)?entretien|coach\w*\s+entretien)", re.I),
      "/entretien", True, re.compile(r".*?entretien\s*", re.I), None),
+    # La chaîne WhatsApp. « chaîne » seule ne suffit pas : on travaille aussi à la chaîne, dans la chaîne du froid ou une chaîne de télé.
+    ("chaine",
+     re.compile(r"\bcha[iî]nes?\s+(?:(?:sur|de|du)\s+)?(?:whats?\s?app?|wh?ats?app?|wa|nex\s?move)\b|"
+                r"\b(?:votre|vos|ta|tes)\s+cha[iî]nes?\b|\b(?:vous\s+avez|tu\s+as|y\s*a[ -]?t[ -]?il|il\s+y\s+a)\s+une\s+cha[iî]ne\s*\??\s*$|"
+                r"\b(?:lien|suivre|rejoindre|m['’]abonner\s+[àa])\s+(?:de\s+)?la\s+cha[iî]ne\s*(?:\?|svp|stp|s['’]il.*)?\s*$", re.I),
+     "/chaine lien", False, None, re.compile(r"\b(?:production|montage|logistique|froid|approvisionnement|t[ée]l[ée]|h[ôo]tel|magasin)", re.I)),
     # Mes candidatures / suivi
     ("mescandidatures",
      re.compile(r"\b(mes\s+candidatures?|mon\s+suivi|mes\s+suivis|o[ùu]\s+en\s+(sont|est)\s+(mes\s+candidatures?|ma\s+candidature)|"

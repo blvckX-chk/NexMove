@@ -2,6 +2,14 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.12 — La chaîne WhatsApp est ouverte
+
+Le Propriétaire a créé la chaîne le 29/12/2026. Elle a une adresse courte, `nexmove.blvckunlimited.space/chaine`, écrite une seule fois dans `web/_redirects`.
+
+- **Site** : sous les offres de l'accueil, sous la liste de `/offres`, et dans le pied de toutes les pages.
+- **Bot, sur tous les canaux** : « c'est quoi le lien de la chaîne ? », « vous avez une chaîne WhatsApp ? » ou `/chaine` donnent l'adresse. Une chaîne de production,
+  logistique ou du froid reste une recherche d'emploi. Pour l'administrateur, `/chaine` prépare toujours le message du matin.
+
 ## v4.99.11 — Les testeurs ont les modèles payants, avec la moitié du budget
 
 Demandé par le Propriétaire le 29/12/2026 : « Les testeurs peuvent utiliser aussi les modèles payants, à moitié budget. »
