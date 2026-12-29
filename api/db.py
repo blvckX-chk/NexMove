@@ -241,7 +241,7 @@ class OppStore:
         faits = [it.get(k) or (0 if k in ("officiel", "national", "tous_domaines") else "") for k in self._FAITS]
         con = sqlite3.connect(self._path, timeout=10)
         try:
-            deja = con.execute("SELECT vu_le,deadline_iso,pays FROM sources_offres WHERE id=?", (oid,)).fetchone()
+            deja = con.execute("SELECT vu_le,deadline_iso,pays,titre FROM sources_offres WHERE id=?", (oid,)).fetchone()
             if deja:
                 # Écrire à chaque passage coûterait une transaction par annonce et par collecte.
                 # Tous les trois jours suffit, sauf si la source a repoussé la clôture.
@@ -250,11 +250,14 @@ class OppStore:
                 fin = self._echeance(it)
                 # Même règle pour le pays : une annonce rangée sans pays le reçoit dès qu'on sait le lire.
                 if ((deja[0] or "") < (jour - timedelta(days=3)).isoformat() or (fin and fin != deja[1])
-                        or (it.get("pays") and not deja[2])):
-                    con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, "
+                        or (it.get("pays") and not deja[2])
+                        # Un titre mieux nettoyé corrige l'ancien. Plus court seulement : une source peut aussi en rendre un plus sale.
+                        or (it.get("titre") and len(it["titre"]) < len(deja[3] or ""))):
+                    titre = min((x for x in (it.get("titre"), deja[3]) if x), key=len, default="")
+                    con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, titre=?, resume=COALESCE(NULLIF(resume,''),?), "
                                 # La fiche d'une page lue la nuit ne s'efface pas quand le flux, lui, n'en donne pas.
                                 + ", ".join("conditions=COALESCE(NULLIF(?,''),conditions)" if k == "conditions" else f"{k}=?" for k in self._FAITS) + " WHERE id=?",
-                                (jour.isoformat(), fin or deja[1] or "", *faits, oid))
+                                (jour.isoformat(), fin or deja[1] or "", titre, it.get("resume") or "", *faits, oid))
                     con.commit()
                 return False
             con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at,vu_le,"

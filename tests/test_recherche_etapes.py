@@ -373,3 +373,55 @@ def test_une_urgence_fait_remonter_ce_qui_ferme_bientot(monkeypatch):
     session = {"channel": "telegram"}
     monkeypatch.setattr(main, "_urgence_active", lambda _s: True)
     assert _montres(Bot(monkeypatch, pool=pool).cherche("comptable", session=session))[0] == POOL[2]["url"]
+
+
+# ── Son pays d'abord, jusqu'à la réponse (v4.99.8) ──
+def _classees(*pays):
+    dem = rc.comprendre({"preferences": {"nationalite": "béninoise"}}, "comptable")
+    return dem, [{**_s(f"Comptable {iso or 'web'}", n), "pays": iso, **({"_palier": rc.pertinence.CHEZ_SOI if iso == "bj" else rc.pertinence.LOIN} if iso else {})}
+                 for n, iso in enumerate(pays)]
+
+
+def test_le_choix_du_modele_ne_fait_pas_reculer_son_pays():
+    dem, sources = _classees("ca", "bj", "fr")
+    choix = [rc._offre(s, dem, score_composite=90 - n, type="emploi") for n, s in enumerate(sources)]
+    assert [o["pays"] for o in rc.chez_soi_dabord(choix, sources, dem)] == ["Bénin", "Canada", "France"]
+    repeche = rc.chez_soi_dabord([choix[0], choix[2]], sources, dem)
+    assert [o["pays"] for o in repeche] == ["Bénin", "Canada", "France"] and not repeche[0].get("score_composite")
+    assert rc.chez_soi_dabord([], sources, dem) == [], "le modèle n'a rien retenu : ce n'est pas à cette étape de répondre"
+
+
+def test_on_dit_quand_rien_nest_dans_son_pays():
+    def msg(*pays):
+        dem, sources = _classees(*pays)
+        return rc.rediger(dem, [rc._offre(s, dem, score_composite=80, type="emploi") for s in sources], lambda url, tel_quel: url)[0]
+    vide = msg("ca", "fr")
+    assert "rien d'ouvert au Bénin" in vide and "Portail officiel" in vide
+    for pays in (("ca", "bj"), ("ca", ""), ("bj",)):             # une offre lue sur le web peut être d'ici : on ne l'affirme pas
+        assert "rien d'ouvert" not in msg(*pays), pays
+
+
+def test_la_consigne_dit_ou_elle_vit_seulement_si_cela_compte():
+    dem, sources = _classees("ca", "bj")
+    assert "la personne vit ici" in str(rc.consigne(dem, sources, JOUR))
+    assert "la personne vit ici" not in str(rc.consigne(dem, sources[:1], JOUR))
+
+
+def test_son_pays_reste_devant_dun_bout_a_lautre(monkeypatch):
+    """Trois étapes remettaient l'ordre à zéro après le classement : la proximité du sens, le choix du modèle, puis les notes."""
+    dem, (loin, ici) = _classees("ca", "bj")
+
+    async def _sens(ancre, sources, texte):
+        return [0.9 if s is loin else 0.2 for s in sources]
+
+    async def _tel_quel(lot, iso):
+        return lot
+    monkeypatch.setattr(main, "semantic_scores", _sens)
+    monkeypatch.setattr(main, "_sans_les_clos", _tel_quel)
+    lot = asyncio.run(main._ouvertes_et_proches(dem, [loin, ici], 8))
+    assert [s["pays"] for s in lot] == ["bj", "ca"]
+
+    async def _modele(*a, **k):
+        return {"opportunites": [{"index": 1, "type": "emploi", "score_composite": 95}, {"index": 0, "type": "emploi", "score_composite": 60}]}
+    monkeypatch.setattr(main, "call_groq", _modele)
+    assert [o["pays"] for o in asyncio.run(main._choisir(dem, lot, "", JOUR))[0]] == ["Bénin", "Canada"]

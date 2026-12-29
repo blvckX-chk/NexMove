@@ -44,6 +44,7 @@ SITES = {
     "opportunitydesk.org": "flux public, page « disclaimer » lue, aucune interdiction",
     "opportunitiescircle.com": "flux public, le site n'a pas de page de conditions",
     "youthopportunitieshub.com": "flux public, page « disclaimer » lue, aucune interdiction",
+    "vueradar.org": "conditions lues le 29/12/2026, aucune interdiction de reprise",
     "oyaop.com": "flux public, le site n'a pas de page de conditions",
 }
 # Lus le même jour, et refusés. Les nommer évite de les relire pour les ajouter par erreur.
@@ -64,6 +65,7 @@ REFUSES = {
     "jobs.ac.uk": "usage personnel seulement",
     "scholars4dev.com": "reproduction interdite",
     "terravivagrants.org": "pas de reprise à but commercial",
+    "emploi.bsmgroupe.com": "« Extraire massivement le contenu du site (aspiration automatisée) sans autorisation » (lu le 29/12/2026)",
     "reliefweb.int": "usage personnel et non commercial",
     "arbeitnow.com": "usage personnel et non commercial",
 }
@@ -105,7 +107,7 @@ FAMILLES = {
 }
 _FAMILLE_DE = {ligne: f for f, (_, _, lignes) in FAMILLES.items() for ligne in lignes.split(";")}
 _AFRIQUE = frozenset(i for i, p in so.PAYS.items() if p["continent"] == "AF")
-_VOISINS = so.zone_visee("cedeao") | {"ml", "bf", "ne"}
+_VOISINS = so.proches({"bj"})
 AILLEURS = "international"
 
 
@@ -287,12 +289,22 @@ def _repond(o: dict, lu: dict) -> bool:
     return not lu.get("famille") or lu["famille"] in o["familles"]
 
 
-def _rang(o: dict) -> int:
-    """Le Bénin, ses voisins, l'Afrique, les programmes ouverts partout, puis le reste du monde. Ce qui est réservé à d'autres ferme la marche."""
-    p = o["pays"]
-    if o["pour"] and not {"bj", *_VOISINS} & set(o["pour"]):
+CHEZ = "bj"                # là où vivent la plupart de nos lecteurs, et ce qu'on suppose quand on ne sait rien
+
+
+def chez(code) -> str:
+    """Le pays du visiteur s'il est en Afrique, sinon le Bénin : la page ne porte pas assez d'offres de France pour les mettre en tête."""
+    code = str(code or "").strip().lower()
+    return code if code in _AFRIQUE else CHEZ
+
+
+def _rang(o: dict, ici: str = CHEZ) -> int:
+    """Le pays du lecteur, ses voisins, l'Afrique, les programmes ouverts partout, puis le reste du monde. Ce qui est réservé à d'autres
+    ferme la marche."""
+    p, autour = o["pays"], so.proches({ici})
+    if o["pour"] and not {ici, *autour} & set(o["pour"]):
         return 5
-    return 0 if p == "bj" else 1 if p in _VOISINS else 2 if p in _AFRIQUE else 3 if o["type"] not in _POSTES else 4
+    return 0 if p == ici else 1 if p in autour else 2 if p in _AFRIQUE else 3 if o["type"] not in _POSTES else 4
 
 
 def _titre(lu: dict) -> str:
@@ -309,13 +321,13 @@ def _nom(cle: str, v: str) -> str:
             else "International" if v == AILLEURS else so.nom_pays(PAYS[v]))
 
 
-def _proximite(chemin: str) -> int:
-    """Le Bénin et ses voisins d'abord : c'est là que vivent la plupart des visiteurs. L'international juste après, il porte le plus d'offres."""
+def _proximite(chemin: str, ici: str = CHEZ) -> int:
+    """Le pays du lecteur et ses voisins d'abord. L'international juste après, il porte le plus d'offres."""
     p = PAYS.get(chemin, "")
-    return 0 if p == "bj" else 2 if chemin == AILLEURS else 1 if p in _VOISINS else 3
+    return 0 if p == ici else 2 if chemin == AILLEURS else 1 if p in so.proches({ici}) else 3
 
 
-def _filtres(offres: list, lu: dict) -> dict:
+def _filtres(offres: list, lu: dict, ici: str = CHEZ) -> dict:
     """Où aller d'ici : jamais un lien vers une page vide."""
     def compte(cle, valeurs):
         reste = {k: v for k, v in lu.items() if k != cle}
@@ -323,7 +335,7 @@ def _filtres(offres: list, lu: dict) -> dict:
             return []
         n = Counter(v for o in offres if _repond(o, reste) for v in valeurs(o))
         return [{"chemin": ecrire_chemin({**reste, cle: v}), "nom": _nom(cle, v), "n": k, "ici": lu.get(cle) == v}
-                for v, k in sorted(n.items(), key=lambda x: (_proximite(x[0]) if cle == "pays" else 0, -x[1]))]
+                for v, k in sorted(n.items(), key=lambda x: (_proximite(x[0], ici) if cle == "pays" else 0, -x[1]))]
 
     return {"rubriques": compte("rubrique", lambda o: [r for r, (types, _) in RUBRIQUES.items() if o["type"] in types]),
             "pays": compte("pays", lambda o: [_CHEMIN_DU_PAYS.get(o["pays"], AILLEURS)]),
@@ -345,20 +357,22 @@ def _a_montrer(o: dict, jour: date) -> dict:
             **({"url": o["url"]} if o["direct"] else {})}
 
 
-def page(offres: list, chemin: str, numero: int, jour: date) -> dict:
+def page(offres: list, chemin: str, numero: int, jour: date, ici: str = CHEZ) -> dict:
     lu = lire_chemin(chemin)
     if lu is None:
         return {"inconnu": True}
-    ici = [o for o in offres if _repond(o, lu)]
+    trouvees = [o for o in offres if _repond(o, lu)]
     if not lu.get("pays"):
-        ici.sort(key=_rang)                       # tri stable : le plus récent reste devant, à rang égal
-    pages = max(1, -(-len(ici) // PAR_PAGE))
+        trouvees.sort(key=lambda o: _rang(o, ici))  # tri stable : le plus récent reste devant, à rang égal
+    pages = max(1, -(-len(trouvees) // PAR_PAGE))
     numero = min(max(1, numero), pages)
     titre = _titre(lu)
-    return {"chemin": ecrire_chemin(lu), "titre": titre, "total": len(ici), "page": numero, "pages": pages, "maigre": len(ici) < MAIGRE,
-            "description": f"{titre} : {len(ici)} annonce{'s' if len(ici) > 1 else ''} encore ouverte{'s' if len(ici) > 1 else ''}, avec le lien vers la source"
+    return {"chemin": ecrire_chemin(lu), "titre": titre, "total": len(trouvees), "page": numero, "pages": pages, "maigre": len(trouvees) < MAIGRE,
+            "description": f"{titre} : {len(trouvees)} annonce{'s' if len(trouvees) > 1 else ''} encore ouverte{'s' if len(trouvees) > 1 else ''}, avec le lien vers la source"
                            " et la date limite quand elle est connue.",
-            "offres": [_a_montrer(o, jour) for o in ici[(numero - 1) * PAR_PAGE:numero * PAR_PAGE]], "filtres": _filtres(offres, lu)}
+            "offres": [_a_montrer(o, jour) for o in trouvees[(numero - 1) * PAR_PAGE:numero * PAR_PAGE]], "filtres": _filtres(offres, lu, ici),
+            # Dit au lecteur ce qui est passé devant, seulement si ce pays a au moins une offre ici.
+            "dabord": so.dans_pays(ici) if not lu.get("pays") and any(o["pays"] == ici for o in trouvees) else ""}
 
 
 def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -> dict:

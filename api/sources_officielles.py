@@ -436,6 +436,23 @@ def zone_visee(texte: str) -> set:
     return out
 
 
+# À part de `_REGIONS`, dont les clés sont aussi des mots qu'on cherche dans une phrase. Communautés économiques, élargies au voisin
+# qu'elles oublient : la Mauritanie touche le Sénégal et le Mali, la RDC touche le Congo et la Centrafrique.
+_VOISINAGES = (
+    _REGIONS["cedeao"] | _REGIONS["uemoa"] | {"mr"},
+    _REGIONS["cemac"] | {"cd", "st"},
+    {"bi", "cd", "ke", "rw", "so", "ss", "tz", "ug", "et", "dj"},
+    {"ao", "bw", "cd", "km", "ls", "mg", "mw", "mu", "mz", "na", "sc", "za", "sz", "tz", "zm", "zw"},
+    {"dz", "ly", "ma", "mr", "tn"},
+)
+
+
+def proches(pays) -> set:
+    """Les pays voisins de ceux-ci, sans eux. Vide pour un pays hors d'Afrique : on n'y a pas de quoi départager."""
+    pays = set(pays or ())
+    return {i for v in _VOISINAGES if v & pays for i in v} - pays
+
+
 def autour(pays: set) -> list:
     """Les régions qui contiennent un de ces pays, sans eux, de la plus proche à la plus large : UEMOA, CEDEAO, Afrique."""
     return [r - pays for r in sorted((r for r in _REGIONS.values() if r & pays), key=len) if r - pays]

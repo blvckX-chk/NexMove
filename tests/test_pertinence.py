@@ -74,7 +74,7 @@ def test_une_offre_fermee_ne_prend_pas_la_place_dune_offre_ouverte():
     ouverte = _o("Bourse de droit public", 99, type="bourse", eligibles="bj,tg")
     refuses = []
     r = p.classe(fermees + [ouverte], ["droit"], candidat={"iso": "bj"}, limite=10, refuses=refuses)
-    assert r == [ouverte] and len(refuses) == 20
+    assert [o["url"] for o in r] == [ouverte["url"]] and len(refuses) == 20
 
 
 def test_une_bourse_tous_domaines_sert_tout_le_monde():
@@ -160,3 +160,45 @@ def test_une_cloture_repoussee_est_prise_en_compte(tmp_path):
     st.add_source(it)
     st.add_source({**it, "deadline_iso": "2999-02-01"})
     assert st.search_sources(["couture"])[0]["deadline_iso"] == "2999-02-01"
+
+
+# ── Le pays de la personne d'abord (v4.99.8) ──
+# Le poids d'un mot dépend du nombre d'annonces qui le portent : à quatre annonces, « commerce » est partout et ne distingue plus rien.
+_AUTRES = [_o(f"Museum Curator {i}", 100 + i, pays="za") for i in range(60)]
+
+
+def test_un_poste_de_son_pays_passe_avant_un_poste_au_loin_mieux_tourne():
+    """« Du travail dans le commerce », de Cotonou, rendait d'abord « International Trade », au Mexique (29/12/2026)."""
+    offres = [_o("Commerce international, commerce et marketing", 1, pays="mx"), _o("Agent Commercial", 2, pays="cm"),
+              _o("Employé de commerce", 3, pays="ci"), _o("La maison Essai recrute des commerciaux en boutique", 4, pays="bj")]
+    for iso, attendu in (("bj", ["bj", "ci"]), ("ci", ["ci", "bj"]), ("ga", ["cm"]), ("mx", ["mx"])):
+        r = [o["pays"] for o in p.classe(offres + _AUTRES, ["commerce"], candidat={"iso": iso})]
+        assert r[:len(attendu)] == attendu and sorted(r) == ["bj", "ci", "cm", "mx"], iso
+
+
+def test_le_domaine_chez_soi_passe_avant_le_metier_exact_au_loin():
+    offres = [_o("Chauffeur", 1, pays="td"), _o("Responsable logistique", 2, pays="bj"), _o("Chauffeur poids lourd", 3, pays="bj")]
+    assert [o["url"] for o in p.classe(offres + _AUTRES, ["chauffeur"], candidat={"iso": "bj"})] == [offres[i]["url"] for i in (2, 1, 0)]
+    beaucoup = [_o(f"Responsable logistique {i}", 10 + i, pays="bj") for i in range(8)]
+    r = p.classe(beaucoup + [offres[0]] + _AUTRES, ["chauffeur"], candidat={"iso": "bj"})
+    assert [o["pays"] for o in r] == ["bj", "bj", "bj", "td"], "le domaine complète, il ne remplit pas, même chez soi"
+
+
+def test_viser_un_pays_ou_le_travail_a_distance_leve_la_regle():
+    offres = [_o("Comptable", 1, pays="bj"), _o("Comptable senior", 2, pays="ca")]
+    assert p.classe(offres, ["comptable"], candidat={"iso": "bj"}, vises=["ca"])[0]["pays"] == "ca"
+    for plus in ({"vises": ["ca"]}, {"a_distance": True}):
+        assert all("_palier" not in o for o in p.classe(offres, ["comptable"], candidat={"iso": "bj"}, **plus))
+    assert all("_palier" not in o for o in p.classe(offres, ["comptable"])), "sans savoir où elle vit, rien n'est loin"
+
+
+def test_une_bourse_ne_recule_pas_parce_quelle_est_ailleurs():
+    offres = [_o("Bourse en informatique", 1, type="bourse", pays="fr"), _o("Informaticien", 2, pays="ke")]
+    assert p.classe(offres, ["informatique"], candidat={"iso": "bj"})[0]["type"] == "bourse"
+
+
+def test_chaque_pays_dafrique_a_des_voisins():
+    import sources_officielles as so
+    seuls = [i for i, x in so.PAYS.items() if x["continent"] == "AF" and not so.proches({i})]
+    assert set(seuls) <= {"eg", "er", "sd"}, seuls
+    assert "bj" not in so.proches({"bj"}) and {"tg", "ne", "bf", "ng"} <= so.proches({"bj"}) and so.proches({"fr"}) == set()

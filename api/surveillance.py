@@ -162,21 +162,26 @@ def _sources() -> dict:
     return {u: v for lot in (db.cache.get("_sources") or {}).values() for u, v in lot.items()}
 
 
-def noter_sources(lot: str, lues: dict) -> None:
-    """La lecture d'un lot (le catalogue, les API) vient de finir. `lues` = {source: nombre d'offres rendues}."""
+def noter_sources(lot: str, lues: dict, un_autre_jour=()) -> None:
+    """La lecture d'un lot (le catalogue, les API) vient de finir. `lues` = {source: nombre d'offres rendues}.
+
+    `un_autre_jour` : les sources qu'on ne lit pas aujourd'hui. Leur dernier état reste, sinon une source hebdomadaire ne serait jamais
+    dite muette."""
     try:
         tout, le = db.cache.get("_sources") or {}, _maintenant().isoformat()
         avant = tout.get(lot) or {}
-        vues = {u: {"n": n, "vue": le if n else avant.get(u, {}).get("vue", ""),
+        vues = {u: {"n": n, "lue": le, "vue": le if n else avant.get(u, {}).get("vue", ""),
                     "muette": "" if n else avant.get(u, {}).get("muette") or le} for u, n in lues.items()}
+        vues |= {u: avant[u] for u in un_autre_jour if u in avant and u not in vues}
         db.cache.set("_sources", {**tout, lot: vues}, ttl=_TTL)
     except Exception as e:
         logger.warning(f"[surveillance] suivi des sources : {e}")
 
 
 def sources_muettes() -> list:
-    """[(source, jours de silence)], la plus ancienne d'abord."""
-    out = [(u, (_maintenant() - datetime.fromisoformat(v["muette"])).days)
+    """[(source, jours de silence)], la plus ancienne d'abord. Le silence court jusqu'à la dernière lecture : une source hebdomadaire lue
+    une seule fois à vide n'est pas muette depuis quatre jours, on ne l'a simplement pas relue."""
+    out = [(u, ((datetime.fromisoformat(v["lue"]) if v.get("lue") else _maintenant()) - datetime.fromisoformat(v["muette"])).days)
            for u, v in _sources().items() if v.get("muette")]
     return sorted((x for x in out if x[1] >= _MUETTE_JOURS), key=lambda x: (-x[1], x[0]))
 

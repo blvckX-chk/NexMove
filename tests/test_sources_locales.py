@@ -18,6 +18,7 @@ import os
 import pathlib
 import re
 import sys
+from collections import Counter
 from urllib.parse import urlparse
 
 import pytest
@@ -1152,11 +1153,11 @@ def test_aucun_hote_ne_depasse_six_requetes_par_cycle():
     « www.opportunitiesforyouth.org » et « opportunitiesforyouth.org » comptaient pour deux
     hôtes. Le test passait au vert pendant que la charge réelle sur ce site était de SEPT.
     Un garde-fou qui se laisse contourner par un « www. » ne garde rien."""
-    par_hote = {}
-    for url in catalogue.SOURCE_FEEDS:
-        hote = urlparse(url).netloc.lower().removeprefix("www.")
-        par_hote[hote] = par_hote.get(hote, 0) + 1
-    trop = {h: n for h, n in par_hote.items() if n > 6}
+    # Par cycle, donc jour par jour : certaines sources ne se lisent qu'un jour sur sept (29/12/2026).
+    trop = {}
+    for jour in range(7):
+        par_hote = Counter(urlparse(s["url"]).netloc.lower().removeprefix("www.") for s in catalogue.du_jour(jour))
+        trop |= {h: n for h, n in par_hote.items() if n > 6}
     # Jobicy et We Work Remotely sont au-dessus par décision ÉCRITE du 18/12 : ce sont de gros
     # sites d'emploi dont les libellés de métier ne se recouvrent pas (0 à 36 % mesuré).
     trop = {h: n for h, n in trop.items() if not any(

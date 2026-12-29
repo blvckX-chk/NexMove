@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.7"
+VERSION = "4.99.8"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -13601,12 +13601,11 @@ async def _range_au_pool(offres: list) -> int:
 
 async def ingest_feeds() -> int:
     total, lues = 0, {}
-    async for meta, offres in collecte.lire_de_front([catalogue._SOURCE_META.get(u) or {"url": u}
-                                                      for u in catalogue.SOURCE_FEEDS]):
+    async for meta, offres in collecte.lire_de_front(catalogue.du_jour(datetime.now(timezone.utc).weekday())):
         lues[meta["url"]] = len(offres)
         total += await _range_au_pool([collecte._enrichit(it, meta) for it in offres
                                        if not pertinence.pas_une_offre(it.get("titre", ""), it.get("url", "")) and not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))])
-    surveillance.noter_sources("catalogue", lues)
+    surveillance.noter_sources("catalogue", lues, catalogue.SOURCE_FEEDS)
     return total
 
 
@@ -13992,7 +13991,8 @@ async def _ouvertes_et_proches(dem: rc.Demande, sources: list, taille: int) -> l
         # strict=True : une note par source, par construction. Un décalage noterait une offre avec le sens d'une autre.
         for s, note in zip(sources, sens, strict=True):
             s["_sim"] = 0.5 if note is None else note       # note inconnue : ni en tête, ni écartée
-        sources = sorted(sources, key=lambda s: s["_sim"], reverse=True)
+        # La proximité du sens départage, elle n'efface pas le pays : elle remettait en tête un poste au loin mieux tourné.
+        sources = sorted(sources, key=lambda s: (s.get("_palier", pertinence.SANS_LIEU), -s["_sim"]))
     sources = rc.varier(sources, dem.familles)
     for _ in range(2):
         lot = _fenetre(sources, taille, 8 if dem.familles else 4)
@@ -14015,7 +14015,7 @@ async def _choisir(dem: rc.Demande, sources: list, user_id: str, jour) -> tuple:
         if appris := opp_store.feedback_delta(user_id, _offer_signal(o, dem.domaine)):
             o["score_composite"] = max(0, min(100, o["score_composite"] + appris))
     conseil = reponse.get("conseil_principal") if isinstance(reponse, dict) else ""
-    return rc.varier(rc.departager(offres), dem.familles), str(conseil or ""), True
+    return rc.varier(rc.chez_soi_dabord(rc.departager(offres), sources, dem), dem.familles), str(conseil or ""), True
 
 
 async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_urls=None, alertes=None,
@@ -14432,11 +14432,13 @@ async def _extrait(o: dict) -> list:
 
 
 @app.get("/api/offres")
-async def api_offres(response: Response, chemin: str = "", page: int = 1):
+async def api_offres(response: Response, chemin: str = "", page: int = 1, chez: str = ""):
     """Une page d'offres pour le site. Public. Une adresse inconnue rend `{"inconnu": true}` : le site distingue ainsi « cette page n'existe pas »
-    d'une API qui n'a pas encore cette route (404), car les deux ne se déploient pas en même temps."""
+    d'une API qui n'a pas encore cette route (404), car les deux ne se déploient pas en même temps.
+
+    `chez` : le pays du visiteur, que Cloudflare donne au site. Il range la page, et on ne le garde pas."""
     response.headers["Cache-Control"] = "public, max-age=900"
-    return offres_publiques.page(await _offres_publiques(), chemin[:120], page, datetime.now(timezone.utc).date())
+    return offres_publiques.page(await _offres_publiques(), chemin[:120], page, datetime.now(timezone.utc).date(), offres_publiques.chez(chez))
 
 
 @app.get("/api/offres/plan")

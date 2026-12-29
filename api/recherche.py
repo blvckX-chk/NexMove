@@ -993,6 +993,9 @@ def consigne(dem: Demande, sources: list, jour: date) -> tuple:
     if dem.veut_local and dem.local:
         criteres += (f"IMPORTANT : inclus AUSSI des opportunités LOCALES, dans ce pays : {dem.local} (emplois, formations, "
                      f"bourses locales), pas seulement à l'étranger.\n{_local_sources_txt(dem.local)}")
+    if any(s.get("_palier") == pertinence.CHEZ_SOI for s in sources):
+        criteres += (f"OÙ : la personne vit ici : {dem.local}, et n'a visé aucun autre pays. Prends d'abord les postes de ce pays qui vont à son "
+                     "profil, puis ceux des pays voisins, puis le reste.\n")
     if dem.exclus:
         criteres += (f"⛔ PAYS À EXCLURE : {', '.join(sorted(dem.exclus))}. Ne sélectionne AUCUNE opportunité située dans "
                      "ces pays, même si elle apparaît dans les résultats.\n")
@@ -1038,6 +1041,8 @@ def _offre(source: dict, dem: Demande, **choix) -> dict:
         o["_a_verifier"] = source["_a_verifier"]
     if source.get("pays"):
         o["pays"] = so.nom_pays(source["pays"])
+    if "_palier" in source:
+        o["_palier"] = source["_palier"]
     verdict, raisons = _conditions(source, dem)
     if raisons and verdict != "❌":
         o["_condition"] = f"{verdict if verdict != '❔' else 'ℹ️'} {raisons[0]}"
@@ -1078,6 +1083,17 @@ def choisir_sans_ia(sources: list, dem: Demande, combien: int = 4) -> list:
     offres = [_offre(s, dem, _sans_note=True) for s in sorted(sources, key=lambda s: not s.get("_feed"))
               if not _est_page_de_liste(s.get("title"), s.get("url")) and _convient(s) and (dem.genre or _du_type_voulu(dem, s.get("type")))]
     return sorted(departager(offres), key=lambda o: bool(dem.genre and o["_hors_sujet"]))[:combien]
+
+
+def chez_soi_dabord(offres: list, sources: list, dem: Demande) -> list:
+    """Les postes de son pays devant, quand elle n'en vise aucun autre. Le modèle le sait par la consigne ; c'est ici que c'est garanti.
+
+    S'il n'en a retenu aucun alors qu'il y en avait, le mieux classé entre en tête, sans note : le modèle ne l'a pas jugé."""
+    ici = pertinence.CHEZ_SOI
+    if offres and not any(o.get("_palier") == ici for o in offres):
+        oubliee = next((o for o in choisir_sans_ia([s for s in sources if s.get("_palier") == ici], dem, 1) if not o["_hors_sujet"]), None)
+        offres = [oubliee, *offres] if oubliee else offres
+    return sorted(offres, key=lambda o: o.get("_palier") != ici)
 
 
 def _du_type_voulu(dem: Demande, genre) -> bool:
@@ -1185,6 +1201,18 @@ def signaler_les_alertes(offres: list, alertes: list) -> list:
     return sorted(offres, key=lambda o: not o.get("_alerte"))
 
 
+def _rien_chez_soi(dem: Demande, offres: list) -> str:
+    """« Rien au Togo aujourd'hui, voici plus loin. » Elle le verrait de toute façon : autant le lui dire, avec la suite.
+
+    Muet dès qu'une offre vient du web : on n'a pas lu son pays, et elle est peut-être d'ici."""
+    ici = dem.candidat["residence"]
+    postes = [o for o in offres if "_palier" in o and o["type"] in ("emploi", "stage", "ong")]
+    if not ici or not postes or len(postes) < len(offres) or any(o.get("pays") == so.nom_pays(ici) for o in postes):
+        return ""
+    return (f"📍 _Je n'ai rien d'ouvert {so.dans_pays(ici)} sur ce sujet aujourd'hui : ces postes sont ailleurs. Je relis mes sources chaque "
+            "matin._\n\n")
+
+
 def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "") -> tuple:
     """(message, rien_sur_le_sujet). `lien(url, tel_quel)` écrit un lien pour le canal.
 
@@ -1219,7 +1247,10 @@ def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "")
         msg += (f"Je n'ai rien trouvé de pertinent{f' pour « {sujet} »' if sujet else ''} pour le moment, et je ne t'invente rien. "
                 "Écris-moi le métier et le pays autrement, ou réessaie demain : je relis mes sources chaque jour.\n\n")
     # La porte de l'État du pays demandé vaut même quand on ne la lit pas : c'est là qu'on vérifie une annonce.
-    portes = [p for i in (dem.vises[:2] or ([] if offres else [dem.candidat["residence"]]))
+    ailleurs = _rien_chez_soi(dem, offres) if etat != "portails" else ""
+    if ailleurs:
+        msg += ailleurs
+    portes = [p for i in (dem.vises[:2] or ([] if offres and not ailleurs else [dem.candidat["residence"]]))
               for p in so.portails(i, dem.besoin)[:1]]
     if etat != "portails" and portes:
         msg += "🏛️ *Portail officiel :*\n" + "\n".join(f"   {_md_clean(p['titre'])} · {lien(p['url'], True)}" for p in portes) + "\n\n"

@@ -5,6 +5,7 @@ plus rien, et rien ne le disait : les offres d'un pays disparaissent sans bruit.
 """
 import asyncio
 import pathlib
+import sqlite3
 import sys
 import time
 from collections import Counter
@@ -136,3 +137,50 @@ def test_la_collecte_range_et_note_chaque_source(base, monkeypatch):
     monkeypatch.setattr(main.catalogue, "_SOURCE_META", {"https://a.test/": {"url": "https://a.test/", "sauf": "^Publi"}})
     assert asyncio.run(main.ingest_feeds()) == 1 and [o["titre"] for o in rangees] == ["Bourse Eiffel"]
     assert {u: v["n"] for u, v in base.get("_sources")["catalogue"].items()} == {"https://a.test/": 2, "https://b.test/": 0}
+
+
+def test_une_source_hebdomadaire_garde_son_etat_et_ne_passe_pas_pour_muette(base):
+    sv.noter_sources("catalogue", {"a": 3, "hebdo": 0})
+    vues = base.get("_sources")
+    vues["catalogue"]["hebdo"] |= {"muette": _il_y_a(5), "lue": _il_y_a(5)}
+    base.set("_sources", vues, ttl=9999)
+    sv.noter_sources("catalogue", {"a": 3}, ["a", "hebdo"])
+    assert "hebdo" in base.get("_sources")["catalogue"] and sv.sources_muettes() == []
+    sv.noter_sources("catalogue", {"a": 3, "hebdo": 0}, ["a", "hebdo"])
+    assert sv.sources_muettes() == [("hebdo", 5)], "relue, et toujours vide"
+    sv.noter_sources("catalogue", {"a": 3}, ["a"])
+    assert "hebdo" not in base.get("_sources")["catalogue"], "retirée du catalogue, elle sort du suivi"
+
+
+@pytest.mark.parametrize("carte, titre, fin", [
+    ("EXCLUSIF Multiple Niveau BAC+5 Structure Essai recrute 14 agents 05 janv. 2027 0 Voir plus", "Structure Essai recrute 14 agents", "2027-01-05"),
+    ("Structure Essai recrute : Comptable, Cotonou (avant le 7 janvier 2027)", "Structure Essai recrute : Comptable, Cotonou", "2027-01-07"),
+    ("Structure Essai recrute 20 caissiers (H/F), avant le 1er février 2027", "Structure Essai recrute 20 caissiers (H/F)", "2027-02-01"),
+    ("Structure Essai recrute un agent Non spécifié 0 Voir plus", "Structure Essai recrute un agent", ""),
+    ("International Trade Officer", "International Trade Officer", ""), ("Bilan 2026", "Bilan 2026", "")])
+def test_le_titre_dune_carte_perd_ses_etiquettes_et_rend_sa_date(carte, titre, fin):
+    assert collecte.titre_de_carte(carte) == (titre, fin)
+
+
+def test_les_sources_se_partagent_la_semaine():
+    par_jour = [{s["url"] for s in main.catalogue.du_jour(j)} for j in range(7)]
+    assert set().union(*par_jour) == set(main.catalogue.SOURCE_FEEDS), "aucune source n'est oubliée"
+    assert all(any("/pays/bj/" in u for u in jour) for jour in par_jour), "le Bénin, chaque matin"
+
+
+def test_un_flux_ne_garde_que_ses_annonces(monkeypatch):
+    async def _flux(u):
+        return [{"titre": t, "url": f"https://vueradar.org/{t}/x/"} for t in ("offres", "entreprise", "opportunite")]
+    monkeypatch.setattr(collecte, "fetch_rss", _flux)
+    lues = asyncio.run(collecte.lire_source({"url": "https://vueradar.org/pays/bj/feed/", "motif": r"/offres/"}))
+    assert [o["titre"] for o in lues] == ["offres"] and len(asyncio.run(collecte.lire_source({"url": "https://a.test/feed/"}))) == 3
+
+
+def test_un_titre_mieux_nettoye_corrige_lancien_jamais_linverse(tmp_path):
+    """Les cartes déjà en base gardaient « EXCLUSIF … 0 Voir plus » pour toujours : une annonce connue ne voyait plus son titre changer."""
+    st = db.OppStore(str(tmp_path / "t.db"))
+    propre, sale = "Structure Essai recrute 14 agents", "EXCLUSIF Structure Essai recrute 14 agents 0 Voir plus"
+    for titre in (sale, propre, sale):
+        st.add_source({"titre": titre, "url": "https://x.test/1", "type": "emploi"})
+    with sqlite3.connect(tmp_path / "t.db") as con:
+        assert con.execute("SELECT titre FROM sources_offres").fetchall() == [(propre,)]

@@ -12,6 +12,9 @@ const API = "https://api-nexmove.blvckunlimited.space/api/offres";
 const SITE = "https://nexmove.blvckunlimited.space";
 const GARDER_S = 900;
 
+/** Le pays du visiteur, tel que Cloudflare le donne à chaque requête. Deux lettres, pour ranger la page : on ne l'écrit nulle part. */
+const chezLui = (requete) => (/^[A-Z]{2}$/.test(requete.cf?.country ?? "") ? requete.cf.country.toLowerCase() : "");
+
 // `_headers` ne s'applique qu'aux fichiers : une page fabriquée ici doit porter les mêmes protections.
 const ENTETES = {
   "Content-Type": "text/html; charset=utf-8",
@@ -123,7 +126,7 @@ function pageListe(d) {
     canonique: adresse(d.chemin, d.page), indexer: !d.maigre,
     corps: `<nav class="crumb"><a href="/">Accueil</a> › ${accueil ? "Offres" : `<a href="/offres">Offres</a> › ${e(d.titre)}`}</nav>
 <h1>${e(d.titre)}</h1>
-<p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
+<p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}${d.dabord ? `, en commençant par celles qui sont <strong>${e(d.dabord)}</strong>` : ""}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
 <div class="filtres">${filtre("Que cherches-tu ?", d.filtres?.rubriques)}${filtre("Où ?", d.filtres?.pays, 10)}${filtre("Quel métier ?", d.filtres?.metiers)}</div>
 <ul class="offres">${d.offres.map(carte).join("\n")}</ul>
 ${suite}
@@ -178,6 +181,13 @@ export async function servirOffres(requete, appeler = fetch) {
     if (o.direct && web(o.url)) return new Response(null, { status: 302, headers: { Location: o.url, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin" } });
     return rendre(pageOffre(o));
   }
+  const ici = chezLui(requete);
+  // La page d'accueil lit ses offres ici, et non chez l'API : elle seule ne saurait pas d'où vient le visiteur.
+  if (liste[1] === "liste.json") {
+    const d = await demander(`?${new URLSearchParams({ chemin: (url.searchParams.get("chemin") ?? "").slice(0, 120), page: 1, chez: ici })}`, appeler);
+    return new Response(JSON.stringify(d ?? { inconnu: true }), { status: d ? 200 : 503,
+      headers: { "Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": d ? `private, max-age=${GARDER_S}` : "no-store" } });
+  }
   if (liste[1] === "sitemap.xml") {
     const p = await demander("/plan", appeler);
     if (!p?.chemins) return new Response("", { status: 503, headers: { "Retry-After": "600" } });
@@ -188,12 +198,13 @@ export async function servirOffres(requete, appeler = fetch) {
   const page = Math.max(1, Math.min(999, parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
   let demande;
   try { demande = decodeURIComponent(liste[1] ?? "").toLowerCase(); } catch { return "introuvable"; }
-  const d = await demander(`?${new URLSearchParams({ chemin: demande, page })}`, appeler);
+  const d = await demander(`?${new URLSearchParams({ chemin: demande, page, chez: ici })}`, appeler);
   if (!d) return indisponible();
   if (d.inconnu) return "introuvable";
   // Une seule adresse par page : « /offres/finance/benin » et « /offres/BENIN/ » mènent à « /offres/benin/finance ».
   const juste = adresse(d.chemin, d.page);
   if (url.pathname + (url.searchParams.has("page") ? `?page=${url.searchParams.get("page")}` : "") !== juste)
     return new Response(null, { status: 301, headers: { Location: juste } });
-  return rendre(pageListe(d));
+  // La même adresse ne montre pas la même page à Lomé et à Cotonou : le navigateur du visiteur la garde, aucun relais ne la partage.
+  return rendre(pageListe(d), 200, { "Cache-Control": `private, max-age=${GARDER_S}` });
 }
