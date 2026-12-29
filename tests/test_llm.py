@@ -49,6 +49,7 @@ def test_vision_route_tchavi_dabord_puis_gemini(monkeypatch):
         calls.append("gemini"); return "ANALYSE GEMINI"
     monkeypatch.setattr(llm, "_vision_tchavi", fake_tchavi)
     monkeypatch.setattr(llm, "_vision_gemini", fake_gemini)
+    llm.set_compte("premium")
     # Tchavi répond -> on l'utilise, Gemini pas appelé.
     out = asyncio.run(llm.analyze_image_question(b"x", "image/png", "q"))
     assert out == "ANALYSE TCHAVI" and calls == ["tchavi"]
@@ -60,49 +61,11 @@ def test_vision_route_tchavi_dabord_puis_gemini(monkeypatch):
     out2 = asyncio.run(llm.analyze_image_question(b"x", "image/png", "q"))
     assert out2 == "ANALYSE GEMINI" and calls == ["tchavi", "gemini"]
 
-def test_tchavi_3_niveaux_de_modeles(monkeypatch):
-    # Les 3 tiers Tchavi sont configurables séparément : fast / smart (model) / quality (generate).
-    monkeypatch.setattr(llm, "TCHAVI_MODEL_FAST", "mini-fast")
-    monkeypatch.setattr(llm, "TCHAVI_MODEL", "mid-smart")
-    monkeypatch.setattr(llm, "TCHAVI_GENERATE_MODEL", "big-quality")
-    # Le provider principal : fast -> model_fast, smart -> model (indépendants).
-    tch = {"name": "tchavi", "model": llm.TCHAVI_MODEL, "model_fast": llm.TCHAVI_MODEL_FAST}
-    model_fast = tch.get("model_fast", tch["model"])
-    model_smart = tch["model"]
-    assert model_fast == "mini-fast" and model_smart == "mid-smart"
-    # Et le lead "quality" doit viser le modèle de rédaction, distinct.
-    assert llm.TCHAVI_GENERATE_MODEL == "big-quality"
-
 def test_llm_fallback_status_contient_429():
     # 429 et 5xx transitoires -> bascule vers le fournisseur suivant
     assert 429 in llm._LLM_FALLBACK_STATUS
     for code in (500, 502, 503, 504):
         assert code in llm._LLM_FALLBACK_STATUS
-
-def test_tier_gating_premium_filtre_pour_gratuit(monkeypatch):
-    # Compte gratuit : les fournisseurs PREMIUM (tchavi/openrouter + variantes -gen) sont retirés.
-    assert llm._PREMIUM_PROVIDER_NAMES == {"tchavi", "openrouter", "tchavi-gen", "openrouter-gen"}
-    # Par défaut (admin / appels internes) : premium autorisé.
-    assert llm._premium_allowed() is True
-    # Gratuit : on coupe le premium.
-    llm.set_allow_premium(False)
-    assert llm._premium_allowed() is False
-    # Les noms premium doivent bien exister parmi les providers configurés (sinon le filtre est inutile).
-    noms = {p["name"] for p in llm._LLM_PROVIDERS}
-    assert {"tchavi", "openrouter"}.issubset(noms)
-    # Payant/admin : premium réautorisé.
-    llm.set_allow_premium(True)
-    assert llm._premium_allowed() is True
-
-def test_tier_gating_vision_tchavi_bloquee_pour_gratuit(monkeypatch):
-    import asyncio
-    # Même avec une clé Tchavi, un compte gratuit ne passe PAS par la vision premium (repli Gemini).
-    monkeypatch.setattr(llm, "TCHAVI_API_KEY", "fake-key")
-    monkeypatch.setattr(llm, "TCHAVI_VISION_MODEL", "gpt-4o")
-    llm.set_allow_premium(False)
-    out = asyncio.run(llm._vision_tchavi(b"x", "image/png", "q"))
-    assert out == ""   # bloqué -> chaîne retombe sur Gemini gratuit
-    llm.set_allow_premium(True)  # reset pour les autres tests
 
 def test_embeddings_available_sans_cle():
     # Sans GEMINI_API_KEY, on doit retomber en lexical (False)
@@ -177,7 +140,7 @@ def test_build_consensus_vote_pour_gratuit(monkeypatch):
     import asyncio
     monkeypatch.setattr(llm, "_LLM_PROVIDERS",
                         [{"name": n, "key": "k", "api": "openai", "model": n} for n in ("cerebras", "groq", "gemini")])
-    llm.set_allow_premium(False)
+    llm.set_compte("free")
     async def fake_extract(name, s, u, t, m):
         return {"cerebras": {"identite": {"nom": "Awa"}, "competences": {"techniques": ["python"]}},
                 "groq": {"identite": {"nom": "Awa"}, "competences": {"techniques": ["sql"]}},
@@ -187,13 +150,13 @@ def test_build_consensus_vote_pour_gratuit(monkeypatch):
     assert out["_meta"]["method"] == "vote"
     assert out["identite"]["nom"] == "Awa" and out["_meta"]["confidence"]["identite.nom"] == 1.0
     assert set(out["competences"]["techniques"]) == {"python", "sql"}
-    llm.set_allow_premium(True)
+    llm.set_compte("premium")
 
 def test_build_consensus_panel_juge_pour_payant(monkeypatch):
     import asyncio
     monkeypatch.setattr(llm, "_LLM_PROVIDERS",
                         [{"name": n, "key": "k", "api": "openai", "model": n} for n in ("gemini", "tchavi")])
-    llm.set_allow_premium(True)
+    llm.set_compte("premium")
     async def fake_extract(name, s, u, t, m):
         return {"identite": {"nom": name}}
     async def fake_judge(cands, max_tokens):
@@ -208,7 +171,7 @@ def test_build_consensus_repli_vote_si_juge_echoue(monkeypatch):
     import asyncio
     monkeypatch.setattr(llm, "_LLM_PROVIDERS",
                         [{"name": n, "key": "k", "api": "openai", "model": n} for n in ("gemini", "tchavi")])
-    llm.set_allow_premium(True)
+    llm.set_compte("premium")
     async def fake_extract(name, s, u, t, m):
         return {"identite": {"nom": "Awa"}}
     async def fake_judge(cands, max_tokens):
@@ -217,7 +180,7 @@ def test_build_consensus_repli_vote_si_juge_echoue(monkeypatch):
     monkeypatch.setattr(llm, "_judge_merge_profiles", fake_judge)
     out = asyncio.run(llm.build_profile_consensus("s", "u", source_text="cv"))
     assert out["_meta"]["method"] == "vote(fallback)" and out["identite"]["nom"] == "Awa"
-    llm.set_allow_premium(True)
+    llm.set_compte("premium")
 
 
 # ------------------ Vision : garde-fou sans clé ni Pillow ------------------

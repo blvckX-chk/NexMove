@@ -10,6 +10,8 @@ const liste = (plus = {}) => ({ chemin: "benin", titre: "Offres au Bénin", tota
   filtres: { rubriques: [], pays: [{ chemin: "benin", nom: "Bénin", n: 31, ici: true }], metiers: [] }, ...plus });
 const api = (corps, statut = 200, vu = {}) => async (url) => { vu.url = url; return new Response(JSON.stringify(corps), { status: statut }); };
 const lire = (chemin, appeler, options) => servirOffres(new Request(`https://nexmove.blvckunlimited.space${chemin}`, options), appeler);
+const depuis = (pays, chemin, appeler) =>
+  servirOffres(Object.assign(new Request(`https://nexmove.blvckunlimited.space${chemin}`), { cf: { country: pays } }), appeler);
 
 test("une adresse qui n'est pas une offre ne regarde pas l'API", async () => {
   for (const c of ["/", "/ailleurs", "/offresx", "/o/", "/o/../admin", "/o/a.b"]) assert.equal(await lire(c, () => assert.fail(c)), null, c);
@@ -18,7 +20,7 @@ test("une adresse qui n'est pas une offre ne regarde pas l'API", async () => {
 test("une liste s'affiche, se référence et pagine", async () => {
   const vu = {}, r = await lire("/offres/benin", api(liste(), 200, vu)), t = await r.text();
   assert.equal(r.status, 200);
-  assert.match(vu.url, /\/api\/offres\?chemin=benin&page=1$/);
+  assert.match(vu.url, /\/api\/offres\?chemin=benin&page=1&chez=$/);
   assert.match(t, /<link rel="canonical" href="https:\/\/nexmove\.blvckunlimited\.space\/offres\/benin">/);
   assert.match(t, /content="index,follow/);
   assert.match(t, /href="\/o\/a1b2c3d4e5f6"/);
@@ -101,4 +103,24 @@ test("le plan du site", async () => {
 
 test("on ne fait que lire", async () => {
   assert.equal((await lire("/offres", api(liste()), { method: "POST" })).status, 405);
+});
+
+test("le pays du visiteur range la page, et aucun relais ne la partage", async () => {
+  const vu = {}, r = await depuis("TG", "/offres", api(liste({ chemin: "", dabord: "au Togo" }), 200, vu));
+  assert.match(vu.url, /&chez=tg$/);
+  assert.match(await r.text(), /en commençant par celles qui sont <strong>au Togo<\/strong>/);
+  assert.match(r.headers.get("Cache-Control"), /^private/);
+  for (const faux of [undefined, "T1", "<b>", "TOGO"]) {
+    await depuis(faux, "/offres", api(liste({ chemin: "" }), 200, vu));
+    assert.match(vu.url, /&chez=$/, String(faux));
+  }
+});
+
+test("l'accueil lit ses offres par le site, qui sait d'où vient le visiteur", async () => {
+  const vu = {}, r = await depuis("SN", "/offres/liste.json?chemin=bourses", api(liste(), 200, vu));
+  assert.match(vu.url, /chemin=bourses&page=1&chez=sn$/);
+  assert.equal((await r.json()).total, 31);
+  assert.match(r.headers.get("Cache-Control"), /^private/);
+  const muette = await depuis("SN", "/offres/liste.json", api({}, 500));
+  assert.deepEqual([muette.status, muette.headers.get("Cache-Control")], [503, "no-store"]);
 });

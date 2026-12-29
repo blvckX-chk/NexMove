@@ -446,6 +446,11 @@ async def wa_menu(to, title: str, options: list) -> bool:
     return await wa_send({"messaging_product": "whatsapp", **_wa_vers(to), "type": "interactive", "interactive": inter})
 
 
+async def wa_modele(to, modele: dict) -> bool:
+    """Un message approuvé d'avance par Meta, le seul qui passe après 24 h de silence. Il est facturé."""
+    return await wa_send({"messaging_product": "whatsapp", **_wa_vers(to), "type": "template", "template": modele})
+
+
 async def wa_document(to, filename, data, caption: str = "") -> bool:
     if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
         return False

@@ -192,6 +192,7 @@ _NOMMENT_UN_CANAL = {
     "_extract_incoming": "porte d'entrée", "_route_incoming": "porte d'entrée", "_download_doc": "porte d'entrée",
     # Ce qui vient de Meta, pas de nous.
     "_fenetre_ouverte": "vingt-quatre heures pour écrire", "_pourquoi_hors_fenetre": "explique cette fenêtre", "_peut_ecrire_pour_les_actualites": "passe avant qu'elle ferme",
+    "_relancer": "le message approuvé que Meta exige après vingt-quatre heures : les autres canaux n'en ont pas",
     "relances": "part après trois jours de silence : Meta refuse sans modèle payant", "rappel_testeurs": "part après quatre jours de silence : même raison",
     "_is_admin": "sans la clé de Meta, un message WhatsApp n'est pas signé : pas d'administrateur", "_refus_admin": "explique ce refus",
     # Ce qu'un canal sait et pas un autre.

@@ -2,6 +2,78 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.10 — Relancer sur WhatsApp, vérifier le serveur, comparer les modèles
+
+Demandé par le Propriétaire le 29/12/2026 : « Applique tout le reste. » **Déployer l'API après la fusion.**
+
+- **Une relance WhatsApp après 24 h de silence** (`api/relance.py`). Meta n'accepte alors qu'un message approuvé d'avance, et le facture 0,0225 $. Le bot dit
+  combien d'offres attendent ; un bouton les remet, l'autre arrête ces messages. Il n'écrit qu'à une personne qui a accepté nos actualités, une fois par semaine
+  au plus et trois fois de suite, avec un maximum de 100 par mois. **Éteinte** tant que `WHATSAPP_MODELE` est vide : le texte à faire approuver et les
+  étapes sont dans [GUIDE-WHATSAPP.md](GUIDE-WHATSAPP.md).
+- **`scripts/verifier-serveur.sh`** dit en une commande ce que le dépôt ne voit pas : tâches planifiées, sauvegardes, réglages, conteneur, disque. Il ne change
+  rien et n'affiche aucune clé.
+- **`scripts/banc-essai.py`** fait faire le même travail à chaque modèle, sur trois CV inventés, et le code compte les faits retrouvés et les faits ajoutés.
+  C'est ce qui manquait pour choisir un modèle payant sur mesure et non sur sa réputation.
+- **La page des offres ne montre plus un seul employeur.** Un groupe hôtelier prenait cinq des six premières places du Bénin : chaque employeur passe maintenant une
+  fois avant que le premier revienne.
+
+**Pas mesuré** : l'envoi réel du modèle WhatsApp (il n'est pas encore approuvé) et le banc d'essai sur de vrais modèles (aucune clé dans l'atelier).
+
+## v4.99.9 — L'IA payante là où elle améliore, avec un plafond
+
+Demandé par le Propriétaire le 29/12/2026 : « Met en priorité les IA payantes sur les options que ça va améliorer, en fonction des types de compte. »
+**Déployer l'API après la fusion.**
+
+- **Une seule table dit qui a droit à quoi** (`api/depense.py`). Le modèle fort écrit les CV et les lettres des abonnés. Le modèle courant leur répond dans la
+  conversation, choisit les offres et lit les photos. Comprendre une commande reste gratuit pour tous.
+- **Un plafond par jour** (`IA_BUDGET_JOUR_FCFA`, 500 F CFA). Au plafond, le bot continue avec les modèles gratuits et l'administrateur est prévenu une fois.
+  `/ia` montre la dépense du jour. Il n'y avait aucune limite avant.
+- **GPT-4o et GPT-4o mini s'arrêtent le 14 janvier 2027** (pages des deux modèles chez Tchavi). C'étaient nos réglages d'exemple. S'ils sont encore dans le
+  `.env`, le bot met Claude Haiku 5.5 et Claude Sonnet 5.6 à la place, et `/ia` dit quelle ligne corriger.
+- **Le profil d'un abonné se lit enfin avec un modèle payant.** Le panel prenait les trois premiers modèles de la liste, qui sont tous gratuits.
+- La rédaction de secours passe par le meilleur modèle gratuit. Elle commençait par Cerebras, qui refuse depuis le 23 décembre.
+- **Gratuits et testeurs restent sur les modèles gratuits pour l'instant.** La politique de confidentialité promet que la passerelle payante ne sert qu'aux comptes
+  payants. Le code les ouvrira le jour où la page le dira (`POUR_TOUS`), et un test empêche l'un sans l'autre. Les testeurs, eux, y avaient accès : c'était
+  contraire à la page.
+
+**Pas mesuré** : la qualité et le délai de ces modèles sur de vrais CV, faute de clé dans l'atelier. Le coût est calculé avec les prix publics du 29/12/2026 :
+environ 1 à 2 F CFA pour un CV avec le modèle courant, 20 à 30 F avec le modèle fort. Le plafond peut être dépassé du prix d'une réponse ou deux.
+
+## v4.99.8 — Le pays de la personne d'abord, et chaque pays trouve son compte
+
+Demandé par le Propriétaire le 29/12/2026 : « sans prioriser les résultats pour les gens du Bénin, pourtant c'est par là qu'on a commencé […] fais en sorte que
+chaque pays trouve son compte ». **Déployer l'API après la fusion.** Le site marche avec l'ancienne API en attendant, sans le tri par pays.
+
+Rien n'avait régressé : les mêmes 72 recherches rendent la même chose en v4.99 et en v4.99.7. Mais le pays n'était qu'un bonus dans la note, donc un poste au loin
+mieux tourné passait devant : « du travail dans le commerce », de Cotonou, rendait d'abord un poste au Mexique.
+
+- **Le pays de la personne passe avant la note** (`api/pertinence.py`, `palier`) : chez elle, puis ce qui n'a pas de lieu (bourses, programmes), puis les pays
+  voisins, puis le reste. La règle vaut pour tous les canaux et pour les offres du matin. Viser un pays, ou demander du télétravail, la lève.
+- **Elle tient jusqu'à la réponse.** La proximité du sens et le choix du modèle refaisaient l'ordre après le classement.
+- **Quand il n'y a rien dans son pays, le bot le dit** et donne le portail officiel de l'emploi. Il se tait si une offre vient du web : on n'a pas lu son pays.
+- **« Commerce », « santé », « BTP », « transport » trouvent les postes de ces domaines** : « commerciaux en boutique » ne répondait pas à « commerce ».
+- **Une source de plus, VueRadar** : le Bénin chaque matin, et 35 pays que nos sources servaient mal, un jour par semaine chacun. Jamais plus de six pages
+  par jour au même site. Conditions et robots.txt lus le 29/12/2026.
+- **Les annonces d'emploisbenin.bj retrouvent un titre lisible et leur date limite.** « EXCLUSIF Multiple Santé … 05 janv. 2027 0 Voir plus » restait tel quel, et
+  une annonce close la veille restait servie. Celles déjà en base se corrigent à la collecte suivante.
+- **Le site range ses offres selon le pays du visiteur**, sur l'accueil et sur `/offres`. Cloudflare donne ce pays à chaque requête ; il sert à ranger la page et
+  n'est pas gardé. Hors d'Afrique, le Bénin reste devant.
+- BSM Groupe interdit la reprise automatique : écrit dans `REFUSES`, donc un lien au plus, jamais de copie.
+
+**Mesuré** sur le stock du 29/12, six recherches par pays, offres du pays parmi les dix premières de chaque recherche (sur 60) :
+
+| Pays | Avant | Après | | Pays | Avant | Après |
+|---|---|---|---|---|---|---|
+| Bénin | 4 | 12 | | Côte d'Ivoire | 11 | 25 |
+| Togo | 0 | 7 | | RD Congo | 7 | 17 |
+| Sénégal | 6 | 20 | | Madagascar | 6 | 15 |
+| Mali | 1 | 9 | | Nigéria | 6 | 23 |
+| Gabon | 6 | 13 | | Cameroun | 5 | 8 |
+| Burkina Faso | 0 | 2 | | Niger | 0 | 0 |
+
+**Reste maigre** : le Niger (trois offres ouvertes en tout), le Burkina (six) et Sao Tomé (aucune). Le tri n'y peut rien, il y manque des sources. Le gain de
+VueRadar arrive en une semaine, cinq pays par jour.
+
 ## v4.99.7 — Un CV relu avec huit regards
 
 Demandé par le Propriétaire le 29/12/2026 à partir d'une capture sur les relectures de CV par plusieurs « lecteurs » : « la proposition de correction et les

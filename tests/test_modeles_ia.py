@@ -159,8 +159,10 @@ def test_la_reflexion_ne_mange_plus_la_reponse(reseau):
     assert long["max_tokens"] >= 1900 and "reasoning_effort" not in long
 
 
-def test_un_modele_sans_reflexion_garde_sa_longueur(reseau):
+def test_un_modele_sans_reflexion_garde_sa_longueur(reseau, monkeypatch):
     h = reseau(lambda u, j: _oai("ok"), "tchavi")
+    monkeypatch.setattr(llm, "_LLM_PROVIDERS", [{**p, "model": "essai/sans-reflexion"} for p in llm._LLM_PROVIDERS])
+    llm.set_compte("premium")
     _demander(max_tokens=60)
     assert h.vus[0][2]["max_tokens"] == 60 and "reasoning_effort" not in h.vus[0][2]
 

@@ -209,6 +209,17 @@ _MASQUES = (("securite", _AUTRE_SECURITE), ("developer*", _AUTRE_DEV), ("gestion
             ("tailor*", _SUR_MESURE))
 
 
+# Un domaine dit d'un mot, dont les postes portent d'autres noms : « du travail dans le commerce » ne trouvait pas « recrute des
+# commerciaux en boutique », à Cotonou, et rendait « International Trade » au Mexique (29/12/2026). L'inverse n'est pas vrai : un
+# infirmier ne cherche pas un poste de médecin, d'où cette table à part du lexique.
+_POSTES_DU_DOMAINE = {
+    "sante": ("infirmier*", "infirmiere*", "medecin*", "sage-femme*", "sages-femmes", "aide-soignant*", "pharmacien*", "laborantin*", "medica*"),
+    "commerce": ("commercial*", "commerciaux", "vendeu*", "vente*", "caissier*"),
+    "btp": ("macon*", "electricien*", "plombier*", "carreleur*", "ferrailleur*", "coffreur*", "topograph*", "chef* de chantier"),
+    "transport": ("chauffeur*", "livreur*", "conducteur* poids lourd*", "driver*"),
+}
+
+
 class Terme:
     """Un mot-clé de la personne, prêt à être cherché dans des milliers d'offres."""
     __slots__ = ("mot", "exact", "voisin", "partiel", "large", "noms", "masque")
@@ -222,6 +233,7 @@ class Terme:
         for i in entiers or [i for i, r in enumerate(_RECO) if (m := r.search(self.mot)) and m.group(0) not in _GENERIQUES][:2]:
             exacts += _GROUPES[i][0]
             larges += _GROUPES[i][1]
+        exacts += _POSTES_DU_DOMAINE.get(self.mot, ())
         # « sécurité sociale » et « Cyber Security Officer » étaient proposées à un gardien.
         self.masque = next((m for cle, m in _MASQUES
                             if cle in exacts and not m.search(self.mot)), None)
@@ -407,6 +419,23 @@ def pas_une_offre(titre: str, url: str = "") -> bool:
     return bool(_ONGLETS.search(str(url or "").lower()) or _PAS_UNE_OFFRE.search(plie(titre)))
 
 
+# Où est le poste, pour qui n'a visé aucun pays. Un simple bonus ne suffisait pas : « du travail dans le commerce », demandé de Cotonou,
+# donnait d'abord un poste au Mexique, parce que son titre disait mieux « commerce » (29/12/2026).
+CHEZ_SOI, SANS_LIEU, A_COTE, LOIN = 0, 1, 2, 3
+
+
+def palier(o: dict, chez_lui: set, large: bool = False) -> int:
+    """`CHEZ_SOI` à `LOIN`. `large` : le poste est du domaine, pas du métier exact ; chez soi, il passe encore avant le métier exact au loin."""
+    if not chez_lui or o.get("type") not in _POSTES:
+        return SANS_LIEU                      # un programme se choisit pour ce qu'il offre : presque tous sont ailleurs
+    lieu = o.get("pays") or ("bj" if o.get("scope") == "local" else "")
+    if not lieu and str(o.get("resume") or "").startswith(so.REGION_GOLFE):
+        return CHEZ_SOI if chez_lui & so.GOLFE else LOIN
+    if lieu in chez_lui:
+        return SANS_LIEU if large else CHEZ_SOI
+    return A_COTE if lieu and lieu in so.proches(chez_lui) else LOIN
+
+
 def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = None,
            vises=(), candidat: dict | None = None, langues=None, garde=None,
            refuses: list | None = None, a_distance: bool = False, atouts=(),
@@ -430,6 +459,7 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
     ts, plus = termes(mots), termes(atouts)
     vises, candidat = set(vises or ()), candidat or {}
     chez_lui = {x for x in (candidat.get("residence") or candidat.get("iso"),) if x}
+    ici = set() if vises or a_distance else chez_lui      # qui vise un pays, ou travaille à distance, n'attend pas son voisinage d'abord
     # Un seul motif pour écarter d'un coup les neuf offres sur dix qui ne parlent pas du sujet.
     noms = {n for t in ts for n in t.noms}
     crible = _motif(sorted(noms)) if noms else None
@@ -518,12 +548,17 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
                 max(f) >= 0.45 and lieu and lieu in (vises or chez_lui) and _TITRE_MUET.search(plie(o.get("titre")))):
             continue
         en_plus = metier_dabord and bool(ts) and bool(ouvert) and not du_domaine and max(f, default=0) <= _LARGE
-        scores.append((large or en_plus, -base, rang, o))
-    scores.sort(key=lambda x: x[:3])
-    out, par_hote, vus = [], {}, set()
-    for large, _, _, o in scores:
-        if large and len(out) >= _COMPLEMENT:
+        ou = palier(o, ici, large)
+        # Du domaine, mais chez soi : avant le métier exact ailleurs. Du domaine et ailleurs : en complément seulement.
+        en_reserve = en_plus or (large and not (ici and ou == SANS_LIEU and o.get("type") in _POSTES))
+        scores.append((en_reserve, ou, -base, rang, o, large))
+    scores.sort(key=lambda x: x[:4])
+    out, par_hote, vus, du_domaine_ici = [], {}, set(), 0
+    for en_reserve, ou, _, _, o, large in scores:
+        if en_reserve and len(out) >= _COMPLEMENT:
             break
+        if large and not en_reserve and du_domaine_ici >= _COMPLEMENT:
+            continue
         cle = (plie(o.get("titre")), o.get("pays") or "")
         if cle in vus:                        # le même poste publié deux fois, deux numéros
             continue
@@ -540,7 +575,8 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
                 refuses.append((o, "filtre de l'appelant"))
             continue
         par_hote[hote] = par_hote.get(hote, 0) + 1
-        out.append(o)
+        du_domaine_ici += large and not en_reserve
+        out.append({**o, "_palier": ou} if ici else o)
         if len(out) >= limite:
             break
     return out

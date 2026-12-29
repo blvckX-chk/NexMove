@@ -22,7 +22,7 @@ import fiches
 import pannes
 import routage as rt
 import sources_officielles as so
-from dates import _echeance_de_loffre, _echeance_du_corps
+from dates import _echeance_de_loffre, _echeance_du_corps, _lit_dates_limite
 from http_client import http
 
 logger = logging.getLogger("forge-nex")
@@ -507,7 +507,7 @@ async def lire_source(s: dict) -> list:
     """
     url, kind = s["url"], s.get("kind") or "rss"
     if kind == "rss":
-        return await fetch_rss(url)
+        return [o for o in await fetch_rss(url) if not s.get("motif") or re.search(s["motif"], o["url"])]
     if kind == "html":
         # Les options ne sont passées que si elles servent.
         return await fetch_html_listing(url, s["motif"], **{k: s[k] for k in ("requete", "garde_requete", "titre_adresse", "ailleurs")
@@ -589,7 +589,34 @@ def _pays_ecrit_ailleurs(it: dict, meta: dict) -> str:
     return "" if _RE_ROSTER.search(str(it.get("titre") or "")) else str(meta.get("pays_defaut") or "")
 
 
+# La carte d'un site tient souvent en une ligne, tout collé : « EXCLUSIF Niveau BAC+5 Énergie / Mines CEDEAO (WAPP) recrute un Consultant
+# 19 janv. 2027 0 Voir plus ». La date limite y est écrite, et personne ne la lisait : une annonce close la veille restait servie.
+_FIN_DE_CARTE = re.compile(r"\s+(?:(\d{1,2}\s+[^\W\d]{3,9}\.?\s+20\d\d)|Non spécifié)?\s*\d*\s*Voir plus\s*$", re.I)
+_AVANT_LE = re.compile(r"\s*[,(]\s*avant le ((?:1er|\d{1,2})\s+[^\W\d]{3,9}\.?\s+20\d\d)\s*\)?\s*$", re.I)
+_ETIQUETTES_DE_CARTE = re.compile(r"^(?:(?:EXCLUSIF|International|Multiple|Non Précisé|DOCTORAT|Niveau (?:BAC(?:\s?\+\s?\d)?|BEPC|CEP|CAP))\s+)+(?=\S.*\brecrut)", re.I)
+
+
+# Emplois Bénin met le secteur devant l'employeur : « Santé CHUD-O recrute 14 agents ». Il aide à trouver l'annonce, pas à lire son titre.
+_SECTEUR_DE_CARTE = re.compile(r"^(Autres Arts / Culture / Média|[ÉE]ducation / Formation|[ÉE]nergie / Mines|Agriculture / Agroalimentaire|"
+                               r"Banque / Assurance|Finance / Comptabilité|Gestion de projet|Entrepreneuriat|Informatique|[ée]lectromécanique|Santé)\s+(?=\S.*\brecrut)", re.I)
+
+
+def titre_de_carte(titre: str) -> tuple:
+    """(titre sans étiquettes ni date, date limite en ISO ou "")."""
+    t = re.sub(r"\s+", " ", str(titre or "")).strip()
+    for motif in (_FIN_DE_CARTE, _AVANT_LE):
+        if m := motif.search(t):
+            lues = _lit_dates_limite(m.group(1)) if m.group(1) else []
+            return _ETIQUETTES_DE_CARTE.sub("", t[:m.start()]).strip(), lues[0].isoformat() if lues else ""
+    return t, ""
+
+
 def _enrichit(it: dict, meta: dict) -> dict:
+    it["titre"], fin = titre_de_carte(it.get("titre"))
+    if fin and not it.get("deadline_iso"):
+        it["deadline_iso"] = fin
+    if "emploisbenin.bj" in str(it.get("url")) and (m := _SECTEUR_DE_CARTE.match(_ETIQUETTES_DE_CARTE.sub("", it["titre"]))):
+        it["titre"], it["resume"] = m.string[m.end():], f"Secteur : {m.group(1)}. {it.get('resume') or ''}".strip()
     it.setdefault("type", meta.get("type", "bourse"))
     it.setdefault("scope", meta.get("scope", "both"))
     for k in _FAITS_DE_SOURCE:

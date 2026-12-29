@@ -81,7 +81,7 @@ def test_whatsapp_passe_avant_telegram():
 
 def test_les_offres_de_l_accueil_sont_vraies():
     """Elles viennent de l'API, entrent par textContent, et leur absence ne montre rien d'inventé."""
-    assert "Données d'exemple" not in ACCUEIL and ACCUEIL.count("lire('offres?chemin='") == 2, "au chargement et au choix d'une catégorie"
+    assert "Données d'exemple" not in ACCUEIL and ACCUEIL.count("lire(offres") == 2, "au chargement et au choix d'une catégorie"
     script = ACCUEIL.split("/* Les offres du jour et les avis")[1]
     assert set(re.findall(r"innerHTML = (\w+)", script)) == {"repli"}, "seul le texte de cette page peut revenir en HTML"
     assert "/^https?:\\/\\//.test(o.url" in script

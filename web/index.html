@@ -520,9 +520,9 @@
 /* Les offres du jour et les avis acceptés par leurs auteurs viennent du bot : écrits ici, ils finiraient par ne plus être vrais.
    Sans réponse, la page garde ce qu'elle affiche. Rien de ce qui vient de l'API n'entre en HTML : textContent, toujours. */
 (function(){
-  var api = 'https://api-nexmove.blvckunlimited.space/api/', MONTRE = 6;
-  function lire(chemin, suite, sinon){
-    fetch(api + chemin, {mode:'cors'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d && !d.inconnu) suite(d); else sinon(); }).catch(sinon);
+  var api = 'https://api-nexmove.blvckunlimited.space/api/', offres = '/offres/liste.json?chemin=', MONTRE = 6;     // le site range les offres selon le pays du visiteur
+  function lire(adresse, suite, sinon){
+    fetch(adresse, {mode:'cors'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d && !d.inconnu) suite(d); else sinon(); }).catch(sinon);
   }
   function mettre(nom, texte, classe){ var x = document.createElement(nom); x.textContent = texte; if(classe) x.className = classe; return x; }
 
@@ -550,7 +550,7 @@
   function choisir(chemin, bouton){
     var moi = ++tour;
     jour.classList.add('charge');
-    lire('offres?chemin=' + encodeURIComponent(chemin), function(d){
+    lire(offres + encodeURIComponent(chemin), function(d){
       if(moi !== tour) return;                       // un autre choix a été fait entre-temps
       tri.querySelectorAll('button').forEach(function(b){ b.setAttribute('aria-pressed', b === bouton ? 'true' : 'false'); });
       montrer(d);
@@ -559,7 +559,7 @@
 
   for(var i = 0; i < MONTRE; i++) jour.append(mettre('li', '', 'attend'));
   jour.firstElementChild.hidden = true;
-  lire('offres?chemin=', function(d){
+  lire(offres, function(d){
     if(!d.offres || !d.offres.length){ jour.innerHTML = repli; return; }
     var choix = [{chemin:'', nom:'Toutes'}].concat((d.filtres.pays || []).slice(0, 1), (d.filtres.rubriques || []).slice(0, 4));
     choix.forEach(function(c, n){
@@ -571,7 +571,7 @@
     montrer(d);
   }, function(){ jour.innerHTML = repli; toutes.hidden = true; });
 
-  lire('temoignages', function(d){
+  lire(api + 'temoignages', function(d){
     var liste = document.getElementById('avisListe');
     (d.avis || []).forEach(function(a){
       var f = document.createElement('div'), de = mettre('p', '', 'de');

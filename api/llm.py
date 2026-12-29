@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
+import depense
 import fond
 import forme
 import garde
@@ -55,34 +56,33 @@ OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 # la clé n'est pas fournie. Vérifie l'URL exacte dans ton tableau de bord Tchavi (section Clés API / doc).
 TCHAVI_API_KEY  = os.getenv("TCHAVI_API_KEY", "")
 TCHAVI_BASE_URL = os.getenv("TCHAVI_BASE_URL", "https://tchavi.com/api/v1").rstrip("/")
-# 3 NIVEAUX de modèles Tchavi (le bon modèle pour la bonne tâche — pas tout sur le mini) :
-#  - FAST    : routage/conversation (gros volume) -> petit modèle rapide & bon marché
-#  - SMART   : raisonnement, sélection d'offres, anti-invention -> modèle intermédiaire
-#  - QUALITY : rédaction CV/lettre/projet (le LIVRABLE montré) -> le modèle le PLUS costaud
-# Par défaut, SMART retombe sur le mini et QUALITY/FAST retombent sur SMART : configure-les dans .env
-# pour mettre un modèle fort sur la rédaction sans payer le premium sur le routage.
-TCHAVI_MODEL          = os.getenv("TCHAVI_MODEL", "gpt-4o-mini")              # tier smart (raisonnement)
-TCHAVI_MODEL_FAST     = os.getenv("TCHAVI_MODEL_FAST", TCHAVI_MODEL)          # tier fast (conversation)
-TCHAVI_GENERATE_MODEL = os.getenv("TCHAVI_GENERATE_MODEL", TCHAVI_MODEL)      # tier quality (rédaction)
-# Modèle VISION via Tchavi (lecture d'images/captures). DOIT supporter la vision (gpt-4o, claude, gemini…).
-# Défaut = le modèle quality. Repli automatique sur Gemini si vide/échec -> jamais de panne.
-TCHAVI_VISION_MODEL   = os.getenv("TCHAVI_VISION_MODEL", TCHAVI_GENERATE_MODEL)
+# Ce que chacun peut faire faire à ces modèles, et jusqu'à quelle dépense : api/depense.py.
+def _tchavi(variable: str, defaut: str) -> str:
+    """OpenAI retire GPT-4o et GPT-4o mini le 14/01/2027, et Tchavi refusera alors chaque appel (page des deux modèles, 29/12/2026)."""
+    nom = os.getenv(variable, "").strip() or defaut
+    if nom.rpartition("/")[2] not in ("gpt-4o", "gpt-4o-mini"):
+        return nom
+    REMPLACES[variable] = (nom, defaut)
+    return defaut
 
-# Gating par TIER : même LOGIQUE pour tous, mais les modèles PREMIUM (Tchavi/OpenRouter) sont réservés
-# à l'admin et aux abonnés payants. Les comptes gratuits gardent tout le système mais sur modèles gratuits.
-# Réglé par requête via set_allow_premium() ; défaut True (appels internes/admin).
+
+TCHAVI_MODEL          = _tchavi("TCHAVI_MODEL", "anthropic/claude-haiku-5-5")             # le courant : conseil, choix, CV des comptes gratuits
+TCHAVI_MODEL_FAST     = _tchavi("TCHAVI_MODEL_FAST", TCHAVI_MODEL)                        # classer un message, en secours seulement
+TCHAVI_GENERATE_MODEL = _tchavi("TCHAVI_GENERATE_MODEL", "anthropic/claude-sonnet-5-6")   # le fort : CV et lettres des abonnés
+TCHAVI_VISION_MODEL   = _tchavi("TCHAVI_VISION_MODEL", TCHAVI_MODEL)                      # doit savoir lire une image
+
 _PREMIUM_PROVIDER_NAMES = {"tchavi", "openrouter", "tchavi-gen", "openrouter-gen"}
-_ALLOW_PREMIUM = contextvars.ContextVar("allow_premium", default=True)
+_COMPTE = contextvars.ContextVar("compte", default="interne")
 
-def set_allow_premium(allowed: bool) -> None:
-    """À appeler au début du traitement d'un message : True pour admin/payant, False pour gratuit."""
-    _ALLOW_PREMIUM.set(bool(allowed))
 
-def _premium_allowed() -> bool:
-    try:
-        return _ALLOW_PREMIUM.get()
-    except Exception:
-        return True
+def set_compte(tier: str) -> None:
+    """À appeler dès qu'on sait qui écrit. Sans lui, un appel compte comme une tâche de fond : le payant n'y est qu'un secours."""
+    _COMPTE.set(str(tier or "free"))
+
+
+def _droit(usage: str) -> tuple:
+    return depense.droit(usage, _COMPTE.get())
+
 
 GROQ_MODEL          = _modele("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_MODEL_FAST     = _modele("GROQ_MODEL_FAST", "openai/gpt-oss-20b")
@@ -250,11 +250,10 @@ _LLM_PROVIDERS = [
      "key": OPENROUTER_API_KEY, "model": OPENROUTER_MODEL, "model_fast": OPENROUTER_MODEL_FAST,
      "api": "openai", "max_ctx": 120000},
     # Tchavi (premium, à crédits) : dormant sans clé. Dans le repli il passe EN DERNIER (coût maîtrisé) ;
-    # mais sur le tier "quality" il passe en 1er (voir call_groq), et on peut le préférer pour le "smart"
-    # via SMART_LEAD_PROVIDER=tchavi.
+    # sa vraie place dépend du travail et du compte (`depense.droit`).
     {"name": "tchavi", "url": f"{TCHAVI_BASE_URL}/chat/completions",
      "key": TCHAVI_API_KEY, "model": TCHAVI_MODEL, "model_fast": TCHAVI_MODEL_FAST,
-     "api": "openai", "max_ctx": 120000},
+     "api": "openai", "max_ctx": 100000},          # au-delà, Tchavi facture Haiku cinq fois plus cher
 ]
 _LLM_FALLBACK_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 
@@ -299,8 +298,14 @@ def _pour_claude(model: str, payload: dict) -> bool:
     if not model.rpartition("/")[2].startswith("claude"):
         return False
     payload.pop("temperature", None)
-    payload["max_tokens"] += _REFLEXION
+    payload["max_tokens"] += _REFLEXION if "haiku" in model else 2 * _REFLEXION       # le modèle fort réfléchit toujours, et plus
     return True
+
+
+def _compter(model: str, corps: dict, envoye: int, recu: int) -> None:
+    """La dépense d'une réponse payante, comptée même si on ne garde pas la réponse : elle est facturée."""
+    if depense.compter(model, _COMPTE.get(), corps, envoye, recu) and _ALERTE_CB:
+        fond.lancer(_ALERTE_CB("tchavi", 0, "budget_atteint", f"{depense.PLAFOND:.0f} F CFA"), "alerte-ia")
 
 
 async def _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode):
@@ -314,9 +319,14 @@ async def _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_
             payload["reasoning_effort"] = "low"
     if json_mode and not claude:
         payload["response_format"] = {"type": "json_object"}
-    r = await http().post(prov["url"], headers={"Authorization": f"Bearer {prov['key']}"}, json=payload, timeout=28.0)
+    r = await http().post(prov["url"], headers={"Authorization": f"Bearer {prov['key']}"}, json=payload,
+                          timeout=60.0 if prov["name"].endswith("-gen") else 28.0)      # le modèle fort réfléchit plus longtemps
     _refuser(prov["name"], model, r)
-    return r.json()["choices"][0]["message"]["content"] or ""
+    corps = r.json()
+    dit = corps["choices"][0]["message"]["content"] or ""
+    if prov["name"] in _PREMIUM_PROVIDER_NAMES:
+        _compter(model, corps, len(system_prompt) + len(user_prompt), len(dit))
+    return dit
 
 
 async def _gemini(model, parts, max_tokens, temperature, json_mode=False, delai=45.0, systeme="") -> str:
@@ -411,36 +421,22 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
                     tier: str = "smart", fidele: bool = False) -> Any:
     """Routeur LLM multi-fournisseurs. tier="fast" = petit modèle (conversation) ;
     tier="smart" (défaut) = haut de gamme (analyse, sélection) ;
-    tier="quality" = passe par le modèle PREMIUM OpenRouter EN PREMIER (rédaction CV/lettre), sinon smart.
+    tier="quality" = rédaction (CV, lettre). Où passe un modèle payant, et pour quel compte : `depense.droit`.
     `fidele` : rendre le texte tel quel (une traduction ne se censure pas)."""
     # La date du jour en tête de CHAQUE prompt système — voir bloc_date().
     system_prompt = bloc_date() + system_prompt
     approx = (len(system_prompt) + len(user_prompt)) // 4 + max_tokens
     last = None
     tried = False
-    providers = _LLM_PROVIDERS
-    if tier == "quality":
-        # Tier qualité (rédaction CV/lettre, projet d'études) : on met le(s) modèle(s) PREMIUM en 1er.
-        # Tchavi d'abord s'il est configuré (c'est le choix explicite de l'utilisateur pour le premium),
-        # puis OpenRouter, puis la chaîne standard en repli -> jamais de panne.
-        lead = []
-        if TCHAVI_API_KEY:
-            lead.append({"name": "tchavi-gen", "url": f"{TCHAVI_BASE_URL}/chat/completions",
-                         "key": TCHAVI_API_KEY, "model": TCHAVI_GENERATE_MODEL,
-                         "model_fast": TCHAVI_GENERATE_MODEL, "api": "openai", "max_ctx": 120000})
-        if OPENROUTER_API_KEY:
-            lead.append({"name": "openrouter-gen", "url": "https://openrouter.ai/api/v1/chat/completions",
-                         "key": OPENROUTER_API_KEY, "model": OPENROUTER_GENERATE_MODEL,
-                         "model_fast": OPENROUTER_GENERATE_MODEL, "api": "openai", "max_ctx": 120000})
-        providers = lead + _LLM_PROVIDERS
-        tier = "smart"   # fallback = qualité standard
-    elif tier == "smart" and SMART_LEAD_PROVIDER:
-        # On met le fournisseur préféré en tête pour le conversationnel (meilleur contexte/anti-invention),
-        # sans casser la chaîne de repli (tri stable : les autres gardent leur ordre).
-        providers = sorted(_LLM_PROVIDERS, key=lambda p: p["name"] != SMART_LEAD_PROVIDER)
-    # Compte gratuit : on retire les fournisseurs PREMIUM (même logique, modèles gratuits).
-    if not _premium_allowed():
-        providers = [p for p in providers if p["name"] not in _PREMIUM_PROVIDER_NAMES]
+    place, niveau = _droit({"quality": "redaction", "fast": "tri"}.get(tier, "conseil"))
+    gratuits = [p for p in _LLM_PROVIDERS if p["name"] not in _PREMIUM_PROVIDER_NAMES]
+    payants = sorted((p for p in _LLM_PROVIDERS if p["name"] in _PREMIUM_PROVIDER_NAMES), key=lambda p: p["name"] != "tchavi")
+    if tier != "fast":      # le gratuit préféré d'abord : meilleur suivi du contexte et des consignes. Tri stable.
+        gratuits = sorted(gratuits, key=lambda p: p["name"] != SMART_LEAD_PROVIDER)
+    forts = [{**p, "name": f"{p['name']}-gen", "model": m} for p in payants
+             for m in [{"tchavi": TCHAVI_GENERATE_MODEL, "openrouter": OPENROUTER_GENERATE_MODEL}[p["name"]]]] if niveau == depense.FORT else []
+    # Le modèle fort qui refuse laisse la place au courant, puis aux gratuits : la personne a toujours une réponse.
+    providers = [*forts, *payants, *gratuits] if place == depense.TETE else [*gratuits, *payants] if place else gratuits
     def _du_niveau(p):
         return p.get("model_fast", p["model"]) if tier == "fast" else p["model"]
     providers = sorted(providers, key=lambda p: _en_pause(p["name"])            # tri stable
@@ -708,8 +704,9 @@ async def build_profile_consensus(system_prompt: str, user_prompt: str, *, sourc
     en même temps. L'exception remonte donc jusqu'à l'appelant, qui DOIT la traiter. Un testeur
     l'a vérifié pour nous en public : son CV est tombé pile sur cette fenêtre.
     Le repli couvre la défaillance d'UN modèle, pas celle de la chaîne entière."""
-    premium = _premium_allowed()
-    names = _available_provider_names(premium)
+    premium = _droit("profil")[0] == depense.TETE
+    # Le modèle qu'on paie d'abord, celui qui refuse en dernier : le panel s'arrête à trois, et n'en prenait jamais un payant.
+    names = sorted(_available_provider_names(premium), key=lambda n: (_en_pause(n), premium and n != "tchavi"))
     meta = {"method": "single", "confidence": {}, "providers": names[:1],
             "source_hash": profile_source_hash(source_text or user_prompt)}
 
@@ -891,7 +888,7 @@ _VISION_SYSTEM = (
 async def _vision_tchavi(img_bytes: bytes, mime: str, question: str) -> str:
     """Analyse d'image via Tchavi (format OpenAI image_url). '' si pas de clé / modèle sans vision / échec
     / compte gratuit (les comptes gratuits passent par la vision gratuite Gemini)."""
-    if not (TCHAVI_API_KEY and TCHAVI_VISION_MODEL) or not _premium_allowed():
+    if not (TCHAVI_API_KEY and TCHAVI_VISION_MODEL) or not _droit("image")[0]:
         return ""
     data_uri = f"data:{mime};base64,{base64.b64encode(img_bytes).decode()}"
     payload = {"model": TCHAVI_VISION_MODEL,
@@ -907,7 +904,9 @@ async def _vision_tchavi(img_bytes: bytes, mime: str, question: str) -> str:
         if r.status_code != 200:
             logger.warning(f"[img-q] tchavi {TCHAVI_VISION_MODEL} {r.status_code}: {r.text[:150]}")
             return ""
-        txt = (r.json().get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+        corps = r.json()
+        txt = (corps.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+        _compter(TCHAVI_VISION_MODEL, corps, 6000, len(txt))      # une photo vaut environ 2 000 jetons
         return _relue(txt.strip())
     except Exception as e:
         logger.warning(f"[img-q] tchavi {e}")
@@ -922,15 +921,13 @@ async def _vision_gemini(img_bytes: bytes, mime: str, question: str) -> str:
 
 async def analyze_image_question(img_bytes: bytes, mime: str = "image/jpeg", question: str = "") -> str:
     """Analyse GÉNÉRALE d'une image/capture à la demande (vision) : lit le contenu et répond à la QUESTION,
-    de façon présentable. Route par TCHAVI EN PREMIER (modèle premium), repli GEMINI -> jamais de panne."""
-    rep = await _vision_tchavi(img_bytes, mime, question)
-    if rep:
-        logger.info("[img-q] analysé via tchavi")
-        return rep
-    rep = await _vision_gemini(img_bytes, mime, question)
-    if rep:
-        logger.info("[img-q] analysé via gemini (repli)")
-    return rep
+    de façon présentable. Le modèle payant passe avant ou après Gemini, selon le compte (`depense.droit`)."""
+    voies = [("tchavi", _vision_tchavi), ("gemini", _vision_gemini)]
+    for nom, voie in voies if _droit("image")[0] == depense.TETE else voies[::-1]:
+        if rep := await voie(img_bytes, mime, question):
+            logger.info(f"[img-q] analysé via {nom}")
+            return rep
+    return ""
 
 
 async def extract_text_vision(img_bytes: bytes, mime: str = "image/jpeg") -> str:

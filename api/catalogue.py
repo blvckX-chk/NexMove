@@ -317,6 +317,15 @@ SOURCE_CATALOG = [
     {"url": "https://jobwebrwanda.com/feed/",                   "type": "emploi", "scope": "both"},
     {"url": "https://jobwebzambia.com/feed/",                   "type": "emploi", "scope": "both"},
     {"url": "https://www.jobsinnigeria.careers/feed/",          "type": "emploi", "scope": "both"},
+    # VueRadar : un flux par pays d'Afrique, à jour le 29/12/2026. C'est lui qui donne enfin des postes au Burkina, au Niger, à la
+    # Mauritanie, au Botswana. Conditions lues ce jour-là : aucune interdiction ; robots.txt ouvert ; chaque fiche mène à l'annonce de
+    # l'employeur. On écarte ses avis de marché (« Appel d'offres »), son annuaire et ses articles.
+    # Six lectures par jour, pas une de plus : le Bénin chaque matin, et les pays que nos autres sources servent mal une fois par semaine
+    # (`jour`, 0 = lundi). Un flux y porte une à deux semaines d'annonces. Le Nigéria ou le Kenya n'y sont pas : ils en ont cent ailleurs.
+    *[{"url": f"https://vueradar.org/pays/{_iso}/feed/", "type": "emploi", "scope": "both", "pays": _iso, "motif": r"/offres/",
+       "sauf": r"(?i)appels? d.offres|pr[ée]qualification|manifestation d.int[ée]r[êe]t|avis de march[ée]|à distance|télétravail",
+       **({} if _n is None else {"jour": _n % 7})}
+      for _n, _iso in [(None, "bj"), *enumerate("tg bf ne ci sn ml gn cm ga td cg cf cd gw mr gq st dj km bw sz ls na zw mw ao so sd er sc mu cv lr sl gm".split())]],
     # Emploi Togo : le voisin immédiat, et le seul board d'Afrique de l'Ouest francophone de
     # ce lot dont le flux répond. Ses titres portent la date limite (« recrute-26/12/2026 »),
     # ce que la lecture des échéances exploite directement.
@@ -957,3 +966,8 @@ for _u in (u.strip() for u in os.getenv("SOURCE_FEEDS_EXTRA", "").split(",") if 
 _SOURCE_META = {s["url"]: s for s in SOURCE_CATALOG}
 # Liste plate des feeds ACTIFS (rétro-compat : ingest_feeds itère dessus).
 SOURCE_FEEDS = [s["url"] for s in SOURCE_CATALOG if _source_active(s)]
+
+
+def du_jour(jour: int) -> list:
+    """Les sources actives à lire ce jour de la semaine (0 = lundi) : toutes, sauf celles qui ont un autre jour à elles."""
+    return [s for s in (_SOURCE_META.get(u) or {"url": u} for u in SOURCE_FEEDS) if s.get("jour", jour) == jour]

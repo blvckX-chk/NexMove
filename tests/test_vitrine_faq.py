@@ -95,7 +95,7 @@ def test_le_nombre_de_sources_annonce_au_public_est_vrai():
     assert annonces, "la vitrine n'annonce plus de nombre de sources — ou sa formulation a changé"
     _main()
     import catalogue
-    reel = len(catalogue.SOURCE_FEEDS)
+    reel = min(len(catalogue.du_jour(j)) for j in range(7))      # la page dit « lues chaque jour »
     for n in annonces:
         assert reel > n, (
             f"la vitrine annonce « plus de {n} sources » et le catalogue n'en a que {reel} : "

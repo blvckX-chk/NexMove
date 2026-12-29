@@ -89,7 +89,7 @@ def test_stats_llm_comptent_succes_latence_et_bascules(monkeypatch):
         {"name": "b", "url": "y", "key": "k", "model": "m", "model_fast": "m", "api": "openai", "max_ctx": 100000},
     ])
     monkeypatch.setattr(llm, "_llm_openai", faux_openai)
-    monkeypatch.setattr(llm, "_premium_allowed", lambda: True)
+    monkeypatch.setattr(llm, "_droit", lambda usage: ("tete", "courant"))
     monkeypatch.setattr(llm, "SMART_LEAD_PROVIDER", "")
 
     res = asyncio.run(llm.call_groq("sys", "user", json_mode=True))
@@ -115,7 +115,7 @@ def test_json_illisible_est_compte_et_fait_basculer(monkeypatch):
         {"name": "b", "url": "y", "key": "k", "model": "m", "model_fast": "m", "api": "openai", "max_ctx": 100000},
     ])
     monkeypatch.setattr(llm, "_llm_openai", faux)
-    monkeypatch.setattr(llm, "_premium_allowed", lambda: True)
+    monkeypatch.setattr(llm, "_droit", lambda usage: ("tete", "courant"))
     monkeypatch.setattr(llm, "SMART_LEAD_PROVIDER", "")
 
     assert asyncio.run(llm.call_groq("s", "u", json_mode=True)) == {"ok": 1}

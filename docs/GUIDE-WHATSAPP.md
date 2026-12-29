@@ -154,6 +154,30 @@ Quand tu es prêt à ouvrir à tout le monde :
 
 ---
 
+## Relancer après 24 h
+
+Une personne qui n'a plus écrit depuis 24 h ne peut recevoir qu'un modèle approuvé. Le bot sait l'envoyer (v4.99.10) ; il attend que tu le fasses
+approuver. Meta Business Suite, **Gestionnaire WhatsApp**, **Modèles de messages**, **Créer un modèle**.
+
+| Champ | À mettre |
+|---|---|
+| Catégorie | Marketing |
+| Nom | `offres_en_attente` |
+| Langue | Français |
+| Corps | `Bonjour, NexMove a mis de côté {{1}} depuis notre dernier échange. Appuie sur un bouton pour lire la liste, ou pour ne plus recevoir ce message.` |
+| Exemple pour `{{1}}` | `3 nouvelles offres` |
+| Bouton 1, réponse rapide | `Voir les offres` |
+| Bouton 2, réponse rapide | `Ne plus recevoir` |
+
+L'ordre des deux boutons compte : le premier montre, le second arrête. Une fois le modèle marqué « Actif », dans le `.env` du serveur :
+`WHATSAPP_MODELE=offres_en_attente`, puis `./scripts/deploy.sh`.
+
+**Qui le reçoit** : une personne qui a accepté nos actualités, qui se tait depuis 3 à 60 jours, et pour qui des offres attendent. Au plus une fois par semaine, trois
+fois de suite, puis plus rien tant qu'elle n'a pas réécrit. **Ce que cela coûte** : 0,0225 $ l'unité, 100 par mois au plus (`WHATSAPP_MODELE_PAR_MOIS`).
+Il faut un moyen de paiement chez Meta.
+
+---
+
 ## Dépannage rapide
 
 | Symptôme | Cause probable | Fix |

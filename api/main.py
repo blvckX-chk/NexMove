@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.7"
+VERSION = "4.99.10"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -419,7 +419,7 @@ class MobilityRequest(BaseModel):
 # noms elle couvre ; elle finit par couvrir un oubli. Chaque ré-export est sur sa ligne.
 # `GROQ_API_KEY` et `CEREBRAS_API_KEY` ont été retirés de cette liste le 18/12/2026 : ils
 # n'étaient ni appelés par main, ni lus par un test. Ils restent lisibles sous `llm.X`.
-from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_allow_premium,
+from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_compte,
                  build_profile_consensus, profile_source_hash,
                  analyze_screenshot_vision, analyze_image_question, extract_text_vision,
                  transcribe_audio, _embeddings_available, _LLM_PROVIDERS, _STATUT_NON_TRANSITOIRE,
@@ -437,7 +437,7 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
     _mime_for, type_audio, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
-    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_expediteur, wa_statut, wa_usage,
+    _tg_keyboard, wa_text, wa_menu, wa_modele, wa_document, wa_get_media, wa_expediteur, wa_statut, wa_usage,
     fb_text, fb_menu, fb_document, tg_get_file, FICHIER_MAX, GRAPH, GRAPH_FIN, WA_PAIEMENT,
 )
 
@@ -448,6 +448,7 @@ import accords                # actualités : demander, comprendre la réponse (
 import commandes
 import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
 import copy
+import depense                # quel modèle payant, pour quel compte, jusqu'à quel plafond
 import copie                  # la copie de ses données, dans un fichier (module pur)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
@@ -461,6 +462,7 @@ import offres_publiques       # la page /offres du site et le message du matin p
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
 import temoignages            # publier un avis, avec l'accord de son auteur (module pur)
+import relance                # prévenir sur WhatsApp après 24 h de silence (module pur)
 import surveillance           # tâches planifiées, sauvegarde, base et disque : prévenir
 import voeux                  # fêtes, vœux envoyés et reçus (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
@@ -7764,6 +7766,8 @@ async def _cmd_ia(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
                 lignes.append(f"  _{_md_clean(f['dernier_echec'])[:70]}_")
         lignes.append("\n_Compteurs remis à zéro à chaque redémarrage._")
         msg = "\n".join(lignes)
+    if TCHAVI_API_KEY or _llm.OPENROUTER_API_KEY:
+        msg += "\n\n" + depense.resume()
     for variable, (ecrit, utilise) in _llm.REMPLACES.items():
         msg += f"\n\n⚠️ À corriger dans le .env : `{variable}={ecrit}` est retiré. J'utilise `{utilise}`."
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -11187,8 +11191,7 @@ async def _repondre(session: dict, text: str) -> tuple[str, dict]:
     # Les appels internes passent une commande « /… » : ils ne sont donc jamais recomptés.
     if not low.startswith("/"):
         _note_routage("acquit" if _est_politesse(t) else "vu")
-    # Gating modèles par TIER : premium (Tchavi) pour admin/payant, modèles gratuits pour les gratuits.
-    set_allow_premium(_user_tier(session) != "free")
+    set_compte(_user_tier(session))      # quel modèle payant, et pour quoi : api/depense.py
 
     # Bug en attente de capture : un message TEXTE qui n'est pas un /bug annule l'attente
     # (évite qu'un CV envoyé ensuite parte par erreur comme capture de bug).
@@ -11524,6 +11527,9 @@ async def handle_action(session, data, callback_id=None):
         msg = _repondre_actualites(session, data[5:], "bouton")
         _push(session, "assistant", msg)
         await deliver_text(session, msg)
+        return session
+    if data in (relance.VOIR, relance.ARRETER):
+        await _repondre_relance(session, data)
         return session
     if data in ("tem:nom", "tem:anonyme", "tem:non"):         # comme au-dessus : le bouton vaut réponse, même des jours plus tard
         msg = await _repondre_temoignage(session, data[4:], "bouton")
@@ -12192,7 +12198,7 @@ async def _analyser_document(session: dict, octets: bytes, nom: str, quoi: str, 
 
 async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
     """Un fichier vient d'arriver : réponse à une demande, CV, annonce ou diplôme."""
-    set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
+    set_compte(_user_tier(session))
     if await _fichier_attendu(session, pdf_bytes, filename, caption):
         return
     if not pdf_bytes or len(pdf_bytes) > FICHIER_MAX:
@@ -12595,9 +12601,8 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
     session["dernier_recu"] = datetime.now(timezone.utc).isoformat()
     if username and username != "utilisateur":
         session["username"] = username
-    # Gating modèles par TIER posé au point d'entrée UNIQUE du routeur : couvre vocal, CV, image,
-    # callbacks et texte, ainsi que tout handler ajouté plus tard (anti-fuite premium « fail-open »).
-    set_allow_premium(_user_tier(session) != "free")
+    # Le compte, posé au point d'entrée unique du routeur : il couvre vocal, CV, image, boutons et texte, et tout ce qu'on ajoutera.
+    set_compte(_user_tier(session))
     text, callback, doc = _extract_incoming(channel, raw)
     # Avant tout téléchargement : un vocal ou une photo coûte bien plus cher qu'un mot, et y échappait.
     if (text is not None or callback or doc) and await _trop_vite(session, "fichier" if doc and not doc.get("voice") else "message"):
@@ -13601,12 +13606,11 @@ async def _range_au_pool(offres: list) -> int:
 
 async def ingest_feeds() -> int:
     total, lues = 0, {}
-    async for meta, offres in collecte.lire_de_front([catalogue._SOURCE_META.get(u) or {"url": u}
-                                                      for u in catalogue.SOURCE_FEEDS]):
+    async for meta, offres in collecte.lire_de_front(catalogue.du_jour(datetime.now(timezone.utc).weekday())):
         lues[meta["url"]] = len(offres)
         total += await _range_au_pool([collecte._enrichit(it, meta) for it in offres
                                        if not pertinence.pas_une_offre(it.get("titre", ""), it.get("url", "")) and not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))])
-    surveillance.noter_sources("catalogue", lues)
+    surveillance.noter_sources("catalogue", lues, catalogue.SOURCE_FEEDS)
     return total
 
 
@@ -13992,7 +13996,8 @@ async def _ouvertes_et_proches(dem: rc.Demande, sources: list, taille: int) -> l
         # strict=True : une note par source, par construction. Un décalage noterait une offre avec le sens d'une autre.
         for s, note in zip(sources, sens, strict=True):
             s["_sim"] = 0.5 if note is None else note       # note inconnue : ni en tête, ni écartée
-        sources = sorted(sources, key=lambda s: s["_sim"], reverse=True)
+        # La proximité du sens départage, elle n'efface pas le pays : elle remettait en tête un poste au loin mieux tourné.
+        sources = sorted(sources, key=lambda s: (s.get("_palier", pertinence.SANS_LIEU), -s["_sim"]))
     sources = rc.varier(sources, dem.familles)
     for _ in range(2):
         lot = _fenetre(sources, taille, 8 if dem.familles else 4)
@@ -14015,7 +14020,7 @@ async def _choisir(dem: rc.Demande, sources: list, user_id: str, jour) -> tuple:
         if appris := opp_store.feedback_delta(user_id, _offer_signal(o, dem.domaine)):
             o["score_composite"] = max(0, min(100, o["score_composite"] + appris))
     conseil = reponse.get("conseil_principal") if isinstance(reponse, dict) else ""
-    return rc.varier(rc.departager(offres), dem.familles), str(conseil or ""), True
+    return rc.varier(rc.chez_soi_dabord(rc.departager(offres), sources, dem), dem.familles), str(conseil or ""), True
 
 
 async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_urls=None, alertes=None,
@@ -14432,11 +14437,13 @@ async def _extrait(o: dict) -> list:
 
 
 @app.get("/api/offres")
-async def api_offres(response: Response, chemin: str = "", page: int = 1):
+async def api_offres(response: Response, chemin: str = "", page: int = 1, chez: str = ""):
     """Une page d'offres pour le site. Public. Une adresse inconnue rend `{"inconnu": true}` : le site distingue ainsi « cette page n'existe pas »
-    d'une API qui n'a pas encore cette route (404), car les deux ne se déploient pas en même temps."""
+    d'une API qui n'a pas encore cette route (404), car les deux ne se déploient pas en même temps.
+
+    `chez` : le pays du visiteur, que Cloudflare donne au site. Il range la page, et on ne le garde pas."""
     response.headers["Cache-Control"] = "public, max-age=900"
-    return offres_publiques.page(await _offres_publiques(), chemin[:120], page, datetime.now(timezone.utc).date())
+    return offres_publiques.page(await _offres_publiques(), chemin[:120], page, datetime.now(timezone.utc).date(), offres_publiques.chez(chez))
 
 
 @app.get("/api/offres/plan")
@@ -14613,7 +14620,7 @@ async def score(_auth: bool = Depends(verify_api_key)):
 @surveillance.suivie("notify")
 async def notify(_auth: bool = Depends(verify_api_key)):
     jour = datetime.now(timezone.utc).date()
-    notified = rappels = attendent = sans_offre = 0
+    notified = rappels = attendent = sans_offre = relances_wa = 0
     for s in session_manager.list_active():               # tout le monde : le plafond de 50 en oubliait
         uid, n = s.get("user_id"), _get_notif(s)
         if not s.get("chat_id") or not _accepte_offres(s):
@@ -14627,6 +14634,7 @@ async def notify(_auth: bool = Depends(verify_api_key)):
                 if opp_store.pending(uid, 60) or _semaine_sans_offre(s):
                     attendent += 1
                     await _attendre_le_retour(s)
+                    relances_wa += await _relancer(s)
                 continue
             msg, ids, offres = _digest(s, jour)
             if msg and not await _pousser(s, msg):
@@ -14658,8 +14666,8 @@ async def notify(_auth: bool = Depends(verify_api_key)):
         await _nouvelles_du_matin()
     except Exception as e:                                # la chaîne ne doit rien coûter aux envois du matin
         logger.error(f"[notify] chaîne WhatsApp : {type(e).__name__} {e}")
-    logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent} sans_offre={sans_offre}")
-    return {"ok": True, "users_notifies": notified, "sans_offre": sans_offre, "rappels_deadline": rappels, "attendent_leur_retour": attendent}
+    logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent} sans_offre={sans_offre} relances_wa={relances_wa}")
+    return {"ok": True, "users_notifies": notified, "sans_offre": sans_offre, "rappels_deadline": rappels, "attendent_leur_retour": attendent, "relances_whatsapp": relances_wa}
 
 
 # ── Une semaine sans offre (v4.92.1, décision du Propriétaire du 27/12/2026) ─────────────────
@@ -14752,6 +14760,41 @@ async def _montrer_tout_de_suite(session: dict) -> str:
     opp_store.mark_notified(ids)
     _attach_feedback(session, offres)
     return texte
+
+
+async def _relancer(s: dict) -> bool:
+    """Des offres l'attendent et Meta interdit de lui écrire : le modèle approuvé, s'il est réglé. Vrai : il est parti."""
+    n = len(opp_store.pending(s.get("user_id"), 60))
+    if not (relance.MODELE and n and _canal(s) == "whatsapp" and _valid_id(s.get("chat_id"))) or pannes.en_panne(WA_PAIEMENT) or _occupe(s):
+        return False
+    now = datetime.now(timezone.utc)
+    recu = s.get("dernier_recu") or s.get("derniere_activite")
+    if accords.mineur(s) or not relance.due(recu, s.get("relance_wa"), accord_store.dernier(s.get("user_id")), now):
+        return False
+    mois = f"wa_modele:{now:%Y-%m}"
+    if opp_store.get_counters().get(mois, 0) >= relance.PAR_MOIS:
+        return False
+    if not await wa_modele(s["chat_id"], relance.message(n)):
+        if cache.prendre("_modele_refuse", ttl=86400):
+            await _alert_admin("⚠️ *Meta a refusé notre message de relance WhatsApp.*\nSon nom, sa langue ou ses boutons ne sont pas ceux du modèle "
+                               "approuvé. Compare avec docs/GUIDE-WHATSAPP.md, « Relancer après 24 h ». Rien n'est perdu : les offres attendent.")
+        return False
+    opp_store.bump_counter(mois)
+    await _maj_session(s.get("user_id"), lambda x: x.__setitem__("relance_wa", relance.suite(recu, x.get("relance_wa"), now)))
+    return True
+
+
+async def _repondre_relance(session: dict, choix: str) -> None:
+    """Un bouton du modèle. « Voir » n'a rien à dire quand des offres attendent : `_au_retour` les remet juste après."""
+    if choix == relance.ARRETER:
+        msg = _repondre_actualites(session, "non", "bouton")
+    elif opp_store.pending(session.get("user_id"), 60):
+        session["retour_du"] = True
+        return
+    else:
+        msg = "Les offres que j'avais gardées ne sont plus ouvertes. Dis-moi ce que tu cherches, et je regarde ce qu'il y a aujourd'hui."
+    _push(session, "assistant", msg)
+    await deliver_text(session, msg)
 
 
 async def _attendre_le_retour(s: dict) -> None:
@@ -15493,6 +15536,11 @@ async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: st
         if not _fermer_blocage(nom):
             return
         await _alert_admin(f"✅ *{nom} répond de nouveau.* La cascade IA est revenue à la normale.")
+        return
+    if motif == "budget_atteint":
+        if cache.prendre(f"_budget_ia:{datetime.now(timezone.utc):%Y-%m-%d}", ttl=86400):
+            await _alert_admin(f"💳 *Plafond du jour atteint pour les modèles payants* ({detail}).\n\nLe bot continue avec les modèles gratuits jusqu'à "
+                               "minuit UTC. Le détail par type de compte : /ia. Le plafond se règle avec `IA_BUDGET_JOUR_FCFA` dans le .env.")
         return
     if not cache.prendre(f"_fournisseur_bloque:{nom}:{code}", ttl=30 * 86400):
         return

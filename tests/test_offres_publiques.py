@@ -535,3 +535,48 @@ def test_un_navigateur_atteint_les_pages_doffres():
 def test_le_site_mène_aux_offres():
     accueil = (RACINE / "web" / "index.html").read_text(encoding="utf-8")
     assert accueil.count('href="/offres"') >= 2 and "/offres/sitemap.xml" in (RACINE / "web" / "robots.txt").read_text()
+
+
+@pytest.mark.parametrize("code, attendu", [("tg", "tg"), (" SN ", "sn"), ("fr", "bj"), ("", "bj"), (None, "bj"), ("zz", "bj"), ("' OR 1", "bj")])
+def test_le_pays_du_visiteur_compte_sil_est_en_afrique(code, attendu):
+    assert op.chez(code) == attendu
+
+
+def test_chaque_pays_trouve_ses_offres_en_tete():
+    """Une page commune mettait le Bénin devant pour un Sénégalais, et la page neuve ne savait pas d'où il vient (29/12/2026)."""
+    pool = op.choisir([_o(n, f"Comptable {nom}", pays=iso) for n, (nom, iso) in
+                       enumerate((("Dakar", "sn"), ("Lomé", "tg"), ("Cotonou", "bj"), ("Bamako", "ml"), ("Nairobi", "ke")))], JOUR)
+    for iso, premier, ici in (("bj", "Bénin", "au Bénin"), ("sn", "Sénégal", "au Sénégal"), ("tg", "Togo", "au Togo")):
+        p = op.page(pool, "", 1, JOUR, iso)
+        assert p["offres"][0]["lieu"] == premier and p["dabord"] == ici and p["offres"][-1]["lieu"] == "Kenya"
+        assert p["filtres"]["pays"][0]["nom"] == premier
+    assert op.page(pool, "", 1, JOUR, "ga")["dabord"] == "", "rien au Gabon : on ne l'annonce pas"
+    assert op.page(pool, "benin", 1, JOUR, "sn")["dabord"] == "", "la page d'un pays ne parle pas d'un autre"
+
+
+def test_la_route_range_selon_le_pays_du_visiteur(monkeypatch):
+    pool = op.choisir([_o(1, "Comptable Cotonou"), _o(2, "Chauffeur Dakar", pays="sn")], JOUR)
+
+    async def _pool():
+        return pool
+    monkeypatch.setattr(main, "_offres_publiques", _pool)
+    vues = [asyncio.run(main.api_offres(main.Response(), chez=c))["offres"][0]["lieu"] for c in ("sn", "bj", "", "<x>")]
+    assert vues == ["Sénégal", "Bénin", "Bénin", "Bénin"]
+
+
+def test_un_employeur_ne_prend_pas_toute_la_page():
+    """Cinq des six offres du Bénin sur l'accueil venaient du même groupe hôtelier (29/12/2026)."""
+    metiers = ("Comptable", "Cuisinier", "Réceptionniste", "Jardinier", "Chauffeur")
+    masse = [_o(n, f"Le groupe Essai recrute : {m} – Cotonou", organisme="", created_at=f"2026-12-28T09:0{n}:00+00:00") for n, m in enumerate(metiers)]
+    autres = [_o(10, "Maison Alizé recrute : Vendeur – Cotonou", organisme=""), _o(11, "Infirmier de santé publique", organisme="Clinique Baobab"),
+              _o(12, "Togo : Atelier Cauris recrute un soudeur", organisme="", pays="tg")]
+    for chemin in ("", "benin"):
+        titres = [o["titre"] for o in op.page(op.choisir(masse + autres, JOUR), chemin, 1, JOUR)["offres"]]
+        assert sum("groupe Essai" in t for t in titres[:3]) == 1 and len(titres) == (8 if not chemin else 7), titres
+    assert "soudeur" in op.page(op.choisir(masse + autres, JOUR), "", 1, JOUR)["offres"][-1]["titre"], "le pays passe avant le tour de rôle"
+
+
+def test_deux_annonces_sans_employeur_connu_gardent_leur_place():
+    """Ne pas savoir qui recrute ne fait pas de ces annonces un même employeur."""
+    lot = [_o(1, "Soudeur à Cotonou", organisme=""), _o(2, "Menuisier à Cotonou", organisme=""), _o(3, "Maison Alizé recrute : Vendeur", organisme="")]
+    assert [o["id"] for o in op._chacun_son_tour(lot)] == [o["id"] for o in lot]
