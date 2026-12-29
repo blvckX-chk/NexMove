@@ -111,7 +111,8 @@ def test_un_refus_de_meta_previent_une_fois_et_ne_compte_pas(modele):
     modele.ok(QUI)
     modele.etat["ok"] = False
     assert _notify()["relances_whatsapp"] == 0 and _notify()["relances_whatsapp"] == 0
-    assert len(modele.etat["alertes"]) == 1 and not modele.lu(QUI).get("relance_wa")
+    refus = [a for a in modele.etat["alertes"] if "Meta a refusé" in a]          # `notify` prépare aussi la chaîne : une offre laissée par un autre test y suffit
+    assert len(refus) == 1 and not modele.lu(QUI).get("relance_wa")
 
 
 def test_ce_que_meta_recoit(monkeypatch):
