@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.8"
+VERSION = "4.99.9"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -419,7 +419,7 @@ class MobilityRequest(BaseModel):
 # noms elle couvre ; elle finit par couvrir un oubli. Chaque ré-export est sur sa ligne.
 # `GROQ_API_KEY` et `CEREBRAS_API_KEY` ont été retirés de cette liste le 18/12/2026 : ils
 # n'étaient ni appelés par main, ni lus par un test. Ils restent lisibles sous `llm.X`.
-from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_allow_premium,
+from llm import (call_groq, semantic_scores, analyze_cv_image_vision, set_compte,
                  build_profile_consensus, profile_source_hash,
                  analyze_screenshot_vision, analyze_image_question, extract_text_vision,
                  transcribe_audio, _embeddings_available, _LLM_PROVIDERS, _STATUT_NON_TRANSITOIRE,
@@ -448,6 +448,7 @@ import accords                # actualités : demander, comprendre la réponse (
 import commandes
 import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
 import copy
+import depense                # quel modèle payant, pour quel compte, jusqu'à quel plafond
 import copie                  # la copie de ses données, dans un fichier (module pur)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
@@ -7764,6 +7765,8 @@ async def _cmd_ia(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
                 lignes.append(f"  _{_md_clean(f['dernier_echec'])[:70]}_")
         lignes.append("\n_Compteurs remis à zéro à chaque redémarrage._")
         msg = "\n".join(lignes)
+    if TCHAVI_API_KEY or _llm.OPENROUTER_API_KEY:
+        msg += "\n\n" + depense.resume()
     for variable, (ecrit, utilise) in _llm.REMPLACES.items():
         msg += f"\n\n⚠️ À corriger dans le .env : `{variable}={ecrit}` est retiré. J'utilise `{utilise}`."
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -11187,8 +11190,7 @@ async def _repondre(session: dict, text: str) -> tuple[str, dict]:
     # Les appels internes passent une commande « /… » : ils ne sont donc jamais recomptés.
     if not low.startswith("/"):
         _note_routage("acquit" if _est_politesse(t) else "vu")
-    # Gating modèles par TIER : premium (Tchavi) pour admin/payant, modèles gratuits pour les gratuits.
-    set_allow_premium(_user_tier(session) != "free")
+    set_compte(_user_tier(session))      # quel modèle payant, et pour quoi : api/depense.py
 
     # Bug en attente de capture : un message TEXTE qui n'est pas un /bug annule l'attente
     # (évite qu'un CV envoyé ensuite parte par erreur comme capture de bug).
@@ -12192,7 +12194,7 @@ async def _analyser_document(session: dict, octets: bytes, nom: str, quoi: str, 
 
 async def process_cv(session, pdf_bytes, filename="cv.pdf", caption=""):
     """Un fichier vient d'arriver : réponse à une demande, CV, annonce ou diplôme."""
-    set_allow_premium(_user_tier(session) != "free")   # premium (Tchavi) seulement pour admin/payant
+    set_compte(_user_tier(session))
     if await _fichier_attendu(session, pdf_bytes, filename, caption):
         return
     if not pdf_bytes or len(pdf_bytes) > FICHIER_MAX:
@@ -12595,9 +12597,8 @@ async def _route_incoming(channel, user_id, chat_id, username, raw):
     session["dernier_recu"] = datetime.now(timezone.utc).isoformat()
     if username and username != "utilisateur":
         session["username"] = username
-    # Gating modèles par TIER posé au point d'entrée UNIQUE du routeur : couvre vocal, CV, image,
-    # callbacks et texte, ainsi que tout handler ajouté plus tard (anti-fuite premium « fail-open »).
-    set_allow_premium(_user_tier(session) != "free")
+    # Le compte, posé au point d'entrée unique du routeur : il couvre vocal, CV, image, boutons et texte, et tout ce qu'on ajoutera.
+    set_compte(_user_tier(session))
     text, callback, doc = _extract_incoming(channel, raw)
     # Avant tout téléchargement : un vocal ou une photo coûte bien plus cher qu'un mot, et y échappait.
     if (text is not None or callback or doc) and await _trop_vite(session, "fichier" if doc and not doc.get("voice") else "message"):
@@ -15495,6 +15496,11 @@ async def _alerte_fournisseur_bloque(nom: str, code: int, motif: str, detail: st
         if not _fermer_blocage(nom):
             return
         await _alert_admin(f"✅ *{nom} répond de nouveau.* La cascade IA est revenue à la normale.")
+        return
+    if motif == "budget_atteint":
+        if cache.prendre(f"_budget_ia:{datetime.now(timezone.utc):%Y-%m-%d}", ttl=86400):
+            await _alert_admin(f"💳 *Plafond du jour atteint pour les modèles payants* ({detail}).\n\nLe bot continue avec les modèles gratuits jusqu'à "
+                               "minuit UTC. Le détail par type de compte : /ia. Le plafond se règle avec `IA_BUDGET_JOUR_FCFA` dans le .env.")
         return
     if not cache.prendre(f"_fournisseur_bloque:{nom}:{code}", ttl=30 * 86400):
         return

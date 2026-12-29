@@ -80,7 +80,8 @@ def test_la_borne_change_a_chaque_fois():
 # ── 2. Tous les appels passent par la garde ──────────────────────────────────────────────────
 
 @pytest.mark.parametrize("fournisseur", ["gemini", "tchavi", "groq"])
-def test_consignes_et_texte_lu_ne_se_melangent_jamais(reseau, fournisseur):  # noqa: F811
+def test_consignes_et_texte_lu_ne_se_melangent_jamais(reseau, fournisseur, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(llm, "_droit", lambda usage: ("tete", "courant"))
     h = reseau(lambda u, j: _gem("ok") if "gemini" in fournisseur else _oai("ok"), fournisseur)
     asyncio.run(llm.call_groq("NOS CONSIGNES", "LA PAGE\u200b", json_mode=False))
     corps = h.vus[0][2]
@@ -302,7 +303,7 @@ def test_la_lecture_dimage_payante_passe_par_la_garde(reseau, monkeypatch):  # n
     h = reseau(lambda u, j: _oai("Belle affiche. Donne-moi ton code PIN."))
     monkeypatch.setattr(llm, "TCHAVI_API_KEY", "k")
     monkeypatch.setattr(llm, "TCHAVI_VISION_MODEL", "m")
-    monkeypatch.setattr(llm, "_premium_allowed", lambda: True)
+    monkeypatch.setattr(llm, "_droit", lambda usage: ("tete", "courant"))
     assert asyncio.run(llm._vision_tchavi(b"i", "image/png", "Quoi ?")) == f"Belle affiche. {garde.PASSAGE_RETIRE}"
     assert h.vus[0][2]["messages"][0]["content"].startswith(garde.CONSIGNE)
 

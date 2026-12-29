@@ -1319,6 +1319,20 @@ class Cache:
                     (key, json.dumps(value, ensure_ascii=False), time.time() + ttl))
         con.commit(); con.close()
 
+    def ajouter(self, key, n: float, ttl: int) -> float:
+        """Ajoute `n` à un compteur et rend le nouveau total. Une seule instruction, pour que deux workers ne s'effacent pas l'un l'autre."""
+        maintenant = time.time()
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            con.execute("INSERT INTO cache(k,v,expires) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET "
+                        "v=CASE WHEN cache.expires>? THEN CAST(cache.v AS REAL) ELSE 0 END + excluded.v, expires=excluded.expires",
+                        (key, float(n), maintenant + ttl, maintenant))
+            total = con.execute("SELECT CAST(v AS REAL) FROM cache WHERE k=?", (key,)).fetchone()[0]
+            con.commit()
+            return total
+        finally:
+            con.close()
+
     def prendre(self, key, ttl: int) -> bool:
         """Réserve `key` et dit si c'est NOUS qui l'avons eue. Vrai pour un seul worker.
 

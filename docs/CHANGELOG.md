@@ -2,6 +2,26 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.9 — L'IA payante là où elle améliore, avec un plafond
+
+Demandé par le Propriétaire le 29/12/2026 : « Met en priorité les IA payantes sur les options que ça va améliorer, en fonction des types de compte. »
+**Déployer l'API après la fusion.**
+
+- **Une seule table dit qui a droit à quoi** (`api/depense.py`). Le modèle fort écrit les CV et les lettres des abonnés. Le modèle courant leur répond dans la
+  conversation, choisit les offres et lit les photos. Comprendre une commande reste gratuit pour tous.
+- **Un plafond par jour** (`IA_BUDGET_JOUR_FCFA`, 500 F CFA). Au plafond, le bot continue avec les modèles gratuits et l'administrateur est prévenu une fois.
+  `/ia` montre la dépense du jour. Il n'y avait aucune limite avant.
+- **GPT-4o et GPT-4o mini s'arrêtent le 14 janvier 2027** (pages des deux modèles chez Tchavi). C'étaient nos réglages d'exemple. S'ils sont encore dans le
+  `.env`, le bot met Claude Haiku 5.5 et Claude Sonnet 5.6 à la place, et `/ia` dit quelle ligne corriger.
+- **Le profil d'un abonné se lit enfin avec un modèle payant.** Le panel prenait les trois premiers modèles de la liste, qui sont tous gratuits.
+- La rédaction de secours passe par le meilleur modèle gratuit. Elle commençait par Cerebras, qui refuse depuis le 23 décembre.
+- **Gratuits et testeurs restent sur les modèles gratuits pour l'instant.** La politique de confidentialité promet que la passerelle payante ne sert qu'aux comptes
+  payants. Le code les ouvrira le jour où la page le dira (`POUR_TOUS`), et un test empêche l'un sans l'autre. Les testeurs, eux, y avaient accès : c'était
+  contraire à la page.
+
+**Pas mesuré** : la qualité et le délai de ces modèles sur de vrais CV, faute de clé dans l'atelier. Le coût est calculé avec les prix publics du 29/12/2026 :
+environ 1 à 2 F CFA pour un CV avec le modèle courant, 20 à 30 F avec le modèle fort. Le plafond peut être dépassé du prix d'une réponse ou deux.
+
 ## v4.99.8 — Le pays de la personne d'abord, et chaque pays trouve son compte
 
 Demandé par le Propriétaire le 29/12/2026 : « sans prioriser les résultats pour les gens du Bénin, pourtant c'est par là qu'on a commencé […] fais en sorte que

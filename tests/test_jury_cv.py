@@ -276,6 +276,7 @@ def test_une_photo_envoyee_a_un_claude_suit_la_meme_regle(monkeypatch):
             raise OSError("arrêt")
     monkeypatch.setattr(llm, "http", lambda: _Client())
     monkeypatch.setattr(llm, "TCHAVI_API_KEY", "k")
+    monkeypatch.setattr(llm, "_droit", lambda usage: ("tete", "courant"))
     for modele in ("anthropic/claude-haiku-5-5", "gpt-4o"):
         monkeypatch.setattr(llm, "TCHAVI_VISION_MODEL", modele)
         assert asyncio.run(llm._vision_tchavi(b"x", "image/png", "?")) == ""
