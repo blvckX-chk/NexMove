@@ -475,4 +475,5 @@ def test_la_fin_de_la_version_de_meta_sannonce(m, monkeypatch, fin, alertes):
     monkeypatch.setattr(main, "_alert_admin", _dit); monkeypatch.setattr(main, "GRAPH_FIN", fin)
     _notify(); _notify()
     main.cache.rendre("_graph_fin")
-    assert len(dits) == alertes
+    # Le passage du matin envoie aussi les nouvelles offres : une annonce laissée par un autre test faisait échouer celui-ci, selon l'ordre.
+    assert sum("API de Meta" in d for d in dits) == alertes
