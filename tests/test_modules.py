@@ -26,6 +26,7 @@ SORTIS = {                                     # module : les autres modules du 
     "garde": {"sources_officielles"},
     "forme": set(),
     "accords": set(),
+    "relance": set(),
     "conditions": {"dates", "pertinence", "sources_officielles"},
     "fiches": {"conditions", "pertinence", "sources_officielles"},
     "copie": set(),

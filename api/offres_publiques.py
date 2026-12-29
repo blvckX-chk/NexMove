@@ -357,11 +357,26 @@ def _a_montrer(o: dict, jour: date) -> dict:
             **({"url": o["url"]} if o["direct"] else {})}
 
 
+_AVANT_RECRUTE = re.compile(r"^(?:[^:]{3,30} : )?(.{3,60}?) (?:recrute|recherche|is hiring)\b", re.I)
+
+
+def _chacun_son_tour(offres: list) -> list:
+    """La première annonce de chaque employeur, puis la deuxième de chacun, et ainsi de suite. L'ordre reçu départage.
+
+    Un groupe hôtelier prenait cinq des six offres du Bénin sur l'accueil (29/12/2026). Employeur inconnu : l'annonce garde sa place."""
+    vues, rangs = {}, {}
+    for o in offres:
+        m = _AVANT_RECRUTE.match(o["titre"])
+        qui = so.plie(m[1] if m else o["organisme"])
+        rangs[o["id"]] = vues[qui] = vues.get(qui, -1) + 1 if qui else 0
+    return sorted(offres, key=lambda o: rangs[o["id"]])
+
+
 def page(offres: list, chemin: str, numero: int, jour: date, ici: str = CHEZ) -> dict:
     lu = lire_chemin(chemin)
     if lu is None:
         return {"inconnu": True}
-    trouvees = [o for o in offres if _repond(o, lu)]
+    trouvees = _chacun_son_tour([o for o in offres if _repond(o, lu)])
     if not lu.get("pays"):
         trouvees.sort(key=lambda o: _rang(o, ici))  # tri stable : le plus récent reste devant, à rang égal
     pages = max(1, -(-len(trouvees) // PAR_PAGE))

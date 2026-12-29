@@ -2,6 +2,23 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.10 — Relancer sur WhatsApp, vérifier le serveur, comparer les modèles
+
+Demandé par le Propriétaire le 29/12/2026 : « Applique tout le reste. » **Déployer l'API après la fusion.**
+
+- **Une relance WhatsApp après 24 h de silence** (`api/relance.py`). Meta n'accepte alors qu'un message approuvé d'avance, et le facture 0,0225 $. Le bot dit
+  combien d'offres attendent ; un bouton les remet, l'autre arrête ces messages. Il n'écrit qu'à une personne qui a accepté nos actualités, une fois par semaine
+  au plus et trois fois de suite, avec un maximum de 100 par mois. **Éteinte** tant que `WHATSAPP_MODELE` est vide : le texte à faire approuver et les
+  étapes sont dans [GUIDE-WHATSAPP.md](GUIDE-WHATSAPP.md).
+- **`scripts/verifier-serveur.sh`** dit en une commande ce que le dépôt ne voit pas : tâches planifiées, sauvegardes, réglages, conteneur, disque. Il ne change
+  rien et n'affiche aucune clé.
+- **`scripts/banc-essai.py`** fait faire le même travail à chaque modèle, sur trois CV inventés, et le code compte les faits retrouvés et les faits ajoutés.
+  C'est ce qui manquait pour choisir un modèle payant sur mesure et non sur sa réputation.
+- **La page des offres ne montre plus un seul employeur.** Un groupe hôtelier prenait cinq des six premières places du Bénin : chaque employeur passe maintenant une
+  fois avant que le premier revienne.
+
+**Pas mesuré** : l'envoi réel du modèle WhatsApp (il n'est pas encore approuvé) et le banc d'essai sur de vrais modèles (aucune clé dans l'atelier).
+
 ## v4.99.9 — L'IA payante là où elle améliore, avec un plafond
 
 Demandé par le Propriétaire le 29/12/2026 : « Met en priorité les IA payantes sur les options que ça va améliorer, en fonction des types de compte. »

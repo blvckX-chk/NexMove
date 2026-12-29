@@ -562,3 +562,21 @@ def test_la_route_range_selon_le_pays_du_visiteur(monkeypatch):
     monkeypatch.setattr(main, "_offres_publiques", _pool)
     vues = [asyncio.run(main.api_offres(main.Response(), chez=c))["offres"][0]["lieu"] for c in ("sn", "bj", "", "<x>")]
     assert vues == ["Sénégal", "Bénin", "Bénin", "Bénin"]
+
+
+def test_un_employeur_ne_prend_pas_toute_la_page():
+    """Cinq des six offres du Bénin sur l'accueil venaient du même groupe hôtelier (29/12/2026)."""
+    metiers = ("Comptable", "Cuisinier", "Réceptionniste", "Jardinier", "Chauffeur")
+    masse = [_o(n, f"Le groupe Essai recrute : {m} – Cotonou", organisme="", created_at=f"2026-12-28T09:0{n}:00+00:00") for n, m in enumerate(metiers)]
+    autres = [_o(10, "Maison Alizé recrute : Vendeur – Cotonou", organisme=""), _o(11, "Infirmier de santé publique", organisme="Clinique Baobab"),
+              _o(12, "Togo : Atelier Cauris recrute un soudeur", organisme="", pays="tg")]
+    for chemin in ("", "benin"):
+        titres = [o["titre"] for o in op.page(op.choisir(masse + autres, JOUR), chemin, 1, JOUR)["offres"]]
+        assert sum("groupe Essai" in t for t in titres[:3]) == 1 and len(titres) == (8 if not chemin else 7), titres
+    assert "soudeur" in op.page(op.choisir(masse + autres, JOUR), "", 1, JOUR)["offres"][-1]["titre"], "le pays passe avant le tour de rôle"
+
+
+def test_deux_annonces_sans_employeur_connu_gardent_leur_place():
+    """Ne pas savoir qui recrute ne fait pas de ces annonces un même employeur."""
+    lot = [_o(1, "Soudeur à Cotonou", organisme=""), _o(2, "Menuisier à Cotonou", organisme=""), _o(3, "Maison Alizé recrute : Vendeur", organisme="")]
+    assert [o["id"] for o in op._chacun_son_tour(lot)] == [o["id"] for o in lot]

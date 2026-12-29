@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.9"
+VERSION = "4.99.10"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -437,7 +437,7 @@ from llm import GEMINI_MODEL    # noqa: F401 — façade (voir la note en tête 
 from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_message
     TELEGRAM_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, MESSENGER_TOKEN,
     _mime_for, type_audio, send_message, tg_prenom, edit_message, answer_callback, _send_telegram_document,
-    _tg_keyboard, wa_text, wa_menu, wa_document, wa_get_media, wa_expediteur, wa_statut, wa_usage,
+    _tg_keyboard, wa_text, wa_menu, wa_modele, wa_document, wa_get_media, wa_expediteur, wa_statut, wa_usage,
     fb_text, fb_menu, fb_document, tg_get_file, FICHIER_MAX, GRAPH, GRAPH_FIN, WA_PAIEMENT,
 )
 
@@ -462,6 +462,7 @@ import offres_publiques       # la page /offres du site et le message du matin p
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
 import temoignages            # publier un avis, avec l'accord de son auteur (module pur)
+import relance                # prévenir sur WhatsApp après 24 h de silence (module pur)
 import surveillance           # tâches planifiées, sauvegarde, base et disque : prévenir
 import voeux                  # fêtes, vœux envoyés et reçus (module pur)
 import llm as _llm          # accès aux compteurs de la cascade IA (llm_stats)
@@ -11527,6 +11528,9 @@ async def handle_action(session, data, callback_id=None):
         _push(session, "assistant", msg)
         await deliver_text(session, msg)
         return session
+    if data in (relance.VOIR, relance.ARRETER):
+        await _repondre_relance(session, data)
+        return session
     if data in ("tem:nom", "tem:anonyme", "tem:non"):         # comme au-dessus : le bouton vaut réponse, même des jours plus tard
         msg = await _repondre_temoignage(session, data[4:], "bouton")
         _push(session, "assistant", msg)
@@ -14616,7 +14620,7 @@ async def score(_auth: bool = Depends(verify_api_key)):
 @surveillance.suivie("notify")
 async def notify(_auth: bool = Depends(verify_api_key)):
     jour = datetime.now(timezone.utc).date()
-    notified = rappels = attendent = sans_offre = 0
+    notified = rappels = attendent = sans_offre = relances_wa = 0
     for s in session_manager.list_active():               # tout le monde : le plafond de 50 en oubliait
         uid, n = s.get("user_id"), _get_notif(s)
         if not s.get("chat_id") or not _accepte_offres(s):
@@ -14630,6 +14634,7 @@ async def notify(_auth: bool = Depends(verify_api_key)):
                 if opp_store.pending(uid, 60) or _semaine_sans_offre(s):
                     attendent += 1
                     await _attendre_le_retour(s)
+                    relances_wa += await _relancer(s)
                 continue
             msg, ids, offres = _digest(s, jour)
             if msg and not await _pousser(s, msg):
@@ -14661,8 +14666,8 @@ async def notify(_auth: bool = Depends(verify_api_key)):
         await _nouvelles_du_matin()
     except Exception as e:                                # la chaîne ne doit rien coûter aux envois du matin
         logger.error(f"[notify] chaîne WhatsApp : {type(e).__name__} {e}")
-    logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent} sans_offre={sans_offre}")
-    return {"ok": True, "users_notifies": notified, "sans_offre": sans_offre, "rappels_deadline": rappels, "attendent_leur_retour": attendent}
+    logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent} sans_offre={sans_offre} relances_wa={relances_wa}")
+    return {"ok": True, "users_notifies": notified, "sans_offre": sans_offre, "rappels_deadline": rappels, "attendent_leur_retour": attendent, "relances_whatsapp": relances_wa}
 
 
 # ── Une semaine sans offre (v4.92.1, décision du Propriétaire du 27/12/2026) ─────────────────
@@ -14755,6 +14760,41 @@ async def _montrer_tout_de_suite(session: dict) -> str:
     opp_store.mark_notified(ids)
     _attach_feedback(session, offres)
     return texte
+
+
+async def _relancer(s: dict) -> bool:
+    """Des offres l'attendent et Meta interdit de lui écrire : le modèle approuvé, s'il est réglé. Vrai : il est parti."""
+    n = len(opp_store.pending(s.get("user_id"), 60))
+    if not (relance.MODELE and n and _canal(s) == "whatsapp" and _valid_id(s.get("chat_id"))) or pannes.en_panne(WA_PAIEMENT) or _occupe(s):
+        return False
+    now = datetime.now(timezone.utc)
+    recu = s.get("dernier_recu") or s.get("derniere_activite")
+    if accords.mineur(s) or not relance.due(recu, s.get("relance_wa"), accord_store.dernier(s.get("user_id")), now):
+        return False
+    mois = f"wa_modele:{now:%Y-%m}"
+    if opp_store.get_counters().get(mois, 0) >= relance.PAR_MOIS:
+        return False
+    if not await wa_modele(s["chat_id"], relance.message(n)):
+        if cache.prendre("_modele_refuse", ttl=86400):
+            await _alert_admin("⚠️ *Meta a refusé notre message de relance WhatsApp.*\nSon nom, sa langue ou ses boutons ne sont pas ceux du modèle "
+                               "approuvé. Compare avec docs/GUIDE-WHATSAPP.md, « Relancer après 24 h ». Rien n'est perdu : les offres attendent.")
+        return False
+    opp_store.bump_counter(mois)
+    await _maj_session(s.get("user_id"), lambda x: x.__setitem__("relance_wa", relance.suite(recu, x.get("relance_wa"), now)))
+    return True
+
+
+async def _repondre_relance(session: dict, choix: str) -> None:
+    """Un bouton du modèle. « Voir » n'a rien à dire quand des offres attendent : `_au_retour` les remet juste après."""
+    if choix == relance.ARRETER:
+        msg = _repondre_actualites(session, "non", "bouton")
+    elif opp_store.pending(session.get("user_id"), 60):
+        session["retour_du"] = True
+        return
+    else:
+        msg = "Les offres que j'avais gardées ne sont plus ouvertes. Dis-moi ce que tu cherches, et je regarde ce qu'il y a aujourd'hui."
+    _push(session, "assistant", msg)
+    await deliver_text(session, msg)
 
 
 async def _attendre_le_retour(s: dict) -> None:
