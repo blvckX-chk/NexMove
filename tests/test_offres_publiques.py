@@ -312,10 +312,34 @@ def test_la_commande_chaine_est_réservée(m, monkeypatch):
     monkeypatch.setattr(main, "_is_admin", lambda s: False)
     s = {"user_id": "u1", "historique": []}
     msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine", "/chaine", "x"))
-    assert main.alertes_essai == [] and "nouvelle" not in msg
+    assert main.alertes_essai == [] and f"{op.SITE}/chaine" in msg, "tout le monde peut avoir l'adresse, pas le message du matin"
     monkeypatch.setattr(main, "_is_admin", lambda s: True)
     msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine 3", "/chaine 3", "x"))
     assert "1 nouvelle" in msg and "3 jours" in msg and len(main.alertes_essai) == 2
+    msg, _ = asyncio.run(main._cmd_chaine(s, "le lien de la chaîne", "/chaine lien", "x"))
+    assert f"{op.SITE}/chaine" in msg and len(main.alertes_essai) == 2
+
+
+@pytest.mark.parametrize("phrase, oui", [
+    ("c'est quoi le lien de la chaîne ?", True), ("vous avez une chaine whatsapp ?", True), ("je veux suivre la chaine", True), ("votre chaîne svp", True),
+    ("chaine nexmove", True), ("il y a une chaîne ?", True),
+    ("je travaille à la chaîne dans une usine", False), ("je cherche un poste en chaîne logistique", False), ("opérateur sur une chaîne de production", False),
+    ("quelle est votre chaîne logistique", False), ("bourse pour la chaîne du froid", False), ("j'ai une chaîne youtube de cuisine", False)])
+def test_demander_la_chaine_en_mots_de_tous_les_jours(m, phrase, oui):
+    from intentions import _nl_intent_route
+    assert (_nl_intent_route(phrase, phrase) == "/chaine lien") is oui
+    if oui:
+        s = {"user_id": "u-chaine", "channel": "whatsapp", "chat_id": "u-chaine", "etape": "CONVERSATION", "profil": {}, "historique": []}
+        msg, _ = asyncio.run(main.process_text_message(s, phrase))
+        assert f"{op.SITE}/chaine" in msg, msg[:200]
+
+
+def test_ladresse_de_la_chaine_nest_ecrite_quune_fois():
+    racine = pathlib.Path(__file__).resolve().parent.parent
+    regles = [lg.split() for lg in (racine / "web" / "_redirects").read_text(encoding="utf-8").splitlines() if lg.startswith("/chaine")]
+    assert len(regles) == 1 and regles[0][1].startswith("https://whatsapp.com/channel/") and regles[0][2] == "302"
+    for f in [*(racine / "web").glob("*.html"), *(racine / "vigie").glob("*.mjs"), *(racine / "api").glob("*.py")]:
+        assert "whatsapp.com/channel" not in f.read_text(encoding="utf-8"), f.name
 
 
 # ── Les points d'accès, et l'arrivée depuis le site ──────────────────────────────────────────

@@ -28,26 +28,26 @@ def _nombre(variable: str, defaut: float) -> float:
 
 PLAFOND = _nombre("IA_BUDGET_JOUR_FCFA", 500)          # F CFA par jour, tous comptes réunis. 0 : aucun modèle payant.
 
-# La politique de confidentialité (point 4) promet que cette passerelle ne sert que « pour les comptes payants » : le texte des autres n'y
-# part pas. À passer à vrai le jour où la page nomme Tchavi pour tous, dans le même commit ; tests/test_depense.py tient les deux ensemble.
-POUR_TOUS = False
-
 # ── Qui a droit à quoi ──
 TETE, SECOURS, JAMAIS = "tete", "secours", ""          # essayé en premier, essayé si tous les gratuits refusent, jamais
 FORT, COURANT = "fort", "courant"                      # TCHAVI_GENERATE_MODEL, TCHAVI_MODEL
 #              gratuit             testeur             abonné            tâche de fond
 _DROITS = {
-    "redaction": ((TETE, COURANT), (TETE, COURANT), (TETE, FORT), (SECOURS, COURANT)),       # CV, lettre, relecture du CV
+    "redaction": ((TETE, COURANT), (TETE, FORT), (TETE, FORT), (SECOURS, COURANT)),       # CV, lettre, relecture du CV
     "image": ((SECOURS, COURANT), (TETE, COURANT), (TETE, COURANT), (SECOURS, COURANT)),     # capture, photo d'une annonce
-    "conseil": ((SECOURS, COURANT), (SECOURS, COURANT), (TETE, COURANT), (SECOURS, COURANT)),  # conversation, choix des offres
-    "profil": ((JAMAIS, COURANT), (JAMAIS, COURANT), (TETE, COURANT), (JAMAIS, COURANT)),    # lire un CV à plusieurs modèles
+    "conseil": ((SECOURS, COURANT), (TETE, COURANT), (TETE, COURANT), (SECOURS, COURANT)),  # conversation, choix des offres
+    "profil": ((JAMAIS, COURANT), (TETE, COURANT), (TETE, COURANT), (JAMAIS, COURANT)),    # lire un CV à plusieurs modèles
     "tri": ((SECOURS, COURANT),) * 4,                                                        # comprendre une phrase, classer
 }
 _RANG = {"free": 0, "testeur": 1, "premium": 2, "pro": 2, "vip": 2, "admin": 2, "interne": 3}
-# Part du plafond que chacun peut entamer. Une journée de lancement ne doit pas priver un abonné de ce qu'il a payé.
-_PART = (0.4, 0.7, 1.0, 0.4)
-_ABONNES = "abonnés et admin"
-_NOMS = ("gratuits", "testeurs", _ABONNES, "tâches de fond")
+_ABONNES, _TESTEURS = "abonnés et admin", "testeurs"
+_NOMS = ("gratuits", _TESTEURS, _ABONNES, "tâches de fond")
+# Les testeurs ont les mêmes modèles que les abonnés, avec la moitié du budget (le Propriétaire, 29/12/2026). Tout ce qui n'est pas un abonné se
+# partage cette moitié : une journée de lancement ne prive jamais un abonné de ce qu'il a payé.
+_PART_DES_AUTRES = 0.5
+# À qui la politique de confidentialité (point 4) dit que cette passerelle est ouverte. Le texte des autres n'y part pas. Ajouter `_TESTEURS`
+# se fait avec la page, dans le même commit ; tests/test_depense.py tient les deux ensemble.
+OUVERT_A = frozenset({_ABONNES})
 
 
 def _cle(quoi: str) -> str:
@@ -59,15 +59,19 @@ def depense_du_jour(quoi: str = "total") -> float:
     return float(cache.get(_cle(quoi)) or 0)
 
 
+def _des_autres() -> float:
+    return sum(depense_du_jour(n) for n in _NOMS if n != _ABONNES)
+
+
 def droit(usage: str, compte: str) -> tuple:
     """(place, niveau) du modèle payant pour ce travail. Un compte inconnu est traité comme gratuit."""
     rang = _RANG.get(compte, 0)
     place, niveau = _DROITS[usage][rang]
-    if _NOMS[rang] != _ABONNES and not POUR_TOUS:
+    if _NOMS[rang] not in OUVERT_A:
         return JAMAIS, niveau
     if place:
         try:
-            if depense_du_jour() >= PLAFOND * _PART[rang]:
+            if depense_du_jour() >= PLAFOND or (_NOMS[rang] != _ABONNES and _des_autres() >= PLAFOND * _PART_DES_AUTRES):
                 return JAMAIS, niveau
         except Exception as e:                         # sans compteur, on ne sait plus ce qu'on dépense : on ne dépense pas
             logger.error(f"[ia] compteur de dépense illisible, modèles payants arrêtés : {type(e).__name__}")

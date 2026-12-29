@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.10"
+VERSION = "4.99.12"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -2636,6 +2636,7 @@ _PREONB_DIRECT = {"campusfrance", "canada", "procedure", "ecoles", "formations",
                   "parcours", "parcoursup", "monmaster", "ecandidat", "dap", "visa", "recours",
                   "entretien", "aide", "contact", "offres", "credits", "parrainage", "version",
                   "mobilite",   # mobilite = recherche d'opportunités GROUNDED (web réel), jamais de l'invention
+                  "chaine",     # l'adresse de la chaîne WhatsApp : rien à savoir de la personne
                   "programme",  # une question sur un programme nommé ne demande RIEN de personnel
                   "creercv",    # créer un CV : utile direct même sans profil (lance le questionnaire)
                   "orientation", "testorientation"}   # un lycéen n'a pas de CV : l'orientation passe avant
@@ -9830,9 +9831,12 @@ async def _cmd_banniere(session: dict, t: str, low: str, now: str) -> Optional[t
 
 
 async def _cmd_chaine(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
-    """Les nouvelles offres des dernières 24 heures, prêtes à coller. `/chaine 3` : trois jours."""
-    if not _is_admin(session):
-        msg = _refus_admin(session)
+    """Pour tout le monde, l'adresse de la chaîne. Pour l'administrateur, les nouvelles offres des dernières 24 heures, prêtes à coller
+    (`/chaine 3` : trois jours) ; « c'est quoi le lien de la chaîne ? » lui donne aussi l'adresse."""
+    if low.endswith(" lien") or not _is_admin(session):
+        msg = (f"📢 La chaîne WhatsApp de NexMove : {offres_publiques.SITE}/chaine\n\n"
+               "Tu y trouves les nouvelles offres : emplois, stages, bourses et formations.\n\n"
+               "Pour celles qui te correspondent, reste ici : dis-moi ce que tu cherches, je les choisis avec toi.")
     else:
         jours = min(30, max(1, int(re.sub(r"\D", "", low.split(maxsplit=1)[1] if " " in low else "") or 1)))
         n = await _envoyer_les_nouvelles((datetime.now(timezone.utc) - timedelta(days=jours)).isoformat())

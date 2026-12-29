@@ -21,19 +21,19 @@ def caisse(tmp_path, monkeypatch):
     c = db.Cache(str(tmp_path / "c.db"))
     monkeypatch.setattr(depense, "cache", c)
     monkeypatch.setattr(depense, "PLAFOND", 100.0)
-    monkeypatch.setattr(depense, "POUR_TOUS", True)
+    monkeypatch.setattr(depense, "OUVERT_A", frozenset(depense._NOMS))
     return c
 
 
 def test_la_page_de_confidentialite_et_le_code_disent_la_meme_chose(monkeypatch):
-    """« Une passerelle complémentaire peut être activée pour les comptes payants » : tant que la page dit cela, le texte d'un compte gratuit
-    ou d'un testeur ne part pas chez Tchavi. Les ouvrir se fait ici ET sur la page, avec l'accord du Propriétaire."""
+    """« Une passerelle complémentaire peut être activée pour les comptes payants » : tant que la page dit cela, le texte d'un testeur ne part
+    pas chez Tchavi. L'ouvrir se fait dans le code ET sur la page, avec l'accord du Propriétaire. Un compte gratuit n'y a jamais droit."""
     page = (pathlib.Path(__file__).resolve().parent.parent / "web" / "confidentialite.html").read_text(encoding="utf-8")
-    assert depense.POUR_TOUS is ("<td>Tchavi</td>" in page) and depense.POUR_TOUS is not ("pour les comptes payants" in page)
-    monkeypatch.setattr(depense, "POUR_TOUS", False)
+    nommee = "<td>Tchavi</td>" in page and "comptes payants et les testeurs" in page
+    assert depense.OUVERT_A == ({depense._ABONNES, depense._TESTEURS} if nommee else {depense._ABONNES})
     monkeypatch.setattr(depense, "depense_du_jour", lambda *a: 0.0)
     for usage in depense._DROITS:
-        assert [bool(depense.droit(usage, c)[0]) for c in ("free", "testeur", "interne", "inconnu", "premium", "admin")] == [False] * 4 + [True] * 2, usage
+        assert [bool(depense.droit(usage, c)[0]) for c in ("free", "testeur", "interne", "inconnu", "premium", "admin")] == [False, nommee, False, False, True, True], usage
 
 
 @pytest.fixture
@@ -62,8 +62,8 @@ def appels(caisse, monkeypatch):
 
 
 @pytest.mark.parametrize("compte, tier, premier", [
-    ("free", "quality", "tchavi"), ("testeur", "quality", "tchavi"), ("premium", "quality", "tchavi-gen"), ("admin", "quality", "tchavi-gen"),
-    ("free", "smart", "gemini"), ("testeur", "smart", "gemini"), ("premium", "smart", "tchavi"), ("pro", "smart", "tchavi"),
+    ("free", "quality", "tchavi"), ("testeur", "quality", "tchavi-gen"), ("premium", "quality", "tchavi-gen"), ("admin", "quality", "tchavi-gen"),
+    ("free", "smart", "gemini"), ("testeur", "smart", "tchavi"), ("premium", "smart", "tchavi"), ("pro", "smart", "tchavi"),
     ("premium", "fast", "cerebras"), ("free", "fast", "cerebras"), ("interne", "quality", "gemini"), ("compte-inconnu", "smart", "gemini")])
 def test_chacun_a_le_modele_qui_lui_revient(appels, compte, tier, premier):
     ordre = appels(compte, tier)
@@ -72,16 +72,20 @@ def test_chacun_a_le_modele_qui_lui_revient(appels, compte, tier, premier):
     assert len(ordre) == len(set(ordre)), "aucun fournisseur essayé deux fois"
 
 
-def test_le_modele_fort_ne_sert_que_les_abonnes(appels):
-    for compte, attendu in (("free", False), ("testeur", False), ("interne", False), ("premium", True), ("vip", True)):
+def test_le_modele_fort_sert_les_abonnes_et_les_testeurs(appels):
+    for compte, attendu in (("free", False), ("testeur", True), ("interne", False), ("premium", True), ("vip", True)):
         appels(compte, "quality")
         assert ("tchavi-gen", "fort") in appels.vus if attendu else "fort" not in [m for _, m in appels.vus], compte
 
 
-def test_le_plafond_garde_une_part_pour_les_abonnes(appels, caisse):
-    for depense_f, permis in ((39, {"free", "testeur", "premium"}), (41, {"testeur", "premium"}), (71, {"premium"}), (100, set())):
-        caisse.set(depense._cle("total"), depense_f)
-        assert {c for c in ("free", "testeur", "premium") if PAYANTS & set(appels(c, "quality"))} == permis, depense_f
+@pytest.mark.parametrize("testeurs, gratuits, abonnes, permis", [
+    (0, 0, 0, {"free", "testeur", "premium"}), (49, 0, 0, {"free", "testeur", "premium"}), (50, 0, 0, {"premium"}), (30, 20, 0, {"premium"}),
+    (0, 0, 60, {"free", "testeur", "premium"}),          # ce que prennent les abonnés n'entame pas la moitié des testeurs
+    (0, 0, 100, set()), (50, 0, 50, set())])
+def test_les_testeurs_ont_la_moitie_du_budget(appels, caisse, testeurs, gratuits, abonnes, permis):
+    for nom, f in (("testeurs", testeurs), ("gratuits", gratuits), (depense._ABONNES, abonnes), ("total", testeurs + gratuits + abonnes)):
+        caisse.set(depense._cle(nom), f)
+    assert {c for c in ("free", "testeur", "premium") if PAYANTS & set(appels(c, "quality"))} == permis
 
 
 def test_plafond_a_zero_ou_compteur_en_panne_aucune_depense(appels, monkeypatch):

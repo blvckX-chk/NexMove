@@ -2,6 +2,24 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.12 — La chaîne WhatsApp est ouverte
+
+Le Propriétaire a créé la chaîne le 29/12/2026. Elle a une adresse courte, `nexmove.blvckunlimited.space/chaine`, écrite une seule fois dans `web/_redirects`.
+
+- **Site** : sous les offres de l'accueil, sous la liste de `/offres`, et dans le pied de toutes les pages.
+- **Bot, sur tous les canaux** : « c'est quoi le lien de la chaîne ? », « vous avez une chaîne WhatsApp ? » ou `/chaine` donnent l'adresse. Une chaîne de production,
+  logistique ou du froid reste une recherche d'emploi. Pour l'administrateur, `/chaine` prépare toujours le message du matin.
+
+## v4.99.11 — Les testeurs ont les modèles payants, avec la moitié du budget
+
+Demandé par le Propriétaire le 29/12/2026 : « Les testeurs peuvent utiliser aussi les modèles payants, à moitié budget. »
+
+- **Les mêmes modèles que les abonnés**, pour les CV, les lettres, le conseil et les photos : un testeur juge ce qu'un abonné recevra.
+- **250 F CFA par jour au plus** sur les 500. Avant, la limite portait sur la dépense de tout le monde : une journée d'abonnés actifs aurait fermé la porte aux
+  testeurs. Chacun a maintenant sa part, et la moitié des abonnés reste intacte.
+- **Éteint tant que la page de confidentialité ne le dit pas** (`depense.OUVERT_A`). Elle promet cette passerelle aux seuls comptes payants et ne nomme pas
+  Tchavi. Le texte attend l'accord du Propriétaire ; un test empêche d'ouvrir l'un sans l'autre.
+
 ## v4.99.10 — Relancer sur WhatsApp, vérifier le serveur, comparer les modèles
 
 Demandé par le Propriétaire le 29/12/2026 : « Applique tout le reste. » **Déployer l'API après la fusion.**
