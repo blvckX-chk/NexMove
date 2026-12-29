@@ -293,15 +293,26 @@ _REFLEXION = 1000
 _COURTE = 400
 
 
+def _pour_claude(model: str, payload: dict) -> bool:
+    """Un Claude récent, chez Tchavi, refuse `temperature` et le mode JSON simple (page du modèle, 29/12/2026), et réfléchit avant de
+    répondre. La consigne demande déjà du JSON, et `_llm_parse_json` ôte la clôture que le modèle met autour."""
+    if not model.rpartition("/")[2].startswith("claude"):
+        return False
+    payload.pop("temperature", None)
+    payload["max_tokens"] += _REFLEXION
+    return True
+
+
 async def _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_tokens, json_mode):
     payload = {"model": model,
                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
                "temperature": temperature, "max_tokens": max_tokens}
+    claude = _pour_claude(model, payload)
     if "gpt-oss" in model:
         payload["max_tokens"] += _REFLEXION
         if max_tokens <= _COURTE and prov["name"] in ("groq", "cerebras"):
             payload["reasoning_effort"] = "low"
-    if json_mode:
+    if json_mode and not claude:
         payload["response_format"] = {"type": "json_object"}
     r = await http().post(prov["url"], headers={"Authorization": f"Bearer {prov['key']}"}, json=payload, timeout=28.0)
     _refuser(prov["name"], model, r)
@@ -889,6 +900,7 @@ async def _vision_tchavi(img_bytes: bytes, mime: str, question: str) -> str:
                                 {"type": "text", "text": garde.sans_invisibles(question or "Analyse cette image.")[:500]},
                                 {"type": "image_url", "image_url": {"url": data_uri}}]}],
                "temperature": 0.3, "max_tokens": 900}
+    _pour_claude(TCHAVI_VISION_MODEL, payload)
     try:
         r = await http().post(f"{TCHAVI_BASE_URL}/chat/completions",
                               headers={"Authorization": f"Bearer {TCHAVI_API_KEY}"}, json=payload, timeout=45.0)

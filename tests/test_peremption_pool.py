@@ -162,7 +162,7 @@ def test_la_purge_nefface_que_ce_qui_est_clos_depuis_un_trimestre():
 def test_la_purge_tourne_dans_le_cron_de_collecte():
     src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
     deb = src.index("async def collect(")
-    assert "opp_store.purge_perimees()" in src[deb:deb + 900]
+    assert "opp_store.purge_perimees" in src[deb:deb + 900]
 
 
 # ── « 27 décembre », sans année · mesuré sur l'ANIP le 18/12/2026 ────────────────────────
@@ -213,3 +213,80 @@ def test_lecheance_anip_est_calculee_a_lecriture():
 def test_une_annee_explicite_reste_prioritaire():
     """Quand l'année est écrite, c'est elle qui compte — pas l'occurrence la plus proche."""
     assert dates._echeance_de_loffre("Poste", "Date limite : 19 octobre 2026.") == "2026-10-19"
+
+
+# ── La base ne grossit plus sans fin, et la page publique montre le plus récent (29/12/2026) ─────────────────────────
+
+def _ages(st, jours, url="https://exemple.org/%d"):
+    con = sqlite3.connect(st._path)
+    for i, j in enumerate(jours):
+        quand = (date.today() - timedelta(days=j)).isoformat()
+        con.execute("UPDATE sources_offres SET created_at=?, vu_le=? WHERE url=?", (quand + "T05:10:00+00:00", quand, url % i))
+    con.commit(); con.close()
+
+
+def test_la_page_publique_prend_les_plus_recentes_et_trie_avant_de_couper(monkeypatch):
+    """12 000 lignes prises sans ordre : passé ce nombre, le site n'a plus montré une seule annonce neuve pendant un mois."""
+    st = _magasin()
+    for i in range(6):
+        st.add_source({"titre": f"Offre {i}", "url": f"https://exemple.org/{i}"})
+    _ages(st, [5, 0, 3, 1, 4, 2])
+    monkeypatch.setattr(dbmod, "islice", lambda it, n: list(it)[:2])
+    assert [o["titre"] for o in st.offres_ouvertes()] == ["Offre 1", "Offre 3"]
+    assert [o["titre"] for o in st.offres_ouvertes(lambda o: o["titre"] not in ("Offre 1", "Offre 3"))] == ["Offre 5", "Offre 2"]
+
+
+def test_une_annonce_sans_date_part_aussi():
+    """Cachée au bout de 45 jours, elle restait en base pour toujours."""
+    st = _magasin()
+    for i in range(3):
+        st.add_source({"titre": f"Sans date {i}", "url": f"https://exemple.org/{i}"})
+    _ages(st, [0, 60, 100])
+    assert st.purge_perimees()["sans_date"] == 1
+    con = sqlite3.connect(st._path)
+    assert {t for t, in con.execute("SELECT titre FROM sources_offres")} == {"Sans date 0", "Sans date 1"}
+
+
+ADZUNA = "https://www.adzuna.fr/land/ad/4821?se=%s&v=%s"
+
+
+def test_le_lien_signe_dadzuna_ne_fait_pas_une_annonce_neuve():
+    st = _magasin()
+    assert st.add_source({"titre": "Comptable", "url": ADZUNA % ("aa", "1")}) and not st.add_source({"titre": "Comptable", "url": ADZUNA % ("bb", "2")})
+    assert st.add_source({"titre": "Autre", "url": "https://www.adzuna.fr/land/ad/4822?se=aa"})
+    assert st.add_source({"titre": "Ailleurs", "url": "https://exemple.org/a?x=1"}) and st.add_source({"titre": "Ailleurs", "url": "https://exemple.org/a?x=2"})
+
+
+def test_les_copies_deja_en_base_se_regroupent_sans_perdre_lannonce():
+    st = _magasin()
+    con = sqlite3.connect(st._path)
+    for i, j in enumerate((9, 2, 5)):
+        quand = (date.today() - timedelta(days=j)).isoformat()
+        con.execute("INSERT INTO sources_offres(id,titre,url,created_at,vu_le) VALUES(?,?,?,?,?)", (f"vieux{i}", "Comptable", ADZUNA % (i, i), quand, quand))
+    con.commit(); con.close()
+    assert st.purge_perimees()["doublons"] == 2 and st.purge_perimees()["doublons"] == 0
+    con = sqlite3.connect(st._path)
+    assert con.execute("SELECT id,url FROM sources_offres").fetchall() == [(st._cle(ADZUNA % (1, 1)), ADZUNA % (1, 1))]
+    assert not st.add_source({"titre": "Comptable", "url": ADZUNA % ("neuf", "9")})
+
+
+def test_une_annonce_adzuna_ne_sort_quune_fois_pour_une_personne():
+    st = _magasin()
+    assert st.add("u1", {"titre": "Comptable", "url": ADZUNA % ("aa", "1")}) and not st.add("u1", {"titre": "Comptable", "url": ADZUNA % ("bb", "2")})
+    assert st.add("u2", {"titre": "Comptable", "url": ADZUNA % ("bb", "2")})
+
+
+def test_la_base_se_nettoie_avant_la_collecte():
+    """Après, les copies d'avant la v4.99.6 comptaient encore pour neuves le premier matin."""
+    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8").split("async def collect(")[1]
+    assert src.index("opp_store.purge_perimees") < src.index("ingest_feeds()")
+
+
+def test_le_site_trie_dans_la_base(monkeypatch):
+    """Coupées avant le tri, les 12 000 places partaient aux postes étrangers que la page écarte."""
+    import main
+    import offres_publiques
+    recus = []
+    monkeypatch.setattr(main.opp_store, "offres_ouvertes", lambda garde=None: recus.append(garde) or [])
+    main._trier_les_offres_publiques(date.today())
+    assert recus == [offres_publiques.montrable]

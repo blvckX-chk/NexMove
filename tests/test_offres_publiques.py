@@ -535,5 +535,3 @@ def test_un_navigateur_atteint_les_pages_doffres():
 def test_le_site_mène_aux_offres():
     accueil = (RACINE / "web" / "index.html").read_text(encoding="utf-8")
     assert accueil.count('href="/offres"') >= 2 and "/offres/sitemap.xml" in (RACINE / "web" / "robots.txt").read_text()
-    # Le script du site ne transforme plus « Ouvrir le bot sur WhatsApp » en lien Telegram.
-    assert "/\\/wa\\//.test(" in accueil

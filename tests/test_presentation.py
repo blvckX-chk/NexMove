@@ -52,24 +52,24 @@ def test_la_page_existe():
 def test_elle_est_liee_depuis_l_accueil(html):
     """Deux entrées : le hero (là où se décide la confiance) et le pied de page."""
     index = INDEX.read_text(encoding="utf-8")
-    assert index.count("comment-ca-marche.html") >= 2, (
+    assert index.count('href="/comment-ca-marche"') >= 2, (
         "la page doit être atteignable depuis le hero ET le pied de page de l'accueil")
 
 
 def test_elle_est_dans_le_sitemap():
-    assert "comment-ca-marche.html" in SITEMAP.read_text(encoding="utf-8")
+    assert "/comment-ca-marche<" in SITEMAP.read_text(encoding="utf-8")
 
 
 def test_elle_ramene_vers_l_accueil(html):
     """« Un moyen de revenir depuis chaque page » : sinon c'est un cul-de-sac."""
-    assert 'href="index.html"' in html
+    assert 'href="/"' in html
 
 
 def test_elle_est_indexable(html):
     """Page intemporelle et utile en recherche : on l'indexe, contrairement à une page
     de campagne datée."""
     assert "index,follow" in html
-    assert 'rel="canonical"' in html and "comment-ca-marche.html" in html
+    assert 'rel="canonical" href="https://nexmove.blvckunlimited.space/comment-ca-marche"' in html
 
 
 # ── 2. La date de l'offre ne peut pas dériver ────────────────────────────────

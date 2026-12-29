@@ -31,11 +31,13 @@ SORTIS = {                                     # module : les autres modules du 
     "portes": set(),
     "memoire": {"langage", "orientation", "sources_officielles", "texte"},
     "lecture_cv": {"garde", "texte"},
+    "jury_cv": {"garde", "sources_officielles"},
     "annonces": {"dates", "pertinence", "routage", "sources_officielles"},
-    "recherche": {"accueil", "annonces", "catalogue", "conditions", "dates", "fiches", "garde", "pertinence", "routage", "sources_officielles", "texte"},
+    "genres": {"sources_officielles"},
+    "recherche": {"accueil", "annonces", "catalogue", "conditions", "dates", "fiches", "garde", "genres", "pertinence", "routage", "sources_officielles", "texte"},
     "catalogue": {"sources_officielles"},
     "langage": {"sources_officielles"},
-    "intentions": {"langage", "orientation", "pertinence", "recherche", "routage", "sources_officielles"},
+    "intentions": {"genres", "langage", "orientation", "pertinence", "recherche", "routage", "sources_officielles"},
     "collecte": {"dates", "employeurs", "fiches", "http_client", "pannes", "routage", "sources_officielles"},
 }
 

@@ -11,6 +11,7 @@ et non simplement recopié.
 import asyncio
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -75,6 +76,10 @@ def test_page_web_charge_les_donnees_generees():
 def test_page_web_ne_collecte_rien():
     """Promesse faite à l'utilisateur sur la page : rien n'est enregistré, aucun e-mail."""
     html = PAGE.read_text(encoding="utf-8")
+    # Le menu commun retient le thème choisi, clair ou sombre, et rien d'autre.
+    menu = "".join(re.findall(r"<!-- cadre:.*?<!-- /cadre:\w+ -->", html, re.S)) + (RACINE / "web" / "site.js").read_text(encoding="utf-8")
+    assert set(re.findall(r"(?:get|set)Item\([\"']([^\"']+)", menu)) == {"nex-theme"} and "fetch(" not in menu
+    html = re.sub(r"<!-- cadre:.*?<!-- /cadre:\w+ -->", "", html, flags=re.S)
     for interdit in ("<form", "type=\"email\"", "localStorage", "sessionStorage",
                      "fetch(", "XMLHttpRequest", "navigator.sendBeacon", "document.cookie"):
         assert interdit not in html, interdit
@@ -89,7 +94,7 @@ def test_page_web_renvoie_vers_le_bot_avec_le_code():
 
 def test_vitrine_lie_la_page_du_test():
     index = (RACINE / "web" / "index.html").read_text(encoding="utf-8")
-    assert 'href="orientation.html"' in index
+    assert 'href="/orientation"' in index.split("<!-- /cadre:entete -->")[1].split("<!-- cadre:pied -->")[0]
 
 
 def _main():

@@ -775,6 +775,10 @@ def _type_label(typ):
         return "💼 EMPLOI"
     if "benevol" in tp:
         return "🤝 BÉNÉVOLAT"
+    if tp == "echange":
+        return "✈️ ÉCHANGE"
+    if "concours" in tp:
+        return "🏆 CONCOURS"
     if "financement" in tp:
         return "💰 FINANCEMENT DE PROJET"
     return "🌍 OPPORTUNITÉ"

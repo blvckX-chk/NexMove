@@ -87,3 +87,12 @@
 {"msg": "Je suis étudiante en deuxième année de santé publique", "attendu": [], "source": "terrain", "note": "26/12/2026 · /misses · se présente · l'accueil retient et pose la question suivante"}
 {"msg": "Hellooo", "attendu": [], "source": "terrain", "note": "26/12/2026 · /misses · salut"}
 {"msg": "Et le master nutrition", "attendu": [], "source": "terrain", "note": "26/12/2026 · /misses · suite d'une question d'orientation : seule, elle ne dit pas ce qu'elle veut"}
+
+{"msg": "je cherche du bénévolat", "attendu": ["/mobilite"], "source": "écrit", "note": "n'atteignait pas la recherche"}
+{"msg": "y a des hackathons bientôt ?", "attendu": ["/mobilite"], "source": "écrit"}
+{"msg": "trouve moi un programme d'échange", "attendu": ["/mobilite"], "source": "écrit"}
+{"msg": "école d'été en Europe", "attendu": ["/mobilite"], "source": "écrit", "note": "partait en /ecoles"}
+{"msg": "jeune fille au pair en Allemagne", "attendu": ["/mobilite"], "source": "écrit"}
+{"msg": "comment devenir volontaire de l'ONU", "attendu": ["/mobilite"], "source": "écrit", "note": "partait en orientation"}
+{"msg": "j'ai fait du bénévolat à la Croix-Rouge", "attendu": [], "source": "écrit", "note": "raconte, ne demande rien"}
+{"msg": "c'est quoi le service civique", "attendu": [], "source": "écrit", "note": "veut une explication"}

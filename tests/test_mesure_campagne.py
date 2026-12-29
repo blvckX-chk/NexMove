@@ -55,25 +55,18 @@ def test_les_codes_sont_acceptes_par_telegram_et_suivent_la_convention():
 
 
 def test_chaque_emplacement_de_l_accueil_a_son_propre_code():
-    """Le hero et la fin de page portent le même bouton : sans codes distincts, on ne saurait
-    pas lequel des deux fait venir les gens."""
-    html = (WEB / "index.html").read_text(encoding="utf-8")
-    # On lit chaque balise <a> entière : l'ordre des attributs n'a pas à compter.
-    balises = re.findall(r'<a\b[^>]*\bjs-start\b[^>]*>', html)
-    assert balises, "aucun bouton .js-start trouvé"
-    codes = []
-    for b in balises:
-        m = re.search(r'data-src="([^"]+)"', b)
-        assert m, f"bouton .js-start sans data-src : {b[:90]}"
-        codes.append(m.group(1))
-    assert len(codes) == len(set(codes)), f"codes en double : {codes}"
+    """Le haut et la fin de page portent le même bouton : sans codes distincts, on ne saurait
+    pas lequel des deux fait venir les gens. Le menu et le pied comptent aussi : ils sont sur la page."""
+    codes = re.findall(r'href="/(?:wa|tg)/([^"]+)"', (WEB / "index.html").read_text(encoding="utf-8"))
+    assert len(codes) >= 10 and all(CODE_OK.match(c) and c.startswith("src_") for c in codes), codes
+    assert len(codes) == len(set(codes)), f"codes en double : {sorted(c for c in codes if codes.count(c) > 1)}"
 
 
-def test_le_script_reecrit_les_liens_avec_leur_code():
-    """Le href est réécrit au chargement (pour suivre data-bot) : la réécriture doit garder
-    le code, sinon on retombe sur des liens anonymes."""
-    html = (WEB / "index.html").read_text(encoding="utf-8")
-    assert "url + '?start=' + encodeURIComponent(src)" in html
+def test_un_bouton_vers_le_bot_passe_par_le_lien_court():
+    """/wa/<code> et /tg/<code> (web/_redirects) portent le numéro, le nom du bot et la phrase, écrits une seule fois. Jusqu'à la
+    v4.99.4, un script réécrivait les liens au chargement : sans lui, ou en cas de panne, l'adresse était une autre."""
+    for page in _pages():
+        assert not LIEN_BOT.search(page.read_text(encoding="utf-8")), page.name
 
 
 def _run(coro):

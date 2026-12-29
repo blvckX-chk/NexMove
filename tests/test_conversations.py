@@ -239,7 +239,7 @@ def test_le_prix_dun_centre_nest_pas_le_notre():
 
 @pytest.mark.parametrize("phrase,commande", [
     ("j'ai fini mon master en sociologie", ""), ("mon master ouvre quand", "/monmaster"), ("elle peut continuer l'école en même temps ?", ""),
-    ("des résidences d'artistes en Afrique", ""), ("je cherche une résidence à Lille", "/logement"), ("recrutement@exemple.org", ""),
+    ("des résidences d'artistes en Afrique", "/mobilite"), ("je cherche une résidence à Lille", "/logement"), ("recrutement@exemple.org", ""),
     ("fais le cv", "/creercv"), ("can you write my cv", "/creercv"), ("how much does it cost", "/offres")])
 def test_mots_cles_sans_faux_amis(phrase, commande):
     assert main._free_text_to_command(phrase.lower(), phrase).split(" ")[0] == commande

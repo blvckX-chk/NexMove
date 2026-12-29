@@ -65,6 +65,7 @@ COMMANDES: dict[str, tuple[str, ...]] = {
     # ── CV et documents ──
     "cv": ("/cv",),
     "creer_cv": ("/creercv", "/creer-cv", "/sanscv", "/nouveaucv"),
+    "relire_cv": ("/relirecv", "/ameliorercv"),
     "cv_une_page": ("/cv1page", "/cvcondens"),
     "anonymiser": ("/anonymiser", "/cvanonyme", "/anonyme"),
     "traduire": ("/traduire", "/translate", "/traduction"),

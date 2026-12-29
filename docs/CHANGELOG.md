@@ -2,6 +2,62 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.7 — Un CV relu avec huit regards
+
+Demandé par le Propriétaire le 29/12/2026 à partir d'une capture sur les relectures de CV par plusieurs « lecteurs » : « la proposition de correction et les
+questions d'ajustement ; on garde les 8 regards tant que ça améliore ». **Déployer l'API après la fusion.**
+
+- **« Relis mon CV », « améliore mon CV »** (`api/jury_cv.py`, `/relirecv`) : logiciel de tri, recruteur pressé, futur responsable, jury de bourse, candidat concurrent,
+  correcteur, vérificateur, lecteur à l'étranger. Un seul appel pour les huit : huit appels videraient les quotas gratuits.
+- **Une ligne citée est cherchée dans le CV.** Si elle n'y est pas, la remarque n'est pas montrée.
+- **Une ligne corrigée garde les mêmes faits.** Un chiffre, un outil, un nom, « dirigé » ou « équipe » absents de l'original la font tomber.
+- **Quand un fait manque, le bot le demande**, trois questions au plus, chacune avec un bouton « Passer ». La réponse devient une ligne, avec ses mots et rien de plus.
+- **Rien ne change sans un « oui »**, et « Annuler » remet l'ancien texte. Le CV d'un proche se relit pareil, mais ne touche jamais au profil de la personne.
+- Le bot garde 12 000 caractères du CV au lieu de 6 000 pendant 48 heures : un CV de trois pages était relu à moitié.
+- « Tape /cv et je te génère la version corrigée » était faux : /cv ne corrigeait rien. La phrase dit maintenant ce que fait la commande.
+- `api/llm.py` sait appeler les modèles Claude récents de Tchavi, qui refusent deux de nos réglages. Aucun n'est activé.
+
+**Pas encore mesuré** : la qualité des remarques sur de vrais CV, faute de clé d'IA dans l'atelier. Les vérifications, elles, sont testées sans modèle.
+Les journaux du serveur disent combien de remarques arrivent et combien passent, sans texte ni nom.
+
+## v4.99.6 — Les offres récentes reviennent sur le site, et des besoins qu'on ne servait pas
+
+Demandé par le Propriétaire le 29/12/2026 : « les crons mettent les offres à jour automatiquement ? la gestion des besoins est bien faite ? ». Réponse mesurée :
+non pour une partie. **Déployer l'API après la fusion.**
+
+- **Le site ne montrait plus rien de neuf depuis le 27 novembre.** Défaut de la v4.99.3 : la page prenait 12 000 annonces sans ordre, donc les plus vieilles, et
+  jetait ensuite les postes étrangers. Elle trie maintenant dans la base, du plus récent au plus ancien, puis coupe.
+- **La base se nettoie vraiment.** Une annonce sans date limite, que sa source ne publie plus, était cachée au bout de 45 jours et gardée pour toujours. Elle part
+  au bout de 90. Une annonce datée se cache le jour même de sa clôture et part 90 jours après, comme avant.
+- **Une même annonce Adzuna ne compte plus qu'une fois.** Son lien change de signature à chaque collecte : elle entrait comme neuve chaque matin. Les copies déjà
+  en base se regroupent à la première collecte, qui commence désormais par le nettoyage.
+- **Bénévolat, mentorat, ambassadeurs, échanges, conférences, écoles d'été, hackathons, concours, résidences, au pair, travail saisonnier** (`api/genres.py`).
+  Vingt-huit demandes rejouées sur le vrai stock : la moitié rendait des bourses de master ou rien. Ces annonces sont rangées au hasard des sources, donc
+  c'est leur titre qui décide. Ce qui s'en approche vient après, et le bot le dit. Rien d'ouvert : de vrais sites, chacun ouvert un par un ce jour-là.
+- « Stage à l'étranger » et « alternance en France » répondent aussi quand aucun modèle d'IA ne répond, et « à l'étranger » n'amène plus de poste à Cotonou.
+- **Le rapport hebdomadaire dit quand la collecte a tourné.** Il écrivait « Aucune source muette » même sur un serveur où elle n'avait jamais tourné.
+
+**Reste maigre** : le stock du 24/12 n'a aucun hackathon, aucun poste au pair et aucun travail saisonnier ; une quinzaine de volontariats, deux résidences.
+
+## v4.99.5 — Le site réorganisé : un menu, un accueil court, de vraies offres
+
+Accepté par le Propriétaire le 29/12/2026. **À fusionner après le déploiement de l'API** : l'accueil lit les offres dans l'API, et sans elle il ne montre
+qu'une invitation à écrire sur WhatsApp.
+
+- **Cinq onglets, les mêmes partout** : Offres, Orientation, Guides, Tarifs, Recruteurs. Il y en avait huit sur l'accueil, et un simple lien de retour
+  ailleurs. Le reste est en bas de page. Le menu et le pied s'écrivent dans `vigie/cadre.mjs` ; les couleurs, dans `web/site.css`.
+- **L'accueil tient en six parties** : promesse, offres, trois étapes, tarifs, avis, questions. Sur un téléphone, il passe de 19 651 à 8 940 pixels de haut.
+- **Il montre les offres ouvertes**, triables par genre, à la place d'offres inventées.
+- **Une page pour les recruteurs**, `/recruteurs`, à envoyer telle quelle. Elle vouvoie. Une page `/participer` pour les testeurs et ceux qui soutiennent.
+- **« Le plus choisi » devient « Conseillé »** : personne ne l'avait mesuré.
+- **Le bouton d'un guide ouvre WhatsApp.** Il ramenait à l'accueil. WhatsApp passe avant Telegram sur toutes les pages, y compris après le test d'orientation.
+- **Les anciennes adresses marchent encore** : `/#recruteurs`, `/#testeurs`, `/#soutenir`, `/#orientation` et `/#fonctions` mènent à leur nouvelle page.
+- **Les liens internes n'ont plus de « .html »** : cette forme répondait par une redirection à chaque clic, et c'est elle qu'on donnait à Google.
+- Les pages légales reçoivent le menu et suivent le thème sombre. Leur texte n'a pas changé.
+
+Tests : `tests/test_site.py` (menu à jour partout, aucun lien mort, anciennes adresses, dates, offres réelles). Vingt défauts remis exprès, tous vus ; deux
+ne l'étaient pas au premier essai, et leurs tests ont été resserrés.
+
 ## v4.99.4 — Toutes les offres sur le site : un lien pour les unes, l'essentiel pour les autres
 
 Demandé par le Propriétaire le 28/12/2026. **Déployer l'API après la fusion**, comme pour la v4.99.3.

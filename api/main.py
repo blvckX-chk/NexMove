@@ -45,6 +45,7 @@ import collecte                 # lire une source ; ranger se décide ici
 import journal
 import memoire                  # ce qu'on retient d'une personne : le montrer, l'oublier
 import portes                   # qui entre, combien, et où l'on va chercher
+import jury_cv
 import lecture_cv
 from annonces import (SEUIL_RECOUPEMENT, _DELAI_LECTURE_PAGE, _PLACEHOLDER_RE, _date_de_la_page, _domain, _est_page_de_liste, _etat_de_lannonce, _geo_terms_in,
                       _ouvertes_a, _parse_pays_prefs, _rank_urgent,
@@ -80,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.4"
+VERSION = "4.99.7"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -446,6 +447,7 @@ import accueil                # accueil adaptatif : lire, demander, agir (module
 import accords                # actualités : demander, comprendre la réponse (module pur)
 import commandes
 import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
+import copy
 import copie                  # la copie de ses données, dans un fichier (module pur)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
 import sources_officielles as so   # pays, portails d'État, règles d'accès (module pur)
@@ -1029,7 +1031,7 @@ def _rapport_testeurs(jours: int = 7) -> str:
     # 9. Une source morte ne fait pas de bruit : les offres d'un pays disparaissent, et rien ne le dit.
     out.append("## 9. Sources d'offres muettes")
     muettes = surveillance.sources_muettes()
-    out += [f"- {j} jours · {u}" for u, j in muettes] or ["_Aucune._"]
+    out += [f"- {j} jours · {u}" for u, j in muettes] or [surveillance.derniere_collecte()]
     if muettes:
         out.append("")
         out.append("> Le site a changé, ou il refuse l'adresse du serveur : `scripts/sonde-sources.py` dit lequel des deux.")
@@ -2044,7 +2046,7 @@ def _doc_owner(caption: str) -> str:
     return "tiers" if _DOC_TIERS_RE.search(caption or "") else "self"
 
 def _remember_doc(session: dict, kind: str, text: str, caption: str = "", summary: str = "", owner: str = "") -> None:
-    session["last_doc"] = {"kind": kind, "text": (text or "")[:6000], "caption": (caption or "")[:300],
+    session["last_doc"] = {"kind": kind, "text": (text or "")[:lecture_cv.CARACTERES_LUS], "caption": (caption or "")[:300],
                            "summary": (summary or "")[:2500], "owner": owner or _doc_owner(caption),
                            "ts": datetime.now(timezone.utc).isoformat()}
 
@@ -2066,7 +2068,10 @@ _DOC_REF_RE = re.compile(
 _DOC_ADVICE_RE = re.compile(
     r"\b(conseils?|am[ée]lior\w*|retours?|feedback|avis|corrig\w*|corrections?|points?\s+(faibles?|forts?)|"
     r"penses|analys\w*|reformul\w*|r[ée][ée]cri\w*|optimis\w*|renforc\w*|critiques?|recommandations?|"
-    r"suggestions?|erreurs?|manque\w*)\b", re.I)
+    r"suggestions?|erreurs?|fautes?|manque\w*|reli\w*|relecture)\b", re.I)
+# Demander une relecture, plutôt que poser une question sur ce que le CV contient.
+_CV_RELIRE_RE = re.compile(r"\b(?:conseils?|amelior\w*|corrig\w*|corrections?|reli\w*|relecture|reformul\w*|reecri\w*|optimis\w*|renforc\w*|critiques?|avis|penses|"
+                           r"points? (?:faibles?|forts?)|suggestions?|erreurs?|fautes?|retours?|feedback|review|improve|note[rz]?)\b")
 _DOC_WORD_RE = re.compile(r"\b(cv|curriculum|document|lettre|profil)\b", re.I)
 
 def _is_doc_followup(low: str, session: dict) -> bool:
@@ -2100,7 +2105,11 @@ async def _answer_doc_followup(session: dict, t: str) -> str:
     user = (f"DOCUMENT ({d.get('kind', 'document')}) — texte lu :\n{lu or '(non transcrit)'}\n\n"
             f"TON ANALYSE PRÉCÉDENTE :\n{d.get('summary') or '(aucune)'}\n\n"
             f"DIALOGUE RÉCENT :\n{_recent_dialogue(session, 4)}\n\nNOUVEAU MESSAGE : {t}")
-    rep = masque.rendre(await _gen_text(system, user, max_tokens=900, temperature=0.35, tier="smart"))
+    rep = ""
+    # « Améliore mon CV » : huit regards, lignes vérifiées. « Il a combien d'années d'expérience ? » reste une simple question.
+    if d.get("kind") == "cv" and (not t or _CV_RELIRE_RE.search(so.plie(t))):
+        rep = await _relire_le_cv(session, t)
+    rep = rep or masque.rendre(await _gen_text(system, user, max_tokens=900, temperature=0.35, tier="smart"))
     return rep or ("Je n'arrive pas à générer le retour pour l'instant. Renvoie le document et je reprends "
                    "l'analyse tout de suite.")
 
@@ -2118,11 +2127,119 @@ def _ensure_doc_from_profile(session: dict) -> bool:
         return True
     if not session.get("cv_parsed"):
         return False
-    brief = _cv_brief(session.get("profil") or {})
-    if not brief:
+    texte = jury_cv.en_texte(session.get("profil") or {})
+    if not texte:
         return False
-    _remember_doc(session, "cv", brief, owner="self")
+    _remember_doc(session, "cv", texte, owner="self")
     return True
+
+# ── Huit regards sur le CV (v4.99.7) ─────────────────────────────────────────────────────────
+# `session["cv_jury"]` : les corrections retenues, les questions qui restent, et la phrase exacte qu'on vient d'écrire. Une réponse
+# n'est la nôtre que si cette phrase est la dernière chose qu'on ait dite.
+_CV_APPLIQUER = "Je mets ces corrections dans ton CV ? Réponds *oui* ou *non*."
+
+async def _relire_le_cv(session: dict, vise: str = "") -> str:
+    """La relecture, "" quand elle n'a rien donné de sûr : l'ancien conseil prend alors le relais."""
+    d = _recent_doc(session) or {}
+    session.pop("cv_jury", None)
+    if d.get("kind") != "cv" or len(d.get("text") or "") < 80:
+        return ""
+    masque = Masque()
+    if d.get("owner") != "tiers":
+        vise = str(((session.get("profil") or {}).get("preferences") or {}).get("mots_cles") or "")
+    try:
+        lu = await call_groq(*jury_cv.consigne(masque.cacher(d["text"]), vise[:200]), temperature=0.2, max_tokens=2200, tier="quality")
+    except Exception as e:
+        logger.warning(f"[cv] huit regards : {type(e).__name__}")
+        return ""
+    tri = jury_cv.trier(masque.rendre(lu), d["text"])
+    recues = len(lu.get("remarques") or []) if isinstance(lu, dict) else 0
+    logger.info(f"[cv] huit regards : {recues} remarques reçues, {len(tri['corrections'])} corrections et {len(tri['questions'])} questions gardées")
+    msg = jury_cv.montrer(tri)
+    if not msg:
+        return ""
+    session["cv_jury"] = {"corrections": tri["corrections"], "questions": tri["questions"], "rang": 0, "tiers": d.get("owner") == "tiers"}
+    return f"{msg}\n\n{_cv_suite(session)}"
+
+
+def _cv_suite(session: dict) -> str:
+    """La question suivante, ou la demande d'accord. Jamais les deux : un « oui » ne dirait pas à quoi il répond."""
+    j = session["cv_jury"]
+    if j["rang"] < len(j["questions"]):
+        j["attend"] = jury_cv.demander(j["questions"][j["rang"]], j["rang"] + 1, len(j["questions"]))
+        session["_kb_options"] = [("⏭️ Passer", "act:cv_passe")] + ([("✅ Assez de questions", "act:cv_fini")] if len(j["questions"]) - j["rang"] > 1 else [])
+        return j["attend"]
+    if not j["corrections"]:
+        session.pop("cv_jury")
+        return "👍 On s'arrête là : je n'ai rien changé dans ton CV."
+    if j["tiers"]:                           # le CV d'un proche : rien à changer ici, il se corrige chez lui
+        lignes = "\n".join(f"• {c['apres']}" for c in j["corrections"])
+        session.pop("cv_jury")
+        return f"📋 *Les lignes corrigées, à lui transmettre :*\n{lignes}"
+    j["attend"] = _CV_APPLIQUER
+    session["_kb_options"] = [("✅ Oui, corrige", "act:cv_appliquer"), ("❌ Non", "act:cv_refuse")]
+    return f"{len(j['corrections'])} correction{'s' if len(j['corrections']) > 1 else ''} prête{'s' if len(j['corrections']) > 1 else ''}. {_CV_APPLIQUER}"
+
+
+_CV_PASSE = re.compile(r"\W*(?:passe\w*|suivante?|je (?:ne )?sais pas|j'en sais rien|aucune? idee|(?:je )?(?:ne )?(?:me )?(?:souviens|rappelle) (?:pas|plus)|skip|non|rien)\W*(?:merci)?\W*")
+
+
+def _reponse_au_jury(session: dict, t: str) -> str:
+    """"passe", "reponse", "oui", "non" ou "" : le message répond-il à la question du CV qu'on vient de poser ?"""
+    j = session.get("cv_jury") or {}
+    dernier = next((str(h.get("content") or "") for h in reversed(session.get("historique") or []) if h.get("role") == "assistant"), "")
+    if not j.get("attend") or j["attend"] not in dernier:
+        return ""
+    if j["attend"] == _CV_APPLIQUER:
+        return rt.oui_ou_non(t)
+    if _CV_PASSE.fullmatch(so.plie(t).replace("’", "'")):
+        return "passe"
+    return "reponse" if _flow_input_kind(t) == "answer" and not _free_text_to_command(t.lower(), t) else ""
+
+
+async def _ai_reponse_cv(session: dict, t: str, low: str, now: str, valeur):
+    j = session["cv_jury"]
+    if valeur in ("oui", "non"):
+        msg = _cv_corriger(session) if valeur == "oui" else "👍 *D'accord, ton CV ne change pas.* Les propositions restent plus haut si tu veux les recopier."
+        session.pop("cv_jury", None)
+    else:
+        q, tete = j["questions"][j["rang"]], "👌 On passe."
+        if valeur == "reponse":
+            masque = Masque()
+            try:
+                rendu = masque.rendre(await call_groq(*jury_cv.consigne_reecrire(q, masque.cacher(t)), temperature=0.1, max_tokens=300))
+                neuve = jury_cv.reecrite(rendu, q, t)
+            except Exception as e:
+                logger.warning(f"[cv] ligne non réécrite : {type(e).__name__}")
+                neuve = {}
+            if neuve:
+                j["corrections"].append(neuve)
+                tete = f"✏️ *Avec ta réponse :* « {neuve['apres']} »"
+            else:
+                tete = "🙏 Merci. Je n'arrive pas à en faire une ligne sûre : ajoute ta réponse toi-même, avec tes mots."
+        j["rang"] = len(j["questions"]) if valeur == "fini" else j["rang"] + 1
+        msg = f"{tete}\n\n{_cv_suite(session)}"
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+def _cv_corriger(session: dict) -> str:
+    """Après un « oui », et jamais avant. L'ancienne version est gardée : un « annule » la remet."""
+    profil, corrections = session.setdefault("profil", {}), session["cv_jury"]["corrections"]
+    champs, restent = jury_cv.appliquer(profil, corrections)
+    faites = len(corrections) - len(restent)
+    if faites:
+        session["cv_avant"] = {"avant": {k: profil[k] for k in champs if k in profil}, "apres": copy.deepcopy(champs)}
+        profil.update(champs)
+        _sauver_profil(session)
+        # Demander une autre relecture partirait sinon de l'ancien texte, et reproposerait les mêmes lignes.
+        _remember_doc(session, "cv", jury_cv.en_texte(profil), owner="self")
+        session["_kb_options"] = [("📄 Recevoir mon CV", "act:cv_ats"), ("↩️ Annuler", "act:cv_retablir")]
+    msg = f"✅ *{faites} ligne{'s' if faites > 1 else ''} corrigée{'s' if faites > 1 else ''}* dans le CV que je fabrique pour toi. Tape `/cv` pour le recevoir." if faites else \
+        "Je n'ai pas trouvé où placer ces lignes dans le CV que je fabrique : je n'ai rien changé."
+    if restent:
+        msg += "\n\n✍️ *À recopier toi-même dans ton fichier :*\n" + "\n".join(f"• {c['apres']}" for c in restent)
+    return msg
 
 # ── Réparation de conversation (v3.91) : la personne signale qu'on l'a mal comprise ──
 # « non je voulais des conseils, pas créer un CV », « c'est pas ce que j'ai demandé »,
@@ -5525,6 +5642,7 @@ _AIGUILLAGES = {
     "objectif_clarif": _ai_objectif_clarif,
     "clarif": _ai_clarif,
     "accord_profil": lambda *a: _ai_accord_profil(*a),             # définie plus bas
+    "reponse_cv": _ai_reponse_cv,
     "domaine_attendu": _ai_domaine_attendu,
     "codes_premium_liste": _ai_codes_premium_liste,
     "code_premium": _ai_code_premium,
@@ -5576,6 +5694,7 @@ def _sonde_routage(session: dict, t: str, low: str):
         "version": lambda: _is_version_query(low),
         "createur": lambda: _is_creator_query(low),
         "accord_profil": lambda: _accord_profil(session, t),
+        "reponse_cv": lambda: _reponse_au_jury(session, t),
         "codes_premium_liste": lambda: _codes()[0] if _codes()[1] == "liste" else [],
         "code_premium": lambda: _codes()[0] if _codes()[1] == "un" else [],
         "recruteur": lambda: _recruteur_indice(t),
@@ -5612,8 +5731,8 @@ async def _ap_suivi_document(session: dict, t: str, low: str, now: str, valeur):
             _leave_flow(session)
         _push(session, "user", t)
         rep = await _answer_doc_followup(session, t)
-        if (_recent_doc(session) or {}).get("owner") == "self" and session.get("cv_parsed"):
-            rep += "\n\n👉 Tape */cv* et je te génère directement la version corrigée."
+        if (_recent_doc(session) or {}).get("owner") == "self" and session.get("cv_parsed") and not session.get("cv_jury"):
+            rep += "\n\n👉 Tape */cv* pour recevoir ton CV mis en page."
         if _was_flow:
             rep = "_(Je mets la création de CV de côté : /creercv pour la reprendre.)_\n\n" + rep
         _push(session, "assistant", rep); session["derniere_activite"] = now
@@ -8107,6 +8226,34 @@ async def _cmd_anonymiser(session: dict, t: str, low: str, now: str) -> Optional
 
 
 # /cv : télécharger son CV en format ATS (robots de tri) ou graphique (envoi direct) · ou les deux.
+async def _cmd_relire_cv(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    """Relire le dernier CV vu, et les boutons de la relecture : la même suite que les mots tapés."""
+    quoi = low.split(maxsplit=1)[1].strip() if len(low.split(maxsplit=1)) > 1 else ""
+    geste = {"passe": "passe", "fini": "fini", "appliquer": "oui", "refuser": "non"}.get(quoi)
+    if geste:
+        j = session.get("cv_jury") or {}
+        if not j.get("attend") or (geste in ("oui", "non")) != (j["attend"] == _CV_APPLIQUER):
+            return _dit(session, t, "Cette relecture est terminée. Écris *relis mon CV* pour en refaire une.", now)
+        return await _ai_reponse_cv(session, {"passe": "Passe", "fini": "Assez de questions", "oui": "Oui", "non": "Non"}[geste], low, now, geste)
+    if quoi == "annuler":
+        garde_cv, profil = session.pop("cv_avant", None), session.get("profil") or {}
+        # Elle a ajouté un poste depuis ? Remettre l'ancienne version l'effacerait.
+        if not garde_cv or any(profil.get(k) != v for k, v in garde_cv["apres"].items()):
+            return _dit(session, t, "Je n'ai pas de correction à annuler, ou ton CV a changé depuis. Dis-moi la ligne à modifier et je la corrige.", now)
+        for k in garde_cv["apres"]:
+            profil.pop(k, None)
+        profil.update(garde_cv["avant"])
+        _sauver_profil(session)
+        _remember_doc(session, "cv", jury_cv.en_texte(session["profil"]), owner="self")
+        return _dit(session, t, "↩️ *C'est annulé.* Ton CV est revenu comme avant.", now)
+    return await _ap_suivi_document(session, "Relis mon CV", "relis mon cv", now, True)
+
+
+def _dit(session: dict, t: str, msg: str, now: str) -> tuple:
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
 async def _cmd_cv(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     profil = session.get("profil") or {}
     arg = low.split(maxsplit=1)[1].strip() if len(low.split(maxsplit=1)) > 1 else ""
@@ -10893,6 +11040,7 @@ _COMMANDES = {
     "compresser_image": _cmd_compresser_image,
     "en_images": _cmd_en_images,
     "cv_une_page": _cmd_cv_une_page,
+    "relire_cv": _cmd_relire_cv,
     "anonymiser": _cmd_anonymiser,
     "cv": _cmd_cv,
     "terminer": _cmd_terminer,
@@ -11339,6 +11487,8 @@ _ACT_CMD = {"compress_images": "/compresser images",
             "ecoles": "/ecoles", "logement": "/logement", "entretien": "/entretien", "canada": "/canada",
             "compresser": "/compresser", "fusionner": "/fusionner", "enpdf": "/enpdf",
             "compresserimage": "/compresserimage", "enimages": "/enimages", "extraire": "/extraire",
+            "relire_cv": "/relirecv", "cv_passe": "/relirecv passe", "cv_fini": "/relirecv fini", "cv_appliquer": "/relirecv appliquer",
+            "cv_refuse": "/relirecv refuser", "cv_retablir": "/relirecv annuler",
             "creercv": "/creercv", "cv_modeles": "/cv modeles",
             "outils": "/outils", "procedure": "/procedure", "budget": "/budget",
             "parcoursup": "/parcoursup", "monmaster": "/monmaster", "ecandidat": "/ecandidat",
@@ -11872,10 +12022,10 @@ async def _relire_pour_un_tiers(session: dict, octets: bytes, nom: str, quoi: st
             logger.warning(f"[cv] texte d'une photo non lu par la vision : {type(e).__name__}")
     if len(texte.strip()) < 50:
         texte, vu = await _lire_document(octets, nom, quoi)
-        texte = texte or _cv_brief(vu)
+        texte = texte or jury_cv.en_texte(vu)
     _remember_doc(session, "cv", texte, caption=dit, owner="tiers")
     _push(session, "user", f"[document envoyé] {legende}".strip())
-    rep = await _answer_doc_followup(session, dit)
+    rep = await _answer_doc_followup(session, dit if legende else "")
     session["last_doc"]["summary"] = rep[:2500]
     if not legende:                   # déduit du message d'avant : la personne doit pouvoir dire non
         rep += "\n\n_Je l'ai lu comme le CV de quelqu'un d'autre, et ton profil n'a pas bougé. Si c'est le tien, renvoie-le avec la légende « mon cv »._"
@@ -11995,13 +12145,16 @@ async def _adopter_le_cv(session: dict, profil: dict, octets: bytes, nom: str, t
     elif dits and not dits.get("tiers"):
         profil["preferences"] = {**(profil.get("preferences") or {}), **_accueil_prefs(dits)}
     session["profil"], session["cv_parsed"] = profil, True
+    for k in ("cv_jury", "cv_avant"):        # la relecture parlait de l'ancien CV
+        session.pop(k, None)
     session.pop("cv_cree", None)             # son CV à elle : on ne le remplace pas par un autre si le nom change
-    _remember_doc(session, "cv", texte or _cv_brief(profil), caption=legende or "", summary=message, owner="self")
+    _remember_doc(session, "cv", texte or jury_cv.en_texte(profil), caption=legende or "", summary=message, owner="self")
     session["last_cv_filename"], session["last_cv_size"] = (nom or "").strip().lower(), len(octets)
     session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
     session["etape"], boutons = "ACTIF", None
     if deja_la:
         message += ("\n\n🔄 *CV mis à jour* · tes préférences de recherche sont *conservées*.\n"
+                    "🔎 Écris *relis mon CV* : huit regards, des lignes corrigées, et je te demande ce qui manque.\n"
                     "👉 `/cv` pour le récupérer · `/postuler <poste>` · `/veille` pour de nouvelles offres.")
     else:
         message += ("\nCes informations sont-elles correctes ? Confirme ci-dessous 👇 (ou réponds *Oui*).\n"
@@ -13810,6 +13963,16 @@ async def _sources_du_pool(dem: rc.Demande, vues: set) -> list:
                                 types=types, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
                                 garde=rc.garde(dem, vues, payees), a_distance=dem.a_distance, atouts=dem.atouts,
                                 metier_dabord=dem.dite and not dem.familles and not _TYPES_PAR_BESOIN.get(dem.type_mot)) or (payees and _chercher(types, False)) or []
+    if dem.genre:                # le genre et le sujet, puis le genre seul, puis ce qui s'en approche
+        def _par_genre():
+            trouves = {}
+            for mots, voisins in ((dem.mots, False), ([], False), ([], True)):
+                if len(trouves) < 6 and (mots or not voisins or dem.genre.voisins):
+                    for s in _feed_candidates(mots or [rc._SANS_SUJET], "", None, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
+                                              garde=rc.garde(dem, vues, dem.tout_paye, voisins), a_distance=dem.a_distance, atouts=dem.atouts):
+                        trouves.setdefault(s["url"], s)
+            return sorted(trouves.values(), key=lambda s: s.get("type") in rc._POSTES)      # un contrat de l'ONU après un programme ouvert à tous
+        return await asyncio.to_thread(_par_genre)
     if not dem.familles:
         return await asyncio.to_thread(_chercher)
     return rc.varier([o for famille in dem.familles for o in await asyncio.to_thread(_chercher, famille)], dem.familles)
@@ -13895,7 +14058,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         # La même annonce vue sur plusieurs sites devient UNE ligne, « vue sur N sources ».
         offres = rc.du_bon_type(fusionner_doublons(offres, journal=opp_store.add_recoupement), dem)
         if avec_ia:
-            offres, corrige = await _qc_review_offers(dem.profil, dem.domaine, offres, dem.type_voulu, jour.isoformat())
+            offres, corrige = await _qc_review_offers(dem.profil, dem.sujet or dem.domaine, offres, dem.type_voulu, jour.isoformat())
             conseil = corrige or conseil
     if not offres and (etat == "sans_ia" or not sources):
         offres, etat = rc.portails_de_secours(dem), "portails"
@@ -13906,7 +14069,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     if session is not None and etat != "portails":
         _mem_mark_seen(session, [o["url"] for o in offres])
         if offres:
-            _mem_add_event(session, "recherche", _md_clean(dem.domaine)[:40])
+            _mem_add_event(session, "recherche", _md_clean(dem.sujet or dem.domaine)[:40])
 
     def _lien(url: str, tel_quel: bool) -> str:
         return _offer_link(url, channel, "Ouvrir le site") if tel_quel else _offer_link(_short(url), channel)
@@ -14218,7 +14381,7 @@ def _trier_les_offres_publiques(jour: date) -> list:
         o["fin"] = _fin_de_lannonce(o, datetime.fromisoformat(o["decided_at"]))
         if o["fin"] >= jour.isoformat():
             deposees.append(o)
-    return offres_publiques.des_recruteurs(deposees) + offres_publiques.choisir(opp_store.offres_ouvertes(), jour)
+    return offres_publiques.des_recruteurs(deposees) + offres_publiques.choisir(opp_store.offres_ouvertes(offres_publiques.montrable), jour)
 
 
 async def _offres_publiques(neuves: bool = False) -> list:
@@ -14391,21 +14554,21 @@ async def _choisir_ses_offres(s: dict, profil: dict) -> list:
 @app.post("/api/collect")
 @surveillance.suivie("collect")
 async def collect(_auth: bool = Depends(verify_api_key)):
+    # Le pool se nettoie tout seul, AVANT de se remplir : une annonce déjà en base sous un ancien identifiant reviendrait comme neuve.
+    # Les offres closes ne sont plus SERVIES dès l'échéance (filtre en lecture, voir db.py) ; ici on efface ce qui est clos, ou que
+    # sa source ne publie plus, depuis un trimestre. Jamais bloquant.
+    try:
+        purge = await asyncio.to_thread(opp_store.purge_perimees)
+        if any(purge.values()):
+            logger.info(f"[collect] nettoyage : {purge}")
+    except Exception as e:
+        logger.error(f"[collect] nettoyage : {e}")
+        purge = {}
     ingested = await ingest_feeds() + await ingest_structured()
     try:
         logger.info(f"[collect] fiches de programmes faites : {await lire_les_programmes()}")
     except Exception as e:                     # la collecte vaut sans les fiches
         logger.error(f"[collect] fiches : {type(e).__name__} {e}")
-    # Le pool se nettoie tout seul. Les offres closes ne sont plus SERVIES dès l'échéance
-    # (filtre en lecture, voir db.py) ; ici on efface seulement ce qui est clos depuis plus
-    # d'un trimestre, pour que la base ne grossisse pas sans fin. Jamais bloquant.
-    try:
-        purge = opp_store.purge_perimees()
-        if any(purge.values()):
-            logger.info(f"[collect] purge des périmées : {purge}")
-    except Exception as e:
-        logger.error(f"[collect] purge: {e}")
-        purge = {}
     try:
         if n := await asyncio.to_thread(purger_tampon):
             logger.info(f"[collect] fichiers déposés et abandonnés, effacés : {n} dossier(s)")

@@ -357,7 +357,7 @@ def oublier(session: dict, cles: list, quoi: str = "") -> None:
             for c in champs:
                 dits.pop(c, None)
     if any(c.startswith("cv:") for c in cles):
-        for k in ("_docpack", "last_doc", "cvbuild_data", "cv_cree"):       # ils portent le nom, le numéro et le parcours
+        for k in ("_docpack", "last_doc", "cvbuild_data", "cv_cree", "cv_jury", "cv_avant"):       # ils portent le nom, le numéro et le parcours
             session.pop(k, None)
         profil.pop("_meta", None)                                            # sinon le même CV renvoyé ne serait pas relu
     if not any(x.cle.startswith("cv:") for x, _ in retenu(session)):

@@ -6,6 +6,7 @@ propre connexion (timeout 10s) et la referment ; c'est le pattern historique.
 from __future__ import annotations
 import os, json, re, sqlite3, hashlib, time, secrets
 from datetime import datetime, timezone, timedelta
+from itertools import islice
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -225,9 +226,17 @@ class OppStore:
     _JOURS_SANS_DATE = 45
     _OUVERTE = "(deadline_iso>=? OR (deadline_iso='' AND COALESCE(NULLIF(vu_le,''),substr(created_at,1,10))>=?))"
 
+    # Adzuna signe chaque lien : la même annonce arrivait avec une adresse neuve à chaque collecte, et s'ajoutait à chaque fois.
+    _ADZUNA = re.compile(r"\badzuna\.[a-z.]+/(?:jobs/)?(?:land/ad|details)/(\d+)")
+
+    @classmethod
+    def _cle(cls, url, avant: str = "") -> str:
+        m = cls._ADZUNA.search(str(url or ""))
+        return hashlib.sha1((avant + (f"adzuna|{m[1]}" if m else str(url or ""))).encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+
     def add_source(self, it) -> bool:
         """Ajoute une annonce. Rend False si on la connaissait (sa présence est alors rafraîchie)."""
-        oid = hashlib.sha1(str(it.get("url", "")).encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+        oid = self._cle(it.get("url"))
         jour = datetime.now(timezone.utc).date()
         faits = [it.get(k) or (0 if k in ("officiel", "national", "tous_domaines") else "") for k in self._FAITS]
         con = sqlite3.connect(self._path, timeout=10)
@@ -258,7 +267,7 @@ class OppStore:
             con.close()
 
     def purge_perimees(self, jours: int = 90) -> dict:
-        """Supprime ce qui est clos depuis plus de `jours`. Rend le compte par table.
+        """Supprime ce qui est clos depuis plus de `jours`, ou que sa source ne publie plus depuis autant. Rend le compte par table.
 
         Pourquoi si tard, et pourquoi pas dès l'échéance : une offre close reste une PREUVE
         utile — elle dit que la source est vivante, et elle sert à mesurer le taux de
@@ -275,8 +284,26 @@ class OppStore:
                 out[table] = cur.rowcount or 0
             except Exception:
                 out[table] = 0
+        # Sans date limite, une annonce cessait d'être servie au bout de 45 jours et restait pour toujours : la base ne faisait que grossir.
+        out["sans_date"] = con.execute("DELETE FROM sources_offres WHERE deadline_iso='' AND COALESCE(NULLIF(vu_le,''),substr(created_at,1,10))<?",
+                                       (limite,)).rowcount or 0
+        out["doublons"] = self._regrouper(con)
         con.commit(); con.close()
         return out
+
+    def _regrouper(self, con) -> int:
+        """Les copies d'une même annonce Adzuna, écrites avant que `_cle` ne les reconnaisse : une seule reste, la plus récente."""
+        vues, copies = set(), []
+        for oid, url in con.execute("SELECT id,url FROM sources_offres WHERE url LIKE '%adzuna.%' ORDER BY vu_le DESC, created_at DESC").fetchall():
+            if (cle := self._cle(url)) in vues:
+                copies.append((oid,))
+            else:
+                vues.add(cle)
+        con.executemany("DELETE FROM sources_offres WHERE id=?", copies)
+        # L'identifiant suit la nouvelle règle, une fois les copies parties : la prochaine collecte la reconnaîtra.
+        con.executemany("UPDATE sources_offres SET id=? WHERE id=?", [(self._cle(u), i) for i, u in con.execute(
+            "SELECT id,url FROM sources_offres WHERE url LIKE '%adzuna.%'").fetchall() if self._cle(u) != i])
+        return len(copies)
 
     def search_sources(self, keywords, limit=10, prefer_scope=None, types=None, **profil):
         """Les meilleures annonces du pool pour cette personne (classement : pertinence.py).
@@ -304,17 +331,21 @@ class OppStore:
             fiches.completer(o)
         return pertinence.classe(offres, keywords, limite=limit, prefer_scope=prefer_scope, **profil)
 
-    def offres_ouvertes(self) -> list:
-        """Tout le pool encore servable, pour la page publique. Même règle d'ouverture que `search_sources`."""
+    def offres_ouvertes(self, garde=None) -> list:
+        """Les annonces encore servables que `garde` accepte, la plus récente d'abord. Même règle d'ouverture que `search_sources`.
+
+        `garde` passe AVANT la coupe. Jusqu'à la v4.99.5, on prenait 12 000 lignes sans ordre, donc les plus vieilles : passé ce
+        nombre, aucune annonce neuve n'atteignait la page publique (production, 29/12/2026 : rien après le 27 novembre)."""
         auj = datetime.now(timezone.utc).date()
         colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles")
         con = sqlite3.connect(self._path, timeout=10)
         try:
-            rows = con.execute(f"SELECT {','.join(colonnes)} FROM sources_offres WHERE {self._OUVERTE} LIMIT 12000",
-                               (auj.isoformat(), (auj - timedelta(days=self._JOURS_SANS_DATE)).isoformat())).fetchall()
+            lignes = (dict(zip(colonnes, r, strict=True)) for r in con.execute(
+                f"SELECT {','.join(colonnes)} FROM sources_offres WHERE {self._OUVERTE} ORDER BY created_at DESC",
+                (auj.isoformat(), (auj - timedelta(days=self._JOURS_SANS_DATE)).isoformat())))
+            return list(islice((o for o in lignes if garde is None or garde(o)), 12000))
         finally:
             con.close()
-        return [dict(zip(colonnes, r, strict=True)) for r in rows]
 
     def par_nom(self, mots: list, limite: int = 5) -> list:
         """[(titre, url, échéance)] des annonces datées qui portent TOUS ces mots, deux au moins dans le titre."""
@@ -436,7 +467,7 @@ class OppStore:
         `pour` : l'empreinte des critères du moment. Qui change de métier ne reçoit plus, le lendemain, les offres de
         l'ancien. `montree` : elle vient de s'afficher, l'envoyer demain matin serait une redite."""
         url = opp.get("url") or opp.get("portail_officiel") or (str(opp.get("titre", "")) + str(opp.get("organisation", "")))
-        oid = hashlib.sha1(f"{user_id}|{url}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+        oid = self._cle(url, f"{user_id}|")
         con = sqlite3.connect(self._path, timeout=10)
         try:
             if con.execute("SELECT 1 FROM offres WHERE id=?", (oid,)).fetchone():
