@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Tous les modules Python de l'app. Le glob copie aussi tout NOUVEAU module (orientation.py…)
 # sans avoir à modifier ce fichier : un oubli ici = ModuleNotFoundError au démarrage.
 COPY *.py .
+COPY polices ./polices
 # Le compte sans droits qui fait tourner l'API (demarrer.py). Il ne peut pas écrire ici : le code se compile maintenant.
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin nexmove && python -m compileall -q .
 

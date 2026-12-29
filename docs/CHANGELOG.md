@@ -2,6 +2,21 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.14 — Le bot prépare ce qu'il y a à publier
+
+Demandé par le Propriétaire le 29/12/2026 : « Le bot me fournira donc les offres à y coller et les story et autres pour alimenter régulièrement. Il faut donc un
+mode social media manager. »
+
+- **Chaque matin, sur le compte administrateur Telegram** : une image de statut WhatsApp prête (1080 × 1920) et les textes du jour, chacun dans un bloc à copier.
+  Les nouvelles offres de la chaîne arrivent toujours à part.
+- **Un sujet par jour** : lundi, les offres qui ferment dans la semaine (rappel sur la chaîne aussi) ; mardi, un conseil ; mercredi, bourses et formations ; jeudi, un sondage ; vendredi,
+  emplois et stages, le Bénin d'abord ; samedi, une chose que NexMove sait faire ; dimanche, repos et bilan. Les jours du kit de campagne restent au kit.
+- **Rien d'inventé** : de vraies offres du pool, sans doublon entre sites, et des conseils écrits une fois. Un site qui refuse la reprise est cité avec le titre seul.
+- **Suivi** : chaque lien porte le jour et le canal. `/social bilan` dit combien de personnes sont venues par là, et combien ont un profil complet.
+- **Commandes** : `/social`, `/social demain`, `/social lundi`, `/social semaine`, `/social bilan`.
+- **Déploiement** : `deploy.sh` copie aussi `api/polices/`. Il ne prenait que des fichiers : l'image du serveur n'aurait pas pu se construire.
+- **Limite** : Meta n'ouvre ni les chaînes ni les statuts aux programmes. Quelqu'un doit toujours coller et publier.
+
 ## v4.99.13 — Les testeurs passent aux modèles payants, et l'accueil essaie son identité
 
 Demandé par le Propriétaire le 29/12/2026 : « Oui pour la phrase, ouvre les modèles payants aux testeurs. Oui testons F, mais gardons cette version en sauvegarde. »
@@ -10,7 +25,7 @@ Demandé par le Propriétaire le 29/12/2026 : « Oui pour la phrase, ouvre les m
 - **Accueil** : une bande tissée une séparation sur deux, un carreau par type d'offre, des losanges numérotés, un bandeau final plus dessiné. La conversation
   d'exemple reste sans cadre.
 - **Revenir en arrière** : retirer la ligne `<link rel="stylesheet" href="/motifs.css">` de `web/index.html`. Tout l'essai tient dans ce fichier ; sans lui,
-  l'accueil est celui de la v4.99.12 au pixel près (comparé sur ordinateur et téléphone, clair et sombre).
+  l'accueil est celui de la v4.99.12 (captures comparées sur ordinateur et téléphone, clair et sombre).
 
 ## v4.99.12 — La chaîne WhatsApp est ouverte
 
