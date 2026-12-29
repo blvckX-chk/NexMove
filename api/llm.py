@@ -297,11 +297,17 @@ async def _llm_openai(prov, model, system_prompt, user_prompt, temperature, max_
     payload = {"model": model,
                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
                "temperature": temperature, "max_tokens": max_tokens}
+    # Un Claude récent, chez Tchavi, refuse `temperature` et le mode JSON simple (page du modèle, 29/12/2026), et réfléchit avant de
+    # répondre. La consigne demande déjà du JSON, et `_llm_parse_json` ôte la clôture que le modèle met autour.
+    claude = model.rpartition("/")[2].startswith("claude")
+    if claude:
+        del payload["temperature"]
+        payload["max_tokens"] += _REFLEXION
     if "gpt-oss" in model:
         payload["max_tokens"] += _REFLEXION
         if max_tokens <= _COURTE and prov["name"] in ("groq", "cerebras"):
             payload["reasoning_effort"] = "low"
-    if json_mode:
+    if json_mode and not claude:
         payload["response_format"] = {"type": "json_object"}
     r = await http().post(prov["url"], headers={"Authorization": f"Bearer {prov['key']}"}, json=payload, timeout=28.0)
     _refuser(prov["name"], model, r)

@@ -38,7 +38,7 @@ _NOMS = {
     "message": "message", "text": "texte", "texte": "version de la question", "moyen": "répondu par", "choix": "réponse", "identite": "identité", "experience": "expérience",
     "competences": "compétences", "resume_profil": "résumé", "preferences": "recherche", "profil_plus": "autres informations données", "mots_cles": "domaine", "pays_cibles": "pays visés",
     "pays_exclus": "pays écartés", "telephone": "téléphone", "email": "e-mail", "derniere_activite": "dernière activité", "dernier_recu": "dernier message reçu",
-    "onboarding_complete": "profil terminé", "recovery_code": "code de récupération", "last_doc": "dernier document envoyé", "forme": "tu ou vous", "notif": "réglage des offres du matin",
+    "onboarding_complete": "profil terminé", "recovery_code": "code de récupération", "last_doc": "dernier document envoyé", "cv_jury": "relecture de CV en cours", "cv_avant": "CV avant les dernières corrections", "forme": "tu ou vous", "notif": "réglage des offres du matin",
     "premium_tier": "abonnement", "premium_until": "abonné jusqu'au", "relances_off": "messages automatiques arrêtés", "last_offers": "dernières offres montrées",
     "count": "nombre", "day": "jour", "feature": "fonction", "referrer_user": "parrain", "referred_user": "filleul"}
 

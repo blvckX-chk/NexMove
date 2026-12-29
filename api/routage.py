@@ -64,6 +64,7 @@ class Etat:
     objectif_clarif: bool
     clarif: bool
     accord_profil: bool            # on vient de demander « je le note dans ton profil ? »
+    cv_jury: bool                  # une relecture de CV attend une réponse
     accord_oubli: bool             # on vient de demander « j'oublie ça ? »
     domaine: bool                  # on attend un domaine pour lancer /mobilite
     cible_lien: bool               # un lien analysé a laissé une cible en session
@@ -96,6 +97,7 @@ class Etat:
             objectif_clarif=bool(s.get("objectif_clarify_pending")),
             clarif=bool(s.get("clarify_pending")),
             accord_profil=bool(s.get("profil_propose")),
+            cv_jury=bool(s.get("cv_jury")),
             accord_oubli=bool(s.get("oubli_propose")),
             domaine=bool(s.get("awaiting_domain")),
             cible_lien=bool(s.get("last_link_cible")),
@@ -211,6 +213,9 @@ CHAINE: tuple[Etape, ...] = (
           lambda e: e.domaine and _libre(e) and e.longueur_utile >= 2 and not e.sim),
     # v4.91.2 : « oui » ou « non » à « je passe tes offres du matin à… ? ». La sonde ne répond que si c'est la dernière
     # chose qu'on a écrite : un « oui » dit plus tard parle d'autre chose.
+    # v4.99.7 : la réponse à une question sur le CV, ou « oui » à « je mets ces corrections ? ». Même règle : seulement si c'est la
+    # dernière chose qu'on a écrite, et si le message n'est ni une question ni une autre demande.
+    Etape("reponse_cv", lambda e: e.cv_jury and _libre(e) and not e.guide_exclusif, "reponse_cv"),
     Etape("accord_profil", lambda e: e.accord_profil and _libre(e) and not e.guide_exclusif, "accord_profil"),
     # v3.62 : jamais d'activation à l'aveugle quand plusieurs codes sont collés ou qu'on pose
     # une question à leur sujet. La liste passe donc avant l'activation directe.

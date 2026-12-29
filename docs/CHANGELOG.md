@@ -2,6 +2,24 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.7 — Un CV relu avec huit regards
+
+Demandé par le Propriétaire le 29/12/2026 à partir d'une capture sur les relectures de CV par plusieurs « lecteurs » : « la proposition de correction et les
+questions d'ajustement ; on garde les 8 regards tant que ça améliore ». **Déployer l'API après la fusion.**
+
+- **« Relis mon CV », « améliore mon CV »** (`api/jury_cv.py`, `/relirecv`) : logiciel de tri, recruteur pressé, futur responsable, jury de bourse, candidat concurrent,
+  correcteur, vérificateur, lecteur à l'étranger. Un seul appel pour les huit : huit appels videraient les quotas gratuits.
+- **Une ligne citée est cherchée dans le CV.** Si elle n'y est pas, la remarque n'est pas montrée.
+- **Une ligne corrigée garde les mêmes faits.** Un chiffre, un outil, un nom, « dirigé » ou « équipe » absents de l'original la font tomber.
+- **Quand un fait manque, le bot le demande**, trois questions au plus, chacune avec un bouton « Passer ». La réponse devient une ligne, avec ses mots et rien de plus.
+- **Rien ne change sans un « oui »**, et « Annuler » remet l'ancien texte. Le CV d'un proche se relit pareil, mais ne touche jamais au profil de la personne.
+- Le bot garde 12 000 caractères du CV au lieu de 6 000 pendant 48 heures : un CV de trois pages était relu à moitié.
+- « Tape /cv et je te génère la version corrigée » était faux : /cv ne corrigeait rien. La phrase dit maintenant ce que fait la commande.
+- `api/llm.py` sait appeler les modèles Claude récents de Tchavi, qui refusent deux de nos réglages. Aucun n'est activé.
+
+**Pas encore mesuré** : la qualité des remarques sur de vrais CV, faute de clé d'IA dans l'atelier. Les vérifications, elles, sont testées sans modèle.
+Les journaux du serveur disent combien de remarques arrivent et combien passent, sans texte ni nom.
+
 ## v4.99.6 — Les offres récentes reviennent sur le site, et des besoins qu'on ne servait pas
 
 Demandé par le Propriétaire le 29/12/2026 : « les crons mettent les offres à jour automatiquement ? la gestion des besoins est bien faite ? ». Réponse mesurée :
