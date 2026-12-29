@@ -123,3 +123,11 @@ def test_le_plan_du_site_liste_chaque_page():
         if page.stem not in ("index", "404"):
             adresse = f"https://nexmove.blvckunlimited.space/{page.stem}"
             assert f"<loc>{adresse}</loc>" in plan and f'<link rel="canonical" href="{adresse}">' in _lire(page), page.name
+
+
+def test_lidentite_a_lessai_se_retire_en_une_ligne():
+    """Le Propriétaire garde l'accueil d'avant en sauvegarde : aucune règle de l'essai ne doit se glisser dans une autre feuille."""
+    assert ACCUEIL.count('<link rel="stylesheet" href="/motifs.css">') == 1 and (WEB / "motifs.css").is_file()
+    for f in ("site.css", "vitrine.css"):
+        assert not re.search(r"\.sep\b|data-g|--bande", _lire(WEB / f)), f
+    assert not re.search(r"\.fil\b", _lire(WEB / "motifs.css").split("*/", 1)[1]), "la conversation d'exemple reste sans cadre"

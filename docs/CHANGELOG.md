@@ -2,6 +2,16 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.13 — Les testeurs passent aux modèles payants, et l'accueil essaie son identité
+
+Demandé par le Propriétaire le 29/12/2026 : « Oui pour la phrase, ouvre les modèles payants aux testeurs. Oui testons F, mais gardons cette version en sauvegarde. »
+
+- **Testeurs** : les mêmes modèles que les abonnés, avec la moitié du budget du jour. La page de confidentialité nomme Tchavi et dit qui l'utilise.
+- **Accueil** : une bande tissée une séparation sur deux, un carreau par type d'offre, des losanges numérotés, un bandeau final plus dessiné. La conversation
+  d'exemple reste sans cadre.
+- **Revenir en arrière** : retirer la ligne `<link rel="stylesheet" href="/motifs.css">` de `web/index.html`. Tout l'essai tient dans ce fichier ; sans lui,
+  l'accueil est celui de la v4.99.12 au pixel près (comparé sur ordinateur et téléphone, clair et sombre).
+
 ## v4.99.12 — La chaîne WhatsApp est ouverte
 
 Le Propriétaire a créé la chaîne le 29/12/2026. Elle a une adresse courte, `nexmove.blvckunlimited.space/chaine`, écrite une seule fois dans `web/_redirects`.

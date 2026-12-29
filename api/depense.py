@@ -45,9 +45,9 @@ _NOMS = ("gratuits", _TESTEURS, _ABONNES, "tâches de fond")
 # Les testeurs ont les mêmes modèles que les abonnés, avec la moitié du budget (le Propriétaire, 29/12/2026). Tout ce qui n'est pas un abonné se
 # partage cette moitié : une journée de lancement ne prive jamais un abonné de ce qu'il a payé.
 _PART_DES_AUTRES = 0.5
-# À qui la politique de confidentialité (point 4) dit que cette passerelle est ouverte. Le texte des autres n'y part pas. Ajouter `_TESTEURS`
-# se fait avec la page, dans le même commit ; tests/test_depense.py tient les deux ensemble.
-OUVERT_A = frozenset({_ABONNES})
+# À qui la politique de confidentialité (point 4) dit que cette passerelle est ouverte. Le texte des autres n'y part pas. En ajouter
+# un se fait avec la page, dans le même commit ; tests/test_depense.py tient les deux ensemble.
+OUVERT_A = frozenset({_ABONNES, _TESTEURS})
 
 
 def _cle(quoi: str) -> str:

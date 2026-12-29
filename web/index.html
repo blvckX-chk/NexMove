@@ -42,6 +42,7 @@
 <link rel="stylesheet" href="/site.css">
 <!-- /cadre:tete -->
 <link rel="stylesheet" href="/vitrine.css">
+<link rel="stylesheet" href="/motifs.css">
 <style>
   /* Bandeau d'annonce (lancement Campus France) */
   .annonce{background:var(--bleu);color:#fff}
@@ -133,6 +134,7 @@
   </div></section>
 
   <!-- 2. LES VRAIES OFFRES. La liste vient de l'API ; sans réponse, la page garde la phrase ci-dessous. -->
+  <div class="sep" aria-hidden="true"></div>
   <section class="fond" id="offres"><div class="large">
     <p class="sur">Relevées chaque jour</p>
     <h2>Les offres ouvertes en ce moment</h2>
@@ -149,6 +151,7 @@
   </div></section>
 
   <!-- 3. TROIS ÉTAPES -->
+  <div class="sep x2" aria-hidden="true"></div>
   <section id="comment"><div class="large">
     <p class="sur">Simple comme un message</p>
     <h2>Trois étapes, sans commande à retenir</h2>
@@ -161,6 +164,7 @@
   </div></section>
 
   <!-- 4. LES TARIFS -->
+  <div class="sep" aria-hidden="true"></div>
   <section class="fond" id="prix"><div class="large">
     <p class="sur">Des prix pensés pour ici</p>
     <h2>Commence gratuitement</h2>
@@ -193,6 +197,7 @@
 
   <!-- 5. LES AVIS : uniquement de vrais retours, mot pour mot. Les nouveaux arrivent de /api/temoignages : leur auteur a accepté le texte et le
        nom affichés dans le bot, et les retire quand il veut (/avis retirer). Ne pas en ajouter à la main. -->
+  <div class="sep x2" aria-hidden="true"></div>
   <section id="temoignages"><div class="large">
     <p class="sur">Ils avancent avec NexMove</p>
     <h2>Ce qu'en disent les premiers utilisateurs</h2>
@@ -205,6 +210,7 @@
   </div></section>
 
   <!-- 6. LES QUESTIONS. Le bloc FAQPage de l'en-tête en est tiré : python3 scripts/gen-faq-jsonld.py -->
+  <div class="sep" aria-hidden="true"></div>
   <section class="fond" id="faq"><div class="large">
     <p class="sur">On répond</p>
     <h2>Questions fréquentes</h2>
@@ -226,6 +232,7 @@
     </div>
   </div></section>
 
+  <div class="sep x2" aria-hidden="true"></div>
   <section><div class="large">
     <div class="bandeau">
       <p>Ici, trop de gens ratent leur voie parce qu'ils n'ont connu personne pour leur dire quoi faire ensuite. NexMove te le dit.</p>
@@ -534,6 +541,7 @@
     var li = document.createElement('li'), a = document.createElement('a'), dehors = o.direct && /^https?:\/\//.test(o.url || '');
     a.href = dehors ? o.url : '/o/' + encodeURIComponent(o.id);
     if(dehors) a.rel = 'noopener';
+    a.dataset.g = o.genre || '';                      // le carreau de motifs.css
     a.append(mettre('strong', o.titre), mettre('span', [o.genre, o.lieu].filter(Boolean).join(' · ')));
     if(o.fin_dite) a.append(mettre('span', "Jusqu'au " + o.fin_dite, o.bientot ? 'presse' : ''));
     if(dehors) a.append(mettre('span', 'Lire sur ' + o.source + ' ↗'));
