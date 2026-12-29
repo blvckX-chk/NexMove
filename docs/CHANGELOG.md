@@ -2,6 +2,25 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.6 — Les offres récentes reviennent sur le site, et des besoins qu'on ne servait pas
+
+Demandé par le Propriétaire le 29/12/2026 : « les crons mettent les offres à jour automatiquement ? la gestion des besoins est bien faite ? ». Réponse mesurée :
+non pour une partie. **Déployer l'API après la fusion.**
+
+- **Le site ne montrait plus rien de neuf depuis le 27 novembre.** Défaut de la v4.99.3 : la page prenait 12 000 annonces sans ordre, donc les plus vieilles, et
+  jetait ensuite les postes étrangers. Elle trie maintenant dans la base, du plus récent au plus ancien, puis coupe.
+- **La base se nettoie vraiment.** Une annonce sans date limite, que sa source ne publie plus, était cachée au bout de 45 jours et gardée pour toujours. Elle part
+  au bout de 90. Une annonce datée se cache le jour même de sa clôture et part 90 jours après, comme avant.
+- **Une même annonce Adzuna ne compte plus qu'une fois.** Son lien change de signature à chaque collecte : elle entrait comme neuve chaque matin. Les copies déjà
+  en base se regroupent à la première collecte, qui commence désormais par le nettoyage.
+- **Bénévolat, mentorat, ambassadeurs, échanges, conférences, écoles d'été, hackathons, concours, résidences, au pair, travail saisonnier** (`api/genres.py`).
+  Vingt-huit demandes rejouées sur le vrai stock : la moitié rendait des bourses de master ou rien. Ces annonces sont rangées au hasard des sources, donc
+  c'est leur titre qui décide. Ce qui s'en approche vient après, et le bot le dit. Rien d'ouvert : de vrais sites, chacun ouvert un par un ce jour-là.
+- « Stage à l'étranger » et « alternance en France » répondent aussi quand aucun modèle d'IA ne répond, et « à l'étranger » n'amène plus de poste à Cotonou.
+- **Le rapport hebdomadaire dit quand la collecte a tourné.** Il écrivait « Aucune source muette » même sur un serveur où elle n'avait jamais tourné.
+
+**Reste maigre** : le stock du 24/12 n'a aucun hackathon, aucun poste au pair et aucun travail saisonnier ; une quinzaine de volontariats, deux résidences.
+
 ## v4.99.5 — Le site réorganisé : un menu, un accueil court, de vraies offres
 
 Accepté par le Propriétaire le 29/12/2026. **À fusionner après le déploiement de l'API** : l'accueil lit les offres dans l'API, et sans elle il ne montre

@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.5"
+VERSION = "4.99.6"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -1029,7 +1029,7 @@ def _rapport_testeurs(jours: int = 7) -> str:
     # 9. Une source morte ne fait pas de bruit : les offres d'un pays disparaissent, et rien ne le dit.
     out.append("## 9. Sources d'offres muettes")
     muettes = surveillance.sources_muettes()
-    out += [f"- {j} jours · {u}" for u, j in muettes] or ["_Aucune._"]
+    out += [f"- {j} jours · {u}" for u, j in muettes] or [surveillance.derniere_collecte()]
     if muettes:
         out.append("")
         out.append("> Le site a changé, ou il refuse l'adresse du serveur : `scripts/sonde-sources.py` dit lequel des deux.")
@@ -13810,6 +13810,16 @@ async def _sources_du_pool(dem: rc.Demande, vues: set) -> list:
                                 types=types, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
                                 garde=rc.garde(dem, vues, payees), a_distance=dem.a_distance, atouts=dem.atouts,
                                 metier_dabord=dem.dite and not dem.familles and not _TYPES_PAR_BESOIN.get(dem.type_mot)) or (payees and _chercher(types, False)) or []
+    if dem.genre:                # le genre et le sujet, puis le genre seul, puis ce qui s'en approche
+        def _par_genre():
+            trouves = {}
+            for mots, voisins in ((dem.mots, False), ([], False), ([], True)):
+                if len(trouves) < 6 and (mots or not voisins or dem.genre.voisins):
+                    for s in _feed_candidates(mots or [rc._SANS_SUJET], "", None, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
+                                              garde=rc.garde(dem, vues, dem.tout_paye, voisins), a_distance=dem.a_distance, atouts=dem.atouts):
+                        trouves.setdefault(s["url"], s)
+            return sorted(trouves.values(), key=lambda s: s.get("type") in rc._POSTES)      # un contrat de l'ONU après un programme ouvert à tous
+        return await asyncio.to_thread(_par_genre)
     if not dem.familles:
         return await asyncio.to_thread(_chercher)
     return rc.varier([o for famille in dem.familles for o in await asyncio.to_thread(_chercher, famille)], dem.familles)
@@ -13895,7 +13905,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         # La même annonce vue sur plusieurs sites devient UNE ligne, « vue sur N sources ».
         offres = rc.du_bon_type(fusionner_doublons(offres, journal=opp_store.add_recoupement), dem)
         if avec_ia:
-            offres, corrige = await _qc_review_offers(dem.profil, dem.domaine, offres, dem.type_voulu, jour.isoformat())
+            offres, corrige = await _qc_review_offers(dem.profil, dem.sujet or dem.domaine, offres, dem.type_voulu, jour.isoformat())
             conseil = corrige or conseil
     if not offres and (etat == "sans_ia" or not sources):
         offres, etat = rc.portails_de_secours(dem), "portails"
@@ -13906,7 +13916,7 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     if session is not None and etat != "portails":
         _mem_mark_seen(session, [o["url"] for o in offres])
         if offres:
-            _mem_add_event(session, "recherche", _md_clean(dem.domaine)[:40])
+            _mem_add_event(session, "recherche", _md_clean(dem.sujet or dem.domaine)[:40])
 
     def _lien(url: str, tel_quel: bool) -> str:
         return _offer_link(url, channel, "Ouvrir le site") if tel_quel else _offer_link(_short(url), channel)
@@ -14218,7 +14228,7 @@ def _trier_les_offres_publiques(jour: date) -> list:
         o["fin"] = _fin_de_lannonce(o, datetime.fromisoformat(o["decided_at"]))
         if o["fin"] >= jour.isoformat():
             deposees.append(o)
-    return offres_publiques.des_recruteurs(deposees) + offres_publiques.choisir(opp_store.offres_ouvertes(), jour)
+    return offres_publiques.des_recruteurs(deposees) + offres_publiques.choisir(opp_store.offres_ouvertes(offres_publiques.montrable), jour)
 
 
 async def _offres_publiques(neuves: bool = False) -> list:
@@ -14391,21 +14401,21 @@ async def _choisir_ses_offres(s: dict, profil: dict) -> list:
 @app.post("/api/collect")
 @surveillance.suivie("collect")
 async def collect(_auth: bool = Depends(verify_api_key)):
+    # Le pool se nettoie tout seul, AVANT de se remplir : une annonce déjà en base sous un ancien identifiant reviendrait comme neuve.
+    # Les offres closes ne sont plus SERVIES dès l'échéance (filtre en lecture, voir db.py) ; ici on efface ce qui est clos, ou que
+    # sa source ne publie plus, depuis un trimestre. Jamais bloquant.
+    try:
+        purge = await asyncio.to_thread(opp_store.purge_perimees)
+        if any(purge.values()):
+            logger.info(f"[collect] nettoyage : {purge}")
+    except Exception as e:
+        logger.error(f"[collect] nettoyage : {e}")
+        purge = {}
     ingested = await ingest_feeds() + await ingest_structured()
     try:
         logger.info(f"[collect] fiches de programmes faites : {await lire_les_programmes()}")
     except Exception as e:                     # la collecte vaut sans les fiches
         logger.error(f"[collect] fiches : {type(e).__name__} {e}")
-    # Le pool se nettoie tout seul. Les offres closes ne sont plus SERVIES dès l'échéance
-    # (filtre en lecture, voir db.py) ; ici on efface seulement ce qui est clos depuis plus
-    # d'un trimestre, pour que la base ne grossisse pas sans fin. Jamais bloquant.
-    try:
-        purge = opp_store.purge_perimees()
-        if any(purge.values()):
-            logger.info(f"[collect] purge des périmées : {purge}")
-    except Exception as e:
-        logger.error(f"[collect] purge: {e}")
-        purge = {}
     try:
         if n := await asyncio.to_thread(purger_tampon):
             logger.info(f"[collect] fichiers déposés et abandonnés, effacés : {n} dossier(s)")

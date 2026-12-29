@@ -181,6 +181,15 @@ def sources_muettes() -> list:
     return sorted((x for x in out if x[1] >= _MUETTE_JOURS), key=lambda x: (-x[1], x[0]))
 
 
+def derniere_collecte() -> str:
+    """Quand aucune source n'est muette. « Aucune » se lisait aussi quand rien n'avait jamais été collecté."""
+    e, vues = etat("collect"), _sources()
+    if not vues:
+        return "⚠️ _Aucune collecte vue : la ligne `collect` manque peut-être dans `crontab -l`._"
+    quand = datetime.fromisoformat(e["reussie"]).strftime("%d/%m à %Hh%M UTC") if e.get("reussie") else "jamais"
+    return f"_Aucune. {sum(1 for v in vues.values() if v['n'])} sources sur {len(vues)} ont donné des offres. Dernière collecte réussie : {quand}._"
+
+
 def ligne_sources() -> str:
     vues = _sources()
     if not vues:

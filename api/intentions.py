@@ -5,6 +5,7 @@ règles compte autant que les règles. Rend "" quand rien n'est sûr : le consei
 """
 import re
 
+import genres
 import langage
 import orientation as ori
 import pertinence
@@ -444,6 +445,9 @@ def _reconnaitre(low: str, t: str) -> str:
                                "supprime mon profil", "supprimer mon compte", "supprime tout", "efface tout",
                                "supprimer mes données", "supprimer mes donnees", "me désinscrire", "me desinscrire"):
         return "/supprimer"
+    # « École d'été » n'est pas une école à choisir, « résidence d'artiste » pas une chambre : avant l'orientation, les écoles et le logement.
+    if genres.demande(t):
+        return "/mobilite " + t
     # ORIENTATION (v3.96) : choisir un métier / une filière, reconversion, débouchés, test d'intérêts.
     # AVANT les mots-clés « formation / école / métier », qui envoyaient ces questions vers une recherche
     # de formations en ligne ou d'offres d'emploi (« quelle formation après le bac pour devenir pilote »).

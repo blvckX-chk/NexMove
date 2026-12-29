@@ -106,7 +106,12 @@ def test_une_source_muette_se_signale_apres_quatre_jours(base):
     assert sv.sources_muettes() == [("b", 6)] and "1 muettes" in sv.ligne_sources() and "*2* sur 3" in sv.ligne_sources()
     assert "- 6 jours · b" in main._rapport_testeurs()
     sv.noter_sources("catalogue", {"a": 3, "b": 1})
-    assert sv.sources_muettes() == [] and "_Aucune._" in main._rapport_testeurs().split("## 9.")[1]
+    assert sv.sources_muettes() == [] and "_Aucune. " in main._rapport_testeurs().split("## 9.")[1]
+
+
+def test_aucune_collecte_ne_se_lit_plus_comme_aucun_souci(base):
+    """« Aucune source muette » s'écrivait aussi sur un serveur où la collecte n'avait jamais tourné."""
+    assert "Aucune collecte vue" in main._rapport_testeurs().split("## 9.")[1]
 
 
 def test_quelques_silences_ne_sont_pas_une_panne_mais_la_moitie_si(base):

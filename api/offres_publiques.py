@@ -159,6 +159,11 @@ def utile(o: dict) -> bool:
     return not o.get("pays") and bool(_PARTOUT.search(so.plie(f"{o.get('titre')} {o.get('resume')}")))
 
 
+def montrable(o: dict) -> bool:
+    """Le tri qui ne coûte rien, fait en lisant la base : neuf postes sur dix, à l'étranger, n'ont pas leur place ici."""
+    return affichable(o) and utile(o)
+
+
 _SUFFIXE = re.compile(r"\s*(?:\||–|—|-|:)?\s*(?:apply (?:now|by)\b.*|how to apply\b.*|date limite\b.*|deadline\b.*)$", re.I)
 
 
@@ -240,7 +245,7 @@ def choisir(pool: list, jour: date) -> list:
     # Les annonces reprises d'abord : quand deux sites publient la même, on garde celle qu'on peut montrer.
     for o in sorted(sorted(pool, key=lambda x: str(x.get("created_at") or ""), reverse=True), key=lambda x: not reprise_permise(x)):
         titre, url = str(o.get("titre") or ""), str(o.get("url") or "")
-        if (o.get("type") not in _GENRES or not affichable(o) or not utile(o) or not annonces._opp_quality_ok(o)
+        if (o.get("type") not in _GENRES or not montrable(o) or not annonces._opp_quality_ok(o)
                 or pertinence.pas_une_offre(titre, url) or annonces._est_page_de_liste(titre, url) or fiches._LISTE.search(so.plie(titre))
                 or _CONTACT.search(titre) or annonces.signaux_arnaque_offre(o)):
             continue
