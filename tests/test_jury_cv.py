@@ -265,3 +265,18 @@ def test_un_claude_ne_recoit_pas_ce_quil_refuse(monkeypatch, modele, claude):
     asyncio.run(llm._llm_openai({"name": "tchavi", "url": "https://exemple.invalid", "key": "k", "api": "openai"}, modele, "s", "u", 0.2, 500, True))
     assert ("temperature" not in vus[0]) is claude and ("response_format" not in vus[0]) is claude
     assert vus[0]["max_tokens"] > 500 if claude else vus[0]["max_tokens"] == 500
+
+
+def test_une_photo_envoyee_a_un_claude_suit_la_meme_regle(monkeypatch):
+    vus = []
+
+    class _Client:
+        async def post(self, url, json=None, **k):
+            vus.append(json)
+            raise OSError("arrêt")
+    monkeypatch.setattr(llm, "http", lambda: _Client())
+    monkeypatch.setattr(llm, "TCHAVI_API_KEY", "k")
+    for modele in ("anthropic/claude-haiku-5-5", "gpt-4o"):
+        monkeypatch.setattr(llm, "TCHAVI_VISION_MODEL", modele)
+        assert asyncio.run(llm._vision_tchavi(b"x", "image/png", "?")) == ""
+    assert "temperature" not in vus[0] and vus[1]["temperature"] == 0.3
