@@ -178,6 +178,8 @@ class OppStore:
                     # Ce que l'article exige (âge, langue, domaines), en JSON : voir fiches.py. « lue_le » = page déjà ouverte.
                     "ALTER TABLE sources_offres ADD COLUMN conditions TEXT DEFAULT ''",
                     "ALTER TABLE sources_offres ADD COLUMN lue_le TEXT DEFAULT ''",
+                    # Ce que l'annonce dit, en bref, pour sa page publique : voir extraits.py. NULL = jamais ouverte, « [] » = rien à en tirer.
+                    "ALTER TABLE sources_offres ADD COLUMN extrait TEXT",
                     # Dernier jour où la source publiait encore cette annonce.
                     "ALTER TABLE sources_offres ADD COLUMN vu_le TEXT DEFAULT ''"):
             try:
@@ -348,6 +350,19 @@ class OppStore:
         con = sqlite3.connect(self._path, timeout=10)
         con.execute("UPDATE sources_offres SET conditions=?, lue_le=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?",
                     (conditions, datetime.now(timezone.utc).date().isoformat(), fin, oid))
+        con.commit(); con.close()
+
+    # Le site ne connaît que les douze premiers signes d'un identifiant. GLOB, et non substr() : il se sert de l'index.
+    def extrait(self, debut: str) -> Optional[list]:
+        """Les rubriques lues sur la page de l'annonce. None : personne ne l'a encore ouverte."""
+        con = sqlite3.connect(self._path, timeout=10)
+        r = con.execute("SELECT extrait FROM sources_offres WHERE id GLOB ? LIMIT 1", (debut + "*",)).fetchone()
+        con.close()
+        return json.loads(r[0]) if r and r[0] else None
+
+    def ranger_extrait(self, debut: str, rubriques: list) -> None:
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("UPDATE sources_offres SET extrait=? WHERE id GLOB ?", (json.dumps(rubriques, ensure_ascii=False), debut + "*"))
         con.commit(); con.close()
 
     # ---- candidatures (dossiers suivis) ----

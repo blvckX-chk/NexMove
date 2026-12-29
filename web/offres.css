@@ -21,6 +21,9 @@
 .puce{padding:1px 10px;border-radius:999px;background:var(--bg2);color:var(--txt);font-weight:600}
 .bientot{color:var(--terre);font-weight:700}
 .reserve{flex-basis:100%}
+.dehors{color:var(--bleu);font-weight:600}
+.details ul{margin:6px 0 0;padding-left:1.1rem}
+.details li{margin:0 0 6px}
 :root[data-theme="dark"] .bientot{color:#ffab7a}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .bientot{color:#ffab7a}}
 .pages{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:24px 0;color:var(--gris);font-size:.95rem}

@@ -14,6 +14,7 @@ import pytest
 API = pathlib.Path(__file__).resolve().parent.parent / "api"
 SORTIS = {                                     # module : les autres modules du bot qu'il peut importer
     "documents": {"dates", "texte"},
+    "extraits": {"sources_officielles"},
     "offres_publiques": {"annonces", "dates", "fiches", "pertinence", "sources_officielles"},
     "temoignages": set(),
     "atelier": {"documents"},

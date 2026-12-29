@@ -1,5 +1,6 @@
-"""La page /offres du site, le message du matin pour la chaîne, l'offre faite aux recruteurs et les avis publiés (v4.99.3)."""
+"""La page /offres du site, le message du matin pour la chaîne, l'offre faite aux recruteurs et les avis publiés."""
 import asyncio
+import json
 import os
 import pathlib
 import re
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 
 import collecte
 import db
+import extraits
 import main
 import offres_publiques as op
 import pertinence
@@ -41,13 +43,40 @@ def pool():
 
 # ── Ce qu'on a le droit de montrer, et ce qui est vraiment ouvert ────────────────────────────
 
-@pytest.mark.parametrize("url", ["https://www.emploisbenin.bj/post", "https://jobsbenin.org/x", "https://un-site-jamais-lu.example/x", "", "https://fauxunvacancies.org/x"])
-def test_un_site_qui_na_pas_dit_oui_ne_se_montre_pas(url):
+@pytest.mark.parametrize("url,officiel", [("https://www.emploisbenin.bj/post", 0), ("https://jobsbenin.org/x", 0), ("https://un-site-jamais-lu.example/x", 0),
+                                          ("https://fauxunvacancies.org/x", 0), ("https://reliefweb.int/job", 1)])
+def test_un_site_qui_na_pas_dit_oui_na_quun_lien(url, officiel):
+    """Décision du Propriétaire (28/12/2026) : pour ceux qui refusent la reprise, un titre et le lien chez eux. Un refus l'emporte sur « officiel »."""
+    o, = op.choisir([_o(1, "Comptable principal", url=url, officiel=officiel, resume="Le détail de l'annonce, qui appartient à son auteur et ne doit pas sortir d'ici.")], JOUR)
+    carte = op.page([o], "", 1, JOUR)["offres"][0]
+    assert o["direct"] and o["bref"] == "" and carte["direct"] and carte["url"] == o["url"]
+    assert "appartient" not in str(op.fiche([o], o["id"], JOUR))
+    assert "sur " + o["source"] in op.pour_la_chaine([o], JOUR)[0]
+
+
+def test_un_site_qui_permet_la_reprise_a_sa_page(pool):
+    assert not any(o["direct"] for o in pool) and "url" not in op.page(pool, "", 1, JOUR)["offres"][0]
+    o, = op.choisir([_o(1, "Comptable principal", resume="Tenir la comptabilité générale de la structure et préparer les états financiers de fin d'ann")], JOUR)
+    assert op.fiche([o], o["id"], JOUR)["details"] == [{"nom": "En bref", "texte": "Tenir la comptabilité générale de la structure et préparer les états financiers de fin…"}]
+    lues = [{"nom": "Missions", "lignes": ["Tenir la caisse"]}]
+    assert op.fiche([o], o["id"], JOUR, lues)["details"] == lues
+    assert op._bref({"resume": "Écrire à recrutement@essai.bj avec un dossier complet avant la fin du mois de janvier."}, "x") == ""
+
+
+@pytest.mark.parametrize("url", ["", "https://www.linkedin.com/jobs/view", "https://facebook.com/groups"])
+def test_ce_quune_personne_a_collé_dans_le_bot_y_reste(url):
     assert op.choisir([_o(1, "Comptable principal", url=url)], JOUR) == []
 
 
-def test_un_refus_lemporte_sur_une_source_officielle():
-    assert op.choisir([_o(1, "Comptable principal", url="https://reliefweb.int/job", officiel=1)], JOUR) == []
+def test_entre_deux_sites_on_garde_lannonce_quon_peut_montrer():
+    lus = op.choisir([_o(2, "Comptable principal", url="https://jobsbenin.org/x"), _o(1, "Comptable principal")], JOUR)
+    assert [o["direct"] for o in lus] == [False]
+
+
+@pytest.mark.parametrize("brut,propre", [("EXCLUSIF Niveau BAC+5 UNOPS recrute un spécialiste", "UNOPS recrute un spécialiste"), ("International LuxDev recrute 02 chargés", "LuxDev recrute 02 chargés"),
+                                         ("International Sales Manager", "International Sales Manager")])
+def test_les_étiquettes_collées_au_titre_tombent(brut, propre):
+    assert op.titre_propre(brut) == propre
 
 
 def test_une_offre_close_ne_paraît_pas():
@@ -170,6 +199,92 @@ def m(monkeypatch, tmp_path):
     main.alertes_essai = alertes
     yield main
     main._OFFRES_PUBLIQUES.clear()
+
+
+_PAGE = """<html><nav><h2>Missions</h2><li>Présentation de nos agences</li></nav><h1>Comptable</h1><h2>Missions</h2><ul><li>Tenir la comptabilité générale</li>
+<li>Écrire à rh@essai.bj pour en savoir plus</li></ul><p><strong>Profil recherché :</strong></p><p>Licence en comptabilité et deux ans d'expérience</p>
+<h3>Comment postuler</h3><p>Déposer un CV et une lettre de motivation</p><p>Previous Article</p><h3>Missions</h3><p>Une autre annonce du même site</p></html>"""
+
+
+def test_lessentiel_dune_annonce_se_range_par_rubrique():
+    assert extraits.tirer(_PAGE) == [{"nom": "Missions", "lignes": ["Tenir la comptabilité générale"]}, {"nom": "Profil demandé", "lignes": ["Licence en comptabilité et deux ans d'expérience"]},
+                                     {"nom": "Pour candidater", "lignes": ["Déposer un CV et une lettre de motivation"]}]
+    assert extraits.tirer("<html><h1>Comptable</h1><p>Cette page ne nomme aucune rubrique connue.</p></html>") == []
+
+
+def test_la_description_donnée_aux_moteurs_évite_le_menu():
+    corps = "<h3>Responsibilities</h3><ul>" + "".join(f"<li>Prepare the monthly report number {n}</li>" for n in range(12)) + "</ul><h3>Who is eligible to apply</h3><p>Holders of a degree in finance</p>"
+    page = '<script type="application/ld+json">' + json.dumps({"@graph": [{"@type": "JobPosting", "description": corps, "validThrough": "2030-01-01"}]}) + "</script><h2>Missions</h2><p>Un texte du site, pas de l'annonce</p>"
+    lu = extraits.tirer(page)
+    assert [r["nom"] for r in lu] == ["Missions", "Profil demandé"] and len(lu[0]["lignes"]) == extraits.LIGNES and "2030" not in str(lu)
+
+
+@pytest.fixture
+def ouvreur(m, monkeypatch):
+    ouvertes = []
+
+    async def _lire(url, avec_html=False):
+        ouvertes.append(url)
+        return main.page_essai
+    monkeypatch.setattr(main, "page_essai", {"ok": True, "html": _PAGE}, raising=False)
+    monkeypatch.setattr(main, "fetch_url_text", _lire)
+    main._EXTRAITS_RATES.clear()
+    return ouvertes
+
+
+def _regarder(n=1):
+    return TestClient(main.app).get(f"/api/offres/{main.opp_store.offres_ouvertes()[n - 1]['id'][:12]}").json()
+
+
+def test_une_annonce_souvre_une_seule_fois(m, ouvreur):
+    _range(m)
+    assert [d["nom"] for d in _regarder()["details"]] == ["Missions", "Profil demandé", "Pour candidater"]
+    assert _regarder()["details"][0]["lignes"] and len(ouvreur) == 1
+
+
+@pytest.mark.parametrize("page,essais", [({"ok": False, "reason": "http 403"}, 1), ({"ok": False, "reason": "injoignable"}, 2)])
+def test_un_refus_ne_se_retente_pas_une_panne_oui(m, ouvreur, monkeypatch, page, essais):
+    _range(m, resume="Tenir la comptabilité générale de la structure, établir les états financiers et suivre la caisse.")
+    monkeypatch.setattr(main, "page_essai", page)
+    assert _regarder()["details"][0]["nom"] == "En bref"
+    _regarder()
+    assert len(ouvreur) == 1                                                    # une panne attend une heure
+    main._EXTRAITS_RATES.update({k: -99999 for k in main._EXTRAITS_RATES})
+    _regarder()
+    assert len(ouvreur) == essais
+
+
+def test_la_page_dun_site_qui_refuse_ne_souvre_pas(m, ouvreur):
+    _range(m, url="https://jobsbenin.org/annonce")
+    f = _regarder()
+    assert f["direct"] and f["details"] == [] and ouvreur == []
+
+
+def test_une_page_trop_lente_naffiche_rien_mais_sert_au_suivant(m, ouvreur, monkeypatch):
+    _range(m)
+
+    async def _lente(url, avec_html=False):
+        await asyncio.sleep(.05)
+        return {"ok": True, "html": _PAGE}
+    monkeypatch.setattr(main, "fetch_url_text", _lente)
+    monkeypatch.setattr(main, "_EXTRAIT_S", .01)
+
+    async def _deux():
+        o = (await main._offres_publiques())[0]
+        premier = await main._extrait(o)
+        await asyncio.sleep(.2)
+        return premier, await main._extrait(o)
+    premier, second = asyncio.run(_deux())
+    assert premier == [] and len(second) == 3
+
+
+def test_le_bot_reprend_lannonce_et_sen_sert_pour_le_dossier(m, ouvreur):
+    _range(m)
+    s = {"user_id": "u9", "channel": "whatsapp", "historique": [], "profil": {}}
+    ident = main.opp_store.offres_ouvertes()[0]["id"][:12]
+    msg, s = asyncio.run(main._depuis_une_offre(s, "/start", ident, False, "x"))
+    assert "Profil demandé" in msg and "Licence en comptabilité" in msg and "Déposer un CV" in msg
+    assert "Licence en comptabilité" in main._offer_ctx_txt(s["offer_ctx"])
 
 
 def _range(m, n=1, **k):

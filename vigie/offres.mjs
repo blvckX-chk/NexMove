@@ -102,10 +102,13 @@ const faits = (o, entiere) => [
   o.reserve && `<span class="reserve">${e(o.reserve)}</span>`,
 ].filter(Boolean).join("");
 
-const carte = (o) => `<li><a class="offre" href="/o/${e(o.id)}">
+const web = (u) => (/^https?:\/\//.test(u ?? "") ? u : "");
+
+/** `direct` : la source ne permet pas la reprise, ou personne n'a lu ses conditions. Un titre, et le lien va chez elle. */
+const carte = (o) => `<li><a class="offre" href="${o.direct && web(o.url) ? `${e(o.url)}" rel="noopener` : `/o/${e(o.id)}`}">
   <strong>${e(o.titre)}</strong>
-  ${o.organisme ? `<span class="chez">${e(o.organisme)}</span>` : ""}
-  <span class="faits">${faits(o)}</span>
+  ${o.organisme && !o.direct ? `<span class="chez">${e(o.organisme)}</span>` : ""}
+  <span class="faits">${faits(o)}${o.direct ? `<span class="dehors">Lire sur ${e(o.source)} ↗</span>` : ""}</span>
 </a></li>`;
 
 /** Un groupe de liens. Les plus fournis d'abord ; le reste se déplie, sans script. */
@@ -129,7 +132,7 @@ function pageListe(d) {
     canonique: adresse(d.chemin, d.page), indexer: !d.maigre,
     corps: `<nav class="crumb"><a href="/">Accueil</a> › ${accueil ? "Offres" : `<a href="/offres">Offres</a> › ${e(d.titre)}`}</nav>
 <h1>${e(d.titre)}</h1>
-<p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}. Chacune renvoie à la page où elle a été publiée.</p>
+<p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
 <div class="filtres">${filtre("Que cherches-tu ?", d.filtres?.rubriques)}${filtre("Où ?", d.filtres?.pays, 10)}${filtre("Quel métier ?", d.filtres?.metiers)}</div>
 <ul class="offres">${d.offres.map(carte).join("\n")}</ul>
 ${suite}
@@ -139,7 +142,7 @@ ${appel("src_offres", "Celles qui te vont, seulement", "Dis à NexMove ton méti
 }
 
 function pageOffre(brute) {
-  const o = { ...brute, url: /^https?:\/\//.test(brute.url ?? "") ? brute.url : "" };
+  const o = { ...brute, url: web(brute.url) };
   const ref = `src_offre_${o.id}`;
   return habiller({
     titre: o.titre, canonique: `/o/${o.id}`, indexer: false,
@@ -148,12 +151,12 @@ function pageOffre(brute) {
 <h1 class="titre-offre">${e(o.titre)}</h1>
 ${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
 <p class="faits grands">${faits(o, true)}</p>
-${o.details?.length ? `<dl class="details">${o.details.map((d) => `<dt>${e(d.nom)}</dt><dd>${e(d.texte)}</dd>`).join("")}</dl>` : ""}
 <p class="boutons">
-  <a class="btn plein" href="/wa/${e(ref)}">${o.url ? "Préparer ma candidature sur WhatsApp" : "Répondre sur WhatsApp"}</a>
-  ${o.url ? `<a class="btn bord" href="${e(o.url)}" rel="noopener">Lire l'annonce sur ${e(o.source)}</a>` : `<a class="btn bord" href="/tg/${e(ref)}">Ou sur Telegram</a>`}
+  <a class="btn plein" href="/wa/${e(ref)}">${o.url ? "Préparer mon dossier sur WhatsApp" : "Répondre sur WhatsApp"}</a>
+  <a class="btn bord" href="/tg/${e(ref)}">Ou sur Telegram</a>
 </p>
-<p class="note">${o.url ? `Annonce publiée par <strong>${e(o.source)}</strong>. Les conditions et la date limite qui comptent sont celles de sa page. NexMove t'aide à vérifier que tu les remplis, puis à écrire ton CV et ta lettre.`
+${o.details?.length ? `<dl class="details">${o.details.map((d) => `<dt>${e(d.nom)}</dt><dd>${d.lignes?.length ? `<ul>${d.lignes.map((l) => `<li>${e(l)}</li>`).join("")}</ul>` : e(d.texte)}</dd>`).join("")}</dl>` : ""}
+<p class="note">${o.url ? `NexMove vérifie avec toi que tu remplis les conditions, puis prépare ton CV et ta lettre pour cette annonce. Tu envoies ta candidature à l'organisme. Relevé automatiquement sur <a href="${e(o.url)}" rel="noopener">l'annonce d'origine, publiée par ${e(o.source)}</a> : c'est elle qui fait foi.`
     : "Annonce déposée par un recruteur et relue par NexMove. Son contact t'est donné par le bot."} Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>
 ${o.voisins?.length ? `<div class="related"><h2>D'autres offres ouvertes</h2>${o.voisins.map((v) => `<a href="${e(adresse(v.chemin))}"><span>◆</span>${e(v.nom)}</a>`).join("")}</div>` : ""}`,
   });
@@ -180,6 +183,8 @@ export async function servirOffres(requete, appeler = fetch) {
     const o = await demander(`/${une[1].toLowerCase()}`, appeler);
     if (!o) return indisponible();
     if (o.inconnu) return rendre(message("Cette offre n'est plus en ligne", "Elle est close, ou sa source l'a retirée. D'autres sont ouvertes.", "src_offres"), 410);
+    // Nos messages donnent toujours la même adresse courte ; ici, elle mène au site qui publie. L'adresse vient de notre base, jamais du visiteur.
+    if (o.direct && web(o.url)) return new Response(null, { status: 302, headers: { Location: o.url, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin" } });
     return rendre(pageOffre(o));
   }
   if (liste[1] === "sitemap.xml") {

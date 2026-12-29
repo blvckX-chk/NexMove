@@ -80,7 +80,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.3"
+VERSION = "4.99.4"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -452,6 +452,7 @@ import sources_officielles as so   # pays, portails d'État, règles d'accès (m
 import employeurs as emp       # offres prises chez l'employeur, annonces transmises (module pur)
 import pertinence             # classement du pool pour une personne (module pur)
 import forme                  # tu ou vous, comme la personne (module pur)
+import extraits               # l'essentiel d'une annonce, pour sa page publique (module pur)
 import fiches                 # ce qu'une annonce exige, lu à la collecte (module pur)
 import garde                  # textes piégés et réponses d'IA relues
 import offres_publiques       # la page /offres du site et le message du matin pour la chaîne WhatsApp (module pur)
@@ -7355,16 +7356,21 @@ async def _depuis_une_offre(session: dict, t: str, ident: str, revient: bool, no
         msg += ("Tape /veille et je te montre celles qui sont ouvertes." if revient else _accueil_bienvenue(session, "src_offre").split("\n\n", 1)[1])
     else:
         depose = recruiter_offer_store.get(int(ident[1:])) if ident[0] == "r" and ident[1:].isdigit() else None
+        criteres = []
         jour = datetime.now(timezone.utc).date()
         if depose:
             annonce = _format_recruiter_offer(depose)
         else:
             vue = offres_publiques.fiche([o], ident, jour)
+            lignes = {b["nom"]: b["lignes"] for b in await _extrait(o)}
+            demande, a_fournir = lignes.get(extraits.NOMS["profil"], []), lignes.get(extraits.NOMS["dossier"], [])
+            criteres = [*demande, *a_fournir]
             annonce = "\n".join(x for x in (
                 f"📌 *{_md_clean(o['titre'])}*", _md_clean(" · ".join(x for x in (o["organisme"], o["lieu"]) if x)),
                 f"⏳ Jusqu'au {vue['fin_dite']}" if vue["fin_dite"] else "", f"🛂 {vue['reserve']}" if vue["reserve"] else "",
+                *(f"\n*{titre}*\n" + "\n".join(f"• {_md_clean(x[:160])}" for x in ce[:3]) + "\n" for titre, ce in (("Profil demandé", demande), ("Pour candidater", a_fournir)) if ce),
                 _offer_link(o["url"], session.get("channel", "telegram"), "Lire l'annonce")) if x)
-        session["offer_ctx"] = {"titre": o["titre"], "organisation": o["organisme"]}
+        session["offer_ctx"] = {"titre": o["titre"], "organisation": o["organisme"], "criteres": criteres}     # `/postuler` et `/chances` s'en servent
         if not revient:
             _accueil_bienvenue(session)           # la question posée est la même : la réponse doit être lue comme telle
         msg = (("👋 *Content de te revoir.* Tu viens pour cette offre :\n\n" if revient else "👋 *Bienvenue sur NexMove.* Tu viens pour cette offre :\n\n")
@@ -13009,8 +13015,8 @@ class _HTMLText(HTMLParser):
 
 _FETCH_MAX_BYTES = 2_000_000       # plafond de téléchargement (anti-DoS mémoire)
 
-async def fetch_url_text(url: str) -> dict:
-    """Récupère une page web (anti-SSRF) et en extrait titre + texte lisible (plafonné).
+async def fetch_url_text(url: str, avec_html: bool = False) -> dict:
+    """Récupère une page web (anti-SSRF) et en extrait titre + texte lisible (plafonné). `avec_html` : pour qui a besoin de la mise en page.
     Ce qui est refusé, et pourquoi, est dans `portes.aller_chercher` ; le corps s'arrête à _FETCH_MAX_BYTES."""
     headers = {"User-Agent": collecte._BROWSER_UA, "Accept-Language": "fr,en;q=0.8",
                "Accept": "text/html,application/xhtml+xml"}
@@ -13031,7 +13037,7 @@ async def fetch_url_text(url: str) -> dict:
         p = _HTMLText(); p.feed(html)
         texte = p.text()
         return {"ok": True, "url": lue.url, "title": " ".join(p.title.split())[:200],
-                "text": texte[:6000], "corps": texte[:20000], "date": _date_de_la_page(html)}
+                "text": texte[:6000], "corps": texte[:20000], "date": _date_de_la_page(html), **({"html": html} if avec_html else {})}
     except Exception as e:
         logger.warning(f"[lien] parse {_domain(lue.url)}: {type(e).__name__}")
         return {"ok": False, "reason": "illisible"}
@@ -14224,6 +14230,44 @@ async def _offres_publiques(neuves: bool = False) -> list:
         return g["offres"]
 
 
+_EXTRAIT_S = 6                 # le site attend la réponse huit secondes au plus
+_EXTRAITS_PLACES, _EXTRAITS_SITES = asyncio.Semaphore(3), defaultdict(asyncio.Lock)
+_EXTRAITS_EN_COURS: dict = {}
+_EXTRAITS_RATES: dict = {}
+
+
+async def _ouvrir_lannonce(o: dict) -> list:
+    async with _EXTRAITS_SITES[o["source"]], _EXTRAITS_PLACES:
+        page = await fetch_url_text(o["url"], avec_html=True)
+        if page.get("reason") == "injoignable":           # une panne se retente dans une heure ; un refus, jamais
+            _EXTRAITS_RATES[o["id"]] = time.monotonic()
+            return []
+        rubriques = await asyncio.to_thread(extraits.tirer, page["html"]) if page.get("ok") else []
+        await asyncio.to_thread(opp_store.ranger_extrait, o["id"], rubriques)
+        return rubriques
+
+
+async def _extrait(o: dict) -> list:
+    """L'essentiel de l'annonce, lu sur sa page la première fois que quelqu'un la regarde, et gardé.
+
+    À la demande plutôt que la nuit : sur 1 700 annonces, on n'ouvre que celles qui intéressent, une fois chacune, une à la fois par site.
+    Jamais celle d'un site qui n'a pas permis la reprise. Trop lente, la lecture continue et servira au suivant."""
+    if o["direct"] or not o["url"]:
+        return []
+    if (lu := await asyncio.to_thread(opp_store.extrait, o["id"])) is not None:
+        return lu
+    if time.monotonic() - _EXTRAITS_RATES.get(o["id"], -3600) < 3600:
+        return []
+    if not (tache := _EXTRAITS_EN_COURS.get(o["id"])):
+        tache = _EXTRAITS_EN_COURS[o["id"]] = fond.lancer(_ouvrir_lannonce(o))
+        tache.add_done_callback(lambda _: _EXTRAITS_EN_COURS.pop(o["id"], None))
+    try:
+        return await asyncio.wait_for(asyncio.shield(tache), _EXTRAIT_S)
+    except Exception as e:                  # l'offre s'affiche sans son contenu, le lien vers l'original reste
+        logger.warning(f"[extrait] {o['source']} : {type(e).__name__}")
+        return []
+
+
 @app.get("/api/offres")
 async def api_offres(response: Response, chemin: str = "", page: int = 1):
     """Une page d'offres pour le site. Public. Une adresse inconnue rend `{"inconnu": true}` : le site distingue ainsi « cette page n'existe pas »
@@ -14242,7 +14286,9 @@ async def api_offres_plan(response: Response):
 @app.get("/api/offres/{ident}")
 async def api_offre(ident: str, response: Response):
     response.headers["Cache-Control"] = "public, max-age=900"
-    return offres_publiques.fiche(await _offres_publiques(), ident[:20].lower(), datetime.now(timezone.utc).date())
+    offres, ident = await _offres_publiques(), ident[:20].lower()
+    o = next((x for x in offres if x["id"] == ident), None)
+    return offres_publiques.fiche(offres, ident, datetime.now(timezone.utc).date(), await _extrait(o) if o else None)
 
 
 async def _envoyer_les_nouvelles(depuis: str) -> int:

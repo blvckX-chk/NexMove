@@ -55,9 +55,27 @@ test("inconnue : la page 404 du site ; API muette ou pas encore à jour : 503, e
 test("une offre mène à sa source et au bot, sans aller sur Google", async () => {
   const r = await lire("/o/a1b2c3d4e5f6", api({ ...offre, url: "https://essai.org/1", voisins: [{ chemin: "benin", nom: "Offres au Bénin" }] })), t = await r.text();
   assert.match(t, /href="\/wa\/src_offre_a1b2c3d4e5f6"/);
-  assert.match(t, /href="https:\/\/essai\.org\/1" rel="noopener">Lire l'annonce sur essai\.org/);
+  assert.match(t, /Préparer mon dossier/);
+  assert.match(t, /href="https:\/\/essai\.org\/1" rel="noopener">l'annonce d'origine, publiée par essai\.org/);
   assert.match(t, /noindex/);
   assert.equal((await lire("/o/a1b2c3d4e5f6", api({ inconnu: true }))).status, 410);
+});
+
+test("un site qui ne permet pas la reprise n'a qu'un titre et un lien chez lui", async () => {
+  const directe = { ...offre, direct: true, url: "https://essai.org/1?a=1&b=2" };
+  const t = await (await lire("/offres/benin", api(liste({ offres: [directe] })))).text();
+  assert.match(t, /href="https:\/\/essai\.org\/1\?a=1&#38;b=2" rel="noopener"/);
+  assert.match(t, /Lire sur essai\.org ↗/);
+  assert.ok(!t.includes("/o/a1b2c3d4e5f6") && !t.includes("Structure Essai"));
+  const r = await lire("/o/a1b2c3d4e5f6", api(directe));
+  assert.deepEqual([r.status, r.headers.get("Location")], [302, "https://essai.org/1?a=1&b=2"]);
+  assert.equal((await lire("/o/a1b2c3d4e5f6", api({ ...directe, url: "javascript:alert(1)" }))).status, 200);
+});
+
+test("les lignes d'une rubrique font une liste", async () => {
+  const t = await (await lire("/o/a1b2c3d4e5f6", api({ ...offre, url: "https://essai.org/1", details: [{ nom: "Missions", lignes: ["Tenir la caisse", MECHANT] }] }))).text();
+  assert.match(t, /<dt>Missions<\/dt><dd><ul><li>Tenir la caisse<\/li>/);
+  assert.ok(!t.includes("<script>alert"));
 });
 
 test("rien de ce que dit une annonce ne devient du code", async () => {
