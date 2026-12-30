@@ -170,7 +170,7 @@ _SUFFIXE = re.compile(r"\s*(?:\||–|—|-|:)?\s*(?:apply (?:now|by)\b.*|how to 
 
 
 def _court(t: str, n: int) -> str:
-    return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+    return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0].rstrip(" ,;:-–—|·(") + "…"
 
 
 # Emplois Bénin colle ses étiquettes au titre : « EXCLUSIF Niveau BAC+5 UNOPS recrute… ».

@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.14"
+VERSION = "4.99.15"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -9859,7 +9859,8 @@ def _bilan_social() -> str:
 
 
 async def _cmd_social(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
-    """`/social` : le jour même. `/social demain`, `/social lundi`… : un autre jour. `/social semaine` : le programme. `/social bilan` : ce qui amène du monde."""
+    """`/social` : le jour même. `/social demain`, `/social lundi`… : un autre jour. `/social autre` (ou `autre mardi`) : une autre idée.
+    `/social semaine` : le programme. `/social bilan` : ce qui amène du monde."""
     if not _is_admin(session):
         msg = _refus_admin(session)
     else:
@@ -9869,13 +9870,18 @@ async def _cmd_social(session: dict, t: str, low: str, now: str) -> Optional[tup
         elif mot.startswith("bilan"):
             msg = _bilan_social()
         else:
+            autre, mot = "autre" in mot.split(), " ".join(m for m in mot.split() if m != "autre")
             if mot == "demain":
                 jour += timedelta(days=1)
             elif mot in reseaux.NOMS:
                 jour += timedelta(days=(reseaux.NOMS.index(mot) - jour.weekday()) % 7)
-            sujet = await _envoyer_le_programme(jour)
+            n = 0
+            if autre:                                      # à chaque demande la suivante, sinon « autre » redonnerait toujours la même
+                n = (cache.get(f"_reseaux_autre:{jour}") or 0) + 1
+                cache.set(f"_reseaux_autre:{jour}", n, ttl=8 * 86400)
+            sujet = await _envoyer_le_programme(jour, n)
             nom = reseaux.NOMS[jour.weekday()]
-            msg = (f"📣 Pour {nom} : {sujet}. L'image et les textes sont sur ton compte administrateur Telegram." if sujet
+            msg = (f"📣 Pour {nom} : {sujet}. L'image et les textes sont sur ton compte administrateur Telegram.\n_Ça ne te parle pas ? `/social autre` en propose d'autres._" if sujet
                    else f"📭 {nom.capitalize()}, le kit a déjà son texte : {reseaux.JOURS_DU_KIT[jour]}." if jour in reseaux.JOURS_DU_KIT
                    else "😌 Dimanche, on ne publie rien. `/social demain` prépare lundi." if nom == "dimanche"
                    else "⚠️ Telegram a refusé l'envoi. Réessaie dans un instant.")
@@ -14519,9 +14525,9 @@ async def _envoyer_les_nouvelles(depuis: str) -> int:
     return len(neuves)
 
 
-async def _envoyer_le_programme(jour) -> str:
+async def _envoyer_le_programme(jour, autre: int = 0) -> str:
     """À l'administrateur : l'image du statut et les textes du jour, chacun dans un bloc qu'un appui copie. Rend le sujet, ou "" s'il n'y a rien."""
-    p = reseaux.programme(await _offres_publiques(), jour)
+    p = reseaux.programme(await _offres_publiques(), jour, autre)
     if not p:
         return ""
     recue = await _alert_admin(f"📣 *À publier {p['jour']}* : {p['sujet']}.")
@@ -14530,10 +14536,10 @@ async def _envoyer_le_programme(jour) -> str:
     image = await asyncio.to_thread(story.dessiner, p["image"])
     for aid in (_ADMIN_IDS or ([ADMIN_CHAT_ID] if ADMIN_CHAT_ID else [])):
         if _valid_id(aid):                                 # en fichier : Telegram réduit les photos, le statut serait flou
-            await _send_telegram_document(aid, f"nexmove-statut-{jour.isoformat()}.png", image, "Pour ton statut WhatsApp")
+            await _send_telegram_document(aid, f"nexmove-statut-{jour.isoformat()}.png", image, "Pour ton statut WhatsApp" if p["textes"][0][0] == "story" else "Pour illustrer ton message")
     for canal, texte in p["textes"]:
         await _alert_admin(f"👇 *{reseaux.CANAUX[canal]}*" + (" (la légende de l'image)" if canal == "story" else "")
-                           + (". Crée un sondage avec cette question et ces réponses." if p["jour"] == "jeudi" and canal == "chaine" else ""))
+                           + (". Crée un sondage avec cette question et ces réponses." if p["sondage"] and canal == "chaine" else ""))
         await _alert_admin(f"```\n{texte.replace('`', chr(39))}\n```")
     return p["sujet"]
 
@@ -14626,6 +14632,7 @@ async def collect(_auth: bool = Depends(verify_api_key)):
     # sa source ne publie plus, depuis un trimestre. Jamais bloquant.
     try:
         purge = await asyncio.to_thread(opp_store.purge_perimees)
+        purge["cartes"] = await asyncio.to_thread(opp_store.relire_cartes, collecte.lire_la_carte)
         if any(purge.values()):
             logger.info(f"[collect] nettoyage : {purge}")
     except Exception as e:

@@ -597,8 +597,16 @@ _ETIQUETTES_DE_CARTE = re.compile(r"^(?:(?:EXCLUSIF|International|Multiple|Non P
 
 
 # Emplois Bénin met le secteur devant l'employeur : « Santé CHUD-O recrute 14 agents ». Il aide à trouver l'annonce, pas à lire son titre.
-_SECTEUR_DE_CARTE = re.compile(r"^(Autres Arts / Culture / Média|[ÉE]ducation / Formation|[ÉE]nergie / Mines|Agriculture / Agroalimentaire|"
+_SECTEUR_DE_CARTE = re.compile(r"^(Autres Arts / Culture / Média|ONG / Humanitaire|[ÉE]ducation / Formation|[ÉE]nergie / Mines|Agriculture / Agroalimentaire|"
                                r"Banque / Assurance|Finance / Comptabilité|Gestion de projet|Entrepreneuriat|Informatique|[ée]lectromécanique|Santé)\s+(?=\S.*\brecrut)", re.I)
+
+
+def lire_la_carte(titre: str, url: str) -> tuple:
+    """(titre lisible, date limite en ISO ou "", secteur ou ""). Sert à la collecte, et à relire ce qui est déjà en base."""
+    t, fin = titre_de_carte(titre)
+    if "emploisbenin.bj" in str(url) and (m := _SECTEUR_DE_CARTE.match(_ETIQUETTES_DE_CARTE.sub("", t))):
+        return m.string[m.end():], fin, m.group(1)
+    return t, fin, ""
 
 
 def titre_de_carte(titre: str) -> tuple:
@@ -612,11 +620,11 @@ def titre_de_carte(titre: str) -> tuple:
 
 
 def _enrichit(it: dict, meta: dict) -> dict:
-    it["titre"], fin = titre_de_carte(it.get("titre"))
+    it["titre"], fin, secteur = lire_la_carte(it.get("titre"), it.get("url"))
     if fin and not it.get("deadline_iso"):
         it["deadline_iso"] = fin
-    if "emploisbenin.bj" in str(it.get("url")) and (m := _SECTEUR_DE_CARTE.match(_ETIQUETTES_DE_CARTE.sub("", it["titre"]))):
-        it["titre"], it["resume"] = m.string[m.end():], f"Secteur : {m.group(1)}. {it.get('resume') or ''}".strip()
+    if secteur:
+        it["resume"] = f"Secteur : {secteur}. {it.get('resume') or ''}".strip()
     it.setdefault("type", meta.get("type", "bourse"))
     it.setdefault("scope", meta.get("scope", "both"))
     for k in _FAITS_DE_SOURCE:

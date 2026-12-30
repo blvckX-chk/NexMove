@@ -2,6 +2,23 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.15 — Des rubriques en plus des offres, écrites comme un conseiller parle
+
+Demandé par le Propriétaire le 30/12/2026 : « Pour le mode réseaux sociaux, prévois des rubriques conseils, astuces et autres à part les offres. Pas toujours les mêmes
+choses, dans le mood du conseiller d'orientation. En règle d'or, toujours humaniser les textes. »
+
+- **42 textes écrits à la main** (`api/rubriques.py`), sans répétition pendant quatorze semaines. Mardi, candidater : conseil, astuce, petit lexique des annonces, arnaques. Jeudi,
+  la parole aux abonnés : sondage, idée reçue, question, exercice. Samedi, l'orientation : métier à découvrir, coup de pouce, choisir sa voie, ce que NexMove sait faire.
+- **Humanisés, et un test y veille** : pas de tic de rédaction automatique, pas de chiffre, pas de témoin inventé, pas de promesse. Chaque phrase qu'un post invite à écrire au bot marche.
+- **Les offres s'ouvrent sur un mot de conseiller**, différent quatre semaines de suite, au lieu d'une liste sèche.
+- **`/social autre`** (ou `/social autre mardi`) donne une autre idée, autant de fois qu'on veut. Les rubriques vont aussi sur Facebook ; LinkedIn ne reçoit que ce qui parle de travail.
+- **Le kit de campagne garde ses jours et ses canaux** : pas deux publications le même jour au même endroit.
+- **Des annonces closes étaient encore montrées** : leur date limite était restée collée au titre (« 24 déc. 2026 0 Voir plus »), parce que la correction de la v4.99.8 ne touchait
+  que ce que la source publie encore. Vingt-deux titres abîmés dans les 1 800 premières offres du site le 30/12. Chaque collecte relit maintenant ce qui est déjà rangé.
+- **Une date passée n'est plus une date absente** : devant une annonce close la veille, le bot répondait « rien ne t'écarte », puis « ce texte ne donne pas de date limite ». Il dit
+  maintenant que la date est passée, et de regarder si l'organisme a prolongé ou annonce une nouvelle édition.
+- **Limite** : les textes ne disent rien de l'actualité. Une réforme, un concours ou une date de rentrée demandent un texte à part.
+
 ## v4.99.14 — Le bot prépare ce qu'il y a à publier
 
 Demandé par le Propriétaire le 29/12/2026 : « Le bot me fournira donc les offres à y coller et les story et autres pour alimenter régulièrement. Il faut donc un
