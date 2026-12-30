@@ -17,6 +17,8 @@ SORTIS = {                                     # module : les autres modules du 
     "extraits": {"sources_officielles"},
     "offres_publiques": {"annonces", "dates", "fiches", "pertinence", "sources_officielles"},
     "temoignages": set(),
+    "reseaux": {"dates", "offres_publiques", "sources_officielles"},
+    "story": set(),
     "atelier": {"documents"},
     "demarrer": set(),
     "depense": {"db"},

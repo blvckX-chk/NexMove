@@ -124,6 +124,7 @@ COMMANDES: dict[str, tuple[str, ...]] = {
     "ajouter_offre": ("/offre", "/ajouteroffre", "/addoffre"),
     "banniere": ("/banniere", "/bandeau"),
     "chaine": ("/chaine", "/chaîne"),
+    "social": ("/social", "/reseaux", "/réseaux", "/story"),
     "temoignages": ("/temoignages", "/témoignages"),
     "codes": ("/codes",),
     "gencodes": ("/gencodes",),

@@ -81,6 +81,10 @@ if [ "$DEPLOY_DIR" != "$SRC_API" ]; then
       echo "   ✓ $f"
     fi
   done
+  # Les polices des images à publier. Le Dockerfile les copie : sans ce dossier, la construction échoue.
+  mkdir -p "$DEPLOY_DIR/polices"
+  cp -f "$SRC_API"/polices/* "$DEPLOY_DIR/polices/"
+  echo "   ✓ polices/"
 else
   echo "➤ 3/4  Déploiement en place (le repo contient .env)."
 fi

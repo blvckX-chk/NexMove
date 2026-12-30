@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.13"
+VERSION = "4.99.14"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -458,6 +458,8 @@ import forme                  # tu ou vous, comme la personne (module pur)
 import extraits               # l'essentiel d'une annonce, pour sa page publique (module pur)
 import fiches                 # ce qu'une annonce exige, lu à la collecte (module pur)
 import garde                  # textes piégés et réponses d'IA relues
+import reseaux                # quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn (module pur)
+import story                  # l'image du jour pour le statut WhatsApp (module pur)
 import offres_publiques       # la page /offres du site et le message du matin pour la chaîne WhatsApp (module pur)
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
@@ -9848,6 +9850,39 @@ async def _cmd_chaine(session: dict, t: str, low: str, now: str) -> Optional[tup
     return msg, session
 
 
+def _bilan_social() -> str:
+    lignes = reseaux.bilan(session_manager.sources_stats())
+    if not lignes:
+        return "📈 Personne n'est encore venu par tes publications. Le compte part de la première."
+    return ("📈 *Qui est venu par tes publications, depuis le début*\n\n"
+            + "\n".join(f"• {nom} : {n} arrivée{'s' * (n > 1)}, dont {ok} avec un profil complet" for nom, n, ok in lignes[:15]))
+
+
+async def _cmd_social(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    """`/social` : le jour même. `/social demain`, `/social lundi`… : un autre jour. `/social semaine` : le programme. `/social bilan` : ce qui amène du monde."""
+    if not _is_admin(session):
+        msg = _refus_admin(session)
+    else:
+        mot, jour = so.plie(low.split(maxsplit=1)[1]).strip() if " " in low else "", datetime.now(timezone.utc).date()
+        if mot.startswith("semaine"):
+            msg = "📅 *Les sept prochains jours*\n\n" + reseaux.semaine(jour) + "\n\nLes nouvelles offres pour la chaîne arrivent en plus, chaque matin."
+        elif mot.startswith("bilan"):
+            msg = _bilan_social()
+        else:
+            if mot == "demain":
+                jour += timedelta(days=1)
+            elif mot in reseaux.NOMS:
+                jour += timedelta(days=(reseaux.NOMS.index(mot) - jour.weekday()) % 7)
+            sujet = await _envoyer_le_programme(jour)
+            nom = reseaux.NOMS[jour.weekday()]
+            msg = (f"📣 Pour {nom} : {sujet}. L'image et les textes sont sur ton compte administrateur Telegram." if sujet
+                   else f"📭 {nom.capitalize()}, le kit a déjà son texte : {reseaux.JOURS_DU_KIT[jour]}." if jour in reseaux.JOURS_DU_KIT
+                   else "😌 Dimanche, on ne publie rien. `/social demain` prépare lundi." if nom == "dimanche"
+                   else "⚠️ Telegram a refusé l'envoi. Réessaie dans un instant.")
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
 async def _cmd_gencodes(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     if not _is_admin(session):
         msg = _refus_admin(session)
@@ -10151,7 +10186,8 @@ async def _cmd_admin(session: dict, t: str, low: str, now: str) -> Optional[tupl
                "`/diffuser_log` historique des diffusions · `/voeux` les vœux du jour ou les prochains\n\n"
                "*Offres recruteurs*\n"
                "`/annonces` file d'attente · `/annonce_voir <n>` · `/valider <n>` · `/refuser <n>` (retire aussi une annonce du site)\n\n"
-               "*Chaîne WhatsApp et site*\n"
+               "*Réseaux sociaux et site*\n"
+               "`/social` quoi publier aujourd'hui : image et textes · `/social demain` · `/social semaine` · `/social bilan`\n"
                "`/chaine` les nouvelles offres d'hier, prêtes à coller · `/chaine 3` sur trois jours\n"
                "`/temoignages` les avis que leurs auteurs acceptent de voir publiés\n\n"
                "*Technique*\n"
@@ -11084,6 +11120,7 @@ _COMMANDES = {
     "parrainage": _cmd_parrainage,
     "banniere": _cmd_banniere,
     "chaine": _cmd_chaine,
+    "social": _cmd_social,
     "gencodes": _cmd_gencodes,
     "codes": _cmd_codes,
     "gencredits": _cmd_gencredits,
@@ -14482,6 +14519,25 @@ async def _envoyer_les_nouvelles(depuis: str) -> int:
     return len(neuves)
 
 
+async def _envoyer_le_programme(jour) -> str:
+    """À l'administrateur : l'image du statut et les textes du jour, chacun dans un bloc qu'un appui copie. Rend le sujet, ou "" s'il n'y a rien."""
+    p = reseaux.programme(await _offres_publiques(), jour)
+    if not p:
+        return ""
+    recue = await _alert_admin(f"📣 *À publier {p['jour']}* : {p['sujet']}.")
+    if not recue:
+        return ""
+    image = await asyncio.to_thread(story.dessiner, p["image"])
+    for aid in (_ADMIN_IDS or ([ADMIN_CHAT_ID] if ADMIN_CHAT_ID else [])):
+        if _valid_id(aid):                                 # en fichier : Telegram réduit les photos, le statut serait flou
+            await _send_telegram_document(aid, f"nexmove-statut-{jour.isoformat()}.png", image, "Pour ton statut WhatsApp")
+    for canal, texte in p["textes"]:
+        await _alert_admin(f"👇 *{reseaux.CANAUX[canal]}*" + (" (la légende de l'image)" if canal == "story" else "")
+                           + (". Crée un sondage avec cette question et ces réponses." if p["jour"] == "jeudi" and canal == "chaine" else ""))
+        await _alert_admin(f"```\n{texte.replace('`', chr(39))}\n```")
+    return p["sujet"]
+
+
 async def _nouvelles_du_matin() -> None:
     """Une fois par passage de `notify`, et seulement ce qui n'a pas déjà été envoyé."""
     ici = datetime.now(timezone.utc)
@@ -14668,8 +14724,10 @@ async def notify(_auth: bool = Depends(verify_api_key)):
                            "Change la version dans `api/channels.py`.")
     try:
         await _nouvelles_du_matin()
+        if cache.prendre(f"_reseaux:{jour.isoformat()}", ttl=2 * 86400):
+            await (_alert_admin(_bilan_social()) if jour.weekday() == 6 else _envoyer_le_programme(jour))
     except Exception as e:                                # la chaîne ne doit rien coûter aux envois du matin
-        logger.error(f"[notify] chaîne WhatsApp : {type(e).__name__} {e}")
+        logger.error(f"[notify] réseaux sociaux : {type(e).__name__} {e}")
     logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent} sans_offre={sans_offre} relances_wa={relances_wa}")
     return {"ok": True, "users_notifies": notified, "sans_offre": sans_offre, "rappels_deadline": rappels, "attendent_leur_retour": attendent, "relances_whatsapp": relances_wa}
 
