@@ -404,3 +404,14 @@ def test_deux_dates_limites_dans_un_texte_colle(bot):
     """« 15 janvier (étranger) ou 15 mars » : les deux valent, aucune n'est « l'autre date »."""
     rep, _ = bot(ANNONCE.replace("29 décembre 2026", "15 janvier 2027 à l'étranger. Date limite sur place : 15 mars 2027"))
     assert "15 janvier 2027* ou *15 mars 2027" in rep and "l'autre date" not in rep
+
+
+def test_une_date_passee_nest_pas_une_date_absente(bot):
+    """Le 30/12/2026, une annonce close la veille répondait « rien ne t'écarte », puis « ce texte ne donne pas de date limite »."""
+    rep, _ = bot(ANNONCE.replace("29 décembre 2026", "20 décembre 2026"))
+    assert "⏳ *La date limite est passée.*" in rep and "Date limite annoncée : *20 décembre 2026*. Elle est passée" in rep and "ne donne pas" not in rep and "✅" not in rep
+    lu = _lu("Deadline: 1 March 2026. No age limit.")
+    v = {"nom": "Bourse d'Essai", "lu": lu, "officiel": True, "site": "essai.test"}
+    assert lu["dates"] == [] and "La date limite, le 1er mars 2026, est passée" in cd.liste([v, {**v, "nom": "Autre"}], "", "", J)
+    # Une clôture encore ouverte à côté, ou des dossiers lus au fil de l'eau : ce n'est pas fermé.
+    assert not _lu("Deadline: 1 March 2026 for the autumn intake. The spring intake has its own deadline: 1 March 2027.").get("close") and not _lu("Deadline: 1 March 2026. Applications are reviewed on a rolling basis.").get("close")

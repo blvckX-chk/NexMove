@@ -206,6 +206,7 @@ l'argent disponible ne sert à personne ici.
   contradiction avec un autre document, c'est elle qui fait foi, et le code tranche en dernier.
 - Le test d'orientation a **une seule source** : `api/orientation.py`. `web/orientation-data.js`
   est généré par `scripts/gen-orientation-web.py`, et la CI compare les deux implémentations.
+- Le premier message WhatsApp a **une seule source** : `api/arrivees.py`, dont `scripts/gen-arrivees.py` tire `vigie/arrivees.mjs`. Un code ne s'y montre jamais.
 - Le menu et le pied du site ont **une seule source** : `vigie/cadre.mjs`, posée dans chaque page par `scripts/gen-cadre.mjs`.
 
 - **La couleur dans un titre d'affiche tombe sur ce qui porte le message** : le nom dont on

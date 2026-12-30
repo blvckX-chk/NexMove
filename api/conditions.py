@@ -310,9 +310,12 @@ def lire(texte: str, jour: date) -> dict:
         # La plus proche l'emporte ; à égalité, la plus tôt : se tromper dans ce sens ne fait rater aucun dossier.
         voisines = [(debut - m.end(), d) for debut, _, d in toutes if 0 <= debut - m.end() <= 90][:1]
         voisines += [(m.start() - fin, d) for _, fin, d in toutes if 0 <= m.start() - fin <= 25][-1:]
-        if voisines and (le := min(voisines)[1]) >= jour and le not in out["dates"]:
+        if voisines and (le := min(voisines)[1]) not in out["dates"]:
             out["dates"].append(le)
-    out["dates"].sort()
+    # Une date passée n'est pas une date absente : jusqu'au 30/12/2026, une annonce close la veille « ne donnait pas de date limite ».
+    if out["dates"] and not out.get("au_fil") and (derniere := max(out["dates"])) < jour:
+        out["close"] = derniere
+    out["dates"] = sorted(d for d in out["dates"] if d >= jour)
     if _LISTE.search(p) and len(cites := so.pays_cites(texte)) >= 10:
         out["pays"] = cites
     return out
@@ -463,6 +466,8 @@ def echeance(c: dict, dites: list, jour: date) -> list:
             out.append(f"C'est donc bien le {_date_fr_courte(min(juste).isoformat())}, pas l'autre date.")
         elif dites and not juste:
             out.append(f"Le {_date_fr_courte(dites[0].isoformat())} que tu as lu n'y est pas.")
+    elif c.get("close"):
+        out.append(f"Date limite sur la page : *{_date_fr_courte(c['close'].isoformat())}*. Elle est passée. Regarde si l'organisme a prolongé, ou s'il annonce une nouvelle édition.")
     elif c.get("au_fil"):
         out.append("Pas de date limite fixe sur la page : les dossiers sont lus au fil de leur arrivée.")
         if dites:
@@ -526,7 +531,7 @@ def horizon(texte: str, jour: date):
 
 # ── 7. Dire ce qu'on a lu ─────────────────────────────────────────────────────────────────────────
 _VERDICTS = {"✅": "Rien de ce que j'y ai lu ne t'écarte.", "⚠️": "Un point à régler avant de postuler.",
-             "❌": "D'après la page, ce n'est pas pour toi cette fois.", "❔": "La page ne dit rien de l'âge ni de la langue."}
+             "❌": "D'après la page, ce n'est pas pour toi cette fois.", "❔": "La page ne dit rien de l'âge ni de la langue.", "⏳": "La date limite est passée."}
 _TOUT_PAYE = re.compile(r"\b(?:entierement\s+financ\w*|fully\s+funded|100\s*%\s*financ\w*|tous\s+frais\s+payes|tout\s+est\s+paye)\b")
 # Ce qui se dit d'une page, dit d'un texte collé.
 _DU_TEXTE = (("La page que j'ai lue ne donne", "Ce texte ne donne"), ("Date limite sur la page", "Date limite annoncée"), ("D'après la page", "D'après ce texte"),
@@ -564,6 +569,8 @@ def fiche(v: dict, question: str, dits: str, jour: date, pays: str = "", lien: s
             msg += f"\n\n📅 Le {_date_fr_courte(dites[0].isoformat())} : à vérifier sur la page avant de t'organiser autour."
         return msg + (f"\n\n{lien}" if lien else "") + "\n\nColle-moi le *texte* de l'annonce : je te dis ce qui est exigé, ce qui est payé, et si ça te va."
     verdict, raisons = juger(v["lu"], dits, jour, pays)
+    if v["lu"].get("close") and verdict != "❌" and not v.get("ailleurs"):       # « rien ne t'écarte » d'une annonce fermée la ferait préparer un dossier pour rien
+        verdict = "⏳"
     msg = tete + _d_ou(v) + (f"\n\n🌍 C'est {v['ecarte']}, que tu as écarté de tes recherches." if v.get("ecarte") else "") + f"\n\n{verdict} *{_VERDICTS[verdict]}*" + "".join(f"\n• {r}" for r in raisons)
     if v["nom"] in A_SAVOIR and not v["officiel"]:
         msg += f"\n\n💰 {A_SAVOIR[v['nom']]}"
@@ -581,7 +588,7 @@ def fiche(v: dict, question: str, dits: str, jour: date, pays: str = "", lien: s
 
 def liste(vus: list, question: str, dits: str, jour: date, pays: str = "", lien=lambda v: "") -> str:
     """Plusieurs programmes : une ligne chacun, ceux qui restent possibles d'abord."""
-    rangs, blocs = {"✅": 0, "⚠️": 1, "❔": 2, "": 3, "❌": 4}, []
+    rangs, blocs = {"✅": 0, "⚠️": 1, "❔": 2, "": 3, "⏳": 3, "❌": 4}, []
     for v in vus:
         if v["nom"] in FAMILLES:
             verdict, texte = "❔", FAMILLES[v["nom"]]
@@ -591,6 +598,8 @@ def liste(vus: list, question: str, dits: str, jour: date, pays: str = "", lien=
             verdict, raisons = juger(v["lu"], dits, jour, pays)
             texte = " ".join(raisons[:3]) or "Sa page ne dit rien de l'âge ni de la langue."
             texte += "" if v["officiel"] else f" (Lu sur {v['site']}, pas chez l'organisme.)"
+            if v["lu"].get("close") and verdict != "❌":
+                verdict, texte = "⏳", texte + f" La date limite, le {_date_fr_courte(v['lu']['close'].isoformat())}, est passée."
             if v["lu"]["dates"]:
                 texte += f" 📅 {_date_fr_courte(v['lu']['dates'][0].isoformat())}."
         blocs.append((rangs[verdict], f"{verdict or '❔'} *{v['nom']}*\n{texte}" + (f"\n{x}" if (x := lien(v)) else "")))

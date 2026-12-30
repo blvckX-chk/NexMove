@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 import main
 import offres_publiques as op
 import reseaux
+import rubriques
 import story
 
 LUNDI = date(2027, 1, 4)
@@ -40,7 +41,7 @@ def pool():
 # ── Un sujet par jour ────────────────────────────────────────────────────────────────────────
 
 def test_chaque_jour_a_son_sujet_et_le_dimanche_se_repose(pool):
-    assert [reseaux.programme(pool, j)["sujet"] for j in JOURS] == list(reseaux.SUJETS.values())
+    assert all(reseaux.programme(pool, j)["sujet"].startswith(s) for j, s in zip(JOURS, reseaux.SUJETS.values(), strict=True))
     assert reseaux.programme(pool, date(2027, 1, 10)) is None
 
 
@@ -57,7 +58,9 @@ def test_ferme_cette_semaine_se_dit_dune_date_dans_les_sept_jours(pool):
 
 
 def test_sans_offre_on_donne_un_conseil_plutot_quune_affiche_vide():
-    assert {reseaux.programme([], j)["sujet"] for j in (LUNDI, JOURS[2], JOURS[4])} == {"un conseil"}
+    for j in (LUNDI, JOURS[2], JOURS[4]):
+        p = reseaux.programme([], j)
+        assert p["sujet"].startswith("un conseil") and p["image"]["titre"] != reseaux.programme([], JOURS[1])["image"]["titre"]    # mardi garde le sien
 
 
 def test_les_bourses_ouvertes_partout_avant_celles_dun_autre_pays(pool):
@@ -95,12 +98,15 @@ def test_un_site_qui_refuse_la_reprise_est_cite_et_rien_de_plus():
 
 def test_le_bilan_ne_compte_que_nos_publications():
     stats = [{"source": s, "total": n, "onboarded": 1, "paid": 0} for s, n in (("(direct)", 90), ("src_lundi_fb", 4), ("src_mardi_story", 7), ("src_autre", 50))]
+    du_kit = [{"source": "src_jan_fb_1201", "total": 9, "onboarded": 2}, {"source": "src_tous_webherowa", "total": 50, "onboarded": 1}]
+    assert reseaux.bilan(du_kit) == [("Facebook, 12 janvier", 9, 2)], "le kit publie aussi, et un bouton du site n'est pas une publication"
     assert reseaux.bilan(stats) == [("Statut WhatsApp, mardi", 7, 1), ("Facebook, lundi", 4, 1)]
 
 
 # ── L'image ──────────────────────────────────────────────────────────────────────────────────
 
-_TOUS = [{"titre": t, "texte": x} for t, x in reseaux.CONSEILS + reseaux.SAVOIR_FAIRE] + [{"titre": q, "choix": r} for q, r in reseaux.SONDAGES]
+TEXTES = [t for liste in rubriques.PAR_JOUR.values() for t in liste]
+_TOUS = [reseaux._rubrique("mardi", t, [])["image"] for t in TEXTES]
 
 
 @pytest.mark.parametrize("image", [*_TOUS, {"titre": "*Emplois* et *stages*", "lignes": [("Un titre qui n'en finit pas " * 4, "Bénin · " * 9, "Emploi")] * 4},
@@ -161,7 +167,7 @@ def _commande(texte, admin=True):
 
 def test_la_commande(recu, monkeypatch):
     monkeypatch.setattr(main, "_is_admin", lambda s: s["user_id"] == "123456")
-    assert "Pour lundi : les offres qui ferment" in _commande("/social lundi") and len(recu) > 3
+    assert "Pour lundi : " in _commande("/social lundi") and len(recu) > 3                      # le sujet dépend du jour réel, l'envoi non
     recu.clear()
     assert "sept prochains jours" in _commande("/social semaine") and "ublications" in _commande("/social bilan")
     assert "on ne publie rien" in _commande("/social dimanche") and not recu
@@ -180,3 +186,92 @@ def test_chaque_offre_citee_mene_a_sa_page(pool):
 def test_un_texte_tient_dans_un_message_telegram(pool):
     for j in JOURS:
         assert all(len(t) < 3500 for _, t in reseaux.programme(pool, j)["textes"])
+
+
+# ── Les rubriques (v4.99.15) : la voix d'un conseiller, et jamais deux fois la même chose ────
+
+_PROSE = [" ".join(x if isinstance(x, str) else " ".join(x) for x in t) for t in TEXTES] + [o for liste in rubriques.OUVERTURES.values() for o in liste]
+
+
+@pytest.mark.parametrize("texte", _PROSE, ids=lambda t: t[:30])
+def test_aucun_tic_de_robot_aucune_promesse_aucun_temoin_invente(texte):
+    """« Toujours humaniser les textes avant de me les envoyer » (le Propriétaire, 30/12/2026)."""
+    tics = r"[—–;]|n'hésite pas|que tu sois|dans un monde|voici \d|découvre|booste|n'attends plus|saisis|opportunité en or|clé du succès|il est (?:important|essentiel)|en effet|de plus,|en conclusion|et si |plonge|sublime"
+    invente = r"\d+ ?%|\b(?:une|un) (?:élève|étudiante?|cliente?|jeune) m'a|j'ai (?:vu|accompagné|rencontré)|garanti|à coup sûr|sera embauché|\d{2,} (?:personnes|candidats|jeunes)"
+    vous = r"\b(?:vos|votre)\b"
+    for motif in (tics, invente, vous):
+        assert not (m := re.search(motif, texte, re.I)), f"{m[0]!r} dans : {texte}"
+    assert texte.count("!") == 0 and not re.search(r" - |\*", texte)
+
+
+def test_deux_semaines_de_suite_ne_se_ressemblent_pas():
+    for nom, liste in rubriques.PAR_JOUR.items():
+        assert len({t[1] for t in liste}) == len(liste) >= 14, nom
+        assert all(a[0] != b[0] for a, b in zip(liste, liste[1:] + liste[:1], strict=True)), nom
+        assert len({t[0] for t in liste}) >= 4, nom
+    dits = [reseaux.programme([], LUNDI + timedelta(days=7 * s + d))["image"]["titre"] for s in range(14) for d in (1, 3, 5)]
+    assert len(set(dits)) == 42                                                # quatorze semaines sans rien répéter
+
+
+def test_chaque_phrase_a_dire_au_bot_lui_parle():
+    """Un post qui dit « écris “relis mon CV” » envoie des inconnus essayer : la phrase doit marcher telle quelle."""
+    import intentions
+    dites = {p for t in TEXTES if len(t) == 5 for p in re.findall(r"[ÉéEe]cris(?:-lui)? « ([^»]+) »", t[4])}
+    assert dites >= {"entretien blanc", "mes candidatures", "relis mon CV"}
+    for p in dites:
+        rejouee = f'bot.dis("{p.lower()}")' in (RACINE / "tests/test_jury_cv.py").read_text()      # la relecture du CV a son propre chemin, déjà rejoué
+        assert intentions._free_text_to_command(p.lower(), p).startswith("/") or rejouee, p
+
+
+def test_autre_propose_vraiment_autre_chose(pool):
+    for j in JOURS[1], JOURS[3], JOURS[5]:
+        vus = [reseaux.programme(pool, j, n)["image"]["titre"] for n in range(8)]
+        assert len(set(vus)) == 8 and reseaux.programme(pool, j + timedelta(days=7))["image"]["titre"] not in vus[:7]
+    beaucoup = op.choisir([_o(n, t, url=f"https://site{n}.org/offre/{n}") for n, t in enumerate(
+        ("Comptable principal", "Infirmier de santé publique", "Chauffeur poids lourd", "Technicien réseau", "Ingénieur agronome", "Assistante de direction",
+         "Magasinier logistique", "Journaliste reporter", "Électricien bâtiment", "Professeur de mathématiques", "Développeur web", "Juriste en droit social"))], LUNDI)
+    a, b = ({x[0] for x in reseaux.programme(beaucoup, JOURS[4], n)["image"]["lignes"]} for n in (0, 1))
+    assert a and b and not a & b
+
+
+def test_le_kit_et_le_programme_ne_publient_pas_au_meme_endroit_le_meme_jour(pool):
+    for j, pris in reseaux.PRIS_PAR_LE_KIT.items():
+        p = reseaux.programme(pool, j)
+        assert p and not {c for c, _ in p["textes"]} & set(pris) and "le kit s'occupe" in reseaux.semaine(j).split("\n")[0]
+
+
+def test_les_offres_ont_un_mot_du_conseiller_qui_change(pool):
+    mots = {dict(reseaux.programme(pool, LUNDI + timedelta(days=2 + 7 * s))["textes"])["fb"].split("\n\n")[1] for s in range(4)}
+    assert mots == set(rubriques.OUVERTURES["mercredi"])
+
+
+def test_un_sondage_se_repond_sur_facebook_aussi():
+    p = next(p for s in range(14) if (p := reseaux.programme([], JOURS[3] + timedelta(days=7 * s)))["sondage"])
+    t = dict(p["textes"])
+    assert "en commentaire" in t["fb"] and t["chaine"].count("\n") >= 4 and "/chaine" in t["story"] and p["image"]["choix"]
+
+
+def test_social_autre(recu, monkeypatch):
+    monkeypatch.setattr(main, "_is_admin", lambda s: True)
+    vus = set()
+    for cmd in ("/social mardi", "/social autre mardi", "/social autre mardi"):
+        recu.clear()
+        assert "Pour mardi" in _commande(cmd)
+        vus.add(recu[0])
+    assert len(vus) == 3
+
+
+# ── Un titre de carte rangé avant qu'on sache le lire ────────────────────────────────────────
+
+def test_une_annonce_close_dont_la_date_etait_restee_dans_le_titre_nest_plus_servie(tmp_path):
+    import sqlite3
+
+    import collecte
+    import db
+    s = db.OppStore(str(tmp_path / "x.db"))
+    for n, titre in ((1, "ONG / Humanitaire Le PAM recrute un Chargé de programme 24 déc. 2020 0 Voir plus"), (2, "DOCTORAT Éducation / Formation Une université recrute des doctorants 25 janv. 2099 0 Voir plus"),
+                     (3, "PSIE recrute 28 postes Non spécifié 0 Voir plus")):
+        s.add_source({"titre": titre, "url": f"https://emploisbenin.bj/offre/{n}", "type": "emploi"})
+    assert s.relire_cartes(collecte.lire_la_carte) == 3 and s.relire_cartes(collecte.lire_la_carte) == 0
+    lus = dict(sqlite3.connect(tmp_path / "x.db").execute("SELECT titre,deadline_iso FROM sources_offres").fetchall())
+    assert lus == {"Le PAM recrute un Chargé de programme": "2020-12-24", "Une université recrute des doctorants": "2099-01-25", "PSIE recrute 28 postes": ""}

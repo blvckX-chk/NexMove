@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from datetime import date, datetime, timedelta, timezone
 
@@ -604,3 +605,44 @@ def test_deux_annonces_sans_employeur_connu_gardent_leur_place():
     """Ne pas savoir qui recrute ne fait pas de ces annonces un même employeur."""
     lot = [_o(1, "Soudeur à Cotonou", organisme=""), _o(2, "Menuisier à Cotonou", organisme=""), _o(3, "Maison Alizé recrute : Vendeur", organisme="")]
     assert [o["id"] for o in op._chacun_son_tour(lot)] == [o["id"] for o in lot]
+
+
+def test_un_visiteur_nattend_jamais_le_tri(m, monkeypatch):
+    """Le 30/12/2026 : 503 sur /offres, l'API allait bien, mais elle retriait 8 119 offres pendant que le visiteur attendait."""
+    m._OFFRES_PUBLIQUES.update(offres=[{"id": "a", "fin": ""}], jour=date.today())
+    monkeypatch.setattr(m, "_trier_les_offres_publiques", lambda jour: time.sleep(1.5) or [{"id": "b", "fin": ""}])
+
+    async def visite():
+        veille = asyncio.create_task(m._veiller_offres())
+        await asyncio.sleep(.1)
+        debut = time.monotonic()
+        pendant = await m._offres_publiques()
+        attente = time.monotonic() - debut
+        await asyncio.sleep(1.8)
+        apres = await m._offres_publiques()
+        veille.cancel()
+        return pendant, attente, apres
+    pendant, attente, apres = asyncio.run(visite())
+    assert [o["id"] for o in pendant] == ["a"] and attente < .5
+    assert [o["id"] for o in apres] == ["b"], "la veille n'a pas retrié la page"
+
+
+def test_apres_minuit_une_offre_close_hier_ne_se_montre_plus(m):
+    hier = datetime.now(timezone.utc).date() - timedelta(days=1)
+    m._OFFRES_PUBLIQUES.update(offres=[{"id": "close", "fin": hier.isoformat()}, {"id": "sans-date", "fin": ""}], jour=hier)
+    assert [o["id"] for o in asyncio.run(m._offres_publiques())] == ["sans-date"]
+
+
+def test_une_annonce_nest_jugee_quune_fois_par_jour_sauf_si_elle_change(monkeypatch):
+    lues, vrai = [], op._juger
+    monkeypatch.setattr(op, "_juger", lambda o, jour: lues.append(o["id"]) or vrai(o, jour))
+    monkeypatch.setattr(op, "_JUGEES", {})
+    jour = date(2026, 12, 30)
+    pool = [{"id": f"x{n}", "type": "emploi", "titre": f"Comptable principal {n}", "organisme": "Essai SARL", "url": f"https://exemple.test/offre/{n}",
+             "resume": "", "pays": "bj", "deadline_iso": "2027-01-15", "created_at": "2026-12-29T08:00:00"} for n in range(3)]
+    premier = op.choisir(pool, jour)
+    assert op.choisir(pool, jour) == premier and lues == ["x0", "x1", "x2"]
+    pool[1] = {**pool[1], "deadline_iso": "2026-12-29"}
+    assert "x1" not in [o["id"] for o in op.choisir(pool, jour)] and lues[3:] == ["x1"]
+    op.choisir(pool[:1], jour + timedelta(days=1))
+    assert lues[4:] == ["x0"] and len(op._JUGEES) == 1, "un autre jour se rejuge, et ce qui a quitté la base quitte la mémoire"

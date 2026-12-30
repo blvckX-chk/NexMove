@@ -294,6 +294,24 @@ class OppStore:
         con.commit(); con.close()
         return out
 
+    def relire_cartes(self, lire) -> int:
+        """Relit les titres rangés avant qu'on sache lire une carte de site : « … 24 déc. 2026 0 Voir plus ».
+
+        `add_source` ne corrige que ce que la source publie encore. Une annonce retirée de sa page d'accueil gardait son titre et, sans date
+        limite connue, restait servie comme ouverte après sa clôture : vingt-deux l'étaient le 30/12/2026. `lire(titre, url)` : `collecte.lire_la_carte`."""
+        con, n = sqlite3.connect(self._path, timeout=10), 0
+        try:
+            for table in ("sources_offres", "offres"):
+                for oid, titre, url, fin in con.execute(f"SELECT id,titre,url,deadline_iso FROM {table} WHERE titre LIKE '%Voir plus%' OR url LIKE '%emploisbenin.bj%'").fetchall():
+                    propre, lue, _ = lire(titre, url)
+                    if propre and (propre != titre or (lue and not fin)):
+                        con.execute(f"UPDATE {table} SET titre=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?", (propre, lue, oid))
+                        n += 1
+            con.commit()
+            return n
+        finally:
+            con.close()
+
     def _regrouper(self, con) -> int:
         """Les copies d'une même annonce Adzuna, écrites avant que `_cle` ne les reconnaisse : une seule reste, la plus récente."""
         vues, copies = set(), []

@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.14"
+VERSION = "4.99.17"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -444,6 +444,7 @@ from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_mess
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
 import accueil                # accueil adaptatif : lire, demander, agir (module pur)
+import arrivees               # d'où vient la personne, dit avec ses mots (module pur)
 import accords                # actualités : demander, comprendre la réponse (module pur)
 import commandes
 import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
@@ -7450,9 +7451,6 @@ def _cadre_destination(profil: dict, ville_donnee: str = "") -> dict:
             "monnaie": monnaie}
 
 
-# Le message pré-rempli des liens /wa/ (voir web/_redirects) : « Bonjour NexMove 👋 (réf. src_…) ».
-# La page du test d'orientation y met le résultat : « (réf. ori_RIA) ».
-_REF_CAMPAGNE = re.compile(r"\(\s*r[ée]f\.?\s*:?\s*((?:src|ori)_[A-Za-z0-9_-]{1,64})\s*\)", re.I)
 # Ce qui reste autour quand la personne n'a rien ajouté : une salutation, des emojis, rien.
 _SALUT_SEUL = re.compile(r"(?:(?:bonjour|bonsoir|salut|hello|coucou)\b)?\W*(?:nexmove)?\W*", re.I)
 
@@ -7463,6 +7461,16 @@ def _noter_source(session: dict, code: str) -> None:
     garde que [A-Za-z0-9_-]."""
     if not session.get("source"):
         session["source"] = re.sub(r"[^A-Za-z0-9_-]", "", code)[:64]
+
+
+def _noter_parrain(session: dict, code: str) -> bool:
+    try:
+        if ref := referral_store.user_by_code(code):
+            referral_store.attribute(str(session.get("user_id")), str(ref))
+            return True
+    except Exception as e:
+        logger.warning(f"referral attribute: {e}")
+    return False
 
 
 def _session_entamee(session: dict) -> bool:
@@ -7563,16 +7571,7 @@ async def _cmd_start(session: dict, t: str, low: str, now: str) -> Optional[tupl
                       "ou tape /aide pour voir ce que je sais faire."))
             _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
             return msg, session
-    parraine = False
-    if arg and not arg.lower().startswith("src_"):
-        arg = arg.replace("ref_", "").replace("ref-", "")
-        try:
-            ref = referral_store.user_by_code(arg)
-            if ref:
-                parraine = True
-                referral_store.attribute(str(session.get("user_id")), str(ref))
-        except Exception as e:
-            logger.warning(f"referral attribute: {e}")
+    parraine = bool(arg) and not arg.lower().startswith("src_") and _noter_parrain(session, arg.replace("ref_", "").replace("ref-", ""))
     # L'accueil dépend de ce qu'on sait déjà sans rien demander. Texte et raisons (ni catalogue,
     # ni CV exigé, ni boutons : choix du Propriétaire) : accueil.bienvenue.
     msg = _accueil_bienvenue(session, arg if arg.lower().startswith("src_") else "", parraine)
@@ -9711,10 +9710,9 @@ async def _cmd_parrainage(session: dict, t: str, low: str, now: str) -> Optional
     code = referral_store.code_for(session.get("user_id"))
     n = referral_store.count_completed(session.get("user_id"))
     reste = REFERRAL_GOAL - (n % REFERRAL_GOAL) if (n % REFERRAL_GOAL) else REFERRAL_GOAL
-    lien = f"https://t.me/{BOT_USERNAME}?start={code}" if BOT_USERNAME else ""
     msg = ("🎁 *Parraine, gagne du Premium !*\n"
            f"Invite *{REFERRAL_GOAL}* amis qui créent leur profil → *{REFERRAL_REWARD_DAYS} jours Premium* offerts (à chaque palier).\n\n"
-           + (f"🔗 Ton lien à partager : {lien}\n" if lien else f"Ton code : *{code}* · ton ami tape */start {code}* au 1er message.\n")
+           + f"🔗 *Tes liens à partager*\nWhatsApp : {arrivees.SITE}/wa/{code}\nTelegram : {arrivees.SITE}/tg/{code}\n"
            + f"\n✅ Filleuls validés : *{n}* · plus que *{reste}* pour la prochaine récompense.")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -9859,7 +9857,8 @@ def _bilan_social() -> str:
 
 
 async def _cmd_social(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
-    """`/social` : le jour même. `/social demain`, `/social lundi`… : un autre jour. `/social semaine` : le programme. `/social bilan` : ce qui amène du monde."""
+    """`/social` : le jour même. `/social demain`, `/social lundi`… : un autre jour. `/social autre` (ou `autre mardi`) : une autre idée.
+    `/social semaine` : le programme. `/social bilan` : ce qui amène du monde."""
     if not _is_admin(session):
         msg = _refus_admin(session)
     else:
@@ -9869,13 +9868,18 @@ async def _cmd_social(session: dict, t: str, low: str, now: str) -> Optional[tup
         elif mot.startswith("bilan"):
             msg = _bilan_social()
         else:
+            autre, mot = "autre" in mot.split(), " ".join(m for m in mot.split() if m != "autre")
             if mot == "demain":
                 jour += timedelta(days=1)
             elif mot in reseaux.NOMS:
                 jour += timedelta(days=(reseaux.NOMS.index(mot) - jour.weekday()) % 7)
-            sujet = await _envoyer_le_programme(jour)
+            n = 0
+            if autre:                                      # à chaque demande la suivante, sinon « autre » redonnerait toujours la même
+                n = (cache.get(f"_reseaux_autre:{jour}") or 0) + 1
+                cache.set(f"_reseaux_autre:{jour}", n, ttl=8 * 86400)
+            sujet = await _envoyer_le_programme(jour, n)
             nom = reseaux.NOMS[jour.weekday()]
-            msg = (f"📣 Pour {nom} : {sujet}. L'image et les textes sont sur ton compte administrateur Telegram." if sujet
+            msg = (f"📣 Pour {nom} : {sujet}. L'image et les textes sont sur ton compte administrateur Telegram.\n_Ça ne te parle pas ? `/social autre` en propose d'autres._" if sujet
                    else f"📭 {nom.capitalize()}, le kit a déjà son texte : {reseaux.JOURS_DU_KIT[jour]}." if jour in reseaux.JOURS_DU_KIT
                    else "😌 Dimanche, on ne publie rien. `/social demain` prépare lundi." if nom == "dimanche"
                    else "⚠️ Telegram a refusé l'envoi. Réessaie dans un instant.")
@@ -10264,7 +10268,7 @@ async def _cmd_stats_sources(session: dict, t: str, low: str, now: str) -> Optio
             tx = f"{round(100*r['onboarded']/r['total'])}%" if r["total"] else "0%"
             lignes.append(f"• `{r['source']}` · {r['total']} users · {r['onboarded']} onbo. ({tx}) · {r['paid']} payants")
         msg = ("📊 *Attribution par source* (liens `?start=src_...`)\n" + "\n".join(lignes) +
-               "\n\n_Convention : `src_<persona>_<canal>` (ex. src_etu_tt, src_dip_wa)._")
+               "\n\n_`direct` : venu sans passer par un de nos liens. Les publications en clair : `/social bilan`._")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -11191,22 +11195,21 @@ async def _repondre(session: dict, text: str) -> tuple[str, dict]:
     # Beaucoup de téléphones tapent l'apostrophe courbe. « Je n’ai pas de cv » n'était pas compris : 21 des 89 phrases à
     # apostrophe des jeux de test changeaient de lecture avec elle (26/12/2026). Une fois ici, et nulle part ailleurs.
     t = apostrophes_droites(text).strip()
-    # Arrivée par un lien de campagne WhatsApp (/wa/<code> sur la vitrine). Le message
-    # pré-rempli était « /start src_dec_wa_2212 » : une commande que la personne voit et
-    # doit envoyer elle-même, qui a l'air d'un code et la fait hésiter (relevé le 22/12/2026).
-    # C'est désormais une phrase, « Bonjour NexMove 👋 (réf. src_…) ». Laissée telle quelle,
-    # elle vaut /start <code> ; si la personne a ajouté sa question, on garde la source et on
-    # répond à la question.
-    _ref = _REF_CAMPAGNE.search(t)
-    if _ref:
-        _reste = (t[:_ref.start()] + t[_ref.end():]).strip()
+    # Arrivée par un lien /wa/<code> : une phrase normale dit d'où elle vient (arrivees.py). Laissée telle quelle, elle vaut /start <code> ;
+    # si la personne a ajouté sa question, on garde la source et on répond à la question.
+    _venue, _reste = arrivees.lire(t, {lettre: nom for lettre, (nom, _) in ori.RIASEC.items()})
+    if _venue:
         # Un résultat de test a son propre accueil, qui reprend le résultat : la phrase
         # qui l'accompagne (« j'ai fait le test… ») n'a pas besoin d'autre réponse.
-        if _SALUT_SEUL.fullmatch(_reste) or _ref.group(1).lower().startswith("ori_"):
-            t = f"/start {_ref.group(1)}"
+        if _SALUT_SEUL.fullmatch(_reste) or _venue.lower().startswith("ori_"):
+            t = f"/start {_venue}"
         else:
-            _noter_source(session, _ref.group(1))
-            t = _reste
+            if _venue.startswith("P"):
+                if not _session_entamee(session):                          # comme pour /start : qui était déjà là n'est le filleul de personne
+                    _noter_parrain(session, _venue)
+            else:
+                _noter_source(session, _venue)
+            t = t if offres_publiques.reference(_venue) else _reste        # sa question porte sur l'offre : le lien reste avec elle
     now = datetime.now(timezone.utc).isoformat()
     if _derniere_reponse(session) in (temoignages.FIL, temoignages.LEQUEL) and (choix := temoignages.choix_ecrit(t)):
         msg = await _repondre_temoignage(session, choix, "écrit")
@@ -14415,7 +14418,8 @@ async def api_prix(response: Response):
 
 
 # ── La page publique /offres (v4.99.3) ──────────────────────────────────────────────────────────
-# Triée une fois par quart d'heure et gardée en mémoire : 1 800 offres environ, une demi-seconde de calcul. Le site garde ensuite chaque page.
+# Triée tous les quarts d'heure par une veille, et gardée en mémoire : personne n'attend le tri, sauf juste après un démarrage. Le site garde ensuite
+# chaque page.
 _OFFRES_PUBLIQUES: dict = {}
 _OFFRES_PUBLIQUES_S = 900
 _TRI_PUBLIC = asyncio.Lock()
@@ -14432,11 +14436,30 @@ def _trier_les_offres_publiques(jour: date) -> list:
 
 async def _offres_publiques(neuves: bool = False) -> list:
     jour = datetime.now(timezone.utc).date()
-    async with _TRI_PUBLIC:                       # dix visiteurs à la même seconde ne lancent qu'un tri
-        g = _OFFRES_PUBLIQUES
-        if neuves or g.get("jour") != jour or time.monotonic() - g.get("a", 0) > _OFFRES_PUBLIQUES_S:
-            g.update(offres=await asyncio.to_thread(_trier_les_offres_publiques, jour), jour=jour, a=time.monotonic())
-        return g["offres"]
+    if neuves or "offres" not in _OFFRES_PUBLIQUES:
+        async with _TRI_PUBLIC:                   # dix visiteurs à la même seconde ne lancent qu'un tri
+            if neuves or "offres" not in _OFFRES_PUBLIQUES:
+                return await _retrier_les_offres(jour)
+    g = _OFFRES_PUBLIQUES
+    # Minuit vient de passer et la veille n'a pas encore retrié : ce qui fermait hier ne se montre plus.
+    return g["offres"] if g["jour"] == jour else [o for o in g["offres"] if not o["fin"] or o["fin"] >= jour.isoformat()]
+
+
+async def _retrier_les_offres(jour: date) -> list:
+    offres = await asyncio.to_thread(_trier_les_offres_publiques, jour)
+    _OFFRES_PUBLIQUES.update(offres=offres, jour=jour)
+    return offres
+
+
+async def _veiller_offres():
+    """Retrie la page publique avant qu'on la demande. Jusqu'à la v4.99.16, le premier visiteur du quart d'heure payait le tri."""
+    while True:
+        try:
+            async with _TRI_PUBLIC:
+                await _retrier_les_offres(datetime.now(timezone.utc).date())
+        except Exception as e:
+            logger.warning(f"[offres] tri : {type(e).__name__}")
+        await asyncio.sleep(_OFFRES_PUBLIQUES_S)
 
 
 _EXTRAIT_S = 6                 # le site attend la réponse huit secondes au plus
@@ -14519,9 +14542,9 @@ async def _envoyer_les_nouvelles(depuis: str) -> int:
     return len(neuves)
 
 
-async def _envoyer_le_programme(jour) -> str:
+async def _envoyer_le_programme(jour, autre: int = 0) -> str:
     """À l'administrateur : l'image du statut et les textes du jour, chacun dans un bloc qu'un appui copie. Rend le sujet, ou "" s'il n'y a rien."""
-    p = reseaux.programme(await _offres_publiques(), jour)
+    p = reseaux.programme(await _offres_publiques(), jour, autre)
     if not p:
         return ""
     recue = await _alert_admin(f"📣 *À publier {p['jour']}* : {p['sujet']}.")
@@ -14530,10 +14553,10 @@ async def _envoyer_le_programme(jour) -> str:
     image = await asyncio.to_thread(story.dessiner, p["image"])
     for aid in (_ADMIN_IDS or ([ADMIN_CHAT_ID] if ADMIN_CHAT_ID else [])):
         if _valid_id(aid):                                 # en fichier : Telegram réduit les photos, le statut serait flou
-            await _send_telegram_document(aid, f"nexmove-statut-{jour.isoformat()}.png", image, "Pour ton statut WhatsApp")
+            await _send_telegram_document(aid, f"nexmove-statut-{jour.isoformat()}.png", image, "Pour ton statut WhatsApp" if p["textes"][0][0] == "story" else "Pour illustrer ton message")
     for canal, texte in p["textes"]:
         await _alert_admin(f"👇 *{reseaux.CANAUX[canal]}*" + (" (la légende de l'image)" if canal == "story" else "")
-                           + (". Crée un sondage avec cette question et ces réponses." if p["jour"] == "jeudi" and canal == "chaine" else ""))
+                           + (". Crée un sondage avec cette question et ces réponses." if p["sondage"] and canal == "chaine" else ""))
         await _alert_admin(f"```\n{texte.replace('`', chr(39))}\n```")
     return p["sujet"]
 
@@ -14626,6 +14649,7 @@ async def collect(_auth: bool = Depends(verify_api_key)):
     # sa source ne publie plus, depuis un trimestre. Jamais bloquant.
     try:
         purge = await asyncio.to_thread(opp_store.purge_perimees)
+        purge["cartes"] = await asyncio.to_thread(opp_store.relire_cartes, collecte.lire_la_carte)
         if any(purge.values()):
             logger.info(f"[collect] nettoyage : {purge}")
     except Exception as e:
@@ -15713,6 +15737,7 @@ async def _startup_alert():
     fond.lancer(_veiller_boite(), "boite", veille=True)
     fond.lancer(_veiller_fetes(), "fetes", veille=True)
     fond.lancer(_veiller_service(), "service", veille=True)
+    fond.lancer(_veiller_offres(), "offres", veille=True)
     fond.lancer(_donner_le_secret_a_telegram(), "secret-telegram")
     try:
         verrous.purger()

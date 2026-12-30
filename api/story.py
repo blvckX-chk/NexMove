@@ -79,7 +79,7 @@ def _decor(d) -> None:
 
 
 def dessiner(image: dict) -> bytes:
-    """`image` : {titre, lignes: [(titre, détails, genre)]} ou {titre, texte} ou {titre, choix}. Rend un PNG."""
+    """`image` : {titre, lignes: [(titre, détails, genre)]} ou {titre, texte} ou {titre, choix}, avec une rubrique ou non. Rend un PNG."""
     im = Image.new("RGB", (L, H), NUIT)
     d = ImageDraw.Draw(im)
     _decor(d)
@@ -94,6 +94,11 @@ def dessiner(image: dict) -> bytes:
             break
         taille -= 8
     pas, y = round(taille * 1.04), HAUT + 30
+    if image.get("rubrique"):                              # l'abonné reconnaît le rendez-vous avant même de lire
+        r = _police("texte-gras", 40)
+        d.rounded_rectangle((BORD, y + 10, BORD + 56 + d.textlength(image["rubrique"], r), y + 82), 36, fill=OR)
+        d.text((BORD + 28, y + 46), image["rubrique"], font=r, fill=NUIT, anchor="lm")
+        y += 118
     if image.get("texte"):
         for t in range(66, 39, -3):
             q = _police("texte", t)
