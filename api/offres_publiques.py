@@ -241,24 +241,38 @@ def des_recruteurs(deposees: list) -> list:
     return out
 
 
+_JUGEES: dict = {}          # empreinte de l'annonce telle qu'elle est en base, ce jour-là -> ce que la page en montre, ou None
+
+
+def _juger(o: dict, jour: date) -> dict | None:
+    """Ce que la page montre de cette annonce, None si elle n'y a pas sa place."""
+    titre, url = str(o.get("titre") or ""), str(o.get("url") or "")
+    if (o.get("type") not in _GENRES or not montrable(o) or not annonces._opp_quality_ok(o)
+            or pertinence.pas_une_offre(titre, url) or annonces._est_page_de_liste(titre, url) or fiches._LISTE.search(so.plie(titre))
+            or _CONTACT.search(titre) or annonces.signaux_arnaque_offre(o)):
+        return None
+    # Relue ici : le lecteur de dates progresse, et une annonce rangée avant lui garde une case vide.
+    fin = o.get("deadline_iso") or _echeance_de_loffre(titre, str(o.get("resume") or ""))
+    if fin < jour.isoformat() if fin else _du_site(_site(url), ARCHIVES):
+        return None
+    return _une({**o, "deadline_iso": fin})
+
+
 def choisir(pool: list, jour: date) -> list:
-    """Les offres du pool que tout le monde peut voir, sans doublon, le plus récent d'abord."""
-    out, vus = [], set()
+    """Les offres du pool que tout le monde peut voir, sans doublon, le plus récent d'abord.
+
+    Une annonce n'est jugée qu'une fois par jour, et de nouveau si sa ligne change : le 30/12/2026, avec 8 119 offres au lieu de 1 800, tout rejuger
+    prenait plus de temps que le site n'en accorde à l'API, et `/offres` répondait « reviennent bientôt »."""
+    global _JUGEES
+    out, vus, jugees = [], set(), {}
     # Les annonces reprises d'abord : quand deux sites publient la même, on garde celle qu'on peut montrer.
     for o in sorted(sorted(pool, key=lambda x: str(x.get("created_at") or ""), reverse=True), key=lambda x: not reprise_permise(x)):
-        titre, url = str(o.get("titre") or ""), str(o.get("url") or "")
-        if (o.get("type") not in _GENRES or not montrable(o) or not annonces._opp_quality_ok(o)
-                or pertinence.pas_une_offre(titre, url) or annonces._est_page_de_liste(titre, url) or fiches._LISTE.search(so.plie(titre))
-                or _CONTACT.search(titre) or annonces.signaux_arnaque_offre(o)):
-            continue
-        # Relue ici : le lecteur de dates progresse, et une annonce rangée avant lui garde une case vide.
-        fin = o.get("deadline_iso") or _echeance_de_loffre(titre, str(o.get("resume") or ""))
-        if fin < jour.isoformat() if fin else _du_site(_site(url), ARCHIVES):
-            continue
-        une = _une({**o, "deadline_iso": fin})
-        if (cle := (so.plie(une["titre"]), une["pays"], _GENRES[une["type"]])) not in vus:
+        ligne = hash((jour, *map(str, o.items())))      # l'empreinte, pas le texte : le serveur a 2 Go
+        jugees[ligne] = une = _JUGEES[ligne] if ligne in _JUGEES else _juger(o, jour)
+        if une and (cle := (so.plie(une["titre"]), une["pays"], _GENRES[une["type"]])) not in vus:
             vus.add(cle)
             out.append(une)
+    _JUGEES = jugees                                    # celles qui ont quitté la base ne restent pas en mémoire
     return sorted(out, key=lambda x: x["vue"], reverse=True)
 
 

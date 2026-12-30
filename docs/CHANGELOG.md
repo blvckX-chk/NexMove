@@ -2,6 +2,15 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.17 — La page des offres ne fait plus attendre
+
+Le 30/12/2026, `/offres` a répondu « Les offres reviennent bientôt » (503) pendant que l'API allait bien. La liste est passée de 1 800 à 8 119 offres, et le premier visiteur
+de chaque quart d'heure attendait que tout soit retrié. Le site n'accorde que huit secondes à l'API.
+
+- **Une veille retrie la page** tous les quarts d'heure et au démarrage. Un visiteur reçoit la liste prête, même pendant un tri.
+- **Une annonce n'est jugée qu'une fois par jour**, et de nouveau si elle change. Mesuré sur une copie de 12 996 annonces : 3,7 s au premier tri, 0,4 s aux suivants, même résultat.
+- **Passé minuit**, ce qui fermait la veille disparaît tout de suite, sans attendre le tri.
+
 ## v4.99.16 — Le premier message sur WhatsApp est une vraie phrase
 
 Le Propriétaire, le 30/12/2026, capture à l'appui : « les gens trouvent ça bizarre, pas possible de faire un préremplissage plus normal ? Le src et tout ».

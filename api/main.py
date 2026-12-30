@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.16"
+VERSION = "4.99.17"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -14414,7 +14414,8 @@ async def api_prix(response: Response):
 
 
 # ── La page publique /offres (v4.99.3) ──────────────────────────────────────────────────────────
-# Triée une fois par quart d'heure et gardée en mémoire : 1 800 offres environ, une demi-seconde de calcul. Le site garde ensuite chaque page.
+# Triée tous les quarts d'heure par une veille, et gardée en mémoire : personne n'attend le tri, sauf juste après un démarrage. Le site garde ensuite
+# chaque page.
 _OFFRES_PUBLIQUES: dict = {}
 _OFFRES_PUBLIQUES_S = 900
 _TRI_PUBLIC = asyncio.Lock()
@@ -14431,11 +14432,30 @@ def _trier_les_offres_publiques(jour: date) -> list:
 
 async def _offres_publiques(neuves: bool = False) -> list:
     jour = datetime.now(timezone.utc).date()
-    async with _TRI_PUBLIC:                       # dix visiteurs à la même seconde ne lancent qu'un tri
-        g = _OFFRES_PUBLIQUES
-        if neuves or g.get("jour") != jour or time.monotonic() - g.get("a", 0) > _OFFRES_PUBLIQUES_S:
-            g.update(offres=await asyncio.to_thread(_trier_les_offres_publiques, jour), jour=jour, a=time.monotonic())
-        return g["offres"]
+    if neuves or "offres" not in _OFFRES_PUBLIQUES:
+        async with _TRI_PUBLIC:                   # dix visiteurs à la même seconde ne lancent qu'un tri
+            if neuves or "offres" not in _OFFRES_PUBLIQUES:
+                return await _retrier_les_offres(jour)
+    g = _OFFRES_PUBLIQUES
+    # Minuit vient de passer et la veille n'a pas encore retrié : ce qui fermait hier ne se montre plus.
+    return g["offres"] if g["jour"] == jour else [o for o in g["offres"] if not o["fin"] or o["fin"] >= jour.isoformat()]
+
+
+async def _retrier_les_offres(jour: date) -> list:
+    offres = await asyncio.to_thread(_trier_les_offres_publiques, jour)
+    _OFFRES_PUBLIQUES.update(offres=offres, jour=jour)
+    return offres
+
+
+async def _veiller_offres():
+    """Retrie la page publique avant qu'on la demande. Jusqu'à la v4.99.16, le premier visiteur du quart d'heure payait le tri."""
+    while True:
+        try:
+            async with _TRI_PUBLIC:
+                await _retrier_les_offres(datetime.now(timezone.utc).date())
+        except Exception as e:
+            logger.warning(f"[offres] tri : {type(e).__name__}")
+        await asyncio.sleep(_OFFRES_PUBLIQUES_S)
 
 
 _EXTRAIT_S = 6                 # le site attend la réponse huit secondes au plus
@@ -15713,6 +15733,7 @@ async def _startup_alert():
     fond.lancer(_veiller_boite(), "boite", veille=True)
     fond.lancer(_veiller_fetes(), "fetes", veille=True)
     fond.lancer(_veiller_service(), "service", veille=True)
+    fond.lancer(_veiller_offres(), "offres", veille=True)
     fond.lancer(_donner_le_secret_a_telegram(), "secret-telegram")
     try:
         verrous.purger()
