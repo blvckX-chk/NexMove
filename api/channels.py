@@ -182,11 +182,20 @@ async def _tg(method: str, payload: dict) -> bool:
         return False
 
 
+_LIEN = re.compile(r"https?://[^\s)\]>\"'`]+")
+
+
+def _apercu_tg(texte: str) -> dict:
+    """Telegram montre l'aperçu d'un seul lien par message, le premier. Seul, il a toute sa place ; suivi d'autres, il reste petit pour ne pas
+    faire croire que la première offre vaut mieux que les suivantes."""
+    return {"prefer_small_media": True} if len(set(_LIEN.findall(texte or ""))) > 1 else {"is_disabled": False}
+
+
 async def send_message(chat_id, text, keyboard=None) -> bool:
     parts = split_message(text, 4000)   # découpe (avant : tronqué à 4000)
     ok = True
     for i, part in enumerate(parts):
-        payload = {"chat_id": str(chat_id), "text": part, "parse_mode": "Markdown", "disable_web_page_preview": True}
+        payload = {"chat_id": str(chat_id), "text": part, "parse_mode": "Markdown", "link_preview_options": _apercu_tg(part)}
         if keyboard and i == len(parts) - 1:   # boutons sur la DERNIÈRE partie
             payload["reply_markup"] = keyboard
         sent = await _tg("sendMessage", payload)
@@ -249,7 +258,7 @@ async def edit_message(chat_id, message_id, text, keyboard=None) -> bool:
         mid = int(message_id)
     except Exception:
         return await send_message(chat_id, text, keyboard)
-    payload = {"chat_id": str(chat_id), "message_id": mid, "text": (text or "")[:4000], "parse_mode": "Markdown", "disable_web_page_preview": True}
+    payload = {"chat_id": str(chat_id), "message_id": mid, "text": (text or "")[:4000], "parse_mode": "Markdown", "link_preview_options": _apercu_tg(text)}
     if keyboard:
         payload["reply_markup"] = keyboard
     ok = await _tg("editMessageText", payload)

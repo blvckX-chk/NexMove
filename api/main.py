@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.18"
+VERSION = "4.99.19"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -14340,12 +14340,15 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
     msg, rien = rc.rediger(dem, offres, _lien, conseil, etat)
     return {"message": msg, "opportunites": offres, "grounded": etat != "portails", "_rien_sur_le_sujet": rien}
 
+_APERCU_DE_LIEN = re.compile(r"^WhatsApp/|facebookexternalhit|TelegramBot|LinkedInBot|Twitterbot", re.I)
+
+
 @app.get("/l/{code}")
-async def short_link_redirect(code: str):
-    """Redirige un lien court maison vers sa cible (public, sans clé). Compte le clic."""
+async def short_link_redirect(code: str, request: Request):
+    """Redirige un lien court maison vers sa cible (public, sans clé). Compte le clic, sauf celui du programme qui prépare l'aperçu du lien."""
     url = None
     try:
-        url = link_store.resolve(code)
+        url = link_store.resolve(code, compter=not _APERCU_DE_LIEN.search(request.headers.get("user-agent", "")))
     except Exception as e:
         logger.warning(f"[short] resolve {code}: {e}")
     if not url:
@@ -14751,6 +14754,20 @@ async def api_offre(ident: str, response: Response):
     offres, ident = await _offres_publiques(), ident[:20].lower()
     o = next((x for x in offres if x["id"] == ident), None)
     return offres_publiques.fiche(offres, ident, datetime.now(timezone.utc).date(), await _extrait(o) if o else None)
+
+
+_APERCUS_PLACES = asyncio.Semaphore(2)     # une image prend un dixième de seconde de processeur : le bot passe d'abord
+
+
+@app.get("/api/apercu/{quoi:path}")
+async def api_apercu(quoi: str):
+    """L'image qu'un lien vers une offre ou une liste montre dans WhatsApp, Facebook ou LinkedIn. Publique, et gardée un jour par Cloudflare."""
+    dite = offres_publiques.vignette(await _offres_publiques(), quoi[:140].lower().removesuffix(".jpg").strip("/"))
+    if not dite:
+        raise HTTPException(status_code=404, detail="Aucun aperçu à cette adresse.")
+    async with _APERCUS_PLACES:
+        image = await asyncio.to_thread(story.apercu, **dite)
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def _envoyer_les_nouvelles(depuis: str) -> int:

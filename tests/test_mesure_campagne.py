@@ -67,7 +67,7 @@ def test_chaque_emplacement_de_l_accueil_a_son_propre_code():
 
 
 def test_un_bouton_vers_le_bot_passe_par_le_lien_court():
-    """/wa/<code> et /tg/<code> (web/_redirects) portent le numéro, le nom du bot et la phrase, écrits une seule fois. Jusqu'à la
+    """/wa/<code> et /tg/<code> (vigie/liens.mjs) portent le numéro, le nom du bot et la phrase, écrits une seule fois. Jusqu'à la
     v4.99.4, un script réécrivait les liens au chargement : sans lui, ou en cas de panne, l'adresse était une autre."""
     for page in _pages():
         assert not LIEN_BOT.search(page.read_text(encoding="utf-8")), page.name
@@ -147,7 +147,7 @@ def test_personne_ne_voit_plus_un_code_dans_son_propre_message():
     for texte in [*(_texte_prerempli(c) for c in TOUS), *_sur_le_site(["src_etu_inconnu", "%3Cscript%3E", "SRC_X", "ori_RIA", ""])]:
         assert not re.search(r"src|ori_|r[ée]f\.|start|<", texte, re.I) and texte.startswith("Bonjour NexMove"), texte
         assert not re.search(r"\b(?:tu|te|ton|ta|toi|vous|votre|vos)\b", texte, re.I), texte          # le bot suit le ton de la personne : celui-ci serait le nôtre
-    assert "/wa" not in "".join(lg for lg in (WEB / "_redirects").read_text(encoding="utf-8").splitlines() if not lg.startswith("#"))
+    assert not (WEB / "_redirects").exists(), "Cloudflare la lit avant notre code : la phrase et l'aperçu des liens courts disparaîtraient"
 
 
 def test_chaque_bouton_du_site_a_sa_phrase():
@@ -156,7 +156,7 @@ def test_chaque_bouton_du_site_a_sa_phrase():
     # Dans vigie/, le code passe par une variable : tout code écrit là compte. « src_offres » avait échappé à la première écriture de ce test.
     codes = set(re.findall(r"/wa/(src_[a-z0-9_]+)", pages)) | {c for p in (RACINE / "vigie").glob("*.mjs") if p.name != "arrivees.mjs"
                                                              for c in re.findall(r"\bsrc_[a-z0-9_]+", p.read_text(encoding="utf-8"))}
-    codes -= {"src_offre_", "src_tous_webpied"}                 # le début d'un code, et un bouton Telegram
+    codes -= {"src_offre_", "src_tous_webpied", "src_site_tg"}  # le début d'un code, et deux boutons Telegram
     assert "src_offres" in codes
     assert len(codes) > 15 and not {c for c in codes if arrivees.phrase(c) == arrivees.PHRASES["src_lien_wa"]}
     r = subprocess.run([sys.executable, str(RACINE / "scripts/gen-arrivees.py"), "--verifier"], capture_output=True, text=True)

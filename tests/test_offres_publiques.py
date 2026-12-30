@@ -337,10 +337,9 @@ def test_demander_la_chaine_en_mots_de_tous_les_jours(m, phrase, oui):
 
 def test_ladresse_de_la_chaine_nest_ecrite_quune_fois():
     racine = pathlib.Path(__file__).resolve().parent.parent
-    regles = [lg.split() for lg in (racine / "web" / "_redirects").read_text(encoding="utf-8").splitlines() if lg.startswith("/chaine")]
-    assert len(regles) == 1 and regles[0][1].startswith("https://whatsapp.com/channel/") and regles[0][2] == "302"
-    for f in [*(racine / "web").glob("*.html"), *(racine / "vigie").glob("*.mjs"), *(racine / "api").glob("*.py")]:
-        assert "whatsapp.com/channel" not in f.read_text(encoding="utf-8"), f.name
+    ou = [f.name for f in [*(racine / "web").glob("*.html"), *(racine / "vigie").glob("*.mjs"), *(racine / "api").glob("*.py")]
+          for _ in range(f.read_text(encoding="utf-8").count("whatsapp.com/channel"))]
+    assert ou == ["liens.mjs"]
 
 
 # ── Les points d'accès, et l'arrivée depuis le site ──────────────────────────────────────────

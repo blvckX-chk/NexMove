@@ -8,9 +8,13 @@
 
 import { entete, pied, tete } from "./cadre.mjs";
 
-const API = "https://api-nexmove.blvckunlimited.space/api/offres";
+const API_BASE = "https://api-nexmove.blvckunlimited.space/api", API = `${API_BASE}/offres`;
 const SITE = "https://nexmove.blvckunlimited.space";
 const GARDER_S = 900;
+
+// Le navigateur intégré d'une application (Facebook, LinkedIn…) porte un autre nom : une personne n'est jamais prise pour un robot.
+const PREPARE_UN_APERCU = /^WhatsApp\/|facebookexternalhit|facebookcatalog|TelegramBot|LinkedInBot|Twitterbot|Slackbot|Discordbot|SkypeUriPreview|Snap URL Preview|Pinterestbot|redditbot|Viber\/.*bot/i;
+export const prepareUnApercu = (requete) => PREPARE_UN_APERCU.test(requete.headers.get("User-Agent") ?? "");
 
 /** Le pays du visiteur, tel que Cloudflare le donne à chaque requête. Deux lettres, pour ranger la page : on ne l'écrit nulle part. */
 const chezLui = (requete) => (/^[A-Z]{2}$/.test(requete.cf?.country ?? "") ? requete.cf.country.toLowerCase() : "");
@@ -29,10 +33,12 @@ const ENTETES = {
 
 const e = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const adresse = (chemin, page = 1) => `/offres${chemin ? "/" + chemin : ""}${page > 1 ? "?page=" + page : ""}`;
+/** L'image que WhatsApp ou Facebook montre sous le lien. L'API la dessine, `servirOffres` la relaie. */
+export const imageDe = (chemin) => `/apercu${chemin}.jpg`;
 const nombre = (n) => Number(n).toLocaleString("fr-FR");
 
 /** Le JSON de l'API, ou null si elle ne peut pas répondre maintenant. */
-async function demander(suite, appeler) {
+export async function demander(suite, appeler) {
   try {
     const r = await appeler(API + suite, {
       headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000),
@@ -44,7 +50,7 @@ async function demander(suite, appeler) {
   }
 }
 
-function habiller({ titre, description, canonique, indexer, corps }) {
+export function habiller({ titre, description, canonique, indexer, corps, image = "/og.png" }) {
   return `<!doctype html>
 <html lang="fr">
 <head>
@@ -65,7 +71,10 @@ function habiller({ titre, description, canonique, indexer, corps }) {
 <meta property="og:url" content="${SITE}${e(canonique)}">
 <meta property="og:site_name" content="NexMove">
 <meta property="og:locale" content="fr_FR">
-<meta property="og:image" content="${SITE}/og.png">
+<meta property="og:image" content="${SITE}${e(image)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${e(titre)}">
 <meta name="twitter:card" content="summary_large_image">
 ${tete}
 <link rel="stylesheet" href="/blog.css">
@@ -81,7 +90,10 @@ ${pied}
 </html>`;
 }
 
-const rendre = (html, statut = 200, entetes = {}) =>
+/** Où et jusqu'à quand. Une annonce qu'on ne reprend pas dit où la lire, et ne nomme pas l'employeur. */
+export const enBref = (o) => [o.direct ? `À lire sur ${o.source}` : o.organisme, o.lieu, o.fin_dite && `Jusqu'au ${o.fin_dite}`].filter(Boolean).join(" · ") || "Offre ouverte sur NexMove";
+
+export const rendre = (html, statut = 200, entetes = {}) =>
   new Response(html, { status: statut, headers: { ...ENTETES, "Cache-Control": `public, max-age=${GARDER_S}`, ...entetes } });
 
 const appel = (ref, titre, texte) => `<div class="cta">
@@ -123,7 +135,7 @@ function pageListe(d) {
 </nav>` : "";
   return habiller({
     titre: d.titre + (d.page > 1 ? `, page ${d.page}` : ""), description: d.description,
-    canonique: adresse(d.chemin, d.page), indexer: !d.maigre,
+    canonique: adresse(d.chemin, d.page), indexer: !d.maigre, image: imageDe(adresse(d.chemin)),
     corps: `<nav class="crumb"><a href="/">Accueil</a> › ${accueil ? "Offres" : `<a href="/offres">Offres</a> › ${e(d.titre)}`}</nav>
 <h1>${e(d.titre)}</h1>
 <p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}${d.dabord ? `, en commençant par celles qui sont <strong>${e(d.dabord)}</strong>` : ""}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
@@ -140,8 +152,8 @@ function pageOffre(brute) {
   const o = { ...brute, url: web(brute.url) };
   const ref = `src_offre_${o.id}`;
   return habiller({
-    titre: o.titre, canonique: `/o/${o.id}`, indexer: false,
-    description: [o.organisme, o.lieu, o.fin_dite && `Jusqu'au ${o.fin_dite}`].filter(Boolean).join(" · ") || "Offre ouverte sur NexMove",
+    titre: o.titre, canonique: `/o/${o.id}`, indexer: false, image: imageDe(`/o/${o.id}`),
+    description: enBref(o),
     corps: `<nav class="crumb"><a href="/">Accueil</a> › <a href="/offres">Offres</a></nav>
 <h1 class="titre-offre">${e(o.titre)}</h1>
 ${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
@@ -157,6 +169,13 @@ ${o.voisins?.length ? `<div class="related"><h2>D'autres offres ouvertes</h2>${o
   });
 }
 
+/** Une annonce qu'on n'a pas le droit de reprendre : son titre, et d'où elle vient. Vue seulement par le programme qui prépare l'aperçu du lien. */
+const pageDehors = (o) => habiller({
+  titre: o.titre, canonique: `/o/${o.id}`, indexer: false, image: imageDe(`/o/${o.id}`),
+  description: enBref(o),
+  corps: `<h1>${e(o.titre)}</h1><p class="lead"><a href="${e(o.url)}" rel="noopener">Lire sur ${e(o.source)} ↗</a></p>`,
+});
+
 const message = (titre, texte, ref) => habiller({
   titre, description: texte, canonique: "/offres", indexer: false,
   corps: `<nav class="crumb"><a href="/">Accueil</a> › <a href="/offres">Offres</a></nav><h1>${e(titre)}</h1><p class="lead">${e(texte)}</p>
@@ -166,19 +185,32 @@ ${appel(ref, "NexMove peut chercher pour toi", "Dis-lui ton métier ou ton dipl�
 const indisponible = () => rendre(message("Les offres reviennent bientôt", "La liste ne s'affiche pas pour l'instant. Réessaie dans quelques minutes, ou demande directement au bot.", "src_offres"),
   503, { "Cache-Control": "no-store", "Retry-After": "600" });
 
+/** L'image d'aperçu d'une offre ou d'une liste. Sans réponse de l'API, celle du site : un lien partagé n'est jamais nu. */
+async function relayerLApercu(quoi, appeler) {
+  try {
+    const r = await appeler(`${API_BASE}/apercu/${quoi}.jpg`, { signal: AbortSignal.timeout(8000), cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 86400, "300-599": 0 } } });
+    if (r.status === 200 && r.headers.get("Content-Type") === "image/jpeg")
+      return new Response(r.body, { headers: { "Content-Type": "image/jpeg", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400" } });
+  } catch { /* l'image du site prend le relais */ }
+  return new Response(null, { status: 302, headers: { Location: "/og.png", "Cache-Control": "no-store" } });
+}
+
 /** La réponse pour une adresse d'offres, ou null si ce n'en est pas une. */
 export async function servirOffres(requete, appeler = fetch) {
   const url = new URL(requete.url);
   const chemin = url.pathname.replace(/\/+$/, "");
   const liste = /^\/offres(?:\/(.+))?$/.exec(chemin), une = /^\/o\/([a-z0-9]{2,20})$/i.exec(chemin);
-  if (!liste && !une) return null;
+  const apercu = /^\/apercu\/((?:o\/[a-z0-9]{2,20})|(?:offres(?:\/[a-z0-9-]{1,60}){0,2}))\.jpg$/.exec(chemin);
+  if (!liste && !une && !apercu) return null;
   if (requete.method !== "GET" && requete.method !== "HEAD") return new Response("Méthode refusée", { status: 405, headers: { Allow: "GET, HEAD" } });
+  if (apercu) return relayerLApercu(apercu[1], appeler);
 
   if (une) {
     const o = await demander(`/${une[1].toLowerCase()}`, appeler);
     if (!o) return indisponible();
     if (o.inconnu) return rendre(message("Cette offre n'est plus en ligne", "Elle est close, ou sa source l'a retirée. D'autres sont ouvertes.", "src_offres"), 410);
     // Nos messages donnent toujours la même adresse courte ; ici, elle mène au site qui publie. L'adresse vient de notre base, jamais du visiteur.
+    if (o.direct && web(o.url) && prepareUnApercu(requete)) return rendre(pageDehors(o), 200, { "Cache-Control": "no-store" });
     if (o.direct && web(o.url)) return new Response(null, { status: 302, headers: { Location: o.url, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin" } });
     return rendre(pageOffre(o));
   }

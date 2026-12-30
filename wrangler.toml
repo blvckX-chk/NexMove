@@ -1,6 +1,6 @@
 # Cloudflare Workers — publie la vitrine statique (dossier web/) via "Static Assets".
 # Le projet "nexmove" (Workers & Pages) utilise `npx wrangler deploy` comme Deploy command ;
-# ce fichier lui dit quoi publier. Les pages sont servies sans passer par du code, sauf /offres et /o/… (vigie/offres.mjs). Depuis la v4.92, le même projet
+# ce fichier lui dit quoi publier. Les pages sont servies sans passer par du code, sauf /offres et /o/… (vigie/offres.mjs) et les liens courts (vigie/liens.mjs). Depuis la v4.92, le même projet
 # porte la vigie (vigie/vigie.mjs) : elle regarde le bot toutes les cinq minutes et prévient sur Telegram.
 name = "nexmove"
 main = "vigie/vigie.mjs"

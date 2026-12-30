@@ -1758,15 +1758,16 @@ class LinkStore:
         finally:
             con.close()
 
-    def resolve(self, code: str) -> Optional[str]:
-        """Retourne l'URL cible et incrémente le compteur de clics."""
+    def resolve(self, code: str, compter: bool = True) -> Optional[str]:
+        """Retourne l'URL cible et, si `compter`, incrémente le compteur de clics."""
         con = sqlite3.connect(self._path, timeout=10)
         try:
             row = con.execute("SELECT url FROM links WHERE code=?", (str(code or ""),)).fetchone()
             if not row:
                 return None
-            con.execute("UPDATE links SET clicks=clicks+1 WHERE code=?", (str(code),))
-            con.commit()
+            if compter:
+                con.execute("UPDATE links SET clicks=clicks+1 WHERE code=?", (str(code),))
+                con.commit()
             return row[0]
         finally:
             con.close()

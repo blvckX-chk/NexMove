@@ -2,6 +2,31 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.19 — Un aperçu NexMove sous chaque lien
+
+Demandé par le Propriétaire le 30/12/2026 : « Il faut qu'il y ait des aperçus sur tous les liens aussi ».
+
+Relevé ce soir-là, en se présentant comme WhatsApp, Facebook, LinkedIn et Telegram :
+
+| Lien | Avant | Maintenant |
+|---|---|---|
+| `/wa/…` | « BlvckUnlimited » et la photo du compte WhatsApp | « Parle à NexMove sur WhatsApp » |
+| `/wa/<code parrain>` | pareil | « Un ami t'invite sur NexMove » |
+| `/tg/…`, `/chaine` | la fiche de Telegram ou de WhatsApp | une carte NexMove |
+| une offre `/o/…` | la même image pour toutes | le titre, le lieu et la date limite de cette offre |
+| une liste, `/offres/benin` | la même image pour toutes | « Offres au Bénin » |
+| CGU, confidentialité, mentions légales | rien | leur carte |
+| dans le bot, sur Telegram | coupé | affiché, petit quand le message a plusieurs liens |
+
+- **Une personne est toujours redirigée tout de suite.** Seul le programme qui prépare l'aperçu reçoit une page (`vigie/liens.mjs`). Le navigateur intégré de Facebook ou de LinkedIn compte comme une personne.
+- **Une annonce publiée ailleurs** montre son titre et le nom du site, pas l'employeur : la même règle que sur `/offres`.
+- **Les images** d'offres viennent de l'API (`/api/apercu/…`, `story.apercu`, trois centièmes de seconde, gardées un jour par Cloudflare). Tant qu'elle ne répond pas, `og.png` prend leur place.
+  Celles des pages sont dessinées par `scripts/gen-apercus.py`, d'après leurs propres titres ; un test vérifie qu'elles disent la même chose.
+- **`web/_redirects` disparaît** : Cloudflare le lisait avant notre code, et `/tg` ne pouvait pas avoir d'aperçu. Les adresses de Telegram et de la chaîne sont dans `vigie/liens.mjs`.
+- **Un lien court du bot (`/l/…`)** ne compte plus l'aperçu comme un clic.
+- **Limite** : sur WhatsApp, un message du bot qui porte des boutons ne montre pas d'aperçu, Meta ne le prévoit que pour les messages de texte. Un lien déjà partagé garde l'ancien aperçu
+  jusqu'à ce que Facebook ou WhatsApp le relise.
+
 ## v4.99.18 — Une affiche transférée devient une annonce, et chaque post arrive à son heure
 
 Demandé par le Propriétaire le 30/12/2026 : « commence le chantier des affiches », puis « il m'envoie ça sur le compte admin aussi, et à chaque moment de post ? ».

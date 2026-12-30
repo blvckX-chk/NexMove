@@ -421,6 +421,19 @@ def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -
             "voisins": [{"chemin": ecrire_chemin(v), "nom": _titre(v)} for v in voisins]}
 
 
+def vignette(offres: list, quoi: str) -> dict | None:
+    """Ce que l'aperçu d'un lien écrit sur son image, pour « o/<offre> » ou « offres/<chemin> ». None pour une adresse qui n'existe pas."""
+    sorte, _, reste = str(quoi or "").partition("/")
+    if sorte == "offres" and (lu := lire_chemin(reste)) is not None:
+        return {"titre": _titre(lu), "sous": "La date limite quand elle est connue, le lien vers la source, et NexMove pour préparer ton dossier.", "puce": "Offres ouvertes"}
+    o = next((x for x in offres if x["id"] == reste), None) if sorte == "o" else None
+    if not o:
+        return None
+    fin = f"Jusqu'au {_date_ecrite(date.fromisoformat(o['fin']))}" if o["fin"] else ""
+    chez = f"À lire sur {o['source']}" if o["direct"] else _court(o["organisme"], 60)
+    return {"titre": o["titre"], "sous": " · ".join(x for x in (chez, o["lieu"], fin) if x), "puce": o["genre"]}
+
+
 def plan(offres: list) -> list:
     """Les pages à donner aux moteurs : celles qui ont de quoi être lues, seules ou croisées."""
     def adresses(o):
