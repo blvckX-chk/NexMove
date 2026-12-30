@@ -269,6 +269,16 @@ class OppStore:
         finally:
             con.close()
 
+    def retirer_source(self, url: str) -> bool:
+        """Une annonce déposée chez nous qu'on retire : elle ne part plus dans les offres du matin."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            n = con.execute("DELETE FROM sources_offres WHERE id=?", (self._cle(url),)).rowcount
+            con.commit()
+            return n > 0
+        finally:
+            con.close()
+
     def purge_perimees(self, jours: int = 90) -> dict:
         """Supprime ce qui est clos depuis plus de `jours`, ou que sa source ne publie plus depuis autant. Rend le compte par table.
 
@@ -1843,6 +1853,20 @@ class RecruiterOfferStore:
         finally:
             con.close()
         return [self._row_to_dict(r) for r in rows]
+
+    def corriger(self, offer_id: int, champs: dict) -> bool:
+        """Change des cases d'une annonce pas encore publiée. Faux si elle l'est déjà, ou si aucune case n'est à nous."""
+        siens = {c: v for c, v in champs.items() if c in self._FIELDS}
+        if not siens:
+            return False
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            n = con.execute(f"UPDATE recruiter_offers SET {', '.join(f'{c}=?' for c in siens)} WHERE id=? AND status='en_attente'",
+                            (*siens.values(), int(offer_id))).rowcount
+            con.commit()
+            return n > 0
+        finally:
+            con.close()
 
     def set_status(self, offer_id: int, status: str, by: str = "", broadcast_count: int = 0) -> bool:
         con = sqlite3.connect(self._path, timeout=10)

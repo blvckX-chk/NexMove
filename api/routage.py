@@ -58,6 +58,7 @@ class Etat:
     orient_test: bool
     bug_mode: bool
     precision_retour: bool         # on attend la phrase qui suit un 👎
+    affiche: bool                  # une affiche lue attend d'être publiée
     suppression: bool              # on attend OUI / NON pour supprimer les données
     correction_docs: bool
     reconversion: bool
@@ -91,6 +92,7 @@ class Etat:
             orient_test=bool(s.get("orient_test")),
             bug_mode=bool(s.get("bug_mode")),
             precision_retour=bool(s.get("attente_precision_retour")),
+            affiche=bool(s.get("affiche_en_main")),
             suppression=bool(s.get("awaiting_delete_confirm")),
             correction_docs=bool(s.get("doc_correct_pending")),
             reconversion=bool(s.get("reconv_pending")),
@@ -155,6 +157,8 @@ CHAINE: tuple[Etape, ...] = (
     # v4.25 (02/12/2026) : une annonce « entièrement financée » avec frais de candidature a reçu
     # « ça a l'air d'une belle opportunité ». Elle passe au crible avant d'être commentée,
     # et AVANT le lien : une annonce collée contient souvent l'URL d'un agrégateur.
+    # v4.99.18 : « contact : 01 97 … » ou « lien : https://… » corrige l'affiche qu'on vient de lire. Avant l'annonce et le lien, qui la prendraient.
+    Etape("affiche", lambda e: e.affiche and e.admin and _libre(e) and not e.guide_exclusif, "affiche"),
     Etape("offre_collee", _libre, "offre"),
     # v4.28 (07-08/12/2026) : un lien collé après « quel pays ? » a été avalé comme réponse et
     # jamais ouvert. Un lien n'est la réponse à aucune question, il passe donc avant TOUS les

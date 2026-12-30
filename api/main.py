@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.17"
+VERSION = "4.99.18"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -449,6 +449,7 @@ import accords                # actualités : demander, comprendre la réponse (
 import commandes
 import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
 import copy
+import affiches               # une affiche transférée devient une annonce (module pur)
 import depense                # quel modèle payant, pour quel compte, jusqu'à quel plafond
 import copie                  # la copie de ses données, dans un fichier (module pur)
 import routage as rt          # ordre de la chaîne d'aiguillage du texte libre (module pur)
@@ -2124,6 +2125,7 @@ def _leave_flow(session: dict) -> None:
         session["etape"] = "ACTIF" if session.get("onboarding_complete") else "ATTENTE_CV"
     elif session.get("etape") == "RECRUIT":
         session["etape"] = "ACTIF"
+        session.pop("recruit_affiche", None)
     session["cvbuild_miss"] = 0
 
 def _ensure_doc_from_profile(session: dict) -> bool:
@@ -4156,6 +4158,7 @@ async def _recruit_start(session: dict, dit: str = "") -> tuple[str, dict]:
     session["etape"] = "RECRUIT"
     poste = _recruit_poste(dit)
     session["recruit_data"] = {"titre": poste} if poste else {}
+    session.pop("recruit_affiche", None)
     session["recruit_step"] = _recruit_suivante(session["recruit_data"], 0)
     session["tool_mode"] = None; session["guide_mode"] = False; session["sim_mode"] = False
     msg = ("📢 *Publier une offre de recrutement*\n"
@@ -4163,6 +4166,7 @@ async def _recruit_start(session: dict, dit: str = "") -> tuple[str, dict]:
            "Je te pose quelques questions. Quelqu'un de l'équipe relit ton annonce, puis elle part aux candidats qui correspondent "
            f"et paraît sur notre site : {offres_publiques.SITE}/offres\n"
            "_Ton contact ne s'affiche pas sur le site. Le bot le donne aux personnes qui veulent répondre._\n"
+           "📸 *Tu as déjà une affiche ?* Envoie-la en photo ou en PDF, je remplis l'annonce.\n"
            "_Tape /annuler pour arrêter._\n\n"
            + (f"✅ Poste\u00a0: *{_md_clean(poste)}*\n\n" if poste else "") + RECRUIT_STEPS[session["recruit_step"]][1])
     _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
@@ -4187,7 +4191,8 @@ def _format_recruiter_offer(o: dict, for_admin: bool = False) -> str:
     if o.get("deadline") and str(o.get("deadline")).lower() not in ("aucune", "non", "-"):
         lignes.append(f"📅 Deadline : {_md_clean(o.get('deadline',''))}")
     if o.get("postuler"):
-        lignes.append(f"📬 Postuler : {_md_clean(o.get('postuler',''))}")
+        # Un tiret bas effacé change l'adresse : `rh_cotonou@…` partait en `rhcotonou@…` (30/12/2026). Entre accents graves, Telegram le garde.
+        lignes.append("📬 Postuler : " + " ".join(f"`{x.replace('`', '')}`" if "_" in x else _md_clean(x) for x in str(o["postuler"]).split()))
     if for_admin:
         lignes.append(f"\n👤 Déposé par : {_md_clean(o.get('recruiter_name') or o.get('recruiter_id') or '?')} "
                       f"({_md_clean(o.get('recruiter_channel',''))})")
@@ -4203,6 +4208,7 @@ async def _recruit_finish(session: dict) -> tuple[str, dict]:
     except Exception as e:
         logger.error(f"[recruit] enregistrement: {e}")
     session["etape"] = "ACTIF"; session["recruit_step"] = None; session["recruit_data"] = {}
+    session.pop("recruit_affiche", None)
     gratuite = _annonce_gratuite({**data, "recruiter_id": recruiter["user_id"]})
     # Notifie l'admin avec l'offre + les commandes de décision.
     if offer_id:
@@ -5624,6 +5630,7 @@ async def _ai_suite_lien(session: dict, t: str, low: str, now: str, valeur):
 _AIGUILLAGES = {
     "detresse": _ai_detresse,
     "arnaque": _ai_arnaque,
+    "affiche": lambda *a: _ai_affiche(*a),                         # définie plus bas
     "offre_collee": _ai_offre_collee,
     "lien": _ai_lien,
     "simulation": _ai_simulation,
@@ -5679,6 +5686,7 @@ def _sonde_routage(session: dict, t: str, low: str):
     calculs = {
         "detresse": lambda: ori.detecte_detresse(t),
         "arnaque": lambda: "subie" if ori.arnaque_subie(t) else ori.detecte_arnaque(t),
+        "affiche": lambda: affiches.corrections(t),
         "offre": _offre,
         "lien": _lien,
         "forme": lambda: forme.seulement(t),
@@ -5806,6 +5814,17 @@ async def _ap_questionnaires(session: dict, t: str, low: str, now: str, valeur):
     if etape == "RECRUIT":
         step = session.get("recruit_step", 0) or 0
         data = session.get("recruit_data", {}) or {}
+        if session.get("recruit_affiche"):       # l'annonce vient d'une affiche : on corrige, puis on confirme
+            corrige = affiches.corrections(t)
+            data.update(corrige)
+            fini = step >= len(RECRUIT_STEPS) and not _is_clear_affirmation(t)
+            if fini and not corrige and _flow_input_kind(t.strip()) == "command":
+                return await _flow_interrupt(session, t, low, "command", now)
+            if corrige or fini:
+                _push(session, "user", t)
+                q = _relire_lannonce(session, data)
+                _push(session, "assistant", q); session["derniere_activite"] = now
+                return q, session
         if 0 <= step < len(RECRUIT_STEPS):
             field = RECRUIT_STEPS[step][0]
             val = t.strip()
@@ -8972,6 +8991,10 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
         msg = f"ℹ️ L'offre *#{oid}* a déjà été diffusée (statut : validée). `/annonces` pour la file."
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
+    if o.get("recruiter_channel") == "affiche" and not opts:     # personne à débiter ni à prévenir : on la publie
+        msg = await _publier_affiche(session, oid)
+        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+        return msg, session
     targets = _recruit_targets(tous=tous, actif_jours=0 if inclure_dormants else 30)
     joignables, hors = _joignables(targets)
     cost = _diffusion_cost(len(joignables), tous, offre=o)      # le recruteur ne paie que les personnes joignables
@@ -9032,6 +9055,7 @@ async def _cmd_valider(session: dict, t: str, low: str, now: str) -> Optional[tu
         except Exception as e:
             logger.warning(f"[valider] débit crédits: {e}")
     recruiter_offer_store.set_status(oid, "validee", by=session.get("user_id"), broadcast_count=sent)
+    _annonces_deposees_changees()
     try:
         opp_store.add_broadcast(session.get("user_id"), f"offre #{oid} · {portee} · -{debite} crédit(s)",
                                 o.get("titre", ""), len(targets), sent, failed)
@@ -9066,19 +9090,20 @@ async def _cmd_refuser(session: dict, t: str, low: str, now: str) -> Optional[tu
         msg = "❓ Offre introuvable. `/annonces` pour voir la file."
     elif o.get("status") == "validee":           # déjà diffusée : le poste est pourvu, ou le recruteur la retire
         recruiter_offer_store.set_status(oid, "retiree", by=session.get("user_id"), broadcast_count=o.get("broadcast_count") or 0)
-        _OFFRES_PUBLIQUES.clear()
+        opp_store.retirer_source(_page_de_lannonce(oid))
+        _annonces_deposees_changees()
         msg = f"✅ L'offre *#{oid}* n'est plus sur le site. Les personnes qui l'ont reçue l'ont gardée."
     else:
         recruiter_offer_store.set_status(oid, "refusee", by=session.get("user_id"))
-        suite = "rate"
+        suite = "rate" if o.get("recruiter_id") else "personne"
         try:
-            suite = await _faire_savoir(o.get("recruiter_id"),
+            suite = suite if suite == "personne" else await _faire_savoir(o.get("recruiter_id"),
                                         f"ℹ️ Ton offre *{_md_clean(o.get('titre',''))}* (#{oid}) n'a pas pu être diffusée "
                                         "pour le moment. Contacte-nous pour en savoir plus.", courante=session)
         except Exception as e:
             logger.warning(f"[refuser] recruteur non prévenu : {e}")
         prevenu = {"envoye": "déposant notifié", "garde": "le déposant le saura dès qu'il réécrira",
-                   "rate": "⚠️ déposant non prévenu, son canal refuse le message"}[suite]
+                   "rate": "⚠️ déposant non prévenu, son canal refuse le message", "personne": "affiche transférée, personne à prévenir"}[suite]
         msg = f"❌ Offre *#{oid}* refusée ({prevenu})."
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -9369,9 +9394,16 @@ async def _cmd_ajouter_offre(session: dict, t: str, low: str, now: str) -> Optio
     if raw and len(champs) < 3:
         # Un post copié tel quel (LinkedIn, groupe WhatsApp…). On lit, on n'invente pas.
         lue = emp.lire_annonce_collee(raw)
+        if lue.get("manque") == "lien" and affiches.contacts(raw):        # un numéro ou une adresse : on peut postuler, c'est une affiche en texte
+            if cartes := await _proposer_affiche(session, raw, None):
+                for msg, boutons in cartes[:-1]:
+                    await deliver_text(session, msg, options=boutons)
+                session["_kb_options"] = cartes[-1][1]
+                _push(session, "user", t); session["derniere_activite"] = now
+                return cartes[-1][0], session
         if lue.get("manque") == "lien":
             msg = ("🔗 Il manque le *lien* de l'annonce. Renvoie `/offre` avec le texte *et* le lien, "
-                   "de préférence celui de l'employeur : sans lui, personne ne peut postuler.")
+                   "ou le numéro ou l'e-mail pour postuler : sans contact, personne ne peut répondre.")
         elif lue.get("manque"):
             msg = ("📋 Je n'ai que le lien, et LinkedIn interdit aux robots de lire ses pages.\n"
                    "Copie le *texte* du post et renvoie-le avec le lien : `/offre <texte et lien>`."
@@ -9417,7 +9449,8 @@ async def _cmd_ajouter_offre(session: dict, t: str, low: str, now: str) -> Optio
     else:
         msg = ("➕ *Ajouter une offre manuellement*\n"
                "*Le plus simple* : copie le texte d'un post (LinkedIn, WhatsApp…) avec son lien, et envoie "
-               "`/offre <texte collé>`. Je lis le titre, le type, le pays et la clôture.\n\n"
+               "`/offre <texte collé>`. Je lis le titre, le type, le pays et la clôture.\n"
+               "*Une affiche ?* Envoie-la en photo ou en PDF, sans commande. Je la lis, tu vérifies, tu publies.\n\n"
                "*Format complet* :\n"
                "`/offre <type> | <titre> | <url> | <description> | <local|intl>`\n\n"
                "Types : emploi, stage, bourse, fellowship, formation, ong, financement, benevolat.\n"
@@ -10189,7 +10222,8 @@ async def _cmd_admin(session: dict, t: str, low: str, now: str) -> Optional[tupl
                "`/contacts_log` demandes de contact · `/diffuser <texte>` message à tous\n"
                "`/diffuser_log` historique des diffusions · `/voeux` les vœux du jour ou les prochains\n\n"
                "*Offres recruteurs*\n"
-               "`/annonces` file d'attente · `/annonce_voir <n>` · `/valider <n>` · `/refuser <n>` (retire aussi une annonce du site)\n\n"
+               "`/annonces` file d'attente · `/annonce_voir <n>` · `/valider <n>` · `/refuser <n>` (retire aussi une annonce du site)\n"
+               "📸 *Une affiche vue dans un groupe ?* Envoie-la-moi en photo : je la lis, tu vérifies, un appui la publie.\n\n"
                "*Réseaux sociaux et site*\n"
                "`/social` quoi publier aujourd'hui : image et textes · `/social demain` · `/social semaine` · `/social bilan`\n"
                "`/chaine` les nouvelles offres d'hier, prêtes à coller · `/chaine 3` sur trois jours\n"
@@ -11572,6 +11606,9 @@ async def handle_action(session, data, callback_id=None):
         _push(session, "assistant", msg)
         await deliver_text(session, msg)
         return session
+    if data.startswith("aff:"):
+        await _bouton_affiche(session, data)
+        return session
     if data in (relance.VOIR, relance.ARRETER):
         await _repondre_relance(session, data)
         return session
@@ -11966,6 +12003,9 @@ async def _fichier_attendu(session: dict, octets: bytes, nom: str, legende: str)
     if mime_image(octets, nom) and _wants_image_analysis(dit):
         await _process_general_screenshot(session, octets, nom, legende)
         return True
+    if session.get("etape") == "RECRUIT":
+        await _affiche_du_recruteur(session, octets, nom)
+        return True
     mode, cible = session.get("tool_mode"), session.pop("compress_target", 0)
     if mode == "imgcompress":
         cible = session.pop("imgcompress_target", 300)
@@ -12126,11 +12166,186 @@ async def _profil_du_document(session: dict, octets: bytes, nom: str, texte: str
     return profil
 
 
+# ── Les affiches (v4.99.18) ─────────────────────────────────────────────────────────────────
+# Beaucoup d'offres du Bénin ne circulent qu'en photo, dans les groupes. L'administrateur transfère l'affiche, vérifie ce qu'on y a lu, et un appui
+# la publie. Un recruteur envoie la sienne au lieu de répondre à neuf questions. Ce qu'on a le droit d'y lire : `affiches.py`.
+
+async def _texte_de_laffiche(octets: bytes, nom: str, quoi: str, texte: str = "") -> tuple:
+    """(texte lu, seconde lecture). Une photo est lue deux fois, par des lecteurs qui ne se trompent pas pareil : un chiffre faux dans un numéro se
+    voit à leur désaccord. Un PDF ou un Word s'écrit en toutes lettres : `None`, rien à recouper."""
+    if quoi != "image":
+        lire = {"pdf": extract_text_pdf, "word": extract_text_docx}[quoi]
+        return texte or await a_part(lire, octets) or "", None
+    lectures = await asyncio.gather(extract_text_vision(octets, mime_image(octets, nom)), a_part(extract_text_image, octets), return_exceptions=True)
+    vu, ocr = ("" if isinstance(x, BaseException) else x or "" for x in lectures)
+    return (vu, ocr) if vu else (ocr, "")
+
+
+async def _lire_affiche(lu: str) -> list:
+    """Les annonces de ce texte, chaque case vérifiée. Sans modèle, on lit au moins le titre, le contact et la date."""
+    if not (_looks_like_opportunity(lu) or affiches.contacts(lu)):
+        return []
+    try:
+        rendu = await call_groq(affiches.SYSTEME, affiches.demande(garde.bloc("AFFICHE", Masque().cacher(lu[:6000]))), temperature=0, max_tokens=2500)
+    except Exception as e:
+        logger.warning(f"[affiche] modèle : {type(e).__name__}")
+        rendu = None
+    if isinstance(rendu, dict) and rendu.get("annonces") == []:
+        return []                                        # le modèle a lu, et ce n'est pas une annonce
+    # Personne pour dire si c'en est une : un diplôme a lui aussi un titre et un numéro de téléphone.
+    return affiches.ranger(rendu, lu) or (affiches.sans_modele(lu) if _looks_like_opportunity(lu) else [])
+
+
+async def _proposer_affiche(session: dict, lu: str, seconde: Optional[str]) -> list:
+    """À l'administrateur : une carte par poste, [(texte, boutons)], avec ce qui manque et ce qui est à vérifier. Vide si ce n'est pas une annonce."""
+    lues = await _lire_affiche(lu)
+    if not lues:
+        return []
+    alertes, cartes = [], []
+    if a_voir := affiches.douteux(affiches.contacts(lu), seconde):
+        alertes.append("🔎 *Regarde l'affiche* : je ne suis pas sûr d'avoir bien lu " + ", ".join(f"`{x}`" for x in a_voir) + ".")
+    if signes := signaux_arnaque_offre({"titre": lues[0]["titre"], "description": lu}):
+        alertes.append("⚠️ *Méfiance* : " + ", ".join(signes) + ".")
+    deja = [o for o in recruiter_offer_store.list_by_status(None, 200) if o["status"] in ("en_attente", "validee")]
+    en_ligne = [{"titre": o["titre"], "entreprise": o["organisme"], "page": o["id"]} for o in await _offres_publiques() if o["id"][0] != "r"]
+    for n, a in enumerate(lues, 1):
+        double = affiches.pareille(a, deja) or affiches.pareille(a, en_ligne)
+        dit = f"♻️ Elle ressemble à l'annonce #{double['id']}." if double and "id" in double else \
+            f"♻️ Elle ressemble à une offre déjà sur le site : {offres_publiques.SITE}/o/{double['page']}" if double else ""
+        oid = recruiter_offer_store.add({"channel": "affiche", "name": "affiche transférée"}, {**a, "en_ligne": True})
+        cartes.append(_carte_affiche(session, oid, [x for x in (dit, *alertes) if x], f" ({n} sur {len(lues)})" if len(lues) > 1 else ""))
+    session["affiche_en_main"] = oid if len(lues) == 1 else None      # plusieurs postes : « Corriger » dit duquel on parle
+    logger.info(f"[affiche] {len(lues)} annonce(s) lue(s)")
+    return cartes
+
+
+def _pas_publiable(o: dict) -> str:
+    """Ce qui empêche de publier, "" si rien."""
+    if not o.get("postuler"):
+        return "Je n'ai pas trouvé de contact, et sans lui personne ne peut postuler. Écris-le : `contact : 01 97 00 00 00`"
+    if _deadline_is_past(str(o.get("deadline") or ""), datetime.now(timezone.utc).date()):
+        return "La date limite est passée. Si elle est fausse, écris la bonne : `date : 15 janvier 2027`"
+    return ""
+
+
+def _carte_affiche(session: dict, oid: int, alertes: list = (), rang: str = "") -> tuple:
+    o = recruiter_offer_store.get(oid)
+    vides, blocage = [c for c in affiches.manque(o) if c != "postuler"], _pas_publiable(o)
+    notes = [*alertes, f"❓ Pas trouvé : {affiches.en_francais(vides)}." if vides else "", f"⛔ {blocage}" if blocage else ""]
+    msg = f"🧾 *Affiche lue, annonce #{oid}*{rang}\n\n{_format_recruiter_offer(o)}" + "".join(f"\n\n{x}" for x in notes if x)
+    _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
+    return msg, ([] if blocage else [("✅ Publier", f"aff:pub:{oid}")]) + [("✏️ Corriger", f"aff:mod:{oid}"), ("🗑️ Jeter", f"aff:non:{oid}")]
+
+
+async def _bouton_affiche(session: dict, data: str) -> None:
+    quoi, oid = (data.split(":") + ["", ""])[1:3]
+    o = recruiter_offer_store.get(int(oid)) if oid.isdigit() else None
+    if not _is_admin(session) or not o:
+        return
+    if quoi == "pub":
+        msg = await _publier_affiche(session, o["id"])
+    elif o["status"] != "en_attente":
+        msg = f"ℹ️ L'annonce *#{oid}* est déjà traitée." + (f" Pour la retirer du site : `/refuser {oid}`" if o["status"] == "validee" else "")
+    elif quoi == "mod":
+        session["affiche_en_main"] = o["id"]
+        msg = (f"✏️ Écris ce qui change dans l'annonce *#{oid}*, une ligne par détail :\n\n`lieu : Parakou`\n`date : 15 janvier 2027`\n\n"
+               "Les mots que je comprends : poste, entreprise, lieu, contrat, missions, profil, salaire, contact, date.")
+    else:
+        recruiter_offer_store.set_status(o["id"], "refusee", by=session.get("user_id"))
+        msg = f"🗑️ Annonce *#{oid}* jetée."
+    _push(session, "assistant", msg)
+    await deliver_text(session, msg)
+
+
+async def _ai_affiche(session: dict, t: str, low: str, now: str, valeur):
+    """« lieu : Parakou », après avoir lu une affiche. None si elle est déjà publiée ou jetée : la phrase suit son chemin."""
+    oid = session.get("affiche_en_main")
+    if not (oid and recruiter_offer_store.corriger(oid, valeur)):
+        return None
+    _push(session, "user", t)
+    msg, session["_kb_options"] = _carte_affiche(session, oid)
+    return msg, session
+
+
+def _page_de_lannonce(oid: int) -> str:
+    return f"{offres_publiques.SITE}/o/r{oid}"
+
+
+async def _publier_affiche(session: dict, oid: int) -> str:
+    """Sur le site, dans les offres du matin des profils qui correspondent, et un texte prêt pour la chaîne. Rend le mot pour l'administrateur."""
+    o = recruiter_offer_store.get(oid)
+    if o["status"] == "validee":                         # deux appuis
+        return f"ℹ️ L'annonce *#{oid}* est déjà en ligne : {_page_de_lannonce(oid)}"
+    if blocage := _pas_publiable(o):
+        return f"⛔ {blocage}"
+    une = offres_publiques.des_recruteurs([{**o, "fin": _fin_de_lannonce(o, datetime.now(timezone.utc)), "decided_at": ""}])
+    if not une:                                          # un numéro dans le titre : le site ne la montrerait pas
+        return "⛔ Le poste ou l'entreprise contient un numéro ou une adresse. Corrige : `poste : …`"
+    recruiter_offer_store.set_status(oid, "validee", by=session.get("user_id"))
+    _annonces_deposees_changees()
+    # Elle rejoint les offres que chacun reçoit selon son métier et son pays. Personne ne la reçoit deux fois, ni sans l'avoir demandé.
+    opp_store.add_source({"titre": o["titre"], "url": _page_de_lannonce(oid), "resume": " ".join(x for x in (o["description"], o["profil_recherche"]) if x)[:300],
+                          "type": une[0]["type"], "scope": "both", "date": "", "pays": une[0]["pays"], "organisme": o["entreprise"], "deadline_iso": une[0]["fin"]})
+    session.pop("affiche_en_main", None)
+    await deliver_text(session, "👇 À coller dans la chaîne, un statut ou un groupe :")
+    await _a_copier(session, affiches.a_partager(o, _page_de_lannonce(oid)))
+    return (f"✅ *Annonce #{oid} en ligne* : {_page_de_lannonce(oid)}\n\nElle part aussi aux personnes qui cherchent ce métier, et dans les offres de la chaîne "
+            f"de demain matin. Le contact ne s'affiche pas sur le site : je le donne à qui veut postuler.\n_Pour la retirer : /refuser {oid}_")
+
+
+async def _a_copier(session: dict, texte: str) -> bool:
+    """Un texte à recopier ailleurs. Telegram copie un bloc d'un appui ; WhatsApp transfère le message tel quel, gras compris."""
+    return await deliver_text(session, f"```\n{texte.replace('`', chr(39))}\n```" if session.get("channel", "telegram") == "telegram" else texte)
+
+
+def _relire_lannonce(session: dict, data: dict) -> str:
+    """L'annonce lue sur l'affiche du recruteur, puis la prochaine question, ou la confirmation."""
+    session["recruit_data"], step = data, _recruit_suivante(data, 0)
+    session["recruit_step"] = step
+    if step >= len(RECRUIT_STEPS):
+        session["_kb_options"] = [("✅ Envoyer", "onb:oui")]
+        suite = "Tout est juste ? Réponds *oui*, et l'équipe la relit avant de la publier."
+    else:
+        suite = "Il me manque un détail.\n\n" + RECRUIT_STEPS[step][1]
+    return ("📄 *Voici ton annonce* :\n\n" + _format_recruiter_offer(data)
+            + "\n\n_Une erreur ? Écris la bonne version, par exemple :_ `lieu : Parakou`\n\n" + suite)
+
+
+async def _affiche_du_recruteur(session: dict, octets: bytes, nom: str) -> None:
+    """Il dépose une annonce et envoie son affiche : on remplit les cases qu'il n'a pas encore remplies lui-même."""
+    data, quoi, lues = session.get("recruit_data") or {}, nature(octets, nom) if octets and len(octets) <= FICHIER_MAX else "", []
+    if quoi:
+        await _send_typing(session)
+        try:
+            lu, seconde = await _texte_de_laffiche(octets, nom, quoi)
+            lues = await _lire_affiche(lu)
+        except Exception as e:
+            logger.info(f"[affiche] illisible : {type(e).__name__}")
+    if lues:
+        session["recruit_affiche"] = True
+        msg = _relire_lannonce(session, {**affiches.en_une(lues), **{k: v for k, v in data.items() if v}})
+        if a_voir := affiches.douteux(affiches.contacts(lu), seconde):
+            msg = f"🔎 Vérifie bien le contact, je l'ai lu sur une image : {', '.join(a_voir)}.\n\n{msg}"
+    else:
+        step = min(session.get("recruit_step") or 0, len(RECRUIT_STEPS) - 1)
+        msg = "😕 Je n'arrive pas à lire une annonce sur ce fichier. Renvoie une photo plus nette, ou continue ici :\n\n" + RECRUIT_STEPS[step][1]
+    _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
+    boutons = session.pop("_kb_options", None)
+    session_manager.set(session.get("user_id"), session)
+    await deliver_text(session, msg, options=boutons)
+
+
 _MOTS_DOFFRE = ("offre", "annonce", "postuler", "candidat", "recrut", "emploi", "ce poste", "cette offre", "job", "boulot")
 
 
 async def _pas_un_cv(session: dict, profil: dict, octets: bytes, nom: str, quoi: str, texte: str, legende: str) -> bool:
     """Annonce, diplôme ou autre chose. Vrai si la personne a reçu une analyse."""
+    # Une question (« je peux postuler ? ») attend une réponse, pas une annonce à publier.
+    if _is_admin(session) and "?" not in (legende or "") and (cartes := await _proposer_affiche(session, *await _texte_de_laffiche(octets, nom, quoi, texte))):
+        session_manager.set(session.get("user_id"), session)
+        for msg, boutons in cartes:
+            await deliver_text(session, msg, options=boutons)
+        return True
     lu = texte
     if not lu and quoi == "image":                       # lue par la vision, qui ne rend pas le texte
         try:
@@ -14436,9 +14651,13 @@ def _trier_les_offres_publiques(jour: date) -> list:
 
 async def _offres_publiques(neuves: bool = False) -> list:
     jour = datetime.now(timezone.utc).date()
-    if neuves or "offres" not in _OFFRES_PUBLIQUES:
+
+    def _a_trier():
+        # L'autre worker vient peut-être de publier une annonce : sa page doit s'ouvrir partout, tout de suite.
+        return neuves or "offres" not in _OFFRES_PUBLIQUES or cache.get(_DEPOSEES) != _OFFRES_PUBLIQUES.get("deposees")
+    if _a_trier():
         async with _TRI_PUBLIC:                   # dix visiteurs à la même seconde ne lancent qu'un tri
-            if neuves or "offres" not in _OFFRES_PUBLIQUES:
+            if _a_trier():
                 return await _retrier_les_offres(jour)
     g = _OFFRES_PUBLIQUES
     # Minuit vient de passer et la veille n'a pas encore retrié : ce qui fermait hier ne se montre plus.
@@ -14446,9 +14665,18 @@ async def _offres_publiques(neuves: bool = False) -> list:
 
 
 async def _retrier_les_offres(jour: date) -> list:
+    deposees = cache.get(_DEPOSEES)               # lu avant le tri : une annonce publiée pendant en demandera un autre
     offres = await asyncio.to_thread(_trier_les_offres_publiques, jour)
-    _OFFRES_PUBLIQUES.update(offres=offres, jour=jour)
+    _OFFRES_PUBLIQUES.update(offres=offres, jour=jour, deposees=deposees)
     return offres
+
+
+_DEPOSEES = "_annonces_deposees"
+
+
+def _annonces_deposees_changees() -> None:
+    """Une annonce déposée chez nous paraît ou disparaît : les deux workers retrient à leur prochaine visite."""
+    cache.set(_DEPOSEES, secrets.token_hex(4), ttl=30 * 86400)
 
 
 async def _veiller_offres():
@@ -14542,23 +14770,54 @@ async def _envoyer_les_nouvelles(depuis: str) -> int:
     return len(neuves)
 
 
-async def _envoyer_le_programme(jour, autre: int = 0) -> str:
-    """À l'administrateur : l'image du statut et les textes du jour, chacun dans un bloc qu'un appui copie. Rend le sujet, ou "" s'il n'y a rien."""
+async def _envoyer_le_programme(jour, autre: int = 0, canaux: tuple = ()) -> str:
+    """À l'administrateur : l'image et les textes du jour, chacun dans un bloc qu'un appui copie. Rend le sujet, ou "" s'il n'y a rien.
+    `canaux` : seulement ceux-là, parce que c'est leur heure."""
     p = reseaux.programme(await _offres_publiques(), jour, autre)
-    if not p:
+    textes = [(c, x) for c, x in p["textes"] if not canaux or c in canaux] if p else []
+    if not textes:
         return ""
-    recue = await _alert_admin(f"📣 *À publier {p['jour']}* : {p['sujet']}.")
+    quand = f"⏰ *À publier maintenant sur {' et '.join(reseaux.CANAUX[c] for c, _ in textes)}*" if canaux else f"📣 *À publier {p['jour']}*"
+    recue = await _alert_admin(f"{quand} : {p['sujet']}.")
     if not recue:
         return ""
     image = await asyncio.to_thread(story.dessiner, p["image"])
     for aid in (_ADMIN_IDS or ([ADMIN_CHAT_ID] if ADMIN_CHAT_ID else [])):
         if _valid_id(aid):                                 # en fichier : Telegram réduit les photos, le statut serait flou
-            await _send_telegram_document(aid, f"nexmove-statut-{jour.isoformat()}.png", image, "Pour ton statut WhatsApp" if p["textes"][0][0] == "story" else "Pour illustrer ton message")
-    for canal, texte in p["textes"]:
+            await _send_telegram_document(aid, f"nexmove-statut-{jour.isoformat()}.png", image, "Pour ton statut WhatsApp" if textes[0][0] == "story" else "Pour illustrer ton message")
+    for canal, texte in textes:
         await _alert_admin(f"👇 *{reseaux.CANAUX[canal]}*" + (" (la légende de l'image)" if canal == "story" else "")
                            + (". Crée un sondage avec cette question et ces réponses." if p["sondage"] and canal == "chaine" else ""))
         await _alert_admin(f"```\n{texte.replace('`', chr(39))}\n```")
     return p["sujet"]
+
+
+async def _publier_a_lheure(ici: datetime) -> bool:
+    """C'est l'heure d'un canal ? Son texte part à l'administrateur, une seule fois. Vrai si quelque chose est parti."""
+    jour, heure = ici.date(), reseaux.moment(ici)
+    if heure is None or not reseaux.programme_attendu(jour, heure):       # dimanche, ou un canal qui n'a rien ce jour-là
+        return False
+    cle = f"_reseaux:{jour.isoformat()}:{heure}"
+    if not cache.prendre(cle, ttl=2 * 86400):
+        return False
+    parti = False
+    if kit := reseaux.du_kit(jour, heure):
+        entier = " Les heures de chaque canal y sont." if jour in reseaux.JOURS_DU_KIT else ""
+        parti = await _alert_admin(f"📁 Aujourd'hui, ton kit a déjà le texte : *{kit}*.{entier}")
+    parti = bool(await _envoyer_le_programme(jour, canaux=reseaux.MOMENTS[heure])) or parti
+    if not parti:                                          # Telegram a refusé dès le premier message : on réessaie au prochain passage
+        cache.set(cle, 0, ttl=0)
+    return parti
+
+
+async def _veiller_reseaux() -> None:
+    """Comme pour les vœux : elle tourne avec le worker, il n'y a pas de ligne à ajouter dans le crontab."""
+    while True:
+        try:
+            await _publier_a_lheure(datetime.now(voeux.COTONOU))
+        except Exception as e:
+            logger.warning(f"[reseaux] {type(e).__name__} {e}")
+        await asyncio.sleep(300)
 
 
 async def _nouvelles_du_matin() -> None:
@@ -14748,8 +15007,8 @@ async def notify(_auth: bool = Depends(verify_api_key)):
                            "Change la version dans `api/channels.py`.")
     try:
         await _nouvelles_du_matin()
-        if cache.prendre(f"_reseaux:{jour.isoformat()}", ttl=2 * 86400):
-            await (_alert_admin(_bilan_social()) if jour.weekday() == 6 else _envoyer_le_programme(jour))
+        if jour.weekday() == 6 and cache.prendre(f"_reseaux:{jour.isoformat()}", ttl=2 * 86400):
+            await _alert_admin(_bilan_social())            # les autres jours, chaque texte part à son heure (`_veiller_reseaux`)
     except Exception as e:                                # la chaîne ne doit rien coûter aux envois du matin
         logger.error(f"[notify] réseaux sociaux : {type(e).__name__} {e}")
     logger.info(f"[notify] users_notifies={notified} rappels={rappels} attendent={attendent} sans_offre={sans_offre} relances_wa={relances_wa}")
@@ -15738,6 +15997,7 @@ async def _startup_alert():
     fond.lancer(_veiller_fetes(), "fetes", veille=True)
     fond.lancer(_veiller_service(), "service", veille=True)
     fond.lancer(_veiller_offres(), "offres", veille=True)
+    fond.lancer(_veiller_reseaux(), "reseaux", veille=True)
     fond.lancer(_donner_le_secret_a_telegram(), "secret-telegram")
     try:
         verrous.purger()

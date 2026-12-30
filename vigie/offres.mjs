@@ -152,7 +152,7 @@ ${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
 </p>
 ${o.details?.length ? `<dl class="details">${o.details.map((d) => `<dt>${e(d.nom)}</dt><dd>${d.lignes?.length ? `<ul>${d.lignes.map((l) => `<li>${e(l)}</li>`).join("")}</ul>` : e(d.texte)}</dd>`).join("")}</dl>` : ""}
 <p class="note">${o.url ? `NexMove vérifie avec toi que tu remplis les conditions, puis prépare ton CV et ta lettre pour cette annonce. Tu envoies ta candidature à l'organisme. Relevé automatiquement sur <a href="${e(o.url)}" rel="noopener">l'annonce d'origine, publiée par ${e(o.source)}</a> : c'est elle qui fait foi.`
-    : "Annonce déposée par un recruteur et relue par NexMove. Son contact t'est donné par le bot."} Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>
+    : `Annonce ${o.affiche ? "relevée sur l'affiche du recruteur" : "déposée par un recruteur"} et relue par NexMove. Son contact t'est donné par le bot.`} Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>
 ${o.voisins?.length ? `<div class="related"><h2>D'autres offres ouvertes</h2>${o.voisins.map((v) => `<a href="${e(adresse(v.chemin))}"><span>◆</span>${e(v.nom)}</a>`).join("")}</div>` : ""}`,
   });
 }

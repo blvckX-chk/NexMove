@@ -14,7 +14,7 @@ TROIS RÈGLES :
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import arrivees
 import offres_publiques as op
@@ -37,6 +37,10 @@ PRIS_PAR_LE_KIT = {date(2027, 1, 5): ("fb",), date(2027, 1, 9): ("fb", "story"),
 # Où part chaque jour. LinkedIn ne reçoit que ce qui parle de travail : un sondage ou un coup de pouce y tombe à plat.
 OU = {"lundi": ("story", "chaine", "fb", "li"), "mardi": ("story", "chaine", "fb", "li"), "mercredi": ("story", "fb", "li"),
       "jeudi": ("story", "chaine", "fb"), "vendredi": ("story", "fb", "li"), "samedi": ("story", "chaine", "fb")}
+# À quelle heure chaque canal se publie, heure du Bénin : celles du kit de campagne, pour que les deux rappels tombent ensemble. Demande du
+# Propriétaire (30/12/2026) : recevoir chaque texte au moment de le poster, pas tout à l'aube.
+MOMENTS = {7: ("story", "chaine"), 9: ("li",), 18: ("fb",)}
+_RETARD = 2                # heures : après un redémarrage, on envoie encore. Au-delà, un texte arrivé trop tard dérange plus qu'il n'aide.
 SIGNES = {"Conseil": "💡", "Astuce": "✏️", "Petit lexique": "📖", "Attention": "⚠️", "Idée reçue": "🤔", "Question": "💬", "Exercice": "📝",
           "Métier à découvrir": "🛠️", "Coup de pouce": "🤝", "Orientation": "🧭", "Avec NexMove": "📱"}
 
@@ -163,6 +167,27 @@ def _des_offres(nom: str, choix: list, ou: list, ouverture: str = "") -> dict:
                 f"Tu veux de l'aide pour le CV ou la lettre ? Écris à NexMove : {_lien(nom, canal)}" + (f"\n\n{MOTS_CLES}" if canal in ("fb", "li") else ""))
     return {"jour": nom, "sujet": SUJETS[nom], "image": {"titre": image, "lignes": [(op._court(o["titre"], 74), _details(o, True), o["genre"]) for o in choix[:4]]},
             "sondage": False, "textes": [(c, post(c)) for c in ou]}
+
+
+def moment(ici: datetime) -> int | None:
+    """L'heure de publication en cours, None entre deux. `ici` : heure du Bénin."""
+    return next((h for h in MOMENTS if h <= ici.hour < h + _RETARD), None)
+
+
+def du_kit(jour: date, heure: int) -> str:
+    """Ce que le kit publie à cette heure, "" si c'est à nous. Le kit est privé et ce dépôt public : on dit qu'il a le texte, sans le lien."""
+    if jour in JOURS_DU_KIT:
+        return JOURS_DU_KIT[jour]
+    pris = [CANAUX[c] for c in MOMENTS[heure] if c in PRIS_PAR_LE_KIT.get(jour, ())]
+    return " et ".join(pris)
+
+
+def programme_attendu(jour: date, heure: int) -> bool:
+    """Avons-nous un texte à donner à cette heure ? LinkedIn n'a rien le jeudi : ce silence-là n'est pas une panne."""
+    if jour in JOURS_DU_KIT:
+        return heure == min(MOMENTS)                       # un seul rappel : le kit a l'heure de chaque canal
+    nom = NOMS[jour.weekday()]
+    return nom != "dimanche" and any(c in OU[nom] for c in MOMENTS[heure])
 
 
 def semaine(jour: date) -> str:

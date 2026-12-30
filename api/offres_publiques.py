@@ -143,7 +143,7 @@ def reprise_permise(o: dict) -> bool:
 
 def affichable(o: dict) -> bool:
     hote = _site(o.get("url"))
-    return bool(hote) and not _du_site(hote, _RESEAUX)
+    return bool(hote) and not _du_site(hote, _RESEAUX) and hote != _site(SITE)      # les nôtres viennent de `des_recruteurs`, une fois suffit
 
 
 # « Principal Biostatistician - Anywhere in Europe » n'est pas ouvert à tous : le mot doit être seul.
@@ -226,16 +226,21 @@ def _une(o: dict) -> dict:
 _DETAILS = (("contrat", "Contrat"), ("description", "Missions"), ("profil_recherche", "Profil recherché"), ("remuneration", "Rémunération"))
 
 
+# Une affiche annonce aussi une bourse ou une formation. Le début de la case compte, pas un mot au milieu : « formateur en bureautique » est un emploi.
+_NATURES = (("stage", r"\bstage|\bstagiaire|\bapprenti"), ("formation", r"^formation\b"), ("bourse", r"^bourse"), ("benevolat", r"^benevol"))
+
+
 def des_recruteurs(deposees: list) -> list:
     """Les annonces déposées chez nous et validées. Le contact ne sort pas : le bot le donne à qui le demande."""
     out = []
     for o in deposees:
         t = re.sub(r"\s+", " ", str(o.get("titre") or "")).strip()
         pays = (so.pays_dans(str(o.get("lieu") or ""), phrase=False) or [""])[0]
-        typ = "stage" if re.search(r"\bstage|\bstagiaire|\bapprenti", so.plie(f"{o.get('contrat')} {t}")) else "emploi"
+        nature = so.plie(f"{o.get('contrat')} {t}")
+        typ = next((x for x, motif in _NATURES if re.search(motif, nature)), "emploi")
         if t and not _CONTACT.search(f"{t} {o.get('entreprise')}"):
             out.append({**_une({"id": f"r{o['id']}", "titre": t, "organisme": o.get("entreprise"), "type": typ, "pays": pays, "url": "",
-                                "deadline_iso": o["fin"], "created_at": o.get("decided_at")}), "source": "NexMove",
+                                "deadline_iso": o["fin"], "created_at": o.get("decided_at")}), "source": "NexMove", "affiche": o.get("recruiter_channel") == "affiche",
                         "details": [{"nom": nom, "texte": texte} for cle, nom in _DETAILS
                                     if (texte := str(o.get(cle) or "").strip()) and not _CONTACT.search(texte) and so.plie(texte) not in ("non precise", "-", "passer")]})
     return out
@@ -412,7 +417,7 @@ def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -
     lu = {"pays": _CHEMIN_DU_PAYS.get(o["pays"], AILLEURS)} if o["type"] in _POSTES else {
         "rubrique": next(r for r, (t, _) in RUBRIQUES.items() if o["type"] in t)}
     voisins = [lu] + [{**lu, "famille": f} for f in o["familles"][:2]]
-    return {**_a_montrer(o, jour), "url": o["url"], "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
+    return {**_a_montrer(o, jour), "url": o["url"], "affiche": bool(o.get("affiche")), "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
             "voisins": [{"chemin": ecrire_chemin(v), "nom": _titre(v)} for v in voisins]}
 
 

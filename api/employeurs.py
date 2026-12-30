@@ -274,6 +274,27 @@ _TYPES = [      # le plus précis d'abord : « stage rémunéré dans une ONG »
 ]
 
 
+def lignes_utiles(texte: str) -> list:
+    """Les lignes qui disent quelque chose, sans liens, mots-dièse ni décorations."""
+    lignes = []
+    for brute in _RE_URL.sub(" ", str(texte or "")).splitlines():
+        ligne = re.sub(r"(?:^|\s)#\w+", " ", brute)
+        ligne = re.sub(r"[*_`~]|[^\w\s.,;:!?'’\"«»()/&+@%€$°-]", " ", ligne)
+        ligne = re.sub(r"\s+", " ", ligne).strip(" -.,;:!")
+        if len(re.sub(r"\W", "", ligne)) >= 6:
+            lignes.append(ligne)
+    return lignes
+
+
+# La première ligne d'un post est souvent un cri (« On recrute ! ») : on prend la suivante.
+_CRI = re.compile(r"^(?:nous recrutons|on recrute|we are hiring|we'?re hiring|now hiring|hiring|urgent|"
+                  r"offre d.emploi|opportunit[ée]s?|recrutement|avis de recrutement|job alert)\W*$", re.I)
+
+
+def titre_dun_post(lignes: list) -> str:
+    return next((x for x in lignes if not _CRI.match(x)), lignes[0])[:160]
+
+
 def lire_annonce_collee(texte: str) -> dict:
     """Le texte d'un post copié (LinkedIn, WhatsApp, Facebook) -> une offre, ou {"manque": …}.
 
@@ -283,21 +304,12 @@ def lire_annonce_collee(texte: str) -> dict:
     texte = str(texte or "").strip()
     liens = [nettoie_lien(u) for u in _RE_URL.findall(texte)]
     lien = next((u for u in liens if not est_social(u)), liens[0] if liens else "")
-    lignes = []
-    for brute in _RE_URL.sub(" ", texte).splitlines():
-        ligne = re.sub(r"(?:^|\s)#\w+", " ", brute)
-        ligne = re.sub(r"[*_`~]|[^\w\s.,;:!?'’\"«»()/&+@%€$°-]", " ", ligne)
-        ligne = re.sub(r"\s+", " ", ligne).strip(" -.,;:!")
-        if len(re.sub(r"\W", "", ligne)) >= 6:
-            lignes.append(ligne)
+    lignes = lignes_utiles(texte)
     if not lignes:
         return {"manque": "texte", "url": lien}
     if not lien:
         return {"manque": "lien", "titre": lignes[0][:160]}
-    # La première ligne d'un post est souvent un cri (« On recrute ! ») : on prend la suivante.
-    cri = re.compile(r"^(?:nous recrutons|on recrute|we are hiring|we'?re hiring|now hiring|hiring|urgent|"
-                     r"offre d.emploi|opportunit[ée]s?|recrutement|avis de recrutement|job alert)\W*$", re.I)
-    titre = next((x for x in lignes if not cri.match(x)), lignes[0])[:160]
+    titre = titre_dun_post(lignes)
     plein = " ".join(lignes)
     typ = next((t for t, motif in _TYPES if re.search(motif, titre, re.I)), "") or \
         next((t for t, motif in _TYPES if re.search(motif, plein[:400], re.I)), "emploi")

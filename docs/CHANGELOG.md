@@ -2,6 +2,31 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.18 — Une affiche transférée devient une annonce, et chaque post arrive à son heure
+
+Demandé par le Propriétaire le 30/12/2026 : « commence le chantier des affiches », puis « il m'envoie ça sur le compte admin aussi, et à chaque moment de post ? ».
+
+**Les affiches.** Beaucoup d'offres du Bénin ne sont sur aucun site : elles circulent en photo dans les groupes.
+
+- **L'administrateur transfère l'affiche** (photo, PDF, Word, ou texte avec `/offre`). Il reçoit une carte par poste, avec trois boutons : Publier, Corriger, Jeter. Rien ne part tout seul.
+- **Publier** la met sur le site, dans les offres que chacun reçoit selon son métier et son pays, et donne le texte à coller dans la chaîne ou un groupe. `/refuser <n>` la retire partout.
+- **Corriger** se dit en une ligne : `lieu : Parakou`, `date : 15 janvier 2027`.
+- **Rien d'inventé** (`api/affiches.py`). Le contact ne passe pas par le modèle d'IA : il se lit dans le texte, au caractère près. Une photo est lue deux fois, et un numéro que les
+  deux lectures ne donnent pas pareil est signalé. Le reste doit se retrouver dans le texte, les nombres et les dates tous, sinon la case reste vide et la carte le dit.
+- **Pas de publication** sans contact ou après la date limite. Une affiche déjà reçue, ou déjà sur le site, est signalée, comme les signes d'arnaque.
+- **Le recruteur envoie la sienne** pendant `/publier` au lieu de répondre à neuf questions. Le bot ne demande que ce qui manque, et il confirme.
+- **Limite** : essayé sur des affiches fabriquées pour l'essai et avec un modèle simulé, pas encore sur de vraies photos de groupes avec le modèle du serveur.
+
+**Les publications.** Le programme arrivait en entier vers 6 h 30.
+
+- **Chaque texte arrive au moment de le poster**, avec son image, sur le compte administrateur Telegram : 7 h statut et chaîne, 9 h LinkedIn, 18 h Facebook (heure du Bénin). Les jours
+  où le kit de campagne a son texte, un rappel le dit. `/social` donne toujours tout, tout de suite.
+
+**Corrigé au passage.**
+
+- **Une adresse avec un tiret bas perdait ce tiret** quand le bot donnait le contact d'un recruteur : `rh_cotonou@…` devenait `rhcotonou@…`, et la candidature n'arrivait pas.
+- **Une annonce validée** paraît tout de suite sur le site. Elle attendait jusqu'à un quart d'heure, et l'autre worker disait à qui cliquait qu'elle n'était « plus en ligne ».
+
 ## v4.99.17 — La page des offres ne fait plus attendre
 
 Le 30/12/2026, `/offres` a répondu « Les offres reviennent bientôt » (503) pendant que l'API allait bien. La liste est passée de 1 800 à 8 119 offres, et le premier visiteur

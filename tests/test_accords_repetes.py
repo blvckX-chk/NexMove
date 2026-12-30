@@ -196,6 +196,7 @@ _NOMMENT_UN_CANAL = {
     "relances": "part après trois jours de silence : Meta refuse sans modèle payant", "rappel_testeurs": "part après quatre jours de silence : même raison",
     "_is_admin": "sans la clé de Meta, un message WhatsApp n'est pas signé : pas d'administrateur", "_refus_admin": "explique ce refus",
     # Ce qu'un canal sait et pas un autre.
+    "_a_copier": "Telegram copie un bloc d'un appui, WhatsApp transfère le message",
     "_offer_link": "WhatsApp ne sait pas mettre un lien sous un mot", "_fiche_personne": "dit quel compte est gardé",
     "_son_prenom": "ailleurs que sur Telegram, le compte est un numéro que Telegram ne doit pas recevoir", "_ai_accord_oubli": "sur WhatsApp, le numéro est le compte", "_outil_document": "WhatsApp et Messenger montrent mieux des photos que plusieurs fichiers",
 }
