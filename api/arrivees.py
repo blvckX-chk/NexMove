@@ -32,6 +32,7 @@ PHRASES = {
     "src_tous_webavis": "J'ai lu les avis sur le site.",
     "src_tous_webccmwa": "J'ai lu « Comment ça marche » sur le site.",
     "src_tous_weboffres": "J'ai vu les offres sur le site.",
+    "src_offres": "J'ai regardé la page des offres.",
     "src_tous_weborientation": "Je cherche ma voie, je viens de la page orientation.",
     "src_tous_webguides": "J'ai lu les guides sur le site.",
     "src_tous_webguidefrance": "J'ai lu le guide sur les études en France.",
@@ -51,12 +52,18 @@ CANAUX = {
     "li": "J'ai vu la publication {quand} sur LinkedIn.",
     "tk": "J'ai vu la vidéo {quand} sur TikTok.",
     "tg": "J'ai vu la publication {quand} sur Telegram.",
+    "ig": "J'ai vu la publication {quand} sur Instagram.",
+    "yt": "J'ai vu la vidéo {quand} sur YouTube.",
+    "x": "J'ai vu la publication {quand} sur X.",
     "grp": "J'ai vu le message {quand} dans un groupe WhatsApp.",
     "chaine": "J'ai vu le message {quand} sur la chaîne WhatsApp.",
     "wa": "J'ai vu le statut WhatsApp {quand}.",
 }
-STATUT = {"story": "wa"}                                                         # `/social` et le kit nomment le statut autrement ; la phrase est la même
+STATUT = {"story": "wa", "tt": "tk"}                                             # un même canal nommé autrement par `/social`, le kit ou d'anciens liens
+NOMS = {"fb": "Facebook", "li": "LinkedIn", "tk": "TikTok", "tg": "Telegram", "ig": "Instagram", "yt": "YouTube", "x": "X", "grp": "Groupes WhatsApp",
+        "chaine": "Chaîne WhatsApp", "wa": "Statut WhatsApp"}
 OFFRE = f"Cette offre m'intéresse : {SITE}/o/"
+AMI = "Un ami m'a parlé de NexMove. Code parrain : "                             # suivi du code : ici il se montre, la personne sait de qui il vient
 _TEST = "J'ai fait le test d'orientation : {noms}. Et maintenant ?"               # écrite par web/orientation.html, qui connaît le résultat
 
 
@@ -66,6 +73,8 @@ def _place(gabarit: str, quand: str) -> str:
 
 def phrase(code: str) -> str:
     """Le message que WhatsApp propose pour ce code. Le même calcul est fait par le site (vigie/arrivees.mjs)."""
+    if m := re.fullmatch(r"P[A-Z0-9]{6,8}", str(code or "")):
+        return AMI + m[0]
     code = str(code or "").lower()
     if code in PHRASES:
         return PHRASES[code]
@@ -92,9 +101,19 @@ _QUAND = rf"(?: du (?P<j>\d{{1,2}}|1er) (?P<m>{'|'.join(MOIS)})| de (?P<jour>{'|
 _EXACTES = [(re.compile(_motif(p), re.I), c) for c, p in sorted(PHRASES.items(), key=lambda x: -len(x[1]))]
 _POSTS = [(re.compile(_motif(g.replace(" {quand}", "#")).replace(re.escape("#"), _QUAND), re.I), c) for c, g in CANAUX.items()]
 _OFFRE = re.compile(r"(?:cette offre m['’]intéresse\s*:?\s*)?https?://" + re.escape(SITE.split("//")[1]) + r"/o/([a-z0-9]{2,16})/?(?!\w)", re.I)
+_AMI = re.compile(r"(?:un ami m['’]a parlé de nexmove\.?\s*)?(?i:code parrain)\s*:?\s*(P[A-Z0-9]{6,8})\b\.?", re.I)
 _RESULTAT = re.compile(r"j['’]ai fait le test d['’]orientation\s*:\s*([^.\n]{3,80})\.?(?:\s*et maintenant\s*\?)?", re.I)
 # Les conversations ouvertes avant la v4.99.16 portent encore l'ancienne forme, et un vieux lien peut circuler longtemps.
 _ANCIENNE = re.compile(r"\(\s*r[ée]f\.?\s*:?\s*((?:src|ori)_[A-Za-z0-9_-]{1,64})\s*\)", re.I)
+
+
+def nom(code: str) -> str:
+    """« Facebook, 12 janvier » : une publication, dite à celui qui l'a faite. "" si ce code n'est pas celui d'une publication."""
+    m = re.fullmatch(r"src_([a-z]+)_([a-z]+)(?:_(\d\d)(\d\d))?", str(code or ""))
+    canal = m and STATUT.get(m[2], m[2])
+    if not m or canal not in NOMS or code in PHRASES or not (m[3] or m[1] in SEMAINE or m[1] == "reserve"):
+        return ""
+    return NOMS[canal] + (f", {int(m[3])} {MOIS[int(m[4]) - 1]}" if m[3] and 1 <= int(m[4]) <= 12 else f", {m[1]}" if m[1] in SEMAINE else "")
 
 
 def lire(texte: str, dominantes: dict) -> tuple:
@@ -105,6 +124,8 @@ def lire(texte: str, dominantes: dict) -> tuple:
         debut = m.start("dit") if "dit" in m.re.groupindex else m.start()
         return code, " ".join((t[:debut] + " " + t[m.end():]).split())
     if m := _ANCIENNE.search(t):
+        return rendre(m[1], m)
+    if m := _AMI.search(t):
         return rendre(m[1], m)
     if len(t) > 600 or t.startswith("/"):                  # une annonce collée peut citer Facebook ou le site : ce n'est pas une arrivée
         return "", t

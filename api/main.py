@@ -7463,6 +7463,16 @@ def _noter_source(session: dict, code: str) -> None:
         session["source"] = re.sub(r"[^A-Za-z0-9_-]", "", code)[:64]
 
 
+def _noter_parrain(session: dict, code: str) -> bool:
+    try:
+        if ref := referral_store.user_by_code(code):
+            referral_store.attribute(str(session.get("user_id")), str(ref))
+            return True
+    except Exception as e:
+        logger.warning(f"referral attribute: {e}")
+    return False
+
+
 def _session_entamee(session: dict) -> bool:
     """Quelqu'un a déjà parlé au bot, ou lui a confié quelque chose."""
     return bool(any(m.get("role") == "user" for m in (session.get("historique") or []))
@@ -7561,16 +7571,7 @@ async def _cmd_start(session: dict, t: str, low: str, now: str) -> Optional[tupl
                       "ou tape /aide pour voir ce que je sais faire."))
             _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
             return msg, session
-    parraine = False
-    if arg and not arg.lower().startswith("src_"):
-        arg = arg.replace("ref_", "").replace("ref-", "")
-        try:
-            ref = referral_store.user_by_code(arg)
-            if ref:
-                parraine = True
-                referral_store.attribute(str(session.get("user_id")), str(ref))
-        except Exception as e:
-            logger.warning(f"referral attribute: {e}")
+    parraine = bool(arg) and not arg.lower().startswith("src_") and _noter_parrain(session, arg.replace("ref_", "").replace("ref-", ""))
     # L'accueil dépend de ce qu'on sait déjà sans rien demander. Texte et raisons (ni catalogue,
     # ni CV exigé, ni boutons : choix du Propriétaire) : accueil.bienvenue.
     msg = _accueil_bienvenue(session, arg if arg.lower().startswith("src_") else "", parraine)
@@ -9709,10 +9710,9 @@ async def _cmd_parrainage(session: dict, t: str, low: str, now: str) -> Optional
     code = referral_store.code_for(session.get("user_id"))
     n = referral_store.count_completed(session.get("user_id"))
     reste = REFERRAL_GOAL - (n % REFERRAL_GOAL) if (n % REFERRAL_GOAL) else REFERRAL_GOAL
-    lien = f"https://t.me/{BOT_USERNAME}?start={code}" if BOT_USERNAME else ""
     msg = ("🎁 *Parraine, gagne du Premium !*\n"
            f"Invite *{REFERRAL_GOAL}* amis qui créent leur profil → *{REFERRAL_REWARD_DAYS} jours Premium* offerts (à chaque palier).\n\n"
-           + (f"🔗 Ton lien à partager : {lien}\n" if lien else f"Ton code : *{code}* · ton ami tape */start {code}* au 1er message.\n")
+           + f"🔗 *Tes liens à partager*\nWhatsApp : {arrivees.SITE}/wa/{code}\nTelegram : {arrivees.SITE}/tg/{code}\n"
            + f"\n✅ Filleuls validés : *{n}* · plus que *{reste}* pour la prochaine récompense.")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -10268,7 +10268,7 @@ async def _cmd_stats_sources(session: dict, t: str, low: str, now: str) -> Optio
             tx = f"{round(100*r['onboarded']/r['total'])}%" if r["total"] else "0%"
             lignes.append(f"• `{r['source']}` · {r['total']} users · {r['onboarded']} onbo. ({tx}) · {r['paid']} payants")
         msg = ("📊 *Attribution par source* (liens `?start=src_...`)\n" + "\n".join(lignes) +
-               "\n\n_Convention : `src_<persona>_<canal>` (ex. src_etu_tt, src_dip_wa)._")
+               "\n\n_`direct` : venu sans passer par un de nos liens. Les publications en clair : `/social bilan`._")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -11204,7 +11204,11 @@ async def _repondre(session: dict, text: str) -> tuple[str, dict]:
         if _SALUT_SEUL.fullmatch(_reste) or _venue.lower().startswith("ori_"):
             t = f"/start {_venue}"
         else:
-            _noter_source(session, _venue)
+            if _venue.startswith("P"):
+                if not _session_entamee(session):                          # comme pour /start : qui était déjà là n'est le filleul de personne
+                    _noter_parrain(session, _venue)
+            else:
+                _noter_source(session, _venue)
             t = t if offres_publiques.reference(_venue) else _reste        # sa question porte sur l'offre : le lien reste avec elle
     now = datetime.now(timezone.utc).isoformat()
     if _derniere_reponse(session) in (temoignages.FIL, temoignages.LEQUEL) and (choix := temoignages.choix_ecrit(t)):

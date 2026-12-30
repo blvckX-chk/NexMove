@@ -98,6 +98,8 @@ def test_un_site_qui_refuse_la_reprise_est_cite_et_rien_de_plus():
 
 def test_le_bilan_ne_compte_que_nos_publications():
     stats = [{"source": s, "total": n, "onboarded": 1, "paid": 0} for s, n in (("(direct)", 90), ("src_lundi_fb", 4), ("src_mardi_story", 7), ("src_autre", 50))]
+    du_kit = [{"source": "src_jan_fb_1201", "total": 9, "onboarded": 2}, {"source": "src_tous_webherowa", "total": 50, "onboarded": 1}]
+    assert reseaux.bilan(du_kit) == [("Facebook, 12 janvier", 9, 2)], "le kit publie aussi, et un bouton du site n'est pas une publication"
     assert reseaux.bilan(stats) == [("Statut WhatsApp, mardi", 7, 1), ("Facebook, lundi", 4, 1)]
 
 

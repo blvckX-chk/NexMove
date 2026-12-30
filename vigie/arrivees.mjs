@@ -5,8 +5,10 @@
 const D = {
   "bonjour": "Bonjour NexMove 👋 ",
   "offre": "Cette offre m'intéresse : https://nexmove.blvckunlimited.space/o/",
+  "ami": "Un ami m'a parlé de NexMove. Code parrain : ",
   "statut": {
-    "story": "wa"
+    "story": "wa",
+    "tt": "tk"
   },
   "mois": [
     "janvier",
@@ -36,6 +38,9 @@ const D = {
     "li": "J'ai vu la publication {quand} sur LinkedIn.",
     "tk": "J'ai vu la vidéo {quand} sur TikTok.",
     "tg": "J'ai vu la publication {quand} sur Telegram.",
+    "ig": "J'ai vu la publication {quand} sur Instagram.",
+    "yt": "J'ai vu la vidéo {quand} sur YouTube.",
+    "x": "J'ai vu la publication {quand} sur X.",
     "grp": "J'ai vu le message {quand} dans un groupe WhatsApp.",
     "chaine": "J'ai vu le message {quand} sur la chaîne WhatsApp.",
     "wa": "J'ai vu le statut WhatsApp {quand}."
@@ -51,6 +56,7 @@ const D = {
     "src_tous_webavis": "J'ai lu les avis sur le site.",
     "src_tous_webccmwa": "J'ai lu « Comment ça marche » sur le site.",
     "src_tous_weboffres": "J'ai vu les offres sur le site.",
+    "src_offres": "J'ai regardé la page des offres.",
     "src_tous_weborientation": "Je cherche ma voie, je viens de la page orientation.",
     "src_tous_webguides": "J'ai lu les guides sur le site.",
     "src_tous_webguidefrance": "J'ai lu le guide sur les études en France.",
@@ -68,6 +74,7 @@ const D = {
 
 /** La phrase d'un code. Un code inconnu n'est jamais recopié dans le message : il donne la phrase passe-partout. */
 export function phrase(brut) {
+  if (/^P[A-Z0-9]{6,8}$/.test(brut ?? "")) return D.ami + brut;
   const code = String(brut ?? "").toLowerCase();
   if (Object.hasOwn(D.phrases, code)) return D.phrases[code];
   const offre = /^src_offre_([a-z0-9]{2,16})$/.exec(code);

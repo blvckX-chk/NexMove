@@ -129,9 +129,9 @@ def _sur_le_site(codes):
     return json.loads(r.stdout)
 
 
-POSTS = [f"src_{m}_{c}_{j:02d}{i:02d}" for i, m in enumerate(arrivees._ABREGES, 1) for c in ("fb", "li", "wa", "grp", "tg", "tk") for j in (1, 9, 31)]
+POSTS = [f"src_{m}_{c}_{j:02d}{i:02d}" for i, m in enumerate(arrivees._ABREGES, 1) for c in arrivees.CANAUX for j in (1, 9, 31)]
 SOCIAL = [f"src_{j}_{c}" for j in arrivees.SEMAINE for c in ("story", "chaine", "fb", "li")]
-TOUS = [*arrivees.PHRASES, *POSTS, *SOCIAL, *(f"src_reserve_{c}" for c in arrivees.CANAUX), "src_offre_a3ce967c7d52", "src_offre_r12"]
+TOUS = [*arrivees.PHRASES, *POSTS, *SOCIAL, *(f"src_reserve_{c}" for c in arrivees.CANAUX), "src_offre_a3ce967c7d52", "src_offre_r12", "PAB2CD3", "PAB2CD3EF"]
 
 
 def test_le_site_ecrit_ce_que_le_bot_lit_et_aucun_code_ne_se_perd():
@@ -153,7 +153,11 @@ def test_personne_ne_voit_plus_un_code_dans_son_propre_message():
 def test_chaque_bouton_du_site_a_sa_phrase():
     """Un code sans phrase tomberait dans « On m'a partagé le lien » : le bouton ne serait plus compté."""
     pages = "".join(p.read_text(encoding="utf-8") for p in [*_pages(), *(RACINE / "vigie").glob("*.mjs"), *(RACINE / "brand").rglob("*.html"), RACINE / "api/offres_publiques.py"])
-    codes = set(re.findall(r"/wa/(src_[a-z0-9_]+)", pages)) - {"src_offre_"}
+    # Dans vigie/, le code passe par une variable : tout code écrit là compte. « src_offres » avait échappé à la première écriture de ce test.
+    codes = set(re.findall(r"/wa/(src_[a-z0-9_]+)", pages)) | {c for p in (RACINE / "vigie").glob("*.mjs") if p.name != "arrivees.mjs"
+                                                             for c in re.findall(r"\bsrc_[a-z0-9_]+", p.read_text(encoding="utf-8"))}
+    codes -= {"src_offre_", "src_tous_webpied"}                 # le début d'un code, et un bouton Telegram
+    assert "src_offres" in codes
     assert len(codes) > 15 and not {c for c in codes if arrivees.phrase(c) == arrivees.PHRASES["src_lien_wa"]}
     r = subprocess.run([sys.executable, str(RACINE / "scripts/gen-arrivees.py"), "--verifier"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -164,6 +168,23 @@ def test_chaque_bouton_du_site_a_sa_phrase():
                                    "J'ai fait le test d'orientation : je suis perdu", "https://nexmove.blvckunlimited.space/o/a3ce967c7d52 c'est fiable ?"])
 def test_une_vraie_question_nest_pas_prise_pour_une_arrivee(texte):
     assert arrivees.lire(texte, DOMINANTES) == ("", texte)
+
+
+def _parrain(uid):
+    """Le code d'un parrain, et ses deux liens tels que le bot les donne."""
+    msg, _ = _run(main.process_text_message({**_neuf(uid), "onboarding_complete": True}, "/parrainage"))
+    code = re.search(r"/wa/(P[A-Z0-9]+)", msg)[1]
+    assert f"/tg/{code}" in msg, "chaque canal a son lien"
+    return code
+
+
+def test_un_ami_invite_sur_whatsapp_est_reconnu():
+    """Jusqu'au 30/12/2026, `/parrainage` ne donnait qu'un lien Telegram, même à quelqu'un qui écrit sur WhatsApp."""
+    code = _parrain("u-parrain-wa")
+    msg, s = _run(main.process_text_message(_neuf("u-filleul-1"), _sur_le_site([code])[0]))
+    assert main.referral_store.mark_completed("u-filleul-1") == "u-parrain-wa" and not s.get("source") and "NexMove" in msg
+    _run(main.process_text_message(_neuf("u-filleul-2"), _texte_prerempli(code) + " Je cherche un stage en comptabilité"))
+    assert main.referral_store.mark_completed("u-filleul-2") == "u-parrain-wa", "une question ajoutée ne fait pas perdre le parrain"
 
 
 def test_les_anciens_messages_marchent_encore():

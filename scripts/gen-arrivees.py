@@ -20,6 +20,7 @@ const D = %s;
 
 /** La phrase d'un code. Un code inconnu n'est jamais recopié dans le message : il donne la phrase passe-partout. */
 export function phrase(brut) {
+  if (/^P[A-Z0-9]{6,8}$/.test(brut ?? "")) return D.ami + brut;
   const code = String(brut ?? "").toLowerCase();
   if (Object.hasOwn(D.phrases, code)) return D.phrases[code];
   const offre = /^src_offre_([a-z0-9]{2,16})$/.exec(code);
@@ -43,7 +44,7 @@ export function versWhatsapp(adresse) {
 
 
 def construire() -> str:
-    return CORPS % json.dumps({"bonjour": a.BONJOUR, "offre": a.OFFRE, "statut": a.STATUT, "mois": a.MOIS, "jours": a.SEMAINE,
+    return CORPS % json.dumps({"bonjour": a.BONJOUR, "offre": a.OFFRE, "ami": a.AMI, "statut": a.STATUT, "mois": a.MOIS, "jours": a.SEMAINE,
                                "canaux": a.CANAUX, "phrases": a.PHRASES}, ensure_ascii=False, indent=2)
 
 

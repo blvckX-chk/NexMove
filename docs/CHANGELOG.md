@@ -20,6 +20,10 @@ Le Propriétaire, le 30/12/2026, capture à l'appui : « les gens trouvent ça b
 - **Le suivi ne perd rien.** Chaque phrase correspond à un seul code, dans les deux sens. `/srcstats` et `/social bilan` comptent comme avant, sans rien cacher dans le message.
 - **Une seule source** : `api/arrivees.py`. Le site en tire `vigie/arrivees.mjs` (`scripts/gen-arrivees.py`), et un test compare les deux sur tous les codes. Les liens déjà publiés
   gardent leur adresse. Les anciens messages sont encore compris.
+- **Toutes les entrées** : boutons du site, page des offres, posts du kit, posts de `/social`, chaîne, affiche imprimée, test d'orientation, et trois réseaux pas encore ouverts
+  (Instagram, YouTube, X).
+- **Parrainage** : `/parrainage` ne donnait qu'un lien Telegram, même sur WhatsApp. Il donne les deux, et l'ami arrive avec « Un ami m'a parlé de NexMove. Code parrain : … ».
+- **`/social bilan`** compte aussi les publications du kit, avec leur date.
 - **Un code inconnu** donne « On m'a partagé le lien. » : il n'est plus recopié dans le message.
 - **Le bouton du bas de la page recruteurs** recevait l'accueil d'un candidat. Il reçoit celui d'un recruteur.
 - **À savoir** : le site change dès la fusion, le bot au déploiement. Entre les deux, le bot répond mais ne note pas d'où vient la personne : déployer juste après.

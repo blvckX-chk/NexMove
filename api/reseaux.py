@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 
+import arrivees
 import offres_publiques as op
 import rubriques
 import sources_officielles as so
@@ -180,6 +181,7 @@ def semaine(jour: date) -> str:
 
 
 def bilan(stats: list) -> list:
-    """[(nom lisible, arrivées, profils complets)] pour nos seuls liens, les plus utiles d'abord. `stats` vient de `sources_stats`."""
-    noms = {code(j, c): f"{CANAUX[c]}, {j}" for j in SUJETS for c in CANAUX} | {"src_chaine_wa": "Chaîne WhatsApp, offres du matin"}
-    return sorted(((noms[s["source"]], s["total"], s["onboarded"]) for s in stats if s["source"] in noms), key=lambda x: (-x[1], x[0]))
+    """[(nom lisible, arrivées, profils complets)] pour nos seules publications, celles d'ici et celles du kit, les plus utiles d'abord.
+    `stats` vient de `sources_stats`."""
+    lues = [("Chaîne WhatsApp, offres du matin" if s["source"] == "src_chaine_wa" else arrivees.nom(s["source"]), s["total"], s["onboarded"]) for s in stats]
+    return sorted((x for x in lues if x[0]), key=lambda x: (-x[1], x[0]))
