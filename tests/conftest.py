@@ -63,7 +63,7 @@ def _pas_d_attente_entre_deux_recherches(monkeypatch, request):
 # Ces fichiers parlent de dates réelles : la fin du lancement, des bourses qui ferment. Sans jour fixe, ils
 # tombaient tous le lendemain du 1er mars, et la CI refusait toute correction ce jour-là (essayé le 27/12/2026, en
 # avançant l'horloge).
-_JOUR_FIXE = {"test_lancement.py", "test_bannieres.py", "test_voeux.py"}
+_JOUR_FIXE = {"test_lancement.py", "test_bannieres.py", "test_voeux.py", "test_conditions.py"}
 
 
 @pytest.fixture(autouse=True)
