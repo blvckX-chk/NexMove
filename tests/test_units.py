@@ -1638,7 +1638,7 @@ def test_digest_filtre_offres_perimees(monkeypatch):
     monkeypatch.setattr(main.opp_store, "pending", lambda uid, ms=60: rows)
     monkeypatch.setattr(main.opp_store, "user_stats", lambda uid, days=7: {"recent": 0, "total": 2})
     monkeypatch.setattr(main.opp_store, "mark_notified", lambda ids: purged.update(ids=list(ids)))
-    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [])
+    monkeypatch.setattr(main.opp_store, "a_rappeler", lambda: [])
     monkeypatch.setattr(main, "deliver_text", fake_deliver)
     _run(main.notify(_auth=True))
     assert "Offre VALIDE" in sent.get("msg", "")
@@ -1653,7 +1653,7 @@ def test_digest_tout_perime_pas_d_envoi(monkeypatch):
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [sess])
     monkeypatch.setattr(main.opp_store, "pending", lambda uid, ms=60: rows)
     monkeypatch.setattr(main.opp_store, "mark_notified", lambda ids: None)
-    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [])
+    monkeypatch.setattr(main.opp_store, "a_rappeler", lambda: [])
     monkeypatch.setattr(main, "deliver_text", fake_deliver)
     _run(main.notify(_auth=True))
     assert sent["n"] == 0   # tout périmé -> pas de digest vide/trompeur

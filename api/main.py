@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.19"
+VERSION = "4.99.20"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -462,6 +462,7 @@ import fiches                 # ce qu'une annonce exige, lu à la collecte (modu
 import garde                  # textes piégés et réponses d'IA relues
 import reseaux                # quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn (module pur)
 import story                  # l'image du jour pour le statut WhatsApp (module pur)
+import suivi                  # garder une offre, et prévenir avant sa date limite (module pur)
 import offres_publiques       # la page /offres du site et le message du matin pour la chaîne WhatsApp (module pur)
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import pannes                 # un service extérieur refuse l'accès : prévenir
@@ -561,10 +562,15 @@ def _canal(s: dict) -> str:
 _FENETRE_META_S = 23 * 3600     # Meta refuse un message libre plus de 24 h après le dernier reçu
 
 
+def _toujours_joignable(s: dict) -> bool:
+    """Telegram laisse écrire quand on veut. Meta, vingt-quatre heures après le dernier message reçu."""
+    return _canal(s) == "telegram"
+
+
 def _fenetre_ouverte(s: dict) -> bool:
-    """Peut-on lui écrire de nous-mêmes maintenant ? Telegram, toujours. Meta refuse un message libre
+    """Peut-on lui écrire de nous-mêmes maintenant ? Meta refuse un message libre
     plus de 24 h après le dernier reçu : au-delà, il faut un modèle approuvé, et payant."""
-    if _canal(s) == "telegram":
+    if _toujours_joignable(s):
         return True
     if _canal(s) == "whatsapp" and pannes.en_panne(WA_PAIEMENT):
         return False                    # Meta accepte l'envoi, puis ne le remet pas
@@ -5624,6 +5630,63 @@ async def _ai_recruteur(session: dict, t: str, low: str, now: str, valeur):
     _push(session, "user", t)
     return await _recruit_start(session, t)
 
+def _mettre_en_vue(session: dict, titre: str, fin: str = "", url: str = "") -> None:
+    """L'offre dont on parle : « suivre » et « rappelle-moi » la rangent avec sa date et son lien."""
+    session["offre_en_vue"] = {"titre": titre, "fin": str(fin or "")[:10], "url": url}
+
+
+def _garder_loffre(session: dict) -> str:
+    """Range l'offre dont on parle dans le suivi. Le rappel part de la date rangée ici, et de nulle part ailleurs."""
+    o = session.get("offre_en_vue") or {"titre": session.get("last_link_cible") or "", "fin": "", "url": ""}
+    jour = datetime.now(timezone.utc).date()
+    opp_store.add_candidature(session.get("user_id"), o["titre"], _date_fr_courte(o["fin"]), o["fin"], o["url"])
+    _focus_touch(session, o["titre"], "suivi")
+    lien = suivi.agenda(o["titre"], o["fin"], o["url"], jour)
+    return suivi.gardee(o["titre"], o["fin"], jour, joignable=_toujours_joignable(session), coupe=not _accepte_messages(session), lien=_short(lien) if lien else "")
+
+
+async def _ai_rappel_offre(session: dict, t: str, low: str, now: str, valeur):
+    msg = _garder_loffre(session)
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
+async def _ai_offres_locales(session: dict, t: str, low: str, now: str, valeur):
+    """« un travail sans diplôme », « des offres à Parakou » : les pages du site, dans la conversation."""
+    offres = await _offres_publiques()
+    if "rubrique" not in valeur and not any(valeur["ville"] in o["villes"] for o in offres):
+        return None                          # rien dans cette ville : la recherche ordinaire regarde aussi sur le web
+    inscrit, profil, canal = bool(session.get("onboarding_complete")), session.get("profil") or {}, session.get("channel", "telegram")
+    # Avant l'inscription, ce qui est dit se retient, comme partout dans l'accueil. Après, le profil ne change pas sans un « oui ».
+    dits = accueil.lire(t).get("pays") if inscrit else (_accueil_retenir(session, t).get("pays") or _accueil(session)["dits"].get("pays"))
+    chez = (dits or [_residence(profil, str(session.get("user_id") or ""), canal)])[0] or offres_publiques.CHEZ
+    lu = {"pays": offres_publiques.chemin_du_pays(chez), **valeur}
+    jour, metier = datetime.now(timezone.utc).date(), (profil.get("preferences") or {}).get("mots_cles", "")
+    p, ailleurs = offres_publiques.pour_le_bot(offres, lu, jour, chez, metier), ""
+    if not p["offres"] and lu.get("ville"):
+        ailleurs = f"📭 Rien d'ouvert à {offres_publiques.VILLES[lu['ville']][1]} en ce moment. J'ai élargi au pays.\n\n"
+        p = offres_publiques.pour_le_bot(offres, {**lu, "ville": ""}, jour, chez, metier)
+    if p["offres"]:
+        lignes = []
+        for n, o in enumerate(p["offres"], 1):
+            sous = " · ".join(x for x in ("" if o["direct"] else _md_clean(o["organisme"]), o["lieu"], f"jusqu'au {o['fin_dite']}" if o["fin_dite"] else "") if x)
+            lien = _offer_link(_short(o["url"]) if o["direct"] else o["url"], canal, f"Lire sur {o['source']}" if o["direct"] else "Voir l'offre")
+            lignes.append("\n".join(x for x in (f"{n}. *{_md_clean(o['titre'])}*", sous, lien) if x))
+        s = "s" if p["total"] > 1 else ""
+        msg = "\n\n".join(x for x in (f"{ailleurs}🔎 *{p['titre']}* : {p['total']} offre{s} ouverte{s}.", *lignes, p["note"] and f"_{p['note']}_",
+                                      p["total"] > len(lignes) and f"Toutes les voir : {p['adresse']}",
+                                      "L'une d'elles t'intéresse ? Donne-moi son *numéro*." if inscrit else
+                                      "Donne-moi le *numéro* de celle qui t'intéresse, ou dis-moi ce que tu sais faire : je chercherai plus juste.") if x)
+        _attach_feedback(session, [{**o, "organisation": "" if o["direct"] else o["organisme"], "deadline_iso": o["fin"]} for o in p["offres"]])
+    else:
+        msg = f"📭 *{p['titre']}* : je n'ai rien d'ouvert en ce moment.\n\nDis-moi ce que tu sais faire (vendre, conduire, coudre, cuisiner…), et je cherche plus large."
+    if not inscrit:
+        msg, a = "\n\n".join(x for x in (_accueil_presente(session), msg) if x), _accueil(session)
+        a["attend"], a["poses"] = "domaine", [*a["poses"], "domaine"]
+    _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
+    return msg, session
+
+
 async def _ai_suite_lien(session: dict, t: str, low: str, now: str, valeur):
     return await process_text_message(session, "/" + valeur + " " + session.get("last_link_cible"))
 
@@ -5661,6 +5724,8 @@ _AIGUILLAGES = {
     "code_premium": _ai_code_premium,
     "recruteur": _ai_recruteur,
     "suite_lien": _ai_suite_lien,
+    "rappel_offre": _ai_rappel_offre,
+    "offres_locales": _ai_offres_locales,
 }
 
 def _sonde_routage(session: dict, t: str, low: str):
@@ -5690,6 +5755,9 @@ def _sonde_routage(session: dict, t: str, low: str):
         "offre": _offre,
         "lien": _lien,
         "forme": lambda: forme.seulement(t),
+        "rappel_offre": lambda: suivi.demande(t),
+        # Un métier nommé, « comptable à Cotonou », mérite la vraie recherche ; un recruteur, son formulaire.
+        "offres_locales": lambda: ((lu := offres_publiques.demande_locale(t)) and not accueil.lire(t, "", _METIERS_ET_DOMAINES).get("domaine") and not _recruteur_indice(t) and lu) or None,
         "accord_actualites": lambda: _accord_actualites(session, t),
         "vie_privee": lambda: accords.demande(t),
         "verification": lambda: conditions.demande(t) or conditions.annonce_sans_nom(t),
@@ -6739,7 +6807,7 @@ async def _ai_memoire(session: dict, t: str, low: str, now: str, valeur):
     if d.genre == "dernier":
         fil = session.get("historique") or []
         session["historique"] = reste = memoire.sans_dernier(fil)
-        for k in ("recherche", "offre_choisie", "profil_propose", "pending_intent"):
+        for k in ("recherche", "offre_choisie", "offre_en_vue", "profil_propose", "pending_intent"):
             session.pop(k, None)
         if len(reste) < len(fil):
             try:
@@ -6938,15 +7006,21 @@ async def _ap_suite_recherche(session: dict, t: str, low: str, now: str, valeur)
             return None
         session["offre_choisie"] = choisie
         session["offer_ctx"] = {"titre": choisie["nom"], "organisation": choisie.get("org", "")}
+        fin = _date_fr_courte(choisie.get("fin") or "")
+        _mettre_en_vue(session, _md_clean(choisie["nom"]), choisie.get("fin") or "", choisie.get("url") or "")
         pret = _parcours_connu(session.get("profil") or {})
         if genre == "piece" and pret:
             return await process_text_message(session, "/postuler " + choisie["nom"])
         lien = _offer_link(_short(choisie["url"]) if choisie.get("url") else "", session.get("channel", "telegram"))
         msg = f"👌 *{_md_clean(choisie['nom'])}*" + (f"\n{lien}" if lien else "")
-        msg += "\n\nOuvre la page et vérifie deux choses\u00a0: la *date limite* et les *conditions*."
+        msg += (f"\n⏳ Jusqu'au {fin}.\n\nOuvre la page et vérifie les *conditions*." if fin else
+                "\n\nOuvre la page et vérifie deux choses\u00a0: la *date limite* et les *conditions*.")
         msg += ("\n\nEnsuite, tape */postuler* et je prépare ton CV et ta lettre pour cette offre." if pret else
                 "\n\nPour préparer ta candidature, il me faut ton parcours\u00a0: envoie ton CV (PDF, Word ou photo), "
                 "ou tape /creercv, cinq questions suffisent. Puis tape */postuler*.")
+        if fin:
+            msg += "\n\n⏰ Pour ne pas oublier la date limite, écris *rappelle-moi*."
+            session["_kb_options"] = [_BOUTON_RAPPEL]
         return repond(msg)
     if genre == "alertes":
         if inscrit:
@@ -6974,7 +7048,7 @@ async def _ap_suite_recherche(session: dict, t: str, low: str, now: str, valeur)
         prefs = (session.get("profil") or {}).get("preferences") or {}
         for k in ("objectif", "mots_cles", "pays_cibles", "type_emploi", "niveau", "pays_exclus"):
             prefs.pop(k, None)
-        for k in ("last_offers", "offre_choisie", "last_liste"):
+        for k in ("last_offers", "offre_choisie", "offre_en_vue", "last_liste"):
             session.pop(k, None)
         return repond("D'accord, on repart de zéro. " + _accueil_question(session)
                       + "\n\n_Pour effacer tout ce que je sais de toi, c'est /supprimer._")
@@ -7211,14 +7285,7 @@ async def _ap_suite_lien_action(session: dict, t: str, low: str, now: str, valeu
     _lf = valeur
     cible = session.get("last_link_cible", "")
     if _lf == "act:lien_suivre":
-        try:
-            opp_store.add_candidature(session.get("user_id"), cible)
-            _focus_touch(session, cible, "suivi")
-        except Exception as e:
-            logger.error(f"lien_suivre nl: {e}")
-        msg = f"🗂️ *{_md_clean(cible)}* ajoutée à ton suivi · tape /mescandidatures."
-        _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
-        return msg, session
+        return await _ai_rappel_offre(session, t, low, now, valeur)
     _cmd = ("/commentpostuler " if _lf == "act:lien_postuler" else "/chances ") + cible
     _push(session, "user", t)
     return await process_text_message(session, _cmd)
@@ -7499,6 +7566,9 @@ def _session_entamee(session: dict) -> bool:
                 or session.get("onboarding_complete"))
 
 
+_BOUTON_RAPPEL = ("⏰ Me rappeler avant", "act:lien_suivre")
+
+
 async def _depuis_une_offre(session: dict, t: str, ident: str, revient: bool, now: str) -> tuple:
     """Elle a touché « postuler avec NexMove » sous une offre du site. On parle de cette offre, pas de nous."""
     o = next((x for x in await _offres_publiques() if x["id"] == ident), None)
@@ -7522,6 +7592,7 @@ async def _depuis_une_offre(session: dict, t: str, ident: str, revient: bool, no
                 *(f"\n*{titre}*\n" + "\n".join(f"• {_md_clean(x[:160])}" for x in ce[:3]) + "\n" for titre, ce in (("Profil demandé", demande), ("Pour candidater", a_fournir)) if ce),
                 _offer_link(o["url"], session.get("channel", "telegram"), "Lire l'annonce")) if x)
         session["offer_ctx"] = {"titre": o["titre"], "organisation": o["organisme"], "criteres": criteres}     # `/postuler` et `/chances` s'en servent
+        _mettre_en_vue(session, _md_clean(o["titre"]), o["fin"], f"{offres_publiques.SITE}/o/{ident}")
         if not revient:
             _accueil_bienvenue(session)           # la question posée est la même : la réponse doit être lue comme telle
         msg = (("👋 *Content de te revoir.* Tu viens pour cette offre :\n\n" if revient else "👋 *Bienvenue sur NexMove.* Tu viens pour cette offre :\n\n")
@@ -7529,6 +7600,10 @@ async def _depuis_une_offre(session: dict, t: str, ident: str, revient: bool, no
                + ("Pour préparer ton CV et ta lettre pour elle : /postuler. Pour savoir où tu te situes : /chances." if session.get("onboarding_complete") else
                   "Je peux t'aider à vérifier que tu remplis les conditions, puis à préparer ton CV et ta lettre.\n\n"
                   "*Dis-moi d'abord où tu en es* : ton diplôme ou ton métier, et le pays où tu vis."))
+        if o["fin"] > jour.isoformat():
+            msg += "\n\n⏰ Pas le temps maintenant ? Écris *rappelle-moi*, et tu n'oublieras pas la date limite."
+            if session.get("onboarding_complete"):
+                session["_kb_options"] = [_BOUTON_RAPPEL]
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -7545,7 +7620,7 @@ async def _cmd_start(session: dict, t: str, low: str, now: str) -> Optional[tupl
         session["etape"] = "ATTENTE_CV"; session["profil"] = {}; session["historique"] = []
         session["cv_parsed"] = False; session["cv_file_id"] = None
         session["onboarding_complete"] = False; session["pref_current"] = None
-        session.pop("accueil", None)
+        session.pop("accueil", None); session.pop("offre_en_vue", None)
     if arg.lower().startswith("ori_"):
         # Lien venu de la page /orientation.html : la personne a déjà fait le test, on ne le refait pas.
         code = _orient_code_depuis_lien(arg[4:])
@@ -11716,18 +11791,15 @@ async def handle_action(session, data, callback_id=None):
                                "« raccourcis la lettre », « ajoute la compétence Excel ».")
             return session
         if act in ("lien_postuler", "lien_chances", "lien_suivre"):
-            cible = session.get("last_link_cible", "")
+            cible = (session.get("offre_en_vue") or {}).get("titre") or session.get("last_link_cible", "")
             if not cible:
                 await deliver_text(session, "Renvoie-moi le lien de l'opportunité et je m'en occupe.", with_menu=True)
                 return session
             if act == "lien_suivre":
-                try:
-                    opp_store.add_candidature(session.get("user_id"), cible)
-                    _focus_touch(session, cible, "suivi")
-                    session_manager.set(session.get("user_id"), session)
-                except Exception as e:
-                    logger.error(f"lien_suivre: {e}")
-                await deliver_text(session, f"🗂️ *{cible}* ajoutée à ton suivi · tape /mescandidatures.", with_menu=True)
+                msg = _garder_loffre(session)
+                _push(session, "assistant", msg)
+                session_manager.set(session.get("user_id"), session)
+                await deliver_text(session, msg, with_menu=True)
                 return session
             cmd = ("/commentpostuler " if act == "lien_postuler" else "/chances ") + cible
             msg, session = await process_text_message(session, cmd)
@@ -13609,6 +13681,7 @@ async def _analyze_opportunity_text(session: dict, text: str, source: str = "cet
     if cp:
         msg += f"\n\n🧭 *Comment postuler :* {cp[:200]}"
     session["last_link_cible"] = titre
+    _mettre_en_vue(session, titre, suivi.fin_lue(dl, datetime.now(timezone.utc).date()))
     session["offer_ctx"] = {"titre": titre, "organisation": _md_clean(str(r.get("organisation") or "")),
                             "criteres": [str(c) for c in (r.get("criteres") or []) if str(c).strip()][:5],
                             "type": r.get("type", "")}
@@ -13700,6 +13773,7 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         # (« est-ce que ÇA correspond à mon profil ? ») aient un référent (sinon le routeur répond à l'aveugle).
         session["last_portail"] = {"titre": titre_p, "resume": resume_p, "exemples": exs}
         session["last_link_cible"] = titre_p
+        _mettre_en_vue(session, titre_p, url=url)
         _focus_touch(session, titre_p, "analyse")
         _push(session, "user", url); _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
         return msg, session
@@ -13767,6 +13841,7 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         msg += f"\n\n🧭 *Comment postuler :* {cp[:200]}"
     # Mémorise la cible pour les actions de suivi (boutons) + objectif en cours (brique 2).
     session["last_link_cible"] = titre
+    _mettre_en_vue(session, titre, suivi.fin_lue(dl, datetime.now(timezone.utc).date()), page["url"])
     session["offer_ctx"] = {"titre": titre, "organisation": _md_clean(str(r.get("organisation") or "")),
                             "criteres": [str(c) for c in (r.get("criteres") or []) if str(c).strip()][:5],
                             "type": r.get("type", "")}
@@ -14077,8 +14152,8 @@ def _short(url: str) -> str:
     """Un lien court maison pour une offre (présentation propre + clic mesurable).
     Repli sur l'URL d'origine si le raccourcisseur échoue."""
     url = (url or "").strip()
-    if not url or not url.startswith(("http://", "https://")):
-        return url
+    if not url or not url.startswith(("http://", "https://")) or url.startswith(offres_publiques.SITE + "/"):
+        return url                       # une page du site est déjà courte, et son aperçu est à nous
     try:
         code = link_store.shorten(url)
         return f"{SHORT_LINK_BASE}/l/{code}" if code else url
@@ -14126,7 +14201,7 @@ def _attach_feedback(session, opps, hors_sujet: bool = False):
         lo.append({"sig": _offer_signal(o), "titre": (o.get("titre") or "")[:40],
                    # « la 2e m'intéresse » : il faut pouvoir la retrouver, pas seulement la noter.
                    "nom": (o.get("titre") or "")[:120], "org": (o.get("organisation") or "")[:60],
-                   "url": o.get("url") or o.get("portail_officiel") or ""})
+                   "url": o.get("url") or o.get("portail_officiel") or "", "fin": str(o.get("deadline_iso") or "")[:10]})
         kb.append((f"👍 {i+1}", f"fb:u:{i}"))
         kb.append((f"👎 {i+1}", f"fb:d:{i}"))
     if lo:
@@ -15226,21 +15301,13 @@ def _offres_envoyees(s: dict, msg: str, offres: list) -> None:
 def _rappels_dus(jour, user_id=None) -> list:
     """Rappels de date limite à envoyer (J-14, J-7, J-3, J-1) : (candidature, personne, palier, texte)."""
     dus = []
-    for (cid, uid, cible, diso, sent) in opp_store.all_candidatures():
+    for (cid, uid, cible, diso, sent, url) in opp_store.a_rappeler():
         if user_id is not None and str(uid) != str(user_id):
             continue
-        try:
-            days = (datetime.strptime(str(diso)[:10], "%Y-%m-%d").date() - jour).days
-        except (TypeError, ValueError):
+        palier = suivi.palier(diso, jour)
+        if palier is None or str(palier) in (sent or "").split(","):
             continue
-        if days < 0 or days > 14:
-            continue
-        palier = next((m for m in (1, 3, 7, 14) if days <= m), None)
-        if palier is None or str(palier) in [p for p in (sent or "").split(",") if p]:
-            continue
-        dus.append((cid, uid, palier,
-                    f"⏰ *Rappel deadline · J-{days}*\n🗂️ {_md_clean(cible)[:70]}\n📅 {diso}\n\n"
-                    "Finalise ton dossier ! /dossier pour régénérer, /status pour suivre.\n\n_/stop pour ne plus recevoir de rappels._"))
+        dus.append((cid, uid, palier, suivi.rappel(_md_clean(cible), diso, jour, _short(url) if url else "")))
     return dus
 
 # B2 · cadence des relances par palier (heures d'inactivité avant une relance). Admin : jamais.

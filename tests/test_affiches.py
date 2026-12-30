@@ -172,7 +172,7 @@ def test_du_transfert_a_la_publication(bot):
     offres = asyncio.run(main._offres_publiques())
     assert [o["id"] for o in offres if o["organisme"] == "EXEMPLE BTP SARL"] == [f"r{oid}"]           # une seule fois, alors qu'elle est aussi dans le pool
     fiche = offres_publiques.fiche(offres, f"r{oid}", date.today())
-    assert fiche["affiche"] and fiche["lieu"] == "Bénin" and "97 00" not in str(fiche) and "rh_" not in str(fiche)
+    assert fiche["affiche"] and fiche["lieu"] == "Parakou, Bénin" and "97 00" not in str(fiche) and "rh_" not in str(fiche)
     pool = [o for o in main.opp_store.offres_ouvertes() if o["url"] == page]
     assert len(pool) == 1 and pool[0]["pays"] == "bj" and pool[0]["deadline_iso"] == PLUS_TARD.isoformat() and "97 00" not in pool[0]["resume"]
     _appuie(s, boutons[0][1])                                                              # un second appui ne publie pas deux fois

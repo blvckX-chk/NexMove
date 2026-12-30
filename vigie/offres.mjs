@@ -139,7 +139,8 @@ function pageListe(d) {
     corps: `<nav class="crumb"><a href="/">Accueil</a> › ${accueil ? "Offres" : `<a href="/offres">Offres</a> › ${e(d.titre)}`}</nav>
 <h1>${e(d.titre)}</h1>
 <p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}${d.dabord ? `, en commençant par celles qui sont <strong>${e(d.dabord)}</strong>` : ""}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
-<div class="filtres">${filtre("Que cherches-tu ?", d.filtres?.rubriques)}${filtre("Où ?", d.filtres?.pays, 10)}${filtre("Quel métier ?", d.filtres?.metiers)}</div>
+${d.note ? `<p class="note">${e(d.note)}</p>` : ""}
+<div class="filtres">${filtre("Que cherches-tu ?", d.filtres?.rubriques)}${filtre("Où ?", d.filtres?.pays, 10)}${filtre("Quelle ville ?", d.filtres?.villes, 10)}${filtre("Quel métier ?", d.filtres?.metiers)}</div>
 <ul class="offres">${d.offres.map(carte).join("\n")}</ul>
 ${suite}
 ${appel("src_offres", "Celles qui te vont, seulement", "Dis à NexMove ton métier ou ton diplôme, et où tu vis. Il cherche pour toi, vérifie les conditions et t'aide à candidater.")}
@@ -162,6 +163,7 @@ ${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
   <a class="btn plein" href="/wa/${e(ref)}">${o.url ? "Préparer mon dossier sur WhatsApp" : "Répondre sur WhatsApp"}</a>
   <a class="btn bord" href="/tg/${e(ref)}">Ou sur Telegram</a>
 </p>
+${web(o.agenda) ? `<p class="note">📅 Pas le temps maintenant ? <a href="${e(web(o.agenda))}" rel="noopener">Mets la date limite dans Google Agenda</a> : ton téléphone te préviendra avant la fin.</p>` : ""}
 ${o.details?.length ? `<dl class="details">${o.details.map((d) => `<dt>${e(d.nom)}</dt><dd>${d.lignes?.length ? `<ul>${d.lignes.map((l) => `<li>${e(l)}</li>`).join("")}</ul>` : e(d.texte)}</dd>`).join("")}</dl>` : ""}
 <p class="note">${o.url ? `NexMove vérifie avec toi que tu remplis les conditions, puis prépare ton CV et ta lettre pour cette annonce. Tu envoies ta candidature à l'organisme. Relevé automatiquement sur <a href="${e(o.url)}" rel="noopener">l'annonce d'origine, publiée par ${e(o.source)}</a> : c'est elle qui fait foi.`
     : `Annonce ${o.affiche ? "relevée sur l'affiche du recruteur" : "déposée par un recruteur"} et relue par NexMove. Son contact t'est donné par le bot.`} Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>
@@ -200,7 +202,7 @@ export async function servirOffres(requete, appeler = fetch) {
   const url = new URL(requete.url);
   const chemin = url.pathname.replace(/\/+$/, "");
   const liste = /^\/offres(?:\/(.+))?$/.exec(chemin), une = /^\/o\/([a-z0-9]{2,20})$/i.exec(chemin);
-  const apercu = /^\/apercu\/((?:o\/[a-z0-9]{2,20})|(?:offres(?:\/[a-z0-9-]{1,60}){0,2}))\.jpg$/.exec(chemin);
+  const apercu = /^\/apercu\/((?:o\/[a-z0-9]{2,20})|(?:offres(?:\/[a-z0-9-]{1,60}){0,3}))\.jpg$/.exec(chemin);
   if (!liste && !une && !apercu) return null;
   if (requete.method !== "GET" && requete.method !== "HEAD") return new Response("Méthode refusée", { status: 405, headers: { Allow: "GET, HEAD" } });
   if (apercu) return relayerLApercu(apercu[1], appeler);

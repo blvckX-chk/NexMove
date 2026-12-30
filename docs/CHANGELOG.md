@@ -2,6 +2,28 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.20 — Sans diplôme, dans ta ville, et prévenu avant la date
+
+Demandé par le Propriétaire le 30/12/2026 : « Les différences avec les autres concurrents ont-ils été appliquées ? » Trois manquaient.
+
+**Sans diplôme.** Une page (`/offres/sans-diplome`, `/offres/benin/sans-diplome`) et une réponse du bot (« un travail sans diplôme à Cotonou »), dès le premier message.
+Une annonce y entre si elle dit ne pas demander de diplôme, ou si le métier s'apprend sur place et qu'elle n'en demande aucun (`offres_publiques.sans_diplome`).
+Les postes de l'ONU n'y sont pas : elle demande le secondaire, même à ses chauffeurs. La page prévient qu'une expérience ou un permis peut être demandé.
+
+**Par ville.** `/offres/benin/cotonou`, `/offres/benin/cotonou/finance` : 30 villes au Bénin, 121 dans quinze pays. La ville se lit dans le titre, puis dans les premières lignes,
+et seulement parmi celles du pays de l'annonce. Le bot comprend « des offres à Parakou », place d'abord le métier de la personne, et élargit au pays en le disant.
+Un métier nommé (« comptable à Cotonou ») garde la recherche complète, avec le web.
+
+**Prévenu avant la date.**
+- Le bouton « Suivre » rangeait l'offre **sans sa date** : aucun rappel n'est jamais parti pour elle. La date et le lien suivent maintenant.
+- « rappelle-moi », écrit après n'importe quelle offre (site, lien, photo, « la 2 »), la garde. Rappels 14, 7, 3 et 1 jours avant, avec le lien.
+- **Sur WhatsApp et Messenger, le bot ne promet pas** : Meta refuse un message plus de 24 heures après le dernier reçu. Il le dit, et donne un lien qui met la date
+  dans Google Agenda. Le même lien est sur chaque offre du site qui a une date.
+- Un dossier marqué « envoyée » n'est plus rappelé. Reprendre un dossier n'efface plus sa date. Une date repoussée relance ses rappels.
+
+**Mesuré** sur la base d'essai (2 933 offres montrées) : 19 offres sans diplôme, dont 3 au Bénin ; 13 à Cotonou, 2 à Abomey-Calavi, 1 à Ouidah, Godomey et Grand-Popo.
+**Ce qui reste devant nous** : le volume. Le premier concurrent du Bénin affiche 957 offres (chiffre à lui, non vérifié), nous 49. Les affiches (v4.99.18) et les accords avec les sites en sont la réponse.
+
 ## v4.99.19 — Un aperçu NexMove sous chaque lien
 
 Demandé par le Propriétaire le 30/12/2026 : « Il faut qu'il y ait des aperçus sur tous les liens aussi ».

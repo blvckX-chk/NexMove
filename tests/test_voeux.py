@@ -319,7 +319,7 @@ def test_tout_message_automatique_dit_comment_arreter(monde, monkeypatch):
     fin = (monde.jour + timedelta(days=3)).strftime("%Y-%m-%d")
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [monde.sessions["1"]])
     monkeypatch.setattr(main.opp_store, "pending", lambda *a: [(1, "Poste", "Orga", "emploi", "", "", "", 80, "", "", "")])
-    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [(1, "1", "Bourse", fin, "")])
+    monkeypatch.setattr(main.opp_store, "a_rappeler", lambda: [(1, "1", "Bourse", fin, "", "")])
     for nom in ("mark_reminder", "mark_notified"):
         monkeypatch.setattr(main.opp_store, nom, lambda *a: None)
     asyncio.run(main.notify(True))
@@ -491,7 +491,7 @@ def test_aucun_envoi_automatique_noublie_stop():
             continue
         noms = {n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(f)
                 if isinstance(n, (ast.Attribute, ast.Name))}
-        if not noms & {"list_all", "list_active", "all_candidatures"} or "deliver_file" in noms:
+        if not noms & {"list_all", "list_active", "a_rappeler"} or "deliver_file" in noms:
             continue
         parcourt.add(f.name)
         ecrit = noms & {"deliver_text", "send_message"} or f.name.endswith("_targets")
@@ -517,7 +517,7 @@ def test_rappels_de_date_limite(monde, monkeypatch, plus, attendus):
     fin = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%d")
     monde.jour = datetime.now(timezone.utc)
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [])
-    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [(1, "1", "Bourse", fin, "")])
+    monkeypatch.setattr(main.opp_store, "a_rappeler", lambda: [(1, "1", "Bourse", fin, "", "")])
     monkeypatch.setattr(main.opp_store, "mark_reminder", lambda *a: None)
     assert asyncio.run(main.notify(True))["rappels_deadline"] == attendus
 

@@ -115,7 +115,9 @@ def test_chaque_métier_connu_a_une_rubrique_et_une_seule():
 
 
 @pytest.mark.parametrize("chemin,juste", [("", ""), ("benin", "benin"), ("finance/benin", "benin/finance"), ("BENIN", "benin"), ("benin/togo", None),
-                                         ("benin/emplois/finance", None), ("zzz", None), ("benin//", "benin"), ("../admin", None)])
+                                         ("benin/emplois/finance", None), ("zzz", None), ("benin//", "benin"), ("../admin", None),
+                                         ("parakou", "benin/parakou"), ("finance/cotonou", "benin/cotonou/finance"), ("togo/cotonou", None), ("benin/cotonou/emplois/finance", None),
+                                         ("sans-diplome/benin", "benin/sans-diplome")])
 def test_une_adresse_mène_à_une_page_ou_à_aucune(chemin, juste):
     lu = op.lire_chemin(chemin)
     assert (op.ecrire_chemin(lu) if lu is not None else None) == juste
@@ -572,7 +574,7 @@ def test_chaque_pays_trouve_ses_offres_en_tete():
                        enumerate((("Dakar", "sn"), ("Lomé", "tg"), ("Cotonou", "bj"), ("Bamako", "ml"), ("Nairobi", "ke")))], JOUR)
     for iso, premier, ici in (("bj", "Bénin", "au Bénin"), ("sn", "Sénégal", "au Sénégal"), ("tg", "Togo", "au Togo")):
         p = op.page(pool, "", 1, JOUR, iso)
-        assert p["offres"][0]["lieu"] == premier and p["dabord"] == ici and p["offres"][-1]["lieu"] == "Kenya"
+        assert p["offres"][0]["lieu"].endswith(premier) and p["dabord"] == ici and p["offres"][-1]["lieu"] == "Kenya"
         assert p["filtres"]["pays"][0]["nom"] == premier
     assert op.page(pool, "", 1, JOUR, "ga")["dabord"] == "", "rien au Gabon : on ne l'annonce pas"
     assert op.page(pool, "benin", 1, JOUR, "sn")["dabord"] == "", "la page d'un pays ne parle pas d'un autre"
@@ -585,7 +587,7 @@ def test_la_route_range_selon_le_pays_du_visiteur(monkeypatch):
         return pool
     monkeypatch.setattr(main, "_offres_publiques", _pool)
     vues = [asyncio.run(main.api_offres(main.Response(), chez=c))["offres"][0]["lieu"] for c in ("sn", "bj", "", "<x>")]
-    assert vues == ["Sénégal", "Bénin", "Bénin", "Bénin"]
+    assert vues == ["Dakar, Sénégal", "Cotonou, Bénin", "Cotonou, Bénin", "Cotonou, Bénin"]
 
 
 def test_un_employeur_ne_prend_pas_toute_la_page():
@@ -645,3 +647,101 @@ def test_une_annonce_nest_jugee_quune_fois_par_jour_sauf_si_elle_change(monkeypa
     assert "x1" not in [o["id"] for o in op.choisir(pool, jour)] and lues[3:] == ["x1"]
     op.choisir(pool[:1], jour + timedelta(days=1))
     assert lues[4:] == ["x0"] and len(op._JUGEES) == 1, "un autre jour se rejuge, et ce qui a quitté la base quitte la mémoire"
+
+
+# ── Les villes, et les métiers sans diplôme (v4.99.20) ───────────────────────────────────────
+
+def test_aucune_ville_ne_porte_le_nom_dune_autre_page():
+    assert not set(op.VILLES) & {*op.PAYS, *op.FAMILLES, *op.RUBRIQUES, op.AILLEURS}
+    assert len(op.VILLES) == sum(len(v.split(";")) for v in op._VILLES.values()), "une ville écrite dans deux pays"
+
+
+@pytest.mark.parametrize("pays,titre,villes", [
+    ("bj", "Recrutement de serveurs à Abomey-Calavi", ["abomey-calavi"]),            # Abomey est une autre ville
+    ("bj", "Un comptable à ABOMEY", ["abomey"]), ("bj", "Aides ménagères à Cotonou et Porto-Novo", ["cotonou", "porto-novo"]),
+    ("bj", "Agents à Cotonou, Parakou, Bohicon, Kandi et Djougou", []),              # cinq villes : tout le pays
+    ("bj", "Saveur du Bénin recrute", []), ("us", "Driver in Saint-Louis", []), ("sn", "Enseignant à Thiès", ["thies"]), ("ci", "Manutentionnaire", [])])
+def test_la_ville_se_lit_dans_le_pays_de_lannonce(pays, titre, villes):
+    assert op._villes(pays, titre) == villes
+
+
+def test_le_titre_dit_la_ville_avant_le_resume():
+    assert op._villes("bj", "Un caissier à Parakou", "Le siège est à Cotonou") == ["parakou"] and op._villes("bj", "Un caissier", "Poste basé à Cotonou") == ["cotonou"]
+
+
+@pytest.mark.parametrize("titre,k,dit", [
+    ("Une boutique recrute des serveurs et des barmans à Abomey-Calavi", {}, True), ("Recrutement de quatre aides ménagères", {}, True),
+    ("Livreurs à moto", {}, True), ("Conducteurs expérimentés d’autocars", {}, True), ("Agents polyvalents, sans diplôme", {}, True),
+    ("Vendeuse", {"resume": "Titulaire d'un BTS commerce exigé"}, False), ("Chauffeur", {"officiel": 1}, False),            # l'ONU demande le secondaire à ses chauffeurs
+    ("Conducteur des travaux", {}, False), ("Chef cuisinier", {}, False), ("Responsable vendeurs", {}, False), ("Assistant de direction", {}, False),
+    ("Une entreprise recrute un comptable", {}, False), ("Attribution de marché : chauffeurs", {}, False), ("Livreur", {"type": "formation"}, False)])
+def test_sans_diplome_ne_se_dit_que_si_rien_nen_demande_un(titre, k, dit):
+    assert op.sans_diplome({"titre": titre, "type": "emploi", **k}) is dit
+
+
+def test_les_pages_de_ville_et_sans_diplome_se_suivent():
+    pool = op.choisir([_o(n, t) for n, t in enumerate(("Comptable à Cotonou", "Serveuse à Cotonou", "Serveur à Parakou", "Comptable principal"))], JOUR)
+    p = op.page(pool, "benin", 1, JOUR)
+    assert [(v["nom"], v["n"], v["chemin"]) for v in p["filtres"]["villes"]] == [("Cotonou", 2, "benin/cotonou"), ("Parakou", 1, "benin/parakou")]
+    assert ("Sans diplôme", 2) in [(r["nom"], r["n"]) for r in p["filtres"]["rubriques"]] and not op.page(pool, "", 1, JOUR)["filtres"]["villes"]
+    ville = op.page(pool, "cotonou", 1, JOUR)
+    assert ville["titre"] == "Offres à Cotonou" and ville["chemin"] == "benin/cotonou" and ville["total"] == 2
+    for groupe in ville["filtres"].values():
+        for lien in groupe:
+            assert op.page(pool, lien["chemin"], 1, JOUR)["total"] == lien["n"] > 0
+    sans = op.page(pool, "benin/sans-diplome", 1, JOUR)
+    assert sans["total"] == 2 and sans["titre"] == "Métiers accessibles sans diplôme au Bénin" and "expérience ou un permis" in sans["note"] and not p["note"]
+    assert op.fiche(pool, pool[0]["id"], JOUR)["lieu"].endswith("Bénin")
+
+
+def test_la_fiche_propose_lagenda_quand_la_date_est_connue():
+    pool = op.choisir([_o(1, "Comptable", deadline_iso="2027-01-20"), _o(2, "Caissier", deadline_iso="")], JOUR)
+    vues = {o["titre"]: op.fiche(pool, o["id"], JOUR)["agenda"] for o in pool}
+    assert "20270117T080000" in vues["Comptable"] and vues["Caissier"] == ""
+
+
+@pytest.mark.parametrize("dit,attendu", [
+    ("je cherche un travail sans diplôme à Cotonou", {"pays": "benin", "ville": "cotonou", "rubrique": "sans-diplome"}),
+    ("boulot sans diplome", {"rubrique": "sans-diplome"}), ("Bonjour, je veux un travail à Parakou svp", {"pays": "benin", "ville": "parakou"}),
+    ("j'ai pas le diplôme mais je cherche un boulot", {"rubrique": "sans-diplome"}), ("y a-t-il des offres à Lomé ?", {"pays": "togo", "ville": "lome"}),
+    ("j'ai trouvé un travail à Cotonou", None), ("je travaille à Cotonou", None), ("mon travail à Cotonou me fatigue", None), ("j'ai perdu mon travail à Cotonou", None),
+    ("je peux postuler sans diplôme à cette bourse ?", None), ("sans diplôme je peux faire quoi ?", None), ("je veux travailler come serveur", None),
+    ("l'offre à Cotonou est fermée", None), ("formation sans diplôme à Cotonou", None), ("j'ai un poste de comptable à Cotonou", None)])
+def test_ce_quon_demande_au_bot_ouvre_la_meme_page(dit, attendu):
+    assert op.demande_locale(dit) == attendu
+
+
+def _dire(monkeypatch, s, *phrases):
+    pool = op.choisir([_o(1, "Serveuse à Cotonou"), _o(2, "Vendeur en boutique"), _o(3, "Comptable à Cotonou", deadline_iso="2099-01-20")], JOUR)
+
+    async def _pool():
+        return pool
+    monkeypatch.setattr(main, "_offres_publiques", _pool)
+    for p in phrases:
+        msg, s = asyncio.run(main.process_text_message(s, p))
+    return msg, s
+
+
+@pytest.mark.parametrize("canal", ["whatsapp", "telegram", "messenger"])
+def test_un_travail_sans_diplome_repond_des_le_premier_message(monkeypatch, canal):
+    neuf = {"user_id": f"neuf-{canal}", "channel": canal, "historique": [], "profil": {}, "etape": "WELCOME"}
+    msg, s = _dire(monkeypatch, neuf, "je cherche un travail sans diplôme à Cotonou")
+    assert "Serveuse" in msg and "Comptable" not in msg and "expérience ou un permis" in msg and s["accueil"]["attend"] == "domaine"
+    msg, s = _dire(monkeypatch, {**neuf, "accueil": None, "historique": []}, "boulot sans diplôme à Parakou")
+    assert "Rien d'ouvert à Parakou" in msg and "Serveuse" in msg and "Vendeur" in msg
+
+
+def test_les_offres_dune_ville_commencent_par_son_metier_et_ne_changent_pas_son_profil(monkeypatch):
+    profil = {"preferences": {"mots_cles": "comptable", "pays_cibles": "France"}, "identite": {"nom": "Paul Essai"}}
+    s = {"user_id": "inscrit", "channel": "whatsapp", "historique": [], "profil": profil, "etape": "ACTIF", "onboarding_complete": True}
+    msg, s = _dire(monkeypatch, s, "des offres à Cotonou ?")
+    assert msg.index("Comptable") < msg.index("Serveuse") and s["profil"]["preferences"]["pays_cibles"] == "France"
+    assert asyncio.run(main._ai_offres_locales(dict(s), "des offres à Parakou", "", "x", op.demande_locale("des offres à Parakou"))) is None, "la recherche ordinaire prend la suite"
+    msg, s = _dire(monkeypatch, s, "la 1")
+    assert "Jusqu'au 20 janvier 2099" in msg and "rappelle-moi" in msg
+
+
+def test_un_metier_nomme_garde_la_vraie_recherche_et_un_recruteur_son_formulaire():
+    s = {"user_id": "x", "etape": "ACTIF"}
+    for t in ("je cherche un travail de comptable à Cotonou", "je recrute des vendeurs sans diplôme à Cotonou, je veux publier une offre"):
+        assert not main._sonde_routage(s, t, t.lower())("offres_locales"), t

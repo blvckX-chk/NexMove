@@ -155,7 +155,8 @@ class OppStore:
         for ddl in ("ALTER TABLE candidatures ADD COLUMN deadline_iso TEXT DEFAULT ''",
                     "ALTER TABLE candidatures ADD COLUMN reminders_sent TEXT DEFAULT ''",
                     "ALTER TABLE candidatures ADD COLUMN note TEXT DEFAULT ''",
-                    "ALTER TABLE candidatures ADD COLUMN updated_at TEXT DEFAULT ''"):
+                    "ALTER TABLE candidatures ADD COLUMN updated_at TEXT DEFAULT ''",
+                    "ALTER TABLE candidatures ADD COLUMN url TEXT DEFAULT ''"):
             try:
                 con.execute(ddl)
             except sqlite3.OperationalError:      # colonne déjà là
@@ -428,13 +429,18 @@ class OppStore:
         con.commit(); con.close()
 
     # ---- candidatures (dossiers suivis) ----
-    def add_candidature(self, user_id, cible, deadline="", deadline_iso=""):
+    def add_candidature(self, user_id, cible, deadline="", deadline_iso="", url=""):
+        """Reprendre un dossier déjà suivi ne lui retire ni sa date ni son lien. Une date qui change remet ses rappels à zéro."""
         oid = hashlib.sha1(f"cand|{user_id}|{cible}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         con = sqlite3.connect(self._path, timeout=10)
-        con.execute("""INSERT INTO candidatures(id,user_id,cible,deadline,deadline_iso,statut,created_at)
-                       VALUES(?,?,?,?,?,?,?)
-                       ON CONFLICT(id) DO UPDATE SET deadline=excluded.deadline, deadline_iso=excluded.deadline_iso""",
-                    (oid, str(user_id), cible, deadline, deadline_iso, "en_preparation", datetime.now(timezone.utc).isoformat()))
+        con.execute("""INSERT INTO candidatures(id,user_id,cible,deadline,deadline_iso,statut,created_at,url)
+                       VALUES(?,?,?,?,?,?,?,?)
+                       ON CONFLICT(id) DO UPDATE SET
+                         reminders_sent=CASE WHEN excluded.deadline_iso NOT IN ('', COALESCE(deadline_iso,'')) THEN '' ELSE reminders_sent END,
+                         deadline=CASE WHEN excluded.deadline!='' THEN excluded.deadline ELSE deadline END,
+                         deadline_iso=CASE WHEN excluded.deadline_iso!='' THEN excluded.deadline_iso ELSE deadline_iso END,
+                         url=CASE WHEN excluded.url!='' THEN excluded.url ELSE url END""",
+                    (oid, str(user_id), cible, deadline, deadline_iso, "en_preparation", datetime.now(timezone.utc).isoformat(), url))
         con.commit(); con.close()
 
     def list_candidatures(self, user_id):
@@ -475,10 +481,11 @@ class OppStore:
         con.close()
         return rows
 
-    def all_candidatures(self):
+    def a_rappeler(self):
+        """Les dossiers datés qui ne sont pas encore partis : on ne presse pas quelqu'un qui a déjà envoyé le sien."""
         con = sqlite3.connect(self._path, timeout=10)
-        rows = con.execute("""SELECT id,user_id,cible,deadline_iso,reminders_sent FROM candidatures
-                              WHERE deadline_iso IS NOT NULL AND deadline_iso!=''""").fetchall()
+        rows = con.execute("""SELECT id,user_id,cible,deadline_iso,reminders_sent,COALESCE(url,'') FROM candidatures
+                              WHERE deadline_iso IS NOT NULL AND deadline_iso!='' AND COALESCE(statut,'') IN ('','en_preparation')""").fetchall()
         con.close()
         return rows
 

@@ -59,10 +59,10 @@ def test_opp_store_candidatures_and_reminders(tmp_path, monkeypatch):
     store.add_candidature("u1", "Bourse Eiffel", "15/03/2026", "2026-03-15")
     cands = store.list_candidatures("u1")
     assert cands and cands[0][0] == "Bourse Eiffel"
-    (cid, uid, cible, diso, sent) = store.all_candidatures()[0]
+    (cid, uid, cible, diso, sent, _) = store.a_rappeler()[0]
     store.mark_reminder(cid, 7)
     store.mark_reminder(cid, 3)
-    (_, _, _, _, sent2) = store.all_candidatures()[0]
+    (_, _, _, _, sent2, _) = store.a_rappeler()[0]
     parts = sorted((sent2 or "").split(","))
     assert "3" in parts and "7" in parts
 

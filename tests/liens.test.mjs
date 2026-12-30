@@ -67,5 +67,5 @@ test("l'image vient de l'API ; si elle manque, celle du site prend sa place", as
     const r = await servirOffres(demande("/apercu/offres/benin.jpg"), a);
     assert.deepEqual([r.status, r.headers.get("Location"), r.headers.get("Cache-Control")], [302, "/og.png", "no-store"]);
   }
-  for (const c of ["/apercu/o/a.b.jpg", "/apercu/offres/a/b/c.jpg", "/apercu/offres/A%2F.jpg", "/apercu/x.jpg"]) assert.equal(await servirOffres(demande(c), jamais), null, c);
+  for (const c of ["/apercu/o/a.b.jpg", "/apercu/offres/a/b/c/d.jpg", "/apercu/offres/A%2F.jpg", "/apercu/x.jpg"]) assert.equal(await servirOffres(demande(c), jamais), null, c);
 });
