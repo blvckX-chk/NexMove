@@ -2,6 +2,19 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v4.99.16 — Le premier message sur WhatsApp est une vraie phrase
+
+Le Propriétaire, le 30/12/2026, capture à l'appui : « les gens trouvent ça bizarre, pas possible de faire un préremplissage plus normal ? Le src et tout ».
+
+- **Plus de code dans la bouche des gens.** « Bonjour NexMove 👋 (réf. src_tous_webherowa) » devient « Bonjour NexMove 👋 Je découvre NexMove sur le site. » Un post dit « J'ai vu la
+  publication du 12 janvier sur Facebook. », une offre « Cette offre m'intéresse : » suivi de son lien, le test d'orientation donne ses dominantes en toutes lettres.
+- **Le suivi ne perd rien.** Chaque phrase correspond à un seul code, dans les deux sens. `/srcstats` et `/social bilan` comptent comme avant, sans rien cacher dans le message.
+- **Une seule source** : `api/arrivees.py`. Le site en tire `vigie/arrivees.mjs` (`scripts/gen-arrivees.py`), et un test compare les deux sur tous les codes. Les liens déjà publiés
+  gardent leur adresse. Les anciens messages sont encore compris.
+- **Un code inconnu** donne « On m'a partagé le lien. » : il n'est plus recopié dans le message.
+- **Le bouton du bas de la page recruteurs** recevait l'accueil d'un candidat. Il reçoit celui d'un recruteur.
+- **À savoir** : le site change dès la fusion, le bot au déploiement. Entre les deux, le bot répond mais ne note pas d'où vient la personne : déployer juste après.
+
 ## v4.99.15 — Des rubriques en plus des offres, écrites comme un conseiller parle
 
 Demandé par le Propriétaire le 30/12/2026 : « Pour le mode réseaux sociaux, prévois des rubriques conseils, astuces et autres à part les offres. Pas toujours les mêmes

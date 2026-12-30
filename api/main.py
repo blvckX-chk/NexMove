@@ -81,7 +81,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "4.99.15"
+VERSION = "4.99.16"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -444,6 +444,7 @@ from channels import (  # noqa: F401 — façade assumée : _mime_for, edit_mess
 # ── Persistance : 3 stores SQLite extraits dans db.py (PR-A du refactor) ──
 import orientation as ori   # orientation professionnelle (module pur, testable)
 import accueil                # accueil adaptatif : lire, demander, agir (module pur)
+import arrivees               # d'où vient la personne, dit avec ses mots (module pur)
 import accords                # actualités : demander, comprendre la réponse (module pur)
 import commandes
 import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
@@ -7450,9 +7451,6 @@ def _cadre_destination(profil: dict, ville_donnee: str = "") -> dict:
             "monnaie": monnaie}
 
 
-# Le message pré-rempli des liens /wa/ (voir web/_redirects) : « Bonjour NexMove 👋 (réf. src_…) ».
-# La page du test d'orientation y met le résultat : « (réf. ori_RIA) ».
-_REF_CAMPAGNE = re.compile(r"\(\s*r[ée]f\.?\s*:?\s*((?:src|ori)_[A-Za-z0-9_-]{1,64})\s*\)", re.I)
 # Ce qui reste autour quand la personne n'a rien ajouté : une salutation, des emojis, rien.
 _SALUT_SEUL = re.compile(r"(?:(?:bonjour|bonsoir|salut|hello|coucou)\b)?\W*(?:nexmove)?\W*", re.I)
 
@@ -11197,22 +11195,17 @@ async def _repondre(session: dict, text: str) -> tuple[str, dict]:
     # Beaucoup de téléphones tapent l'apostrophe courbe. « Je n’ai pas de cv » n'était pas compris : 21 des 89 phrases à
     # apostrophe des jeux de test changeaient de lecture avec elle (26/12/2026). Une fois ici, et nulle part ailleurs.
     t = apostrophes_droites(text).strip()
-    # Arrivée par un lien de campagne WhatsApp (/wa/<code> sur la vitrine). Le message
-    # pré-rempli était « /start src_dec_wa_2212 » : une commande que la personne voit et
-    # doit envoyer elle-même, qui a l'air d'un code et la fait hésiter (relevé le 22/12/2026).
-    # C'est désormais une phrase, « Bonjour NexMove 👋 (réf. src_…) ». Laissée telle quelle,
-    # elle vaut /start <code> ; si la personne a ajouté sa question, on garde la source et on
-    # répond à la question.
-    _ref = _REF_CAMPAGNE.search(t)
-    if _ref:
-        _reste = (t[:_ref.start()] + t[_ref.end():]).strip()
+    # Arrivée par un lien /wa/<code> : une phrase normale dit d'où elle vient (arrivees.py). Laissée telle quelle, elle vaut /start <code> ;
+    # si la personne a ajouté sa question, on garde la source et on répond à la question.
+    _venue, _reste = arrivees.lire(t, {lettre: nom for lettre, (nom, _) in ori.RIASEC.items()})
+    if _venue:
         # Un résultat de test a son propre accueil, qui reprend le résultat : la phrase
         # qui l'accompagne (« j'ai fait le test… ») n'a pas besoin d'autre réponse.
-        if _SALUT_SEUL.fullmatch(_reste) or _ref.group(1).lower().startswith("ori_"):
-            t = f"/start {_ref.group(1)}"
+        if _SALUT_SEUL.fullmatch(_reste) or _venue.lower().startswith("ori_"):
+            t = f"/start {_venue}"
         else:
-            _noter_source(session, _ref.group(1))
-            t = _reste
+            _noter_source(session, _venue)
+            t = t if offres_publiques.reference(_venue) else _reste        # sa question porte sur l'offre : le lien reste avec elle
     now = datetime.now(timezone.utc).isoformat()
     if _derniere_reponse(session) in (temoignages.FIL, temoignages.LEQUEL) and (choix := temoignages.choix_ecrit(t)):
         msg = await _repondre_temoignage(session, choix, "écrit")

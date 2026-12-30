@@ -16,8 +16,10 @@ Ce que ces tests verrouillent :
 """
 import asyncio
 import os
+import json
 import pathlib
 import re
+import subprocess
 import sys
 
 import pytest
@@ -25,9 +27,11 @@ import pytest
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import arrivees
 import main
 
 WEB = RACINE / "web"
+DOMINANTES = {lettre: nom for lettre, (nom, _) in main.ori.RIASEC.items()}
 LIEN_BOT = re.compile(r'href="https://t\.me/nex_move_bot(\?[^"]*)?"')
 # Telegram : paramètre start de 1 à 64 caractères parmi A-Z a-z 0-9 _ -
 CODE_OK = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -113,20 +117,63 @@ def _neuf(uid):
 
 
 def _texte_prerempli(code):
-    """Le texte exact que WhatsApp pré-remplit, lu dans web/_redirects (pas recopié)."""
-    import urllib.parse
-    ligne = next(lg for lg in (WEB / "_redirects").read_text(encoding="utf-8").splitlines()
-                 if lg.startswith("/wa/*"))
-    cible = ligne.split()[1]
-    texte = urllib.parse.unquote(cible.split("?text=", 1)[1])
-    return texte.replace(":splat", code)
+    return arrivees.BONJOUR + arrivees.phrase(code)
 
 
-def test_le_message_prerempli_n_est_pas_une_commande():
-    for ligne in (WEB / "_redirects").read_text(encoding="utf-8").splitlines():
-        if ligne.startswith("/wa"):
-            assert "%2Fstart" not in ligne and "text=/start" not in ligne, ligne
-    assert _texte_prerempli("src_dec_wa_2212").startswith("Bonjour NexMove")
+def _sur_le_site(codes):
+    """Ce que le site met vraiment dans WhatsApp, demandé au code de Cloudflare."""
+    js = ("import { versWhatsapp } from './vigie/arrivees.mjs'; const c = JSON.parse(process.argv[1]);"
+          "console.log(JSON.stringify(c.map((x) => decodeURIComponent(versWhatsapp('https://x.test/wa/' + x).headers.get('Location').split('?text=')[1]))));")
+    r = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps(codes)], capture_output=True, text=True, cwd=RACINE)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+POSTS = [f"src_{m}_{c}_{j:02d}{i:02d}" for i, m in enumerate(arrivees._ABREGES, 1) for c in ("fb", "li", "wa", "grp", "tg", "tk") for j in (1, 9, 31)]
+SOCIAL = [f"src_{j}_{c}" for j in arrivees.SEMAINE for c in ("story", "chaine", "fb", "li")]
+TOUS = [*arrivees.PHRASES, *POSTS, *SOCIAL, *(f"src_reserve_{c}" for c in arrivees.CANAUX), "src_offre_a3ce967c7d52", "src_offre_r12"]
+
+
+def test_le_site_ecrit_ce_que_le_bot_lit_et_aucun_code_ne_se_perd():
+    ecrits = _sur_le_site(TOUS)
+    assert ecrits == [_texte_prerempli(c) for c in TOUS]
+    for code, texte in zip(TOUS, ecrits, strict=True):
+        lu, reste = arrivees.lire(texte, DOMINANTES)
+        assert lu == code and main._SALUT_SEUL.fullmatch(reste), (code, texte, lu, reste)
+
+
+def test_personne_ne_voit_plus_un_code_dans_son_propre_message():
+    """« Les gens trouvent ça bizarre […] le src et tout » (le Propriétaire, 30/12/2026)."""
+    for texte in [*(_texte_prerempli(c) for c in TOUS), *_sur_le_site(["src_etu_inconnu", "%3Cscript%3E", "SRC_X", "ori_RIA", ""])]:
+        assert not re.search(r"src|ori_|r[ée]f\.|start|<", texte, re.I) and texte.startswith("Bonjour NexMove"), texte
+        assert not re.search(r"\b(?:tu|te|ton|ta|toi|vous|votre|vos)\b", texte, re.I), texte          # le bot suit le ton de la personne : celui-ci serait le nôtre
+    assert "/wa" not in "".join(lg for lg in (WEB / "_redirects").read_text(encoding="utf-8").splitlines() if not lg.startswith("#"))
+
+
+def test_chaque_bouton_du_site_a_sa_phrase():
+    """Un code sans phrase tomberait dans « On m'a partagé le lien » : le bouton ne serait plus compté."""
+    pages = "".join(p.read_text(encoding="utf-8") for p in [*_pages(), *(RACINE / "vigie").glob("*.mjs"), *(RACINE / "brand").rglob("*.html"), RACINE / "api/offres_publiques.py"])
+    codes = set(re.findall(r"/wa/(src_[a-z0-9_]+)", pages)) - {"src_offre_"}
+    assert len(codes) > 15 and not {c for c in codes if arrivees.phrase(c) == arrivees.PHRASES["src_lien_wa"]}
+    r = subprocess.run([sys.executable, str(RACINE / "scripts/gen-arrivees.py"), "--verifier"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("texte", ["J'ai vu les offres sur le site mais je n'arrive pas à postuler", "Je viens du site internet de l'ANPE", "On m'a partagé le lien d'une bourse, c'est fiable ?",
+                                   "Je recrute un maçon", "J'ai vu la publication du 3 mai sur Facebook de l'entreprise, ils recrutent encore ?",
+                                   "J'ai fait le test d'orientation : je suis perdu", "https://nexmove.blvckunlimited.space/o/a3ce967c7d52 c'est fiable ?"])
+def test_une_vraie_question_nest_pas_prise_pour_une_arrivee(texte):
+    assert arrivees.lire(texte, DOMINANTES) == ("", texte)
+
+
+def test_les_anciens_messages_marchent_encore():
+    assert arrivees.lire("Bonjour NexMove 👋 (réf. src_tous_webherowa)", DOMINANTES)[0] == "src_tous_webherowa"
+    assert arrivees.lire("Bonjour NexMove 👋 J'ai fait le test (réf. ori_RIA)", DOMINANTES)[0] == "ori_RIA"
+
+
+def test_le_bouton_du_bas_de_la_page_recruteurs_recoit_un_recruteur():
+    msg, s = _run(main.process_text_message(_neuf("u-recr"), _texte_prerempli("src_recr_webrecruteursfin")))
+    assert "Décris-moi le poste" in msg and s["source"] == "src_recr_webrecruteursfin"
 
 
 def test_la_phrase_prerempli_vaut_start_et_garde_la_source():
@@ -136,8 +183,8 @@ def test_la_phrase_prerempli_vaut_start_et_garde_la_source():
     assert "Bienvenue sur NexMove" in msg
 
 
-def test_une_question_ajoutee_garde_la_source_et_perd_la_ref(monkeypatch):
-    """Si la personne écrit sa question à la suite, on y répond : la référence est notée puis
+def test_une_question_ajoutee_garde_la_source_et_perd_la_phrase(monkeypatch):
+    """Si la personne écrit sa question à la suite, on y répond : la source est notée, sa phrase
     retirée du texte, le reste suit le chemin normal."""
     vu = []
     monkeypatch.setattr(main, "_push", lambda sess, role, txt: vu.append((role, txt)))
@@ -146,29 +193,29 @@ def test_une_question_ajoutee_garde_la_source_et_perd_la_ref(monkeypatch):
     _, s = _run(main.process_text_message(s, texte))
     assert s.get("source") == "src_dec_fb_2212"
     assert "Bienvenue sur NexMove" not in " ".join(t for _, t in vu)
-    assert all("réf." not in t and "src_" not in t for r, t in vu if r == "user")
+    assert all("publication" not in t and "src_" not in t for r, t in vu if r == "user")
 
 
 def test_aucun_lien_whatsapp_vers_le_bot_sans_reference():
     """Famille : tout ce qui ouvre le BOT sur WhatsApp passe par /wa/<code> (phrase + source),
-    ou construit lui-même une phrase « (réf. …) ». Avant le 22/12/2026, les quatre boutons
+    ou construit lui-même une phrase que le bot relit. Avant le 22/12/2026, les quatre boutons
     WhatsApp de l'accueil n'avaient ni l'un ni l'autre : conversation vide, source perdue."""
     fautifs = []
     for page in _pages():
         html = page.read_text(encoding="utf-8")
         for m in re.finditer(r"wa\.me/22962118761[^\"'\s]*", html):
             fautifs.append(f"{page.name} : {m.group(0)}")
-    # orientation.html garde le numéro dans une variable : la phrase doit porter la référence.
+    # orientation.html garde le numéro dans une variable : la phrase doit porter le résultat.
     ori = (WEB / "orientation.html").read_text(encoding="utf-8")
     fautifs = [f for f in fautifs if not f.startswith("orientation.html")]
-    assert "(réf. ori_\" + code + \")" in ori
+    assert "J'ai fait le test d'orientation : \" + lettres.map(" in ori
     assert not fautifs, fautifs
     for code in re.findall(r'href="/wa/([^"]+)"', (WEB / "index.html").read_text(encoding="utf-8")):
         assert CODE_OK.match(code) and code.startswith("src_"), code
 
 
 def test_le_resultat_du_test_arrive_aussi_par_whatsapp():
-    texte = "Bonjour NexMove 👋 J'ai fait le test d'orientation, peux-tu m'aider à choisir ? (réf. ori_RIA)"
+    texte = "Bonjour NexMove 👋 " + arrivees._TEST.format(noms="Concret, Investigateur, Artistique")
     s = _neuf("u-ori")
     msg, s = _run(main.process_text_message(s, texte))
     assert main._orient_memo(s).get("riasec") == "RIA"

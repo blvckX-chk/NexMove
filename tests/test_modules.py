@@ -19,6 +19,7 @@ SORTIS = {                                     # module : les autres modules du 
     "temoignages": set(),
     "reseaux": {"dates", "offres_publiques", "rubriques", "sources_officielles"},
     "rubriques": set(),
+    "arrivees": set(),
     "story": set(),
     "atelier": {"documents"},
     "demarrer": set(),

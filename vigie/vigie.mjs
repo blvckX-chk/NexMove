@@ -7,8 +7,9 @@
 // secrets, à poser une fois dans Cloudflare (docs/RUNBOOK.md, « La vigie ») : VIGIE_TELEGRAM_TOKEN et VIGIE_CHAT_ID.
 // Sans eux elle regarde, ne peut prévenir personne, et le dit au bot par l'en-tête X-Vigie.
 //
-// Ce Worker porte aussi le site, servi par Cloudflare sans passer par ce code, sauf les pages d'offres (offres.mjs). Le site, lui, est surveillé par le bot.
+// Ce Worker porte aussi le site, servi par Cloudflare sans passer par ce code, sauf les pages d'offres (offres.mjs) et les liens /wa (arrivees.mjs). Le site, lui, est surveillé par le bot.
 
+import { versWhatsapp } from "./arrivees.mjs";
 import { servirOffres } from "./offres.mjs";
 
 const API = "https://api-nexmove.blvckunlimited.space/health";
@@ -102,9 +103,9 @@ export default {
   async scheduled(evenement, env) {
     await env.VEILLEUR.get(env.VEILLEUR.idFromName("unique")).fetch("https://vigie/");
   },
-  // Appelé seulement pour une adresse qui n'existe pas dans web/ : les pages d'offres, sinon la page 404 du site.
+  // Appelé seulement pour une adresse qui n'existe pas dans web/ : les liens /wa, les pages d'offres, sinon la page 404 du site.
   async fetch(requete, env) {
-    const reponse = await servirOffres(requete);
+    const reponse = versWhatsapp(requete.url) ?? await servirOffres(requete);
     return reponse instanceof Response ? reponse : env.ASSETS.fetch(requete);
   },
 };

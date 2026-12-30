@@ -878,7 +878,7 @@ def bienvenue(source: str = "", pays: str = "", parraine: bool = False) -> str:
     tete = "👋 *Bienvenue sur NexMove.*\n\n"
     if parraine:
         tete += "Un proche t'a invité ici. "
-    lieu = str(source or "").lower().rsplit("_", 1)[-1]
+    lieu = str(source or "").lower().rsplit("_", 1)[-1].removesuffix("fin")      # « webrecruteursfin » : la même page, le bouton du bas
     if lieu in _VENU_POUR:
         return tete + _VENU_POUR[lieu]
     msg = tete + ("Je suis ton conseiller\u00a0: emploi, études, bourses, CV, ici ou ailleurs.\n\n"
