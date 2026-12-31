@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.99.17** · 30 décembre 2026
+> **Statut : À JOUR** · version applicative **v5.2** · 31 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,16 +39,16 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 49 dans `api/` : `main.py`, `arrivees.py` (d'où vient la personne : la phrase que WhatsApp propose, et sa lecture), `rubriques.py` (les textes des réseaux qui ne sont pas des offres), `reseaux.py` (quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn), `story.py` (dessiner l'image du statut), `relance.py` (prévenir sur WhatsApp après 24 h de silence), `depense.py` (modèles payants : quel travail, quel compte, quel plafond par jour), `jury_cv.py` (relire un CV avec huit regards : ligne vérifiée, mêmes faits, question quand il manque quelque chose), `genres.py` (bénévolat, échange, concours, école d'été : les reconnaître dans la phrase et dans le titre d'une annonce), `extraits.py` (l'essentiel d'une annonce, relevé sur sa page), `offres_publiques.py` (la page `/offres` et le message de la chaîne WhatsApp : ce qu'on a le droit de montrer, les adresses, le tri), `temoignages.py` (publier un avis, avec l'accord de son auteur), `fiches.py` (ce qu'un programme exige, lu une fois à la collecte : âge, date, domaines, ouvert à tous), `conditions.py` (vérifier une opportunité sur la page de l'organisme), `accords.py` (accepter ou refuser nos actualités), `copie.py` (la copie de ses données), `forme.py` (tu ou vous, comme la personne), `memoire.py` (ce qu'on retient d'une personne : le montrer, l'oublier), `portes.py` (qui entre, combien il envoie, où le bot va chercher une page), `garde.py` (séparer nos consignes des textes lus par l'IA, relire ses réponses), `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `intentions.py` (quelle commande une phrase libre demande), `langage.py` (remettre au propre SMS, fautes et anglais, pour comprendre seulement), `collecte.py` (lire une source, quel que soit son format), `recherche.py` (une recherche en étapes : comprendre, écarter, choisir, rédiger), `annonces.py` (juger une annonce : ouverte à qui, close, douteuse, en double), `lecture_cv.py` (reconnaître un CV, en tirer le nom et le récapitulatif), `texte.py` (nettoyer et couper un texte), `catalogue.py` (les sources, et la raison de chaque refus), `dates.py` (lire une date limite), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `atelier.py` (ouvrir un fichier reçu dans un processus enfermé), `demarrer.py` (lancer l'API sans droits d'administrateur), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
-| Taille | ~28 000 lignes au total, dont **~14 900 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 52 dans `api/` : `main.py`, `ciblee.py` (viser des sites précis, garder l'annonce trouvée sur le web, préparer chaque matin ce qu'on demande le plus), `affiches.py` (une affiche photographiée devient une annonce : contact lu à part, chaque case vérifiée), `arrivees.py` (d'où vient la personne : la phrase que WhatsApp propose, et sa lecture), `rubriques.py` (les textes des réseaux qui ne sont pas des offres), `reseaux.py` (quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn), `suivi.py` (garder une offre et prévenir avant sa date limite), `story.py` (dessiner l'image du statut et l'aperçu d'un lien), `relance.py` (prévenir sur WhatsApp après 24 h de silence), `depense.py` (modèles payants : quel travail, quel compte, quel plafond par jour), `jury_cv.py` (relire un CV avec huit regards : ligne vérifiée, mêmes faits, question quand il manque quelque chose), `genres.py` (bénévolat, échange, concours, école d'été : les reconnaître dans la phrase et dans le titre d'une annonce), `extraits.py` (l'essentiel d'une annonce, relevé sur sa page), `offres_publiques.py` (la page `/offres` et le message de la chaîne WhatsApp : ce qu'on a le droit de montrer, les adresses, le tri), `temoignages.py` (publier un avis, avec l'accord de son auteur), `fiches.py` (ce qu'un programme exige, lu une fois à la collecte : âge, date, domaines, ouvert à tous), `conditions.py` (vérifier une opportunité sur la page de l'organisme), `accords.py` (accepter ou refuser nos actualités), `copie.py` (la copie de ses données), `forme.py` (tu ou vous, comme la personne), `memoire.py` (ce qu'on retient d'une personne : le montrer, l'oublier), `portes.py` (qui entre, combien il envoie, où le bot va chercher une page), `garde.py` (séparer nos consignes des textes lus par l'IA, relire ses réponses), `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `intentions.py` (quelle commande une phrase libre demande), `langage.py` (remettre au propre SMS, fautes et anglais, pour comprendre seulement), `collecte.py` (lire une source, quel que soit son format), `recherche.py` (une recherche en étapes : comprendre, écarter, choisir, rédiger), `annonces.py` (juger une annonce : ouverte à qui, close, douteuse, en double), `lecture_cv.py` (reconnaître un CV, en tirer le nom et le récapitulatif), `texte.py` (nettoyer et couper un texte), `catalogue.py` (les sources, et la raison de chaque refus), `dates.py` (lire une date limite), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `atelier.py` (ouvrir un fichier reçu dans un processus enfermé), `demarrer.py` (lancer l'API sans droits d'administrateur), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
+| Taille | ~37 750 lignes au total, dont **~16 200 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 25 tables |
 | Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. La place des modèles payants (Tchavi, puis OpenRouter) dépend du travail et du compte : table dans `api/depense.py`. Abonné et administrateur : CV et lettres par le modèle fort, conseil et images par le modèle courant, puis les gratuits. Comprendre une phrase : gratuits d'abord pour tous. Testeurs : les mêmes modèles que les abonnés, avec la moitié du budget (`depense.OUVERT_A`, que la page de confidentialité doit suivre). Gratuits : modèles gratuits. Ordre des gratuits : Gemini d'abord pour le conseil et la rédaction (`SMART_LEAD_PROVIDER`), puis Cerebras et Groq ; pour les petites tâches, Cerebras, Groq, Gemini. Plafond : `IA_BUDGET_JOUR_FCFA`, 500 F CFA par jour ; dépense du jour dans `/ia` |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **5281**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
-| Fichiers de test | 112, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
+| Tests | **5565**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Fichiers de test | 118, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
 | Vitrine | `deploy-vitrine.yml` = publication de **secours** manuelle ; la publication normale est faite par le build Cloudflare sur `main`. |
@@ -56,7 +56,7 @@ API      api-nexmove.blvckunlimited.space
 ## Exploitation
 | Quoi | Comment |
 |---|---|
-| Déployer l'API | `cd ~/infra/nexmove-src && git pull && ./scripts/deploy.sh` |
+| Déployer l'API | `cd ~/infra/nexmove-src && ./scripts/backup.sh && git pull && ./scripts/deploy.sh && ./scripts/verifier-serveur.sh` |
 | Déployer la vitrine | Automatique (Cloudflare) à chaque fusion sur `main` |
 | Vérifier qu'aucun message ne promet une action qu'on ne fait pas | `python3 -m pytest tests/test_promesses_tenues.py -q` (v4.59) — lit **par l'AST** tous les textes passés à `deliver_text` dans `api/*.py` et refuse « dès que possible », « je reviens vers toi », « je te recontacte » et leurs voisins. L'AST et non `grep`, parce qu'une recherche de motif attraperait `CONSEILLER_PERSONA`, qui cite ces tournures justement pour les **interdire** au modèle. Il couvre les **quatre portes** par lesquelles un texte atteint une personne — `deliver_text`, `deliver_menu`, `deliver_feedback` et `send_message` — en écartant explicitement les alertes d'administration ; sa première version ne lisait que `deliver_text` et laissait la relance des testeurs sans surveillance. Deux tests gardent le garde-fou : l'un exige plus de 50 messages vus, l'autre au moins deux envois directs retenus, pour qu'une exclusion trop large ne laisse pas le reste au vert. |
 | Vérifier que le rapport terrain ne publie l'identité de personne | `python3 -m pytest tests/test_rapport_sans_donnees_personnelles.py -q` (v4.63). Le rapport du 20/12/2026 a mis le **nom complet d'un utilisateur** dans le bloc marqué « À coller dans `tests/jeu_routage.jsonl` » — un fichier du dépôt **public**. Le bloc est fait pour être collé sans relecture : c'est le rapport qui doit refuser de servir ces lignes, pas le lecteur qui doit les repérer. `_donnee_personnelle()` écarte e-mail, numéro et message qui n'est qu'une identité ; le rapport dit combien il a retiré et pourquoi, et les messages restent comptés dans le taux de compréhension. **Ce n'est pas une anonymisation** : un nom glissé dans une phrase passe, et un test le dit explicitement pour qu'on ne s'y fie pas. |
@@ -101,6 +101,9 @@ API      api-nexmove.blvckunlimited.space
 | Comparer les modèles d'IA | `docker exec -i -u nexmove forge-nex-api python - --payants < scripts/banc-essai.py` (30 F CFA au plus, `--budget`) |
 | Suivre le terrain | `/rapport` → fichier `.md` de **la semaine** envoyé sur Telegram (`/rapport 30` un mois, `/rapport jour` pour vérifier un correctif). **Hebdomadaire uniquement** : automatique le dimanche via `scripts/nex-cron.sh rapport` (crontab, voir l'en-tête du script). Plus de rapport du soir : au volume actuel, une journée ne dit rien. |
 | Chaîne WhatsApp et page `/offres` | Les nouvelles offres arrivent chaque matin sur Telegram, prêtes à coller · `/chaine` ou `/chaine 3` les redemande · `/refuser <n>` retire une annonce de recruteur du site |
+| Publier une affiche | L'envoyer en photo au bot depuis le compte administrateur : une carte par poste, puis Publier, Corriger ou Jeter. `/annonces` montre celles qui attendent |
+| Publier sur les réseaux | Chaque texte arrive sur Telegram à son heure : 7 h statut et chaîne, 9 h LinkedIn, 18 h Facebook (`reseaux.MOMENTS`). `/social` donne tout, tout de suite |
+| Aperçu des liens | `vigie/liens.mjs` pour `/wa`, `/tg` et `/chaine`, l'API pour une offre. Une page change de titre : `python3 scripts/gen-apercus.py` redessine son image |
 | Avis à publier | `/temoignages` (à relire, en ligne) · `/temoignages publier <n>` · `/temoignages retirer <n>`. Le texte ne se corrige pas : l'accord porte sur ces mots-là |
 | Piloter les bannières | `/banniere` (file + état) · `/banniere valider <id>` · `/banniere rafraichir [Pays, Pays]` (cherche maintenant ; sans argument, le balayage du cron sur 40 pays) · `/banniere ajouter Pays \| Titre \| URL \| AAAA-MM-JJ [\| ouverture]` · `/banniere retirer <id>`. Alimentation automatique : `scripts/nex-cron.sh banniere`, à valider avant publication. |
 | Mesurer la campagne | `/srcstats` : arrivées par source. **Chaque lien vers le bot porte un code** `?start=src_<cible>_<canal>` — vitrine : un code par bouton (`src_tous_webhero`, `src_tous_webfin`, `src_tous_webbandeau`…) ; posts : `src_<mois>_<canal>_<jjmm>` (ex. `src_dec_fb_0312`). La première source vue est conservée. Sur WhatsApp, les liens `/wa/<code>` pré-remplissent une phrase normale (« J'ai vu la publication du 12 janvier sur Facebook. »), que le bot lit comme `/start <code>` (`api/arrivees.py`) ; un nouveau bouton du site se déclare dans `PHRASES`. **Un lien de campagne ou de test n'efface jamais une conversation entamée** : seul `/start` tapé seul repart de zéro (v4.64). |
@@ -108,19 +111,24 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**216 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **207 actives** et 9 derrière une
-variable d'environnement. 177 se lisent chaque jour : 172 tous les matins, et 5 des 35 flux par pays de VueRadar, un pays par
-semaine (clé `jour`), pour ne jamais demander plus de six pages par jour au même site ; celui du Bénin est des 172.
-Par type, **sources actives** : **147 emplois**, 27 bourses,
+**260 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **251 actives** et 9 derrière une
+variable d'environnement. 180 se lisent tous les matins, dont toutes celles du Bénin. Les 71 autres sont les flux par pays de VueRadar, d'AGL,
+de CFAO et des Opportunités : un jour par semaine chacun (clé `jour`), pour ne pas peser sur un même site. Soit 189 à 192 lectures par jour.
+Par type, **sources actives** : **191 emplois**, 27 bourses,
 16 formations (dont 7 pages d'une même plateforme, FUN-MOOC), 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 1 stage.
-Par portée : 5 locales, 157 mixtes, 45 purement
+Par portée : 5 locales, 201 mixtes, 45 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API, et ReliefWeb (emplois et formations) avec l'appname du serveur. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
 purement local.
 
-**Plus 70 employeurs lus à la source** (v4.66, `api/employeurs.py`) : l'API ouverte de leur
-logiciel de recrutement (Greenhouse, Lever, Ashby, Recruitee, Breezy). 1 740 offres le 23/12/2026,
+**Au Bénin, chez l'employeur d'abord** (v5.0) : Sun King, AGL, CFAO, Lapaire, Afreximbank, Reengine Ventures, MTN, Ecobank et le cabinet Falcon publient
+eux-mêmes leurs postes, et on les lit là. Une offre du Bénin n'est jamais coupée par la limite de 40 par employeur. Talents Plus Afrique et Les Opportunités
+interdisent la reproduction : le lien seulement. Un site relais qui garde ses archives en liste est relu page par page (`collecte.relire_les_pages`) :
+close, ou parue depuis plus de trente jours sans date limite, l'annonce n'entre pas.
+
+**Plus 74 employeurs lus à la source** (v4.66, `api/employeurs.py`) : l'API ouverte de leur
+logiciel de recrutement (Greenhouse, Lever, Ashby, Recruitee, Breezy, Pinpoint, Workable). 1 740 offres le 23/12/2026,
 sur tous les continents. C'est la réponse à « comment avoir les offres de LinkedIn » : LinkedIn
 interdit la lecture automatique et n'a pas d'API publique de recherche, mais beaucoup de ses
 annonces ne sont que la copie de celles-ci. Pour le reste, l'administrateur colle le texte et le
@@ -148,6 +156,10 @@ officiels connus qui ne répondaient pas depuis notre session, **à lancer depui
 Refusés avec leur raison sous `SOURCE_CATALOG` : la BID (membres seulement), l'AUF, la BAD et le FMI
 (mur anti-robot, aucune autre voie trouvée). Le PNUD, le HCR et le PAM refusent toujours les robots
 chez eux : on passe par le relais qui offre leurs postes, et on dit « via unvacancies.org ».
+
+**Ce qui répond, ce qui complète, ce qui n'a rien à y faire** (v5.2, `tests/test_filtre_juste.py`) : un pays nommé écarte les annonces sans pays et celles du bout du monde ; les voisins
+complètent, pays écrit sur la ligne ; s'il n'y a rien sur place, le bot le dit avant la liste. Un stage demandé ne rend que des stages, une formation ni bourse ni emploi. Deux postes au
+même intitulé dans deux pays restent deux offres. À défaut du métier, le même domaine dans le pays, annoncé comme tel.
 
 **Classement** : `api/pertinence.py`. Tout le pool est lu, le métier est cherché en français et
 en anglais, et ce qui ferme une offre (nationalité, niveau, années, poste interne, pays exclu)
@@ -624,7 +636,7 @@ Rien de ceci ne se voit depuis le dépôt : chaque ligne demande le serveur, Met
 7. **Essais réels** : une recherche et une question d'éligibilité sur WhatsApp, un vocal sur Messenger.
 
 ## Ce qui est connu et non réglé
-- `main.py` reste un monolithe de ~14 750 lignes (19 600 avant la v4.85) : extraction progressive vers des modules purs
+- `main.py` reste un monolithe (taille au tableau « Code ») : extraction progressive vers des modules purs
   et testés (modèle : `orientation.py`), au fil des zones qu'on touche. Pas de réécriture globale.
 - **Le détecteur de retours plafonne vers 59 %** sur une tournure jamais vue (40 % sur les
   plaintes seules) : voir plus haut. Le conseiller rattrape le reste pour le journal, mais on ne
@@ -645,7 +657,7 @@ Rien de ceci ne se voit depuis le dépôt : chaque ligne demande le serveur, Met
 
 ## Documents de `docs/`
 `docs/` ne contient **que** de la documentation opérationnelle : de quoi faire tourner, mettre à
-jour et reconstruire le système. Neuf fichiers, aucun doublon, chacun avec un rôle unique.
+jour et reconstruire le système. Dix fichiers, aucun doublon, chacun avec un rôle unique.
 
 | Fichier | Rôle |
 |---|---|

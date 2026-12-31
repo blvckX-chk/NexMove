@@ -101,7 +101,7 @@ def test_un_metier_nomme_reste_une_recherche_de_ce_metier(pool):
     ("trouve-moi des opportunités", rc.FAMILLES), ("des opportunités : emplois, stages, fellowships", rc.FAMILLES), ("", rc.FAMILLES),
     ("je cherche des bourses et des programmes", rc.FAMILLES[1:]), ("opportunités entièrement financées", rc.FAMILLES[1:]),
     ("fully funded opportunities", rc.FAMILLES[1:]), ("bourse de master", ()), ("un emploi", ()), ("emploi entièrement financé", ()),
-    ("je cherche une formation gratuite", ()), ("un stage", (("stage",), rc.FAMILLES[0]))])
+    ("je cherche une formation gratuite", ()), ("un stage", (("stage",),))])
 def test_les_familles_dune_demande(demande, familles):
     assert rc.comprendre(_profil(mots="droit"), demande).familles == familles
 

@@ -288,13 +288,16 @@ async def fetch_rss(url: str) -> list:
                     continue
                 _titres_vus.add(_cle)
                 # Atom appelle le résumé `summary` (ou `content`) et la date `updated`.
-                desc = _texte_de_flux(_champ_de_flux(it, "description", "summary", "content"))[:300]
+                entier = _texte_de_flux(_champ_de_flux(it, "description", "summary", "content"))[:20000]
+                desc = entier[:300]
                 pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
                     offre = {"titre": titre, "url": link, "resume": desc, "date": pub}
                     # L'article entier est souvent dans le flux : ni la date ni la nationalité
                     # exigée ne coûtent une requête de plus.
-                    corps = _texte_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000]
+                    # Talentsoft, lui, le met dans la description : la date limite d'AGL y est à la dernière ligne.
+                    corps = _texte_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000] \
+                        or (entier if len(entier) > 600 else "")
                     if not _echeance_de_loffre(titre, desc) and (fin := _echeance_du_corps(titre, corps)):
                         offre["deadline_iso"] = fin
                     if corps:
@@ -387,6 +390,93 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
         return out
     except Exception as e:
         logger.warning(f"HTML {url}: {e}")
+        return []
+
+
+# Au-delà, une annonce sans date limite lue est plus probablement close qu'ouverte : l'UNFPA cherchait encore six stagiaires sur la page du Bénin
+# le 31/12/2026, pour une annonce parue en septembre.
+_JOURS_DU_RELAIS = 30
+
+
+async def relire_les_pages(offres: list, corps: str) -> list:
+    """Ouvre chaque annonce d'un site relais qui garde ses archives en liste : il date ses articles, et la date limite est dans le texte.
+
+    `corps` : motif dont le groupe 1 est l'article, sans les « autres publications » qui citent d'autres dates. Une annonce close, ou parue
+    depuis plus de trente jours sans date limite, est laissée. `vu_le` porte la parution : la liste la montrerait encore dans six mois, donc
+    « vue ce matin » ne prouve rien, et la base ferait repartir ses 45 jours à chaque passage.
+    """
+    jour, out = datetime.now(timezone.utc).date(), []
+    for o in offres:
+        await asyncio.sleep(0.5)
+        r = await _page(o["url"], 20.0)
+        paru = re.search(r'"datePublished":\s*"(20\d\d-\d\d-\d\d)|article:published_time" content="(20\d\d-\d\d-\d\d)', r.text)
+        if r.status_code != 200 or not paru:
+            continue
+        paru_le = paru[1] or paru[2]
+        texte = _texte_de_flux(m[1]) if (m := re.search(corps, r.text, re.S)) else ""
+        fin = _echeance_de_loffre(o["titre"], "") or _echeance_du_corps(o["titre"], texte, date.fromisoformat(paru_le))
+        if fin < jour.isoformat() if fin else paru_le < (jour - timedelta(days=_JOURS_DU_RELAIS)).isoformat():
+            continue
+        exiges = so.pays_exiges(texte, corps=True)[0]
+        out.append({**o, "date": paru_le, "deadline_iso": fin, "conditions": fiches.faire(o["titre"], texte, jour),
+                    **({} if fin else {"vu_le": paru_le}), **({"eligibles": ",".join(sorted(exiges))} if exiges else {})})
+    return out
+
+
+async def fetch_cartes(url: str, carte: str, champs: dict) -> list:
+    """Une liste dont le titre n'est pas dans le lien : on lit la carte, champ par champ.
+
+    `carte` : ce qui ouvre chaque carte. `champs` : {notre champ: motif, groupe 1}. `titre` et `url` sont obligatoires ; `lieu` donne
+    le pays et la ville ; `fin` la date limite. Une carte close est laissée : ces listes gardent leurs archives sur vingt pages.
+    """
+    try:
+        r = await _page(url, 20.0)
+        if r.status_code != 200:
+            return []
+        jour, out = datetime.now(timezone.utc).date().isoformat(), []
+        for bloc in re.split(carte, r.text)[1:]:
+            lu = {k: _texte_de_flux(m[1]) for k, motif in champs.items() if (m := re.search(motif, bloc, re.S))}
+            if len(lu.get("titre", "")) < 6 or not lu.get("url"):
+                continue
+            fin = next((d.isoformat() for d in _lit_dates_limite(lu.get("fin", ""))), "")
+            if fin and fin < jour:
+                continue
+            lieu = lu.get("lieu", "").strip(" ,")
+            out.append({"titre": lu["titre"][:180], "url": urljoin(url, lu["url"]), "resume": lieu, "date": "", "deadline_iso": fin,
+                        "pays": (so.pays_dans(lieu, phrase=False) or [""])[0]})
+        return out[:30]
+    except Exception as e:
+        logger.warning(f"[cartes] {url}: {type(e).__name__} {e}")
+        return []
+
+
+async def fetch_odoo(plan: str, limite: int = 8) -> list:
+    """Les dernières annonces d'un site Odoo : le plan du site les nomme, chaque page porte sa date de clôture.
+
+    La liste (`/jobs`) mêle 100 postes ouverts et clos sans le dire ; la page, elle, compte les jours jusqu'à `data-end-time`. Le numéro
+    qui finit l'adresse croît avec le temps : les plus grands sont les plus récents. Sans date, l'annonce est ancienne, et on la laisse.
+    """
+    try:
+        r = await _page(plan, 20.0)
+        numeros = {int(n): u for u, n in re.findall(r"<loc>([^<]+/jobs/(?!detail/|apply/)[^</]+-(\d+))</loc>", r.text)} if r.status_code == 200 else {}
+        jour, out = datetime.now(timezone.utc), []
+        for n in sorted(numeros, reverse=True)[:limite]:
+            await asyncio.sleep(0.5)
+            page = await _page(numeros[n], 20.0)
+            fin = re.search(r'data-end-time="(\d{9,11})"', page.text)
+            titre = re.search(r"<h1[^>]*>(.*?)</h1>|<title>(.*?)(?:\||</title>)", page.text, re.S)
+            if page.status_code != 200 or not fin or not titre or int(fin[1]) < jour.timestamp():
+                continue
+            corps = _texte_de_flux(re.sub(r"^.*?itemprop=\"description\"[^>]*>", "", page.text, count=1, flags=re.S))[:6000]
+            lieu = ", ".join(_texte_de_flux(x) for x in re.findall(r'itemprop="address(?:Locality|Country)">([^<]+)<', page.text)[:2])
+            nom = _texte_de_flux(titre[1] or titre[2]).replace("_", " ")
+            out.append({"titre": nom[:180], "url": numeros[n], "resume": f"{lieu}. {corps}"[:300], "date": "",
+                        "deadline_iso": datetime.fromtimestamp(int(fin[1]), timezone.utc).date().isoformat(),
+                        "pays": (so.pays_dans(lieu, phrase=False) or [""])[0],
+                        "conditions": fiches.faire(nom, corps, jour.date())})
+        return out
+    except Exception as e:
+        logger.warning(f"[odoo] {plan}: {type(e).__name__} {e}")
         return []
 
 
@@ -510,13 +600,18 @@ async def lire_source(s: dict) -> list:
         return [o for o in await fetch_rss(url) if not s.get("motif") or re.search(s["motif"], o["url"])]
     if kind == "html":
         # Les options ne sont passées que si elles servent.
-        return await fetch_html_listing(url, s["motif"], **{k: s[k] for k in ("requete", "garde_requete", "titre_adresse", "ailleurs")
+        lues = await fetch_html_listing(url, s["motif"], **{k: s[k] for k in ("requete", "garde_requete", "titre_adresse", "ailleurs")
                                                             if s.get(k)})
+        return await relire_les_pages(lues, s["corps"]) if s.get("corps") else lues
     if kind == "json":
         return await fetch_json_listing(url, s.get("chemin", "objects"), s.get("champs", {}),
                                         base_liens=s.get("base_liens", ""),
                                         titre_min=int(s.get("titre_min", 15)),
                                         admis=s.get("admis"), limite=int(s.get("limite", 40)))
+    if kind == "cartes":
+        return await fetch_cartes(url, s["carte"], s["champs"])
+    if kind == "odoo":
+        return await fetch_odoo(url)
     try:
         brut = await _corps(url)
         if not brut:
@@ -532,7 +627,9 @@ async def lire_source(s: dict) -> list:
             return so.lire_campusbourses(data)
         if kind == "oracle":
             hote = urlparse(url)
-            return so.lire_oracle(data, f"{hote.scheme}://{hote.netloc}", s["site"])
+            lues = so.lire_oracle(data, f"{hote.scheme}://{hote.netloc}", s["site"])
+            # Une banque ou un opérateur emploie dans chaque pays des gens du pays : ce n'est pas un poste international ouvert à tous.
+            return [{**o, "officiel": 0, "scope": "both"} for o in lues] if s.get("prive") else lues
     except Exception as e:                      # une source qui change de forme n'arrête pas la collecte
         logger.warning(f"[officiel] {url[:80]} : {type(e).__name__} {e}")
         return []
@@ -619,8 +716,29 @@ def titre_de_carte(titre: str) -> tuple:
     return t, ""
 
 
+# Un site d'emploi publie aussi des stages et du volontariat, et tout arrivait rangé en « emploi » : qui cherchait un stage ne les voyait pas.
+_POUR_STAGIAIRES = re.compile(r"\bstagiaires?\b|^(?:(?:offres?|programmes?|avis|opportunites?) d[e'] ?|candidatures? . programme de )?stages?\b|\bstage (?:professionnel|academique|remunere)|\binternships?\b|\bintern\b")
+_ENCADRE_DES_STAGIAIRES = re.compile(r"\b(?:encadr\w*|responsable|chargee?|gestionnaire|coordinat\w*|formateur|suivi)\b[^,:]{0,30}\b(?:stagiaires?|stages?|interns?|internships?)\b")
+
+
+def nature(titre: str, url: str) -> str:
+    """« stage », « benevolat », « bourse » quand l'annonce le dit, "" sinon. Le titre d'abord ; l'adresse quand le site y range ses annonces."""
+    t = so.plie(titre)
+    if re.search(r"\bprogrammes? de bourses?\b|^bourses?\b", t):
+        return "bourse"
+    if _POUR_STAGIAIRES.search(t) and not _ENCADRE_DES_STAGIAIRES.search(t):
+        return "stage"
+    if "/stages/" in url:
+        return "stage"
+    return "benevolat" if "/volontaires/" in url else ""
+
+
 def _enrichit(it: dict, meta: dict) -> dict:
+    if meta.get("titre_sans"):
+        it["titre"] = re.sub(meta["titre_sans"], "", str(it.get("titre") or "")).strip()
     it["titre"], fin, secteur = lire_la_carte(it.get("titre"), it.get("url"))
+    if (it.get("type") or meta.get("type")) == "emploi" and (dite := nature(it["titre"], str(it.get("url") or ""))):
+        it["type"] = dite
     if fin and not it.get("deadline_iso"):
         it["deadline_iso"] = fin
     if secteur:
@@ -636,6 +754,9 @@ def _enrichit(it: dict, meta: dict) -> dict:
         it["pays"] = "bj"
         return it
     titre, url = str(it.get("titre") or ""), str(it.get("url") or "")
+    if meta.get("pays_adresse") and it["type"] != "bourse":        # « Expertise France recrute… au Gabon » n'est pas en France
+        it["pays"] = _pays_ecrit_ailleurs(it, meta)
+        return it
     if meta.get("titre_adresse"):              # le lieu est resté dans la carte, pas dans l'adresse
         titre += " | " + str(it.get("resume") or "")
     poste = it["type"] in ("emploi", "stage", "ong")
@@ -1018,10 +1139,19 @@ async def fetch_euraxess(query: str) -> list:
 # Pays où Adzuna publie. Un code absent d'ici rendrait une erreur et brûlerait un appel du quota.
 _ADZUNA_SERVIS = frozenset("at au be br ca ch de es fr gb in it mx nl nz pl sg us za".split())
 
+def _avec_fiche(o: dict) -> dict:
+    """Le texte entier sert à remplir la fiche et la date limite, puis il s'en va : la base ne garde que ce qu'on montre."""
+    if corps := o.pop("corps", ""):
+        o["conditions"] = fiches.faire(o["titre"], corps, datetime.now(timezone.utc).date())
+        if not o.get("deadline_iso") and (fin := _echeance_du_corps(o["titre"], corps)):
+            o["deadline_iso"] = fin
+    return o
+
+
 async def fetch_employeurs() -> list:
     """Les offres publiées par les employeurs eux-mêmes. Voir employeurs.py pour le pourquoi.
 
-    Un logiciel après l'autre serait lent, tous ensemble serait brutal : les cinq avancent de
+    Un logiciel après l'autre serait lent, tous ensemble serait brutal : ils avancent de
     front, et chacun ne reçoit qu'une requête à la fois, espacée d'une seconde (Crawl-delay: 1
     chez Lever, appliqué à tous).
     """
@@ -1032,7 +1162,7 @@ async def fetch_employeurs() -> list:
                 await asyncio.sleep(1)
             try:
                 brut = await _corps(emp.API[e["logiciel"]].format(e["id"]), 20.0)
-                out += emp.lire(e, json.loads(brut)) if brut else []
+                out += [_avec_fiche(o) for o in emp.lire(e, json.loads(brut))] if brut else []
             except Exception as ex:               # un employeur qui change de forme n'arrête pas les autres
                 logger.warning(f"[employeurs] {e['nom']} : {type(ex).__name__} {ex}")
         return out

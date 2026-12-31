@@ -158,7 +158,7 @@ def test_campusbourses_ecarte_les_programmes_clos():
 
 
 def test_chaque_source_a_un_lecteur_et_les_officielles_se_nomment():
-    lecteurs = {"rss", "html", "json", "onu", "sitemap", "campusbourses", "oracle", *collecte._LECTEURS_SIMPLES}
+    lecteurs = {"rss", "html", "json", "cartes", "odoo", "onu", "sitemap", "campusbourses", "oracle", *collecte._LECTEURS_SIMPLES}
     officielles = [s for s in catalogue.SOURCE_CATALOG if s.get("officiel")]
     assert len(officielles) >= 33
     for s in catalogue.SOURCE_CATALOG:
@@ -200,7 +200,7 @@ def test_echeance_du_corps_une_seule_date_ou_rien():
 def _cherche(monkeypatch, profil, demande, pool=(), choix=(0,)):
     vu = {"q": [], "prompt": ""}
 
-    async def web(q, n=8):
+    async def web(q, n=8, **_k):
         vu["q"].append(q)
         return []
 

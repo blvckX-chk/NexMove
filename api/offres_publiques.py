@@ -25,6 +25,7 @@ import annonces
 import fiches
 import pertinence
 import sources_officielles as so
+import suivi
 from dates import _date_ecrite, _echeance_de_loffre
 
 SITE = "https://nexmove.blvckunlimited.space"
@@ -33,7 +34,8 @@ MAIGRE = 3                 # en dessous, la page existe mais on demande aux mote
 
 # Relevé le 28/12/2026. Les employeurs et les institutions publient eux-mêmes leurs postes pour qu'ils circulent. Les autres ont écrit
 # qu'on pouvait reprendre leurs annonces, ou diffusent un flux public sans rien interdire. Un doute se règle en ne donnant que le lien.
-LOGICIELS_DES_EMPLOYEURS = ("greenhouse.io", "ashbyhq.com", "lever.co", "breezy.hr", "recruitee.com")
+LOGICIELS_DES_EMPLOYEURS = ("greenhouse.io", "ashbyhq.com", "lever.co", "breezy.hr", "recruitee.com", "pinpointhq.com", "workable.com",
+                            "talent-soft.com", "applytojob.com", "oraclecloud.com")
 SITES = {
     "unvacancies.org": "assemble les postes officiels des organisations, conditions sans interdiction",
     "myjobmag.com": "« You have the right to redistribute the service (alerts) »",
@@ -46,6 +48,7 @@ SITES = {
     "youthopportunitieshub.com": "flux public, page « disclaimer » lue, aucune interdiction",
     "vueradar.org": "conditions lues le 29/12/2026, aucune interdiction de reprise",
     "oyaop.com": "flux public, le site n'a pas de page de conditions",
+    "falcon-consulting-international.odoo.com": "site du cabinet lui-même, sans page de conditions (lu le 31/12/2026)",
 }
 # Lus le même jour, et refusés. Les nommer évite de les relire pour les ajouter par erreur.
 REFUSES = {
@@ -53,6 +56,8 @@ REFUSES = {
     "emploisbenin.bj": "interdit la reproduction et les systèmes automatisés",
     "minajobs.net": "« Toute reproduction sans autorisation est interdite »",
     "novojob.com": "consultation personnelle seulement",
+    "talentsplusafrique.com": "« Toute utilisation, reproduction, diffusion […] sans autorisation de l'Éditeur est prohibée » (lu le 31/12/2026)",
+    "lesopportunites.com": "« Toute reproduction partielle ou totale des pages de ce site web est strictement interdite » (lu le 31/12/2026)",
     "yaemploi-ici.com": "interdit d'aspirer le service de façon automatisée",
     "asako.mg": "interdit robots et reproduction",
     "mediacongo.net": "reproduction soumise à autorisation",
@@ -79,7 +84,9 @@ RUBRIQUES = {
     "bourses": (("bourse", "fellowship"), "Bourses"),
     "formations": (("formation",), "Formations"),
     "financements": (("financement",), "Financements"),
+    "sans-diplome": ((), "Métiers accessibles sans diplôme"),        # se juge annonce par annonce, voir `sans_diplome`
 }
+_NOM_COURT = {"sans-diplome": "Sans diplôme"}
 # chemin : (nom, complément de phrase, premiers noms des lignes du lexique de `pertinence`). Un test vérifie que chaque ligne y est, une fois.
 FAMILLES = {
     "sante": ("Santé", "dans la santé", "infirmier*;sage-femme*;medecin*;aide-soignant*;pharmac*;laborantin*;nutrition*;sante;psycholog*;kinesitherapeute*;dentiste*"),
@@ -90,7 +97,7 @@ FAMILLES = {
     "btp": ("BTP et architecture", "dans le BTP et l'architecture", "macon*;btp;architect*;topograph*;carreleur*"),
     "technique": ("Technique et maintenance", "en technique et maintenance", "electricien*;plombier*;soudeur*;menuisier*;mecanicien*;frigoriste*;electronicien*"),
     "artisanat": ("Artisanat", "dans l'artisanat", "couture;coiffure;artisan*"),
-    "agriculture": ("Agriculture et élevage", "dans l'agriculture et l'élevage", "agricult*;agronom*;elevage;veterinar*;peche*;agroalimentaire*;maraich*"),
+    "agriculture": ("Agriculture et élevage", "dans l'agriculture et l'élevage", "agricult*;agronom*;elevage;veterinaire*;peche*;agroalimentaire*;maraich*"),
     "logistique": ("Transport et logistique", "en transport et logistique",
                    "chauffeur*;livreur*;taxi moto*;manutentionnaire*;transitaire*;logisti*;achat*;magasinier*;transport*;maritime*;aeronautique*;import export"),
     "commerce": ("Commerce et marketing", "en commerce et marketing", "commercial*;commerce;marketing;caissier*;teleconseiller*;entrepreneur*"),
@@ -118,6 +125,84 @@ def _chemin(nom: str) -> str:
 PAYS = {_chemin(so.nom_pays(i)): i for i in _AFRIQUE}
 _CHEMIN_DU_PAYS = {i: c for c, i in PAYS.items()}
 
+# Les villes qu'on cherche dans une annonce de CE pays, jamais ailleurs : il y a un Saint-Louis au Sénégal et un autre aux États-Unis.
+_VILLES = {
+    "bj": "Cotonou;Porto-Novo;Abomey-Calavi;Parakou;Abomey;Bohicon;Ouidah;Djougou;Natitingou;Lokossa;Kandi;Godomey;Sèmè-Kpodji;Allada;Comè;Grand-Popo;"
+          "Malanville;Savè;Savalou;Dassa-Zoumè;Pobè;Kétou;Sakété;Tanguiéta;Nikki;Banikoara;Aplahoué;Dogbo;Tchaourou;Bassila;"
+          "Kouandé;Kilibo;Tchatchou;Zinvié;Glo-Djigbé;Bembèrèkè;Ségbana;Karimama;Covè;Zagnanado;Glazoué;Ouèssè",
+    "tg": "Lomé;Kara;Sokodé;Atakpamé;Kpalimé;Dapaong;Tsévié", "bf": "Ouagadougou;Bobo-Dioulasso;Koudougou;Ouahigouya;Kaya;Fada N'Gourma",
+    "ne": "Niamey;Zinder;Maradi;Agadez;Tahoua;Diffa;Dosso;Tillabéri", "ci": "Abidjan;Bouaké;Yamoussoukro;San-Pédro;Korhogo;Daloa;Man;Odienné",
+    "sn": "Dakar;Thiès;Saint-Louis;Kaolack;Ziguinchor;Tambacounda;Kolda;Diourbel", "ml": "Bamako;Sikasso;Kayes;Ségou;Mopti;Gao;Tombouctou",
+    "gn": "Conakry;Kankan;Nzérékoré;Labé;Kindia;Boké", "cm": "Douala;Yaoundé;Garoua;Bafoussam;Maroua;Bamenda;Ngaoundéré;Bertoua",
+    "ga": "Libreville;Port-Gentil;Franceville;Oyem;Mouila", "cg": "Brazzaville;Pointe-Noire;Dolisie",
+    "cd": "Kinshasa;Lubumbashi;Goma;Bukavu;Kisangani;Bunia;Matadi;Kananga;Mbuji-Mayi;Kolwezi", "td": "N'Djamena;Moundou;Abéché;Sarh",
+    "ng": "Lagos;Abuja;Ibadan;Port Harcourt;Kano;Maiduguri;Enugu", "gh": "Accra;Kumasi;Tamale;Takoradi",
+}
+VILLES = {_chemin(v): (i, v) for i, noms in _VILLES.items() for v in noms.split(";")}
+_VILLE_ECRITE = {i: re.compile(rf"(?<![\w-])(?:{'|'.join(sorted((re.escape(so.plie(v)) for v in noms.split(';')), key=len, reverse=True))})(?![\w-])")
+                 for i, noms in _VILLES.items()}
+_AU_PLUS_DE_VILLES = 4         # une annonce qui en cite davantage recrute dans tout le pays
+
+
+def _villes(pays: str, titre: str, reste: str = "") -> list:
+    """Les villes que nomme l'annonce. Son titre d'abord ; ses premières lignes seulement s'il n'en dit rien."""
+    if pays not in _VILLE_ECRITE:
+        return []
+    for texte in (titre, reste):
+        if lues := list(dict.fromkeys(_chemin(v) for v in _VILLE_ECRITE[pays].findall(so.plie(texte)))):
+            return lues if len(lues) <= _AU_PLUS_DE_VILLES else []
+    return []
+
+
+# « Sans diplôme » ne se promet pas : soit l'annonce le dit, soit le métier s'apprend sur place et rien n'indique qu'elle en demande un.
+_SANS_DIPLOME = re.compile(r"\bsans (?:aucun )?diplome|\baucun diplome|diplome non (?:exige|requis)|\bno (?:degree|diploma)\b")
+_SUR_PLACE = re.compile(
+    r"\b(?:livreu(?:r|se)s?|coursiers?|chauffeurs?|drivers?|conducteurs? (?:\w+ )?(?:d.|de )(?:autocars?|engins?|bus|taxis?|camions?)|menageres?|(?:de|du) menage|cleaners?|nounous?|"
+    r"agents? d.entretien|serveu(?:r|se)s?|barm[ae]ns?|barmaids?|plongeu(?:r|se)s?|commis de (?:cuisine|salle)|gardiens?|gardiennage|vigiles?|agents? de securite|security guards?|"
+    r"vendeu(?:r|se)s?|commercia(?:l|ux|les?) (?:de terrain|sur le terrain|en boutique)|manutention(?:naires?)?|manoeuvres?|ouvriers?|casual labou?rers?|couturi(?:er|ere)s?|"
+    r"coiffeu(?:r|se)s?|jardiniers?|pompistes?|macons?|carreleurs?|laveu(?:r|se)s?)\b")
+_DIPLOME_DEMANDE = re.compile(
+    r"\bbac\b|\bbts\b|\bdut\b|\bcap\b|\blicence\b|\bmaster\b|\bbachelor|\bdegree\b|\bdiplom|\bing[ea]nieu|\bchefs?\b|\bresponsables?\b|\bsuperviseu|\bmanag|\bcoordinat|\bcoordonn|"
+    r"\bdirect(?:eur|rice)|\bformat(?:eur|rice)|\bconsultant|\bexpert|\bassistant|\bcontroleu|\btravaux\b|\bsenior\b|\blead\b|\bmarche\b")
+
+
+def chemin_du_pays(iso: str) -> str:
+    return _CHEMIN_DU_PAYS.get(iso, "")
+
+
+# « un travail sans diplôme », « des offres à Parakou », dit au bot : la même page, sur WhatsApp.
+_JE_NAI_PAS_DE_DIPLOME = re.compile(r"\b(?:sans|pas de|pas (?:un |le )?|aucun|ni) ?diplomes?\b|\bpas fait (?:de |d.)(?:grandes? )?etudes\b")
+_UN_TRAVAIL = re.compile(r"\b(?:travail|emplois?|jobs?|boulots?|offres?|postes?|recrutements?)\b")
+_LE_CHERCHE = re.compile(
+    r"\b(?:je|on|nous|j) ?.{0,12}\b(?:cherch\w*|recherch\w*|veu[xt]|voudrais|aimerais|souhaite)|\bbesoin d|\bil (?:me )?faut|\b(?:montre|donne|trouve|propose|envoie)\w*[ -]moi|\by a[ -]t[ -]il|\best[ -]ce qu.il y a|"
+    r"\b(?:quels?|quelles?|n.importe quel)\b|^(?:(?:bonjour|bonsoir|salut)[ ,!]+)?(?:des |un |une |les |le |du )?(?:travail|emplois?|jobs?|boulots?|offres?|postes?|recrutements?)\b")
+_AUTRE_CHOSE = re.compile(r"\b(?:bourses?|formations?|concours|visas?|etudier|stages?|mon (?:travail|job|boulot|emploi|poste|offre)|j.ai (?:deja )?(?:trouve|un|eu|recu|perdu|quitte)|(?:l|cet|cette).?(?:offre|annonce))\b")
+
+
+def demande_locale(texte: str) -> dict | None:
+    """Ce qu'une phrase demande de ces pages : {rubrique: sans-diplome} et/ou {pays, ville}. None si elle parle d'autre chose."""
+    t = so.plie(texte).replace("’", "'").strip()
+    if len(t) > 160 or "://" in t or _AUTRE_CHOSE.search(t):
+        return None
+    lu = {}
+    for iso, motif in _VILLE_ECRITE.items():             # « à Parakou », jamais « Parakou » seul : c'est peut-être là qu'elle vit
+        if v := re.search(rf"\b(?:a|sur|vers) (?P<v>{motif.pattern})", t):
+            lu = {"pays": _CHEMIN_DU_PAYS[iso], "ville": _chemin(v["v"])}
+            break
+    if _JE_NAI_PAS_DE_DIPLOME.search(t):
+        lu["rubrique"] = "sans-diplome"
+    return lu if lu and _UN_TRAVAIL.search(t) and _LE_CHERCHE.search(t) else None
+
+
+def sans_diplome(o: dict) -> bool:
+    titre, tout = so.plie(o.get("titre")), so.plie(f"{o.get('titre')} {o.get('resume')}")
+    if o.get("type") not in _POSTES:
+        return False
+    if _SANS_DIPLOME.search(tout):
+        return True
+    # Une organisation internationale demande au moins le secondaire, même à ses chauffeurs.
+    return not o.get("officiel") and bool(_SUR_PLACE.search(titre)) and not _DIPLOME_DEMANDE.search(tout)
+
 
 def _site(url: str) -> str:
     return re.sub(r"^www\.", "", (urlparse(str(url or "")).hostname or "").lower())
@@ -142,8 +227,10 @@ def reprise_permise(o: dict) -> bool:
 
 
 def affichable(o: dict) -> bool:
+    if o.get("origine") == "web":          # trouvée par la recherche : bonne pour le bot, qui dit ses réserves. En public, seulement chez qui l'on connaît
+        return reprise_permise(o)
     hote = _site(o.get("url"))
-    return bool(hote) and not _du_site(hote, _RESEAUX)
+    return bool(hote) and not _du_site(hote, _RESEAUX) and hote != _site(SITE)      # les nôtres viennent de `des_recruteurs`, une fois suffit
 
 
 # « Principal Biostatistician - Anywhere in Europe » n'est pas ouvert à tous : le mot doit être seul.
@@ -185,7 +272,7 @@ def titre_propre(titre: str, organisme: str = "") -> str:
     t = _SUFFIXE.sub("", t).strip(" -–—|·:") or t
     lettres = [c for c in t if c.isalpha()]
     if " " in t and len(t) > 12 and sum(c.isupper() for c in lettres) > 0.8 * len(lettres):
-        t = t.capitalize()                        # un titre tout en capitales se lit mal, et crie
+        t = t.capitalize().replace("(h/f)", "(H/F)")          # un titre tout en capitales se lit mal, et crie
     return _court(t, 130)
 
 
@@ -218,12 +305,16 @@ def _une(o: dict) -> dict:
         "direct": direct, "bref": "" if direct else _bref(o, titre),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "genre": _GENRES[o["type"]],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
-        "pour": pour, "source": _site(o["url"]), "url": o["url"],
+        "pour": pour, "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o),
         "familles": sorted({_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(titre)}) if o["type"] != "financement" else [],
     }
 
 
 _DETAILS = (("contrat", "Contrat"), ("description", "Missions"), ("profil_recherche", "Profil recherché"), ("remuneration", "Rémunération"))
+
+
+# Une affiche annonce aussi une bourse ou une formation. Le début de la case compte, pas un mot au milieu : « formateur en bureautique » est un emploi.
+_NATURES = (("stage", r"\bstage|\bstagiaire|\bapprenti"), ("formation", r"^formation\b"), ("bourse", r"^bourse"), ("benevolat", r"^benevol"))
 
 
 def des_recruteurs(deposees: list) -> list:
@@ -232,10 +323,12 @@ def des_recruteurs(deposees: list) -> list:
     for o in deposees:
         t = re.sub(r"\s+", " ", str(o.get("titre") or "")).strip()
         pays = (so.pays_dans(str(o.get("lieu") or ""), phrase=False) or [""])[0]
-        typ = "stage" if re.search(r"\bstage|\bstagiaire|\bapprenti", so.plie(f"{o.get('contrat')} {t}")) else "emploi"
+        nature = so.plie(f"{o.get('contrat')} {t}")
+        typ = next((x for x, motif in _NATURES if re.search(motif, nature)), "emploi")
         if t and not _CONTACT.search(f"{t} {o.get('entreprise')}"):
             out.append({**_une({"id": f"r{o['id']}", "titre": t, "organisme": o.get("entreprise"), "type": typ, "pays": pays, "url": "",
-                                "deadline_iso": o["fin"], "created_at": o.get("decided_at")}), "source": "NexMove",
+                                "lieu": o.get("lieu"), "resume": f"{o.get('description')} {o.get('profil_recherche')}",
+                                "deadline_iso": o["fin"], "created_at": o.get("decided_at")}), "source": "NexMove", "affiche": o.get("recruiter_channel") == "affiche",
                         "details": [{"nom": nom, "texte": texte} for cle, nom in _DETAILS
                                     if (texte := str(o.get(cle) or "").strip()) and not _CONTACT.search(texte) and so.plie(texte) not in ("non precise", "-", "passer")]})
     return out
@@ -279,26 +372,38 @@ def choisir(pool: list, jour: date) -> list:
 # ── Une page ─────────────────────────────────────────────────────────────────────────────────
 
 def lire_chemin(chemin: str) -> dict | None:
-    """« benin/informatique » → {pays, famille, rubrique}, chacun une fois au plus. None pour une adresse qui n'existe pas."""
+    """« benin/informatique » → {pays, ville, famille, rubrique}, chacun une fois au plus. None pour une adresse qui n'existe pas."""
     lu = {}
     for m in [x for x in str(chemin or "").lower().split("/") if x]:
-        quoi = ("rubrique" if m in RUBRIQUES else "famille" if m in FAMILLES else "pays" if m in PAYS or m == AILLEURS else "")
+        quoi = ("rubrique" if m in RUBRIQUES else "famille" if m in FAMILLES else "pays" if m in PAYS or m == AILLEURS else "ville" if m in VILLES else "")
         if not quoi or quoi in lu:
             return None
         lu[quoi] = m
-    return lu if len(lu) <= 2 else None
+    if v := lu.get("ville"):                      # « parakou » suffit : la ville dit le pays
+        if lu.setdefault("pays", _CHEMIN_DU_PAYS[VILLES[v][0]]) != _CHEMIN_DU_PAYS[VILLES[v][0]]:
+            return None
+    return lu if _filtres_poses(lu) <= 2 else None
+
+
+def _filtres_poses(lu: dict) -> int:
+    """Une ville et son pays ne font qu'un filtre."""
+    return len(lu) - ("ville" in lu)
 
 
 def ecrire_chemin(lu: dict) -> str:
-    """Une page, une adresse : le pays, puis la rubrique, puis le métier."""
-    return "/".join(lu[k] for k in ("pays", "rubrique", "famille") if lu.get(k))
+    """Une page, une adresse : le pays, la ville, puis la rubrique, puis le métier."""
+    return "/".join(lu[k] for k in ("pays", "ville", "rubrique", "famille") if lu.get(k))
+
+
+def _rubriques(o: dict) -> list:
+    return [r for r, (types, _) in RUBRIQUES.items() if o["type"] in types] + (["sans-diplome"] if o["sans_diplome"] else [])
 
 
 def _repond(o: dict, lu: dict) -> bool:
     if p := lu.get("pays"):
         if o["pays"] in _AFRIQUE if p == AILLEURS else o["pays"] != PAYS[p]:
             return False
-    if (r := lu.get("rubrique")) and o["type"] not in RUBRIQUES[r][0]:
+    if (lu.get("ville") and lu["ville"] not in o["villes"]) or (lu.get("rubrique") and lu["rubrique"] not in _rubriques(o)):
         return False
     return not lu.get("famille") or lu["famille"] in o["familles"]
 
@@ -325,13 +430,15 @@ def _titre(lu: dict) -> str:
     quoi = RUBRIQUES[lu["rubrique"]][1] if lu.get("rubrique") else "Offres"
     if lu.get("famille"):
         quoi += " " + FAMILLES[lu["famille"]][1]
-    if p := lu.get("pays"):
+    if v := lu.get("ville"):
+        quoi += f" à {VILLES[v][1]}"
+    elif p := lu.get("pays"):
         quoi += " à l'international" if p == AILLEURS else " " + so.dans_pays(PAYS[p])
     return quoi if lu else "Offres d'emploi, stages, bourses et formations"
 
 
 def _nom(cle: str, v: str) -> str:
-    return (RUBRIQUES[v][1] if cle == "rubrique" else FAMILLES[v][0] if cle == "famille"
+    return (_NOM_COURT.get(v) or RUBRIQUES[v][1] if cle == "rubrique" else FAMILLES[v][0] if cle == "famille" else VILLES[v][1] if cle == "ville"
             else "International" if v == AILLEURS else so.nom_pays(PAYS[v]))
 
 
@@ -344,18 +451,21 @@ def _proximite(chemin: str, ici: str = CHEZ) -> int:
 def _filtres(offres: list, lu: dict, ici: str = CHEZ) -> dict:
     """Où aller d'ici : jamais un lien vers une page vide."""
     def compte(cle, valeurs):
-        reste = {k: v for k, v in lu.items() if k != cle}
-        if len(reste) > 1:                        # trois filtres à la fois : la page serait vide ou presque, et il y en aurait des milliers
+        reste = {k: v for k, v in lu.items() if k != cle and (cle, k) != ("pays", "ville")}
+        if _filtres_poses({**reste, cle: ""}) > 2:                        # trois filtres à la fois : la page serait vide ou presque, et il y en aurait des milliers
             return []
         n = Counter(v for o in offres if _repond(o, reste) for v in valeurs(o))
         return [{"chemin": ecrire_chemin({**reste, cle: v}), "nom": _nom(cle, v), "n": k, "ici": lu.get(cle) == v}
                 for v, k in sorted(n.items(), key=lambda x: (_proximite(x[0], ici) if cle == "pays" else 0, -x[1]))]
 
-    return {"rubriques": compte("rubrique", lambda o: [r for r, (types, _) in RUBRIQUES.items() if o["type"] in types]),
+    return {"rubriques": compte("rubrique", _rubriques),
+            "villes": compte("ville", lambda o: o["villes"]) if lu.get("pays") else [],
             "pays": compte("pays", lambda o: [_CHEMIN_DU_PAYS.get(o["pays"], AILLEURS)]),
             "metiers": compte("famille", lambda o: o["familles"])}
 
 
+_NOTE_SANS_DIPLOME = ("L'annonce dit qu'elle n'en demande pas, ou le métier s'apprend souvent sur place. Elle peut quand même demander une expérience ou un permis : "
+                      "lis-la avant de postuler.")
 _MONTRE = ("id", "titre", "organisme", "genre", "lieu", "fin", "source", "direct")
 
 
@@ -367,7 +477,8 @@ def _reserve(o: dict) -> str:
 
 def _a_montrer(o: dict, jour: date) -> dict:
     fin = date.fromisoformat(o["fin"]) if o["fin"] else None
-    return {**{k: o[k] for k in _MONTRE}, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o),
+    lieu = f"{VILLES[o['villes'][0]][1]}, {o['lieu']}" if len(o["villes"]) == 1 else o["lieu"]
+    return {**{k: o[k] for k in _MONTRE}, "lieu": lieu, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o),
             **({"url": o["url"]} if o["direct"] else {})}
 
 
@@ -386,13 +497,28 @@ def _chacun_son_tour(offres: list) -> list:
     return sorted(offres, key=lambda o: rangs[o["id"]])
 
 
+def _retenues(offres: list, lu: dict, ici: str) -> list:
+    trouvees = _chacun_son_tour([o for o in offres if _repond(o, lu)])
+    return trouvees if lu.get("pays") else sorted(trouvees, key=lambda o: _rang(o, ici))      # tri stable : le plus récent reste devant, à rang égal
+
+
+def _note(lu: dict) -> str:
+    return _NOTE_SANS_DIPLOME if lu.get("rubrique") == "sans-diplome" else ""
+
+
+def pour_le_bot(offres: list, lu: dict, jour: date, ici: str, metier: str = "", n: int = 5) -> dict:
+    """Le début de la même page, pour une conversation : d'abord les offres du métier de la personne."""
+    siennes = {_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(str(metier or ""))}
+    trouvees = sorted(_retenues(offres, lu, ici), key=lambda o: not siennes & set(o["familles"]))
+    return {"titre": _titre(lu), "total": len(trouvees), "adresse": f"{SITE}/offres/{ecrire_chemin(lu)}".rstrip("/"), "note": _note(lu),
+            "offres": [{**_a_montrer(o, jour), "type": o["type"], "url": o["url"] if o["direct"] else f"{SITE}/o/{o['id']}"} for o in trouvees[:n]]}
+
+
 def page(offres: list, chemin: str, numero: int, jour: date, ici: str = CHEZ) -> dict:
     lu = lire_chemin(chemin)
     if lu is None:
         return {"inconnu": True}
-    trouvees = _chacun_son_tour([o for o in offres if _repond(o, lu)])
-    if not lu.get("pays"):
-        trouvees.sort(key=lambda o: _rang(o, ici))  # tri stable : le plus récent reste devant, à rang égal
+    trouvees = _retenues(offres, lu, ici)
     pages = max(1, -(-len(trouvees) // PAR_PAGE))
     numero = min(max(1, numero), pages)
     titre = _titre(lu)
@@ -400,6 +526,7 @@ def page(offres: list, chemin: str, numero: int, jour: date, ici: str = CHEZ) ->
             "description": f"{titre} : {len(trouvees)} annonce{'s' if len(trouvees) > 1 else ''} encore ouverte{'s' if len(trouvees) > 1 else ''}, avec le lien vers la source"
                            " et la date limite quand elle est connue.",
             "offres": [_a_montrer(o, jour) for o in trouvees[(numero - 1) * PAR_PAGE:numero * PAR_PAGE]], "filtres": _filtres(offres, lu, ici),
+            "note": _note(lu),
             # Dit au lecteur ce qui est passé devant, seulement si ce pays a au moins une offre ici.
             "dabord": so.dans_pays(ici) if not lu.get("pays") and any(o["pays"] == ici for o in trouvees) else ""}
 
@@ -411,9 +538,22 @@ def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -
         return {"inconnu": True}
     lu = {"pays": _CHEMIN_DU_PAYS.get(o["pays"], AILLEURS)} if o["type"] in _POSTES else {
         "rubrique": next(r for r, (t, _) in RUBRIQUES.items() if o["type"] in t)}
-    voisins = [lu] + [{**lu, "famille": f} for f in o["familles"][:2]]
-    return {**_a_montrer(o, jour), "url": o["url"], "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
+    voisins = [lu] + ([{**lu, "ville": v} for v in o["villes"][:2]] if o["type"] in _POSTES else []) + [{**lu, "famille": f} for f in o["familles"][:2]]
+    return {**_a_montrer(o, jour), "url": o["url"], "agenda": suivi.agenda(o["titre"], o["fin"], f"{SITE}/o/{o['id']}", jour), "affiche": bool(o.get("affiche")), "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
             "voisins": [{"chemin": ecrire_chemin(v), "nom": _titre(v)} for v in voisins]}
+
+
+def vignette(offres: list, quoi: str) -> dict | None:
+    """Ce que l'aperçu d'un lien écrit sur son image, pour « o/<offre> » ou « offres/<chemin> ». None pour une adresse qui n'existe pas."""
+    sorte, _, reste = str(quoi or "").partition("/")
+    if sorte == "offres" and (lu := lire_chemin(reste)) is not None:
+        return {"titre": _titre(lu), "sous": "La date limite quand elle est connue, le lien vers la source, et NexMove pour préparer ton dossier.", "puce": "Offres ouvertes"}
+    o = next((x for x in offres if x["id"] == reste), None) if sorte == "o" else None
+    if not o:
+        return None
+    fin = f"Jusqu'au {_date_ecrite(date.fromisoformat(o['fin']))}" if o["fin"] else ""
+    chez = f"À lire sur {o['source']}" if o["direct"] else _court(o["organisme"], 60)
+    return {"titre": o["titre"], "sous": " · ".join(x for x in (chez, o["lieu"], fin) if x), "puce": o["genre"]}
 
 
 def plan(offres: list) -> list:
@@ -421,6 +561,9 @@ def plan(offres: list) -> list:
     def adresses(o):
         p, fam = _CHEMIN_DU_PAYS.get(o["pays"], AILLEURS), o["familles"]
         r = next(r for r, (t, _) in RUBRIQUES.items() if o["type"] in t)
+        yield from (x for v in o["villes"] for x in (f"{p}/{v}", f"{p}/{v}/{r}"))
+        if o["sans_diplome"]:
+            yield from ("sans-diplome", f"{p}/sans-diplome")
         yield from ("", p, r, f"{p}/{r}", *fam, *(f"{p}/{f}" for f in fam), *(f"{r}/{f}" for f in fam))
     n = Counter(a for o in offres for a in set(adresses(o)))
     return sorted(a for a, k in n.items() if k >= MAIGRE)

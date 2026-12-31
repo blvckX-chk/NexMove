@@ -322,7 +322,8 @@ def _regex_de(noms) -> re.Pattern:
 
 
 _BENIN_CITY = re.compile(r"\bbenin(?:\s+city\b|\s*,\s*(?:edo|nigeria)\b)")
-_SANS_APOSTROPHE = {re.sub(r"[^a-z]+", " ", k).strip(): v for k, v in _VERS_ISO.items() if len(k) > 3}
+# WordPress efface l'apostrophe (« cote-divoire »), d'autres la changent en tiret (« cote-d-ivoire »).
+_SANS_APOSTROPHE = {re.sub(r"[^a-z]+", " ", k.replace("'", a)).strip(): v for k, v in _VERS_ISO.items() if len(k) > 3 for a in (" ", "")}
 _RE_PAYS, _RE_LIEUX = _regex_de(_VERS_ISO), _regex_de(_LIEUX)
 
 

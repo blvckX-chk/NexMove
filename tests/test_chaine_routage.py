@@ -191,7 +191,8 @@ def test_la_chaine_laisse_passer_les_messages_du_jeu_de_routage(capsys):
     for d in _lignes(JEU_ROUTAGE):
         got = _aiguille(_session({}), d["msg"], appels_llm)
         # « efface mes données » : l'étape de la mémoire mène au même /supprimer, avec sa confirmation (v4.96).
-        if got is None or (got == "version" and "/version" in d["attendu"]) or (got == "memoire" and "/supprimer" in d["attendu"]):
+        if got is None or (got == "version" and "/version" in d["attendu"]) or (got == "memoire" and "/supprimer" in d["attendu"]) \
+                or (got == "offres_locales" and "/mobilite" in d["attendu"]):          # la même demande, avec la ville en plus (v4.99.20)
             continue
         voles.append((d["msg"], got))
     with capsys.disabled():

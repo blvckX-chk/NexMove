@@ -2,6 +2,174 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.2 — Ne pas montrer autre chose, ne pas dire « rien » à tort
+
+Demandé par le Propriétaire le 31/12/2026 : « Améliorer le filtre de manière senior et experte pour éviter de présenter autre chose à quelqu'un ou lui dire aucun
+résultat alors qu'il y a une offre mais mal rangée. »
+
+**Mesuré d'abord.** Une vraie collecte (4 695 annonces), cinquante demandes de tous les jours dans treize pays, sans web ni IA : le tri seul. Un arbitre écrit à part relit
+le titre, le texte et l'adresse de chaque annonce, sans regarder comment nous l'avons rangée.
+
+| | v5.1 | v5.2 |
+|---|---|---|
+| Offre existante oubliée | 9 demandes | 2 |
+| Réponses hors de propos | 87 sur 182 (47 %) | 7 sur 147 (4 %) |
+| Bon métier, mais ailleurs, et le bot le dit | 27 | 53 |
+| Aucune annonce, portails seulement | 2 | 3 |
+
+Les deux oublis restants sont discutables : une coordination logistique pour un magasinier, une responsable des soins pour une sage-femme. La seconde est montrée, présentée comme
+un poste du même domaine.
+
+**Ce qui faisait dire « rien » à tort.**
+- Deux postes au même intitulé étaient réunis : « Responsable des ressources humaines » à Cotonou disparaissait derrière celui de Bamako. Jamais plus entre deux pays, ni à plus de
+  deux jours d'écart entre les dates limites, ni sur un simple nom de métier.
+- « Emploi en informatique » ne connaissait pas « Développeur mobile ». Un domaine demandé trouve les métiers qui en sont ; un métier demandé ne ramène pas tout son domaine.
+- « Agents médicaux » et « commerciaux » échappaient à « médical » et « commercial ». « Business Developer » n'était pas un commercial.
+- « L'hôpital recrute 14 agents » se montre à l'infirmier du pays : « Plusieurs postes dans cette annonce : ouvre-la pour voir si le tien y est. »
+- « Dans une ONG » : c'est l'employeur qui répond, quel que soit le poste.
+- À défaut du métier, ce qui est ouvert dans le même domaine et dans le pays, annoncé comme tel, avant les portails.
+
+**Ce qui montrait autre chose.**
+- Un pays nommé compte : ni annonce sans pays, ni poste à l'autre bout du monde. D'abord le pays, puis les voisins, avec leur pays écrit sur la ligne. S'il n'y a rien sur place, le bot le
+  dit avant la liste. Un poste à distance complète, avec « pays à vérifier ». Un titre trouvé sur le web qui nomme un autre pays est écarté.
+- Hors du continent seulement si rien n'est ouvert plus près.
+- Un stage demandé ne rend que des stages. Une formation demandée ne rend ni bourse, ni camp de leadership.
+- « Formateur en sécurité », « PhD Position in Energy » : on y enseigne ou on y étudie le métier, on ne l'exerce pas.
+- « Enseignant de français » ne ramène plus un assistant bilingue. Un sujet d'examen corrigé n'est pas une offre.
+- La bourse du domaine passe avant celle qui s'ouvre à tous ; un fonds pour jeunes pousses n'est pas une bourse d'études.
+
+`tests/test_filtre_juste.py` : un test par famille. **Pas mesuré** : l'effet avec le modèle d'IA et la recherche web, que le poste de développement n'a pas.
+
+**Documents.** Relus pour les doublons : une seule phrase commune à deux documents. Cinq chiffres ou commandes périmés corrigés dans `docs/ETAT-ACTUEL.md` (taille du code, fichiers de
+test, déploiement sans sauvegarde). `CLAUDE.md` dit où va le suivi sur le Drive : un autre projet a un dossier du même nom, et nos entrées y partaient depuis le 14 décembre.
+
+## v5.1 — Viser les bons sites, garder ce qu'on trouve, préparer ce qu'on demande
+
+Demandé par le Propriétaire le 31/12/2026, capture d'une offre de stage à l'appui (PNUD Togo, limite 13 janvier) : « On peut y ajouter du Google dorking pour des
+recherches instantanée à ajouter à ce qui est en base puis après filtrer. On peut mettre en priorité les recherches les plus fréquentes pour les garder en base ?
+Quelqu'un qui correspond aux critères aurait trouvé l'offre en capture ? »
+
+**L'offre était en base, mal rangée.** En « Emploi » : la rubrique Stages du Togo était vide. Cinq conversations rejouées avec les vraies sources du Togo (263 annonces) :
+quatre la trouvaient, pas la personne en sociologie qui demandait « un stage au Togo ». Les cinq la trouvent maintenant.
+- Les annonces déjà en base sont reclassées à chaque collecte d'après leur titre (`db.relire_les_types`). Le bot écrit « 🎒 STAGE », distinct de « 💼 EMPLOI ».
+- Rien dans le domaine de la personne ? Les autres stages ouverts dans le pays, présentés comme tels, avant les portails. Pour un emploi, non : il demande un métier.
+- Qui demande un stage voit les stages avant les postes.
+
+**Viser** (`ciblee.pour_le_moteur`). Nos `site:` partaient dans la phrase, or la documentation du moteur attend une liste de sites à part : ils n'avaient pas l'effet voulu.
+Ils deviennent des réglages : sites, pays, ancienneté. La deuxième requête vise tous les sites du pays (`.bj`, `.tg`), même ceux qu'on ne connaît pas.
+Pas Google : son robots.txt ferme `/search`, et son API de recherche, fermée aux nouveaux clients, s'arrête le 1er janvier 2027.
+
+**Garder** (`ciblee.a_garder`). Une annonce trouvée pour une personne entre en base et sert aux suivantes, si sa page a été lue, qu'elle est datée ou parue depuis moins
+de 30 jours, et que son titre dit ce qu'elle est. Ni palmarès, ni article, ni rubrique, ni frais réclamés, ni site qui refuse les robots. Essayé sur de vraies pages :
+33 lues, 20 gardées. Elle reste dans le bot : le site et la chaîne ne montrent que les hôtes dont on connaît les conditions.
+
+**Préparer.** Chaque demande est comptée sous trois mots de listes fermées (« comptable · stage · Togo »), sans la phrase ni la personne, une fois par personne et par jour.
+Le matin, avant les envois, six recherches (`RECHERCHES_DU_MATIN`) partent sur les plus demandées que la base sert mal. Une même demande attend trois jours.
+Coût : un crédit chacune, environ 180 par mois, sur les 1 000 de la clé gratuite. `/srcstats` montre les dix plus demandées.
+
+**Pas vérifié** : l'effet des réglages avec la vraie clé, absente du poste de développement. Si le moteur en refuse un, la recherche repart avec la phrase seule et le journal
+le dit (`[tavily] réglages refusés`).
+
+## v5.0 — Le Bénin, chez l'employeur d'abord
+
+Demandé par le Propriétaire le 31/12/2026 : « On commence par les offres au Bénin à enrichir. »
+
+**Le constat.** 56 offres au Bénin en ligne ce jour-là, dont 44 venues de deux sites qui refusent la reprise : un titre et un lien. Et presque tout à Cotonou.
+
+**Ce qui est lu maintenant**, au Bénin tous les matins :
+- chez l'employeur lui-même, donc avec sa fiche chez nous : Sun King (18 postes, de Kétou à Tanguiéta), AGL, CFAO, Lapaire, Afreximbank, Reengine Ventures, MTN, Ecobank,
+  et le cabinet Falcon Consulting International ;
+- par le lien seulement, parce que leurs conditions interdisent la reproduction : Talents Plus Afrique et Les Opportunités.
+
+**Mesuré** en rejouant la vraie collecte sur une base vide : **31 offres béninoises de plus**, dont 23 reprises chez l'employeur ; 5 au moins étaient déjà en ligne sous un autre titre.
+Dix villes, dont Kouandé, Tchatchou, Zinvié, Tanguiéta, Savalou et Kétou, qui n'avaient rien. Le reste de l'Afrique y gagne aussi : Côte d'Ivoire, Cameroun, Kenya, Sénégal,
+Guinée, Gabon, Ouganda reçoivent chacun une vingtaine d'offres d'AGL ou plus.
+
+**Corrigé en chemin**
+- Le partage des 40 offres par employeur entre pays n'en gardait que trois sur les dix-huit de Sun King au Bénin. Le Bénin passe devant, sans coupe.
+- Un site relais montre ses archives : l'UNFPA cherchait encore six stagiaires en décembre, pour une annonce de septembre. Chaque page est relue ; sur dix, trois restent.
+  Sans date limite, une annonce de relais vit 45 jours après sa **parution**, plus 45 jours après la dernière fois qu'on l'a croisée.
+- « Expertise France recrute au Gabon » était classée en France, un centre suisse à Abidjan en Suisse : là où le site range par pays, c'est son adresse qui parle.
+- « Recrute six stagiaires » était rangé en emploi. Le titre décide maintenant ; « responsable des stages » reste un emploi.
+- « Responsable des ressources humaines à Cotonou » recevait « Tu veux partir pour étudier ou pour travailler ? ».
+
+**Refusés, notés dans `catalogue.py`** : afriqueemplois.com et cdiscussion.com interdisent les robots, yop.l-frii.com l'extraction, unjoblink.org et orabank.net répondent 403.
+**Ce qui manque encore** : les entreprises béninoises qui ne publient que sur Facebook, WhatsApp ou par affiche. Les affiches (v4.99.18) et les accords avec les sites y répondent.
+
+**La numérotation** revient à deux nombres : 5.0, puis 5.1. Le troisième ne sert qu'à une réparation urgente.
+
+## v4.99.20 — Sans diplôme, dans ta ville, et prévenu avant la date
+
+Demandé par le Propriétaire le 30/12/2026 : « Les différences avec les autres concurrents ont-ils été appliquées ? » Trois manquaient.
+
+**Sans diplôme.** Une page (`/offres/sans-diplome`, `/offres/benin/sans-diplome`) et une réponse du bot (« un travail sans diplôme à Cotonou »), dès le premier message.
+Une annonce y entre si elle dit ne pas demander de diplôme, ou si le métier s'apprend sur place et qu'elle n'en demande aucun (`offres_publiques.sans_diplome`).
+Les postes de l'ONU n'y sont pas : elle demande le secondaire, même à ses chauffeurs. La page prévient qu'une expérience ou un permis peut être demandé.
+
+**Par ville.** `/offres/benin/cotonou`, `/offres/benin/cotonou/finance` : 30 villes au Bénin, 121 dans quinze pays. La ville se lit dans le titre, puis dans les premières lignes,
+et seulement parmi celles du pays de l'annonce. Le bot comprend « des offres à Parakou », place d'abord le métier de la personne, et élargit au pays en le disant.
+Un métier nommé (« comptable à Cotonou ») garde la recherche complète, avec le web.
+
+**Prévenu avant la date.**
+- Le bouton « Suivre » rangeait l'offre **sans sa date** : aucun rappel n'est jamais parti pour elle. La date et le lien suivent maintenant.
+- « rappelle-moi », écrit après n'importe quelle offre (site, lien, photo, « la 2 »), la garde. Rappels 14, 7, 3 et 1 jours avant, avec le lien.
+- **Sur WhatsApp et Messenger, le bot ne promet pas** : Meta refuse un message plus de 24 heures après le dernier reçu. Il le dit, et donne un lien qui met la date
+  dans Google Agenda. Le même lien est sur chaque offre du site qui a une date.
+- Un dossier marqué « envoyée » n'est plus rappelé. Reprendre un dossier n'efface plus sa date. Une date repoussée relance ses rappels.
+
+**Mesuré** sur la base d'essai (2 933 offres montrées) : 19 offres sans diplôme, dont 3 au Bénin ; 13 à Cotonou, 2 à Abomey-Calavi, 1 à Ouidah, Godomey et Grand-Popo.
+**Ce qui reste devant nous** : le volume. Le premier concurrent du Bénin affiche 957 offres (chiffre à lui, non vérifié), nous 49. Les affiches (v4.99.18) et les accords avec les sites en sont la réponse.
+
+## v4.99.19 — Un aperçu NexMove sous chaque lien
+
+Demandé par le Propriétaire le 30/12/2026 : « Il faut qu'il y ait des aperçus sur tous les liens aussi ».
+
+Relevé ce soir-là, en se présentant comme WhatsApp, Facebook, LinkedIn et Telegram :
+
+| Lien | Avant | Maintenant |
+|---|---|---|
+| `/wa/…` | « BlvckUnlimited » et la photo du compte WhatsApp | « Parle à NexMove sur WhatsApp » |
+| `/wa/<code parrain>` | pareil | « Un ami t'invite sur NexMove » |
+| `/tg/…`, `/chaine` | la fiche de Telegram ou de WhatsApp | une carte NexMove |
+| une offre `/o/…` | la même image pour toutes | le titre, le lieu et la date limite de cette offre |
+| une liste, `/offres/benin` | la même image pour toutes | « Offres au Bénin » |
+| CGU, confidentialité, mentions légales | rien | leur carte |
+| dans le bot, sur Telegram | coupé | affiché, petit quand le message a plusieurs liens |
+
+- **Une personne est toujours redirigée tout de suite.** Seul le programme qui prépare l'aperçu reçoit une page (`vigie/liens.mjs`). Le navigateur intégré de Facebook ou de LinkedIn compte comme une personne.
+- **Une annonce publiée ailleurs** montre son titre et le nom du site, pas l'employeur : la même règle que sur `/offres`.
+- **Les images** d'offres viennent de l'API (`/api/apercu/…`, `story.apercu`, trois centièmes de seconde, gardées un jour par Cloudflare). Tant qu'elle ne répond pas, `og.png` prend leur place.
+  Celles des pages sont dessinées par `scripts/gen-apercus.py`, d'après leurs propres titres ; un test vérifie qu'elles disent la même chose.
+- **`web/_redirects` disparaît** : Cloudflare le lisait avant notre code, et `/tg` ne pouvait pas avoir d'aperçu. Les adresses de Telegram et de la chaîne sont dans `vigie/liens.mjs`.
+- **Un lien court du bot (`/l/…`)** ne compte plus l'aperçu comme un clic.
+- **Limite** : sur WhatsApp, un message du bot qui porte des boutons ne montre pas d'aperçu, Meta ne le prévoit que pour les messages de texte. Un lien déjà partagé garde l'ancien aperçu
+  jusqu'à ce que Facebook ou WhatsApp le relise.
+
+## v4.99.18 — Une affiche transférée devient une annonce, et chaque post arrive à son heure
+
+Demandé par le Propriétaire le 30/12/2026 : « commence le chantier des affiches », puis « il m'envoie ça sur le compte admin aussi, et à chaque moment de post ? ».
+
+**Les affiches.** Beaucoup d'offres du Bénin ne sont sur aucun site : elles circulent en photo dans les groupes.
+
+- **L'administrateur transfère l'affiche** (photo, PDF, Word, ou texte avec `/offre`). Il reçoit une carte par poste, avec trois boutons : Publier, Corriger, Jeter. Rien ne part tout seul.
+- **Publier** la met sur le site, dans les offres que chacun reçoit selon son métier et son pays, et donne le texte à coller dans la chaîne ou un groupe. `/refuser <n>` la retire partout.
+- **Corriger** se dit en une ligne : `lieu : Parakou`, `date : 15 janvier 2027`.
+- **Rien d'inventé** (`api/affiches.py`). Le contact ne passe pas par le modèle d'IA : il se lit dans le texte, au caractère près. Une photo est lue deux fois, et un numéro que les
+  deux lectures ne donnent pas pareil est signalé. Le reste doit se retrouver dans le texte, les nombres et les dates tous, sinon la case reste vide et la carte le dit.
+- **Pas de publication** sans contact ou après la date limite. Une affiche déjà reçue, ou déjà sur le site, est signalée, comme les signes d'arnaque.
+- **Le recruteur envoie la sienne** pendant `/publier` au lieu de répondre à neuf questions. Le bot ne demande que ce qui manque, et il confirme.
+- **Limite** : essayé sur des affiches fabriquées pour l'essai et avec un modèle simulé, pas encore sur de vraies photos de groupes avec le modèle du serveur.
+
+**Les publications.** Le programme arrivait en entier vers 6 h 30.
+
+- **Chaque texte arrive au moment de le poster**, avec son image, sur le compte administrateur Telegram : 7 h statut et chaîne, 9 h LinkedIn, 18 h Facebook (heure du Bénin). Les jours
+  où le kit de campagne a son texte, un rappel le dit. `/social` donne toujours tout, tout de suite.
+
+**Corrigé au passage.**
+
+- **Une adresse avec un tiret bas perdait ce tiret** quand le bot donnait le contact d'un recruteur : `rh_cotonou@…` devenait `rhcotonou@…`, et la candidature n'arrivait pas.
+- **Une annonce validée** paraît tout de suite sur le site. Elle attendait jusqu'à un quart d'heure, et l'autre worker disait à qui cliquait qu'elle n'était « plus en ligne ».
+
 ## v4.99.17 — La page des offres ne fait plus attendre
 
 Le 30/12/2026, `/offres` a répondu « Les offres reviennent bientôt » (503) pendant que l'API allait bien. La liste est passée de 1 800 à 8 119 offres, et le premier visiteur

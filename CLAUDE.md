@@ -61,7 +61,7 @@ tout le monde cherchait un poste de développeur.*
 **Chaque version fait son point : dépôt ET Drive.** Pas l'un sans l'autre. Dans le dépôt :
 entrée de CHANGELOG, en-tête d'ETAT-ACTUEL à la bonne version, tests verts, numéro de
 version vérifié par une assertion d'ancre. Sur le Drive : une entrée de suivi datée dans
-`suivi_en_attente/`, et les visuels remis à jour s'ils ont changé. *Une version est partie
+`NexMove main/suivi_en_attente/` (un autre projet a un dossier du même nom : vérifier le parent), et les visuels remis à jour s'ils ont changé. *Une version est partie
 sans numéro parce que le remplacement visait une ancre qui n'existait plus, en silence.*
 
 

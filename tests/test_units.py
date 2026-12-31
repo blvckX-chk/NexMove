@@ -1638,7 +1638,7 @@ def test_digest_filtre_offres_perimees(monkeypatch):
     monkeypatch.setattr(main.opp_store, "pending", lambda uid, ms=60: rows)
     monkeypatch.setattr(main.opp_store, "user_stats", lambda uid, days=7: {"recent": 0, "total": 2})
     monkeypatch.setattr(main.opp_store, "mark_notified", lambda ids: purged.update(ids=list(ids)))
-    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [])
+    monkeypatch.setattr(main.opp_store, "a_rappeler", lambda: [])
     monkeypatch.setattr(main, "deliver_text", fake_deliver)
     _run(main.notify(_auth=True))
     assert "Offre VALIDE" in sent.get("msg", "")
@@ -1653,7 +1653,7 @@ def test_digest_tout_perime_pas_d_envoi(monkeypatch):
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [sess])
     monkeypatch.setattr(main.opp_store, "pending", lambda uid, ms=60: rows)
     monkeypatch.setattr(main.opp_store, "mark_notified", lambda ids: None)
-    monkeypatch.setattr(main.opp_store, "all_candidatures", lambda: [])
+    monkeypatch.setattr(main.opp_store, "a_rappeler", lambda: [])
     monkeypatch.setattr(main, "deliver_text", fake_deliver)
     _run(main.notify(_auth=True))
     assert sent["n"] == 0   # tout périmé -> pas de digest vide/trompeur
@@ -2751,7 +2751,7 @@ def test_opp_quality_ok():
 
 def test_run_osint_multirequete_integration(monkeypatch, tmp_path):
     calls = {"queries": []}
-    async def fake_tavily(q, n=8):
+    async def fake_tavily(q, n=8, **_k):
         calls["queries"].append(q)
         # 2 résultats par requête, URLs distinctes
         i = len(calls["queries"])
@@ -2868,7 +2868,7 @@ def test_offer_link_masque_selon_canal():
     assert main._offer_link("", "telegram") == ""
 
 def test_run_osint_filtre_type_emploi(monkeypatch):
-    async def fake_tavily(q, n=8):
+    async def fake_tavily(q, n=8, **_k):
         return [{"title": "Emploi dev", "url": "https://e.co/offre/1", "content": "dev"},
                 {"title": "Bourse master", "url": "https://b.co/bourse/2", "content": "bourse"}]
     async def fake_sem(txt, items, fn): return [0.9, 0.8][:len(items)]
@@ -3241,7 +3241,7 @@ def test_pays_from_phone_sous_region():
 
 def test_run_osint_local_depuis_numero(monkeypatch):
     cap = {"q": []}
-    async def fake_tavily(q, n=8):
+    async def fake_tavily(q, n=8, **_k):
         cap["q"].append(q)
         return [{"title": "Emploi Abidjan", "url": "https://emploi.ci/offre/1", "content": "dev"}]
     async def fake_sem(t, items, fn): return [0.9] * len(items)

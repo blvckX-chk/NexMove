@@ -226,7 +226,7 @@ class Bot:
         self.invites, self.ecrit, self.relu = [], 0, 0
         self.pages = pages or {}
 
-        async def _web(_q, _n=8):
+        async def _web(_q, _n=8, **_k):
             return [dict(s) for s in web]
 
         async def _ia(systeme, invite, **k):

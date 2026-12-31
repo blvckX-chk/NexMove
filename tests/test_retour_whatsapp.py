@@ -204,7 +204,7 @@ def test_un_rappel_de_date_limite_attend_lui_aussi(m):
     main.opp_store.add_candidature("2290000001", "Master Exemple", "", fin)
     assert _notify()["rappels_deadline"] == 0 and not m.recus
     _ecrit("2290000001")
-    assert "Rappel deadline · J-3" in m.a("2290000001")[1]
+    assert "Plus que 3 jours" in m.a("2290000001")[1] and "Master Exemple" in m.a("2290000001")[1]
     assert _notify()["rappels_deadline"] == 0, "il est compté comme remis"
 
 

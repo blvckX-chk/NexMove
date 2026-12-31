@@ -13,10 +13,12 @@ import pytest
 
 API = pathlib.Path(__file__).resolve().parent.parent / "api"
 SORTIS = {                                     # module : les autres modules du bot qu'il peut importer
+    "affiches": {"coordonnees", "dates", "employeurs", "sources_officielles"},
     "documents": {"dates", "texte"},
     "extraits": {"sources_officielles"},
-    "offres_publiques": {"annonces", "dates", "fiches", "pertinence", "sources_officielles"},
+    "offres_publiques": {"annonces", "dates", "fiches", "pertinence", "sources_officielles", "suivi"},
     "temoignages": set(),
+    "suivi": {"dates", "sources_officielles"},
     "reseaux": {"arrivees", "dates", "offres_publiques", "rubriques", "sources_officielles"},
     "rubriques": set(),
     "arrivees": set(),
@@ -44,6 +46,7 @@ SORTIS = {                                     # module : les autres modules du 
     "catalogue": {"sources_officielles"},
     "langage": {"sources_officielles"},
     "intentions": {"genres", "langage", "orientation", "pertinence", "recherche", "routage", "sources_officielles"},
+    "ciblee": {"annonces", "collecte", "dates", "employeurs", "fiches", "pertinence", "sources_officielles"},
     "collecte": {"dates", "employeurs", "fiches", "http_client", "pannes", "routage", "sources_officielles"},
 }
 

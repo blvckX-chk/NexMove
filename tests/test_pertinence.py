@@ -173,7 +173,8 @@ def test_un_poste_de_son_pays_passe_avant_un_poste_au_loin_mieux_tourne():
               _o("Employé de commerce", 3, pays="ci"), _o("La maison Essai recrute des commerciaux en boutique", 4, pays="bj")]
     for iso, attendu in (("bj", ["bj", "ci"]), ("ci", ["ci", "bj"]), ("ga", ["cm"]), ("mx", ["mx"])):
         r = [o["pays"] for o in p.classe(offres + _AUTRES, ["commerce"], candidat={"iso": iso})]
-        assert r[:len(attendu)] == attendu and sorted(r) == ["bj", "ci", "cm", "mx"], iso
+        # Le Mexique n'arrive plus derrière : au loin et hors du continent, on ne complète que si rien n'est ouvert plus près (31/12/2026).
+        assert r[:len(attendu)] == attendu and set(r) <= {"bj", "ci", "cm"} | {iso} and len(r) == 3, iso
 
 
 def test_le_domaine_chez_soi_passe_avant_le_metier_exact_au_loin():

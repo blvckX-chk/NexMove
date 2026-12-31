@@ -5,7 +5,7 @@ propre connexion (timeout 10s) et la referment ; c'est le pattern historique.
 """
 from __future__ import annotations
 import os, json, re, sqlite3, hashlib, time, secrets
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from itertools import islice
 from typing import Optional
 from urllib.parse import urlparse
@@ -155,7 +155,8 @@ class OppStore:
         for ddl in ("ALTER TABLE candidatures ADD COLUMN deadline_iso TEXT DEFAULT ''",
                     "ALTER TABLE candidatures ADD COLUMN reminders_sent TEXT DEFAULT ''",
                     "ALTER TABLE candidatures ADD COLUMN note TEXT DEFAULT ''",
-                    "ALTER TABLE candidatures ADD COLUMN updated_at TEXT DEFAULT ''"):
+                    "ALTER TABLE candidatures ADD COLUMN updated_at TEXT DEFAULT ''",
+                    "ALTER TABLE candidatures ADD COLUMN url TEXT DEFAULT ''"):
             try:
                 con.execute(ddl)
             except sqlite3.OperationalError:      # colonne déjà là
@@ -181,6 +182,8 @@ class OppStore:
                     "ALTER TABLE sources_offres ADD COLUMN lue_le TEXT DEFAULT ''",
                     # Ce que l'annonce dit, en bref, pour sa page publique : voir extraits.py. NULL = jamais ouverte, « [] » = rien à en tirer.
                     "ALTER TABLE sources_offres ADD COLUMN extrait TEXT",
+                    # 31/12/2026 : « web » = trouvée par la recherche ciblée, sur un site que nous n'avons pas choisi (voir ciblee.py).
+                    "ALTER TABLE sources_offres ADD COLUMN origine TEXT DEFAULT ''",
                     # Dernier jour où la source publiait encore cette annonce.
                     "ALTER TABLE sources_offres ADD COLUMN vu_le TEXT DEFAULT ''"):
             try:
@@ -237,7 +240,8 @@ class OppStore:
     def add_source(self, it) -> bool:
         """Ajoute une annonce. Rend False si on la connaissait (sa présence est alors rafraîchie)."""
         oid = self._cle(it.get("url"))
-        jour = datetime.now(timezone.utc).date()
+        # Un site relais montre encore en décembre ce qu'il a publié en septembre : là, la preuve de vie est la parution, pas le passage du jour.
+        jour = min(datetime.now(timezone.utc).date(), date.fromisoformat(it.get("vu_le") or "9999-12-31"))
         faits = [it.get(k) or (0 if k in ("officiel", "national", "tous_domaines") else "") for k in self._FAITS]
         con = sqlite3.connect(self._path, timeout=10)
         try:
@@ -254,18 +258,44 @@ class OppStore:
                         # Un titre mieux nettoyé corrige l'ancien. Plus court seulement : une source peut aussi en rendre un plus sale.
                         or (it.get("titre") and len(it["titre"]) < len(deja[3] or ""))):
                     titre = min((x for x in (it.get("titre"), deja[3]) if x), key=len, default="")
-                    con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, titre=?, resume=COALESCE(NULLIF(resume,''),?), "
+                    con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, titre=?, resume=COALESCE(NULLIF(resume,''),?), origine=?, "
                                 # La fiche d'une page lue la nuit ne s'efface pas quand le flux, lui, n'en donne pas.
                                 + ", ".join("conditions=COALESCE(NULLIF(?,''),conditions)" if k == "conditions" else f"{k}=?" for k in self._FAITS) + " WHERE id=?",
-                                (jour.isoformat(), fin or deja[1] or "", titre, it.get("resume") or "", *faits, oid))
+                                (jour.isoformat(), fin or deja[1] or "", titre, it.get("resume") or "", it.get("origine") or "", *faits, oid))
                     con.commit()
                 return False
-            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at,vu_le,"
-                        + ",".join(self._FAITS) + ") VALUES(" + ",".join("?" * (10 + len(self._FAITS))) + ")",
+            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at,vu_le,origine,"
+                        + ",".join(self._FAITS) + ") VALUES(" + ",".join("?" * (11 + len(self._FAITS))) + ")",
                         (oid, it.get("titre", ""), it.get("url", ""), it.get("resume", ""), it.get("date", ""),
                          it.get("type", "bourse"), it.get("scope", "both"),
-                         self._echeance(it), datetime.now(timezone.utc).isoformat(), jour.isoformat(), *faits))
+                         self._echeance(it), datetime.now(timezone.utc).isoformat(), jour.isoformat(), it.get("origine") or "", *faits))
             con.commit(); return True
+        finally:
+            con.close()
+
+    def connues(self, urls) -> set:
+        """Celles de ces adresses que la base a déjà : inutile de rouvrir leur page, et ce qu'une source en dit vaut mieux que ce qu'on y lirait."""
+        cles = {self._cle(u): u for u in urls}
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return {cles[i] for (i,) in con.execute(f"SELECT id FROM sources_offres WHERE id IN ({','.join('?' * len(cles))})", list(cles))}
+        finally:
+            con.close()
+
+    def trouvees_sur_le_web(self) -> int:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return con.execute("SELECT COUNT(*) FROM sources_offres WHERE origine='web'").fetchone()[0]
+        finally:
+            con.close()
+
+    def retirer_source(self, url: str) -> bool:
+        """Une annonce déposée chez nous qu'on retire : elle ne part plus dans les offres du matin."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            n = con.execute("DELETE FROM sources_offres WHERE id=?", (self._cle(url),)).rowcount
+            con.commit()
+            return n > 0
         finally:
             con.close()
 
@@ -307,6 +337,22 @@ class OppStore:
                     if propre and (propre != titre or (lue and not fin)):
                         con.execute(f"UPDATE {table} SET titre=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?", (propre, lue, oid))
                         n += 1
+            con.commit()
+            return n
+        finally:
+            con.close()
+
+    def relire_les_types(self, lire) -> int:
+        """« Stagiaire en développement local », rangé en emploi avant la v5.0 : la rubrique Stages du Togo restait vide avec l'offre en base (31/12/2026).
+
+        `add_source` ne touche pas au type d'une annonce connue. `lire(titre, url)` : `collecte.nature`, la même règle qu'à l'entrée."""
+        con, n = sqlite3.connect(self._path, timeout=10), 0
+        try:
+            for table in ("sources_offres", "offres"):
+                a_changer = [(dit, oid) for oid, titre, url in con.execute(f"SELECT id,titre,url FROM {table} WHERE type='emploi'").fetchall()
+                             if (dit := lire(titre or "", url or ""))]
+                con.executemany(f"UPDATE {table} SET type=? WHERE id=?", a_changer)
+                n += len(a_changer)
             con.commit()
             return n
         finally:
@@ -358,7 +404,7 @@ class OppStore:
         `garde` passe AVANT la coupe. Jusqu'à la v4.99.5, on prenait 12 000 lignes sans ordre, donc les plus vieilles : passé ce
         nombre, aucune annonce neuve n'atteignait la page publique (production, 29/12/2026 : rien après le 27 novembre)."""
         auj = datetime.now(timezone.utc).date()
-        colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles")
+        colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles", "origine")
         con = sqlite3.connect(self._path, timeout=10)
         try:
             lignes = (dict(zip(colonnes, r, strict=True)) for r in con.execute(
@@ -418,13 +464,18 @@ class OppStore:
         con.commit(); con.close()
 
     # ---- candidatures (dossiers suivis) ----
-    def add_candidature(self, user_id, cible, deadline="", deadline_iso=""):
+    def add_candidature(self, user_id, cible, deadline="", deadline_iso="", url=""):
+        """Reprendre un dossier déjà suivi ne lui retire ni sa date ni son lien. Une date qui change remet ses rappels à zéro."""
         oid = hashlib.sha1(f"cand|{user_id}|{cible}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
         con = sqlite3.connect(self._path, timeout=10)
-        con.execute("""INSERT INTO candidatures(id,user_id,cible,deadline,deadline_iso,statut,created_at)
-                       VALUES(?,?,?,?,?,?,?)
-                       ON CONFLICT(id) DO UPDATE SET deadline=excluded.deadline, deadline_iso=excluded.deadline_iso""",
-                    (oid, str(user_id), cible, deadline, deadline_iso, "en_preparation", datetime.now(timezone.utc).isoformat()))
+        con.execute("""INSERT INTO candidatures(id,user_id,cible,deadline,deadline_iso,statut,created_at,url)
+                       VALUES(?,?,?,?,?,?,?,?)
+                       ON CONFLICT(id) DO UPDATE SET
+                         reminders_sent=CASE WHEN excluded.deadline_iso NOT IN ('', COALESCE(deadline_iso,'')) THEN '' ELSE reminders_sent END,
+                         deadline=CASE WHEN excluded.deadline!='' THEN excluded.deadline ELSE deadline END,
+                         deadline_iso=CASE WHEN excluded.deadline_iso!='' THEN excluded.deadline_iso ELSE deadline_iso END,
+                         url=CASE WHEN excluded.url!='' THEN excluded.url ELSE url END""",
+                    (oid, str(user_id), cible, deadline, deadline_iso, "en_preparation", datetime.now(timezone.utc).isoformat(), url))
         con.commit(); con.close()
 
     def list_candidatures(self, user_id):
@@ -465,10 +516,11 @@ class OppStore:
         con.close()
         return rows
 
-    def all_candidatures(self):
+    def a_rappeler(self):
+        """Les dossiers datés qui ne sont pas encore partis : on ne presse pas quelqu'un qui a déjà envoyé le sien."""
         con = sqlite3.connect(self._path, timeout=10)
-        rows = con.execute("""SELECT id,user_id,cible,deadline_iso,reminders_sent FROM candidatures
-                              WHERE deadline_iso IS NOT NULL AND deadline_iso!=''""").fetchall()
+        rows = con.execute("""SELECT id,user_id,cible,deadline_iso,reminders_sent,COALESCE(url,'') FROM candidatures
+                              WHERE deadline_iso IS NOT NULL AND deadline_iso!='' AND COALESCE(statut,'') IN ('','en_preparation')""").fetchall()
         con.close()
         return rows
 
@@ -680,6 +732,29 @@ class OppStore:
         con.close()
         return {"total": int(n or 0), "proximite_min": mini, "proximite_moyenne": moy,
                 "proches_du_seuil": int(serres or 0)}
+
+    # ---- ce qu'on demande souvent (v5.1) ----
+    # Un métier du lexique, un genre, un pays, et un nombre par jour. Ni phrase, ni identifiant : voir ciblee.py. Une demande vieille de
+    # deux mois ne dit plus rien de ce qu'on cherche aujourd'hui, elle s'efface.
+    def noter_demande(self, demande: tuple) -> None:
+        jour = datetime.now(timezone.utc).date()
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("CREATE TABLE IF NOT EXISTS demandes (jour TEXT, metier TEXT, genre TEXT, pays TEXT, n INTEGER NOT NULL, PRIMARY KEY(jour, metier, genre, pays))")
+        con.execute("INSERT INTO demandes VALUES(?,?,?,?,1) ON CONFLICT(jour,metier,genre,pays) DO UPDATE SET n=n+1", (jour.isoformat(), *demande))
+        con.execute("DELETE FROM demandes WHERE jour<?", ((jour - timedelta(days=60)).isoformat(),))
+        con.commit(); con.close()
+
+    def demandes_frequentes(self, jours: int = 30) -> list:
+        """[((métier, genre, pays), nombre)], la plus demandée d'abord."""
+        depuis = (datetime.now(timezone.utc).date() - timedelta(days=jours)).isoformat()
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return [((m, g, p), n) for m, g, p, n in con.execute(
+                "SELECT metier,genre,pays,SUM(n) FROM demandes WHERE jour>=? GROUP BY metier,genre,pays ORDER BY 4 DESC, 1, 2, 3", (depuis,))]
+        except sqlite3.OperationalError:      # personne n'a encore cherché
+            return []
+        finally:
+            con.close()
 
     # ---- compteurs de routage ----
     # En mémoire, ces compteurs mentaient deux fois : uvicorn tourne avec 2 workers, donc
@@ -1748,15 +1823,16 @@ class LinkStore:
         finally:
             con.close()
 
-    def resolve(self, code: str) -> Optional[str]:
-        """Retourne l'URL cible et incrémente le compteur de clics."""
+    def resolve(self, code: str, compter: bool = True) -> Optional[str]:
+        """Retourne l'URL cible et, si `compter`, incrémente le compteur de clics."""
         con = sqlite3.connect(self._path, timeout=10)
         try:
             row = con.execute("SELECT url FROM links WHERE code=?", (str(code or ""),)).fetchone()
             if not row:
                 return None
-            con.execute("UPDATE links SET clicks=clicks+1 WHERE code=?", (str(code),))
-            con.commit()
+            if compter:
+                con.execute("UPDATE links SET clicks=clicks+1 WHERE code=?", (str(code),))
+                con.commit()
             return row[0]
         finally:
             con.close()
@@ -1843,6 +1919,20 @@ class RecruiterOfferStore:
         finally:
             con.close()
         return [self._row_to_dict(r) for r in rows]
+
+    def corriger(self, offer_id: int, champs: dict) -> bool:
+        """Change des cases d'une annonce pas encore publiée. Faux si elle l'est déjà, ou si aucune case n'est à nous."""
+        siens = {c: v for c, v in champs.items() if c in self._FIELDS}
+        if not siens:
+            return False
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            n = con.execute(f"UPDATE recruiter_offers SET {', '.join(f'{c}=?' for c in siens)} WHERE id=? AND status='en_attente'",
+                            (*siens.values(), int(offer_id))).rowcount
+            con.commit()
+            return n > 0
+        finally:
+            con.close()
 
     def set_status(self, offer_id: int, status: str, by: str = "", broadcast_count: int = 0) -> bool:
         con = sqlite3.connect(self._path, timeout=10)
@@ -1931,6 +2021,7 @@ SANS_PERSONNE = {
     "sources_offres": "offres publiques collectées",
     "recoupements": "annonces en double",
     "compteurs": "totaux, sans qui",
+    "demandes": "métier du lexique, genre, pays et nombre de demandes par jour, sans qui",
     "bannieres": "affiches du site",
     "cache": "réponses de sites publics et états du service",
     "links": "liens courts et nombre de clics",

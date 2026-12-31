@@ -323,9 +323,50 @@ SOURCE_CATALOG = [
     # Six lectures par jour, pas une de plus : le Bénin chaque matin, et les pays que nos autres sources servent mal une fois par semaine
     # (`jour`, 0 = lundi). Un flux y porte une à deux semaines d'annonces. Le Nigéria ou le Kenya n'y sont pas : ils en ont cent ailleurs.
     *[{"url": f"https://vueradar.org/pays/{_iso}/feed/", "type": "emploi", "scope": "both", "pays": _iso, "motif": r"/offres/",
-       "sauf": r"(?i)appels? d.offres|pr[ée]qualification|manifestation d.int[ée]r[êe]t|avis de march[ée]|à distance|télétravail",
+       "sauf": r"(?i)appels? d.offres|pr[ée]qualification|manifestation d.int[ée]r[êe]t|avis de march[ée]|à distance|télétravail"
+               r"|^sun king\b",          # lu chez l'employeur (v5.0) : la même annonce arrivait deux fois, en français et en anglais
        **({} if _n is None else {"jour": _n % 7})}
       for _n, _iso in [(None, "bj"), *enumerate("tg bf ne ci sn ml gn cm ga td cg cf cd gw mr gq st dj km bw sz ls na zw mw ao so sd er sc mu cv lr sl gm".split())]],
+    # ── BÉNIN, À LA SOURCE (31/12/2026) ── « On commence par les offres au Bénin à enrichir. » 44 de nos 56 offres béninoises venaient de
+    # deux sites qui refusent la reprise. On va donc chez l'employeur, sur la page qu'il publie lui-même. Sun King, Afreximbank et
+    # Reengine Ventures sont dans `employeurs.py` ; ici, ceux dont le logiciel publie un flux ou une page.
+    # Talentsoft publie un flux par pays (« Flux RSS et autres flux », sur le site même) et n'interdit rien (robots.txt vide). AGL tient le
+    # terminal à conteneurs de Cotonou et recrute dans trente pays : le Bénin chaque matin, les autres une fois par semaine.
+    *[{"url": f"https://acareerbyagl.talent-soft.com/handlers/offerRss.ashx?LCID=1036&Rss_JobCountry={_n}", "type": "emploi", "scope": "both",
+       "pays": _iso, "organisme": "AGL (Africa Global Logistics)", "titre_sans": r"^[\w-]*\d{3,}\s*-\s+", **({} if _iso == "bj" else {"jour": _j % 7})}
+      for _j, (_iso, _n) in enumerate({"bj": 50, "ci": 64, "gn": 98, "ga": 91, "cm": 67, "sn": 196, "tg": 204, "bf": 46, "td": 203, "cg": 61,
+                                       "cd": 60, "mz": 159, "ug": 216, "rw": 185, "ke": 121, "zm": 228, "mg": 146}.items())],
+    # CFAO : Laborex Bénin, CFAO Mobility Bénin.
+    *[{"url": f"https://cfaocareers.talent-soft.com/handlers/offerRss.ashx?LCID=1036&Rss_JobCountry={_n}", "type": "emploi", "scope": "both",
+       "pays": _iso, "organisme": "CFAO", "titre_sans": r"^[\w-]*\d{3,}\s*-\s+", **({} if _iso == "bj" else {"jour": _j % 7})}
+      for _j, (_iso, _n) in enumerate({"bj": 41, "ci": 65, "tg": 185, "sn": 166, "cm": 54, "ga": 80, "bf": 51, "cd": 1719, "td": 183, "mg": 122,
+                                       "dz": 28}.items())],
+    # Lapaire, opticien dans huit pays d'Afrique (Cotonou, Parakou) : sa page de recrutement tient en une liste, pays écrit dans le titre.
+    {"url": "https://lapaireglasses.applytojob.com/apply", "type": "emploi", "scope": "both", "kind": "html", "organisme": "Lapaire",
+     "motif": r"/apply/[A-Za-z0-9]{10}/[^/]+$", "titre_sans": r"(?<=[^\W\d_])\d$|(?<=[^\W\d_])\d(?=,)|\(\d\)$"},
+    # MTN et Ecobank : le même logiciel que le FNUAP, sans robots.txt. Rien au Bénin ce jour-là, dix postes ailleurs chacun ; le jour où
+    # MTN Bénin publie, l'offre arrive avec sa date de clôture.
+    *[{"url": (f"{_h}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList"
+               f"&finder=findReqs;siteNumber={_s},limit=200,sortBy=POSTING_DATES_DESC"),
+       "type": "emploi", "scope": "both", "kind": "oracle", "site": _s, "prive": 1, "organisme": _o}
+      for _h, _s, _o in (("https://ehle.fa.em2.oraclecloud.com", "CX_1", "MTN"),
+                         ("https://fa-emqf-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1004", "Ecobank"))],
+    # Falcon Consulting International (FCI), cabinet de Cotonou : 99 postes béninois dans son plan, presque tous clos. La page de chacun porte
+    # sa date de clôture ; on lit les huit derniers numéros. Pas de page de conditions sur le site.
+    {"url": "https://falcon-consulting-international.odoo.com/sitemap.xml", "type": "emploi", "scope": "both", "kind": "odoo", "pays_defaut": "bj",
+     "organisme": "Falcon Consulting International"},
+    # Talents Plus Afrique, cabinet de Cotonou : cinq postes ouverts ce jour-là, date et ville sur la carte. Ses conditions interdisent la
+    # reproduction : le lien seulement (`REFUSES`).
+    {"url": "https://www.talentsplusafrique.com/jobs", "type": "emploi", "scope": "both", "kind": "cartes", "carte": r"<h3\b",
+     "titre_sans": r"(?i)^une?\s*\(0?1\)\s*|\s*\(\s*r[ée]f[^)]*\)?", "organisme": "Talents Plus Afrique",
+     "champs": {"titre": r"^[^>]*>(.*?)</h3>", "url": r'href="(https://www\.talentsplusafrique\.com/offres/[^"]+)"',
+                "lieu": r'mdi-map-marker"></i>\s*([^<]+)', "fin": r'class="badge badge-\w+">\s*(\d\d/\d\d/\d{4})'}},
+    # Les Opportunités : une page par pays, avis de recrutement, stages et volontariat. robots.txt ouvert, reproduction interdite : le lien
+    # seulement. Le pays se lit dans l'adresse, la parution et la date limite dans chaque page (dix par jour et par pays). Le Bénin chaque matin, les autres une fois par semaine.
+    *[{"url": f"https://www.lesopportunites.com/opportunite/{_p}/", "type": "emploi", "scope": "both", "kind": "html",
+       "motif": r"/opportunite/[a-z-]+/(?:avis-de-recrutement|stages|volontaires)/[a-z0-9-]+/[^/]{12,}/$", "pays_adresse": 1,
+       "corps": r'class="[^"]*post-content[^>]*>(.*?)<div class="related-posts"', **({} if _j < 0 else {"jour": _j % 7})}
+      for _j, _p in enumerate("benin togo cote-divoire senegal niger burkina-faso mali cameroun guinee gabon tchad".split(), -1)],
     # Emploi Togo : le voisin immédiat, et le seul board d'Afrique de l'Ouest francophone de
     # ce lot dont le flux répond. Ses titres portent la date limite (« recrute-26/12/2026 »),
     # ce que la lecture des échéances exploite directement.
@@ -720,6 +761,13 @@ SOURCE_CATALOG = [
 #   VOIES TROUVÉES en v4.66, le même jour. UNICEF : son plan du site, publié pour les robots,
 #   liste ses postes. PNUD, HCR, PAM, Banque mondiale : le flux qu'unvacancies.org offre aux
 #   autres sites, et l'API de ReliefWeb. Restent sans voie : AUF, BAD, FMI.
+# ── SITES REFUSÉS le 31/12/2026, en cherchant des offres au Bénin ──
+#   · afriqueemplois.com : « strictement interdit d'utiliser des systèmes automatisés pour accéder au Site ». Même éditeur et mêmes annonces
+#     qu'emploisbenin.bj, dont les conditions disent la même chose : à régler avec lui par une demande d'accord, pas par un deuxième lecteur.
+#   · cdiscussion.com : « ne pas utiliser de robot, spider, scraper ». · yop.l-frii.com : pas d'extraction ni de réutilisation commerciale sans
+#     autorisation. · unjoblink.org et orabank.net : 403. · recruiting.ultipro.com (TechnoServe) : robots.txt ferme la recherche d'offres.
+#   · africarrieres.com : reproduction interdite, et ses huit offres du Bénin sont celles d'AGL, de l'IITA et de M-KOPA, déjà lues à la source.
+#   · jobs.enabel.be et jobs.plan-international.org : lisibles, zéro poste au Bénin ce jour-là. · celtiis.bj : pas de page d'offres (404).
 # ── SITES PRIVÉS REFUSÉS le 23/12/2026 (v4.66) ──
 #   · LinkedIn — « strictly prohibited » en tête du robots.txt, Disallow: /. Voir employeurs.py.
 #   · SmartRecruiters, Rekrute, Jobzella, Akhtaboot, landing.jobs, jobspresso, emprego.co.mz,

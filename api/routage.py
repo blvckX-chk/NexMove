@@ -58,6 +58,7 @@ class Etat:
     orient_test: bool
     bug_mode: bool
     precision_retour: bool         # on attend la phrase qui suit un 👎
+    affiche: bool                  # une affiche lue attend d'être publiée
     suppression: bool              # on attend OUI / NON pour supprimer les données
     correction_docs: bool
     reconversion: bool
@@ -67,6 +68,7 @@ class Etat:
     cv_jury: bool                  # une relecture de CV attend une réponse
     accord_oubli: bool             # on vient de demander « j'oublie ça ? »
     domaine: bool                  # on attend un domaine pour lancer /mobilite
+    offre_en_vue: bool             # une offre vient d'être ouverte : « rappelle-moi » parle d'elle
     cible_lien: bool               # un lien analysé a laissé une cible en session
     codes_admin: bool              # l'admin a une liste de codes vérifiée en session
     onboarding_complete: bool
@@ -91,6 +93,7 @@ class Etat:
             orient_test=bool(s.get("orient_test")),
             bug_mode=bool(s.get("bug_mode")),
             precision_retour=bool(s.get("attente_precision_retour")),
+            affiche=bool(s.get("affiche_en_main")),
             suppression=bool(s.get("awaiting_delete_confirm")),
             correction_docs=bool(s.get("doc_correct_pending")),
             reconversion=bool(s.get("reconv_pending")),
@@ -100,6 +103,7 @@ class Etat:
             cv_jury=bool(s.get("cv_jury")),
             accord_oubli=bool(s.get("oubli_propose")),
             domaine=bool(s.get("awaiting_domain")),
+            offre_en_vue=bool(s.get("offre_en_vue")),
             cible_lien=bool(s.get("last_link_cible")),
             codes_admin=bool(s.get("last_codes")),
             onboarding_complete=bool(s.get("onboarding_complete")),
@@ -155,6 +159,8 @@ CHAINE: tuple[Etape, ...] = (
     # v4.25 (02/12/2026) : une annonce « entièrement financée » avec frais de candidature a reçu
     # « ça a l'air d'une belle opportunité ». Elle passe au crible avant d'être commentée,
     # et AVANT le lien : une annonce collée contient souvent l'URL d'un agrégateur.
+    # v4.99.18 : « contact : 01 97 … » ou « lien : https://… » corrige l'affiche qu'on vient de lire. Avant l'annonce et le lien, qui la prendraient.
+    Etape("affiche", lambda e: e.affiche and e.admin and _libre(e) and not e.guide_exclusif, "affiche"),
     Etape("offre_collee", _libre, "offre"),
     # v4.28 (07-08/12/2026) : un lien collé après « quel pays ? » a été avalé comme réponse et
     # jamais ouvert. Un lien n'est la réponse à aucune question, il passe donc avant TOUS les
@@ -168,6 +174,10 @@ CHAINE: tuple[Etape, ...] = (
     Etape("forme", lambda e: _libre(e) and not e.guide_exclusif and not e.suppression, "forme"),
     # v4.98 : « oui » ou « non » à « acceptes-tu nos actualités ? », seulement si c'est la dernière chose qu'on a écrite. Puis « une copie
     # de mes données », « que faites-vous de mes données ? », « plus de pubs ». Avant la mémoire et /stop, qui les prendraient.
+    # « rappelle-moi », juste après une offre. Avant la mémoire et avant l'inscription, qui y liraient autre chose.
+    Etape("rappel_offre", lambda e: e.offre_en_vue and _libre(e) and not e.guide_exclusif and not e.suppression, "rappel_offre"),
+    # « un travail sans diplôme à Cotonou » : ni la ville ni le diplôme ne passaient, la réponse portait sur tout le pays (30/12/2026).
+    Etape("offres_locales", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression, "offres_locales"),
     Etape("accord_actualites", lambda e: _libre(e) and not e.guide_exclusif and not e.suppression, "accord_actualites"),
     Etape("vie_privee", lambda e: _libre(e) and not e.guide_exclusif and not e.orient_test and not e.bug_mode and not e.suppression, "vie_privee"),
     # v4.96 : « oui » à « j'oublie ça ? », puis « que sais-tu de moi ? » et « oublie mon nom ». Avant tout ce qui lit un nom, un

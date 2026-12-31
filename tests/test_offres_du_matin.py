@@ -461,7 +461,7 @@ def test_le_matin_on_nenvoie_pas_le_voisinage():
     muet = _offre("Avis de recrutement multipostes") | {"resume": "comptable, chauffeur"}
     assert pertinence.classe([voisin, *autres], ["comptable"]) == [voisin]                      # à la demande, une réponse maigre se complète
     nomme = _offre("Avis de recrutement d'un gardien") | {"resume": "comptable, chauffeur"}      # le titre dit le poste : ce n'en est pas un
-    assert pertinence.classe([voisin, muet, nomme, *autres], ["comptable"], vises={"bj"}, voisins=False) == [muet]
+    assert [o["url"] for o in pertinence.classe([voisin, muet, nomme, *autres], ["comptable"], vises={"bj"}, voisins=False)] == [muet["url"]]
     assert pertinence.classe([loin], ["couture"]) == []
     assert pertinence.classe([_offre("Stagiaire réseaux sociaux")], ["réseaux informatiques"]) == []
 

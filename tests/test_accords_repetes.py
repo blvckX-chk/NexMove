@@ -191,11 +191,12 @@ _NOMMENT_UN_CANAL = {
     "deliver_text": "porte", "deliver_menu": "porte", "deliver_file": "porte", "_send_typing": "porte", "deliver_feedback": "porte",
     "_extract_incoming": "porte d'entrée", "_route_incoming": "porte d'entrée", "_download_doc": "porte d'entrée",
     # Ce qui vient de Meta, pas de nous.
-    "_fenetre_ouverte": "vingt-quatre heures pour écrire", "_pourquoi_hors_fenetre": "explique cette fenêtre", "_peut_ecrire_pour_les_actualites": "passe avant qu'elle ferme",
+    "_fenetre_ouverte": "vingt-quatre heures pour écrire", "_toujours_joignable": "Telegram n'a pas cette limite", "_pourquoi_hors_fenetre": "explique cette fenêtre", "_peut_ecrire_pour_les_actualites": "passe avant qu'elle ferme",
     "_relancer": "le message approuvé que Meta exige après vingt-quatre heures : les autres canaux n'en ont pas",
     "relances": "part après trois jours de silence : Meta refuse sans modèle payant", "rappel_testeurs": "part après quatre jours de silence : même raison",
     "_is_admin": "sans la clé de Meta, un message WhatsApp n'est pas signé : pas d'administrateur", "_refus_admin": "explique ce refus",
     # Ce qu'un canal sait et pas un autre.
+    "_a_copier": "Telegram copie un bloc d'un appui, WhatsApp transfère le message",
     "_offer_link": "WhatsApp ne sait pas mettre un lien sous un mot", "_fiche_personne": "dit quel compte est gardé",
     "_son_prenom": "ailleurs que sur Telegram, le compte est un numéro que Telegram ne doit pas recevoir", "_ai_accord_oubli": "sur WhatsApp, le numéro est le compte", "_outil_document": "WhatsApp et Messenger montrent mieux des photos que plusieurs fichiers",
 }

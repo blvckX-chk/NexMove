@@ -160,6 +160,15 @@ def test_ladministrateur_recoit_limage_et_chaque_texte_a_copier(recu):
     assert len(blocs) == 4 and all(len(b) < 4096 and b.count("`") == 6 for b in blocs)
 
 
+def test_a_son_heure_un_canal_ne_recoit_que_son_texte(recu):
+    """Demande du 30/12/2026 : « il m'envoie ça à chaque moment de post ? »."""
+    for heure, canaux in reseaux.MOMENTS.items():
+        recu.clear()
+        assert asyncio.run(main._envoyer_le_programme(LUNDI, canaux=canaux))
+        assert "maintenant sur " + " et ".join(reseaux.CANAUX[c] for c in canaux) in recu[0] and recu[1][1] == b"\x89PNG"
+        assert len([x for x in recu if isinstance(x, str) and x.startswith("```")]) == len(canaux), heure
+
+
 def _commande(texte, admin=True):
     s = {"user_id": "123456" if admin else "9", "chat_id": "123456" if admin else "9", "platform": "telegram", "history": []}
     return asyncio.run(main._cmd_social(s, texte, texte.lower(), "2027-01-04T06:30:00+00:00"))[0]

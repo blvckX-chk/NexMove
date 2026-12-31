@@ -43,7 +43,7 @@ def test_aucun_lien_interne_ne_mene_nulle_part(page):
         if re.match(r"https?:|mailto:|data:", lien) or "' +" in lien:
             continue
         chemin, _, ancre = lien.partition("#")
-        if re.match(r"/(?:wa|tg)/\w|/chaine$|/offres(?:/|$)", chemin):       # web/_redirects et vigie/offres.mjs
+        if re.match(r"/(?:wa|tg)/\w|/chaine$|/offres(?:/|$)", chemin):       # vigie/liens.mjs et vigie/offres.mjs
             continue
         assert not chemin.endswith(".html"), f"{lien} : cette forme répond par une redirection, à chaque clic"
         cible = page if not chemin else WEB / "index.html" if chemin == "/" else WEB / chemin.lstrip("/")
