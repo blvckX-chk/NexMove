@@ -132,3 +132,14 @@
 {"lot":3,"dit":"il reste des places de stage quelque part ?","veut":"outil"}
 {"lot":3,"dit":"j'aimerais trouver un job de nuit","veut":"outil"}
 {"lot":3,"dit":"montre les offres de caissière","veut":"outil"}
+{"_": "Lot 4 : « ça recrute ? » demande un avis sur un secteur, « qui recrute ? » demande des offres. Trouvé le 31/12/2026 en écrivant les tests de la v5.5 ; la règle a été corrigée dessus."}
+{"lot":4,"dit":"l'informatique ça recrute vraiment ?","veut":"reponse"}
+{"lot":4,"dit":"le bâtiment ça embauche encore ?","veut":"reponse"}
+{"lot":4,"dit":"est-ce que la comptabilité recrute toujours autant ?","veut":"reponse"}
+{"lot":4,"dit":"ça embauche beaucoup dans la logistique ?","veut":"reponse"}
+{"lot":4,"dit":"le secteur de la santé recrute bien ?","veut":"reponse"}
+{"lot":4,"dit":"qui recrute en ce moment ?","veut":"outil"}
+{"lot":4,"dit":"quelles entreprises recrutent à Cotonou ?","veut":"outil"}
+{"lot":4,"dit":"ça recrute où en ce moment ?","veut":"outil"}
+{"lot":4,"dit":"quelle banque recrute des stagiaires ?","veut":"outil"}
+{"lot":4,"dit":"les hôtels qui embauchent à Ouidah","veut":"outil"}

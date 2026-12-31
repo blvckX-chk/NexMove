@@ -415,7 +415,10 @@ _AVIS = re.compile(
     r"|\best[ -]ce\s+(?:que\s+c'est\s+)?(?:grave|normal|trop|mieux|vrai|possible|utile|risque|obligatoire)\b|\bvau(?:t|drait)\s+(?:le\s+coup|mieux|la\s+peine|un|une)\b"
     r"|\b(?:il|elle|ils|elles)\s+(?:a|ont)\s+raison\b|\btrop\s+(?:tard|vieux|vieille|jeune|age)\b|\bj'?\s?hesite\b|\bpourquoi\b"
     r"|\b(?:ca\s+)?sert\s+a\s+(?:quoi|rien)\b|\ba\s+quoi\s+(?:ca\s+)?ser\w+|\bcompten?t?\s+(?:pour|encore|comme)\b|\bmeme\s+si\b"
-    r"|\bje\s+(?:fais\s+quoi|fais\s+comment|prends|choisis|dois|devrais|accepte|refuse|le\s+(?:dis|laisse|garde)|la\s+(?:dis|laisse|garde)|lui\s+dis)\b.*\?|\bmoi\s+non\b|\b(?:un|des|d'autres)\s+exemples?\b")
+    r"|\bje\s+(?:fais\s+quoi|fais\s+comment|prends|choisis|dois|devrais|accepte|refuse|le\s+(?:dis|laisse|garde)|la\s+(?:dis|laisse|garde)|lui\s+dis)\b.*\?|\bmoi\s+non\b|\b(?:un|des|d'autres)\s+exemples?\b"
+    # « L'informatique ça recrute vraiment ? » interroge un secteur. « Qui recrute ? », « ça recrute où ? » demandent des offres.
+    r"|^(?!.*\b(?:qui|quel(?:le)?s?|ou\s+(?:en\s+ce|exactement|ca|est)|ou\s*\?)).*\b(?:recrute|embauche)(?:nt)?\s+(?:vraiment|encore|toujours|bien|beaucoup|autant|facilement|peu|moins|plus)\b.*\?"
+    r"|\bca\s+(?:recrute|embauche)\s*\?")
 _EN_PHRASE = re.compile(
     r"\b(?:je|j|tu|il|elle|on|nous|vous|ils|elles|ca|cela|est|sont|sera|serait|peut|peuvent|faut|fait|vaut|suffit|sert|dure|coute|paie|paye|compte|couvre|marche|permet|aide|prend|demande|"
     r"rembourse|donne|existe|commence|finit|accepte|refuse|mettre|dire|annoncer|parler|expliquer)\b|\bqu'|\best-ce\b|\bc'|\bj'|\bfaut-il\b|\bpeut-on\b")

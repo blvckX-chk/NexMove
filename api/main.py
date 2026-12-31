@@ -82,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.4"
+VERSION = "5.5"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -473,6 +473,7 @@ import fond                   # tâches de fond gardées et attendues à l'arrê
 import guichets               # le site où l'on postule est-il ouvert ?
 import pannes                 # un service extérieur refuse l'accès : prévenir
 import temoignages            # publier un avis, avec l'accord de son auteur (module pur)
+import relecture              # la réponse du conseiller, comparée à ce qu'il avait lu (module pur)
 import relance                # prévenir sur WhatsApp après 24 h de silence (module pur)
 import surveillance           # tâches planifiées, sauvegarde, base et disque : prévenir
 import voeux                  # fêtes, vœux envoyés et reçus (module pur)
@@ -2119,7 +2120,8 @@ async def _answer_doc_followup(session: dict, t: str) -> str:
     # « Améliore mon CV » : huit regards, lignes vérifiées. « Il a combien d'années d'expérience ? » reste une simple question.
     if d.get("kind") == "cv" and (not t or _CV_RELIRE_RE.search(so.plie(t))):
         rep = await _relire_le_cv(session, t)
-    rep = rep or masque.rendre(await _gen_text(system, user, max_tokens=900, temperature=0.35, tier="smart"))
+    if not rep and (brut := await _gen_text(system, user, max_tokens=900, temperature=0.35, tier="smart")):
+        rep = masque.rendre(await _relire_avant_denvoyer(session, t, brut, user, masque))
     return rep or ("Je n'arrive pas à générer le retour pour l'instant. Renvoie le document et je reprends "
                    "l'analyse tout de suite.")
 
@@ -3947,7 +3949,7 @@ async def _preonboarding_reply(session: dict, t: str) -> str:
         "(études ou travail ? quel pays ou objectif ?) avant d'aller plus loin.\n"
         "RÈGLE ABSOLUE ANTI-INVENTION : ne cite JAMAIS de bourse, programme, université, entreprise, concours ou URL "
         "précis de toi-même. Si on te demande de TROUVER des opportunités/bourses/offres, ne donne AUCUN nom : "
-        "réponds que tu vas lancer une recherche sur des sources RÉELLES et invite à envoyer le CV (ou dis « je cherche »). "
+        "donne-lui la phrase à écrire, avec ses mots (« bourse agronomie », « emploi caissière Cotonou ») : la recherche part aussitôt. N'annonce pas que tu cherches. "
         "Tu peux seulement mentionner des portails ultra-connus et vérifiables (Campus France, DAAD, Erasmus Mundus, "
         "Chevening) SANS inventer de détail ni d'URL.\n"
         "NE DONNE JAMAIS de numéro de version, de prix précis ni de date de mémoire (tu te tromperais) : "
@@ -3966,7 +3968,9 @@ async def _preonboarding_reply(session: dict, t: str) -> str:
         + _fil(session, masque := Masque())
     )
     # Premier contact = première impression : FIABILITÉ (tier "smart") + anti-troncature + relance.
-    best = masque.rendre(await _gen_text(system, t, max_tokens=450, temperature=0.4, tier="smart"))
+    best = await _gen_text(system, t, max_tokens=450, temperature=0.4, tier="smart")
+    if best:
+        best = masque.rendre(await _relire_avant_denvoyer(session, t, best, system, masque))
     if best:                       # imparfait mais réel : toujours mieux que le pitch générique
         # Première impression : surtout pas une adresse morte. Voir _SITES_MORTS. Si le filtre
         # vide tout, on tombe sur la relance contextuelle plus bas plutôt que sur du vide.
@@ -4759,6 +4763,87 @@ def _fil(session: dict, masque: Masque, sans_commandes: bool = False) -> str:
     return fil.dialogue(session.get("historique"), nom, datetime.now(timezone.utc).isoformat(), sans_commandes, masque=masque)
 
 
+def _noms_du_registre() -> frozenset:
+    """Pays, villes et organismes que le registre connaît : les citer n'est pas inventer."""
+    dits: set = set()
+
+    def lire(x):
+        if isinstance(x, str):
+            dits.update(relecture._plie(m) for m in re.findall(r"[^\W\d_][\w-]+", x))
+        elif isinstance(x, dict):
+            for v in x.values():
+                lire(v)
+        elif isinstance(x, (list, tuple, set, frozenset)):
+            for v in x:
+                lire(v)
+    for source in (so.PAYS, so.VILLES_ECRITES, so.PORTAILS, so.ORGANISMES, so.FINANCEMENTS):
+        lire(source)
+    return frozenset(dits)
+
+
+_NOMS_CONNUS = _noms_du_registre()
+
+
+def _deja_su(session: dict) -> dict:
+    """Ce qu'elle a déjà dit d'elle, et qu'on ne lui redemande pas."""
+    profil = session.get("profil") or {}
+    prefs, ident = profil.get("preferences") or {}, profil.get("identite") or {}
+    dits = _dit_a_laccueil(session)
+    return {k: v for k, v in {"niveau": prefs.get("niveau") or _orient_memo(session).get("niveau"), "cible": prefs.get("pays_cibles"),
+                              "metier": prefs.get("mots_cles") or dits.get("domaine"), "pays": ident.get("pays") or dits.get("pays"),
+                              "age": ident.get("age")}.items() if str(v or "").strip()}
+
+
+async def _relire_avant_denvoyer(session: dict, t: str, reponse: str, lu: str, masque: Masque) -> str:
+    """La réponse du modèle, relue par le code (`relecture`). Un défaut de fond lui est rendu UNE fois ; s'il recommence, la phrase sort.
+
+    `reponse` et `lu` sont masqués : c'est ce que le modèle a vu et écrit. Chaîne vide quand il n'y a rien d'honnête à envoyer."""
+    avant = tuple(masque.cacher(str(h.get("content") or "")) for h in (session.get("historique") or [])[-6:] if h.get("role") == "assistant")
+    dits = dict(connu=_deja_su(session), noms=_NOMS_CONNUS, aujourdhui=datetime.now(timezone.utc).date())
+    vus = relecture.defauts(reponse, t, lu, avant, **dits)
+    _compter_relecture("lues")
+    if graves := relecture.graves(vus):
+        for code in {d.code for d in graves}:
+            _compter_relecture(code)
+        try:
+            refaite = str(await call_groq(CONSEILLER_PERSONA + relecture.REECRIRE,
+                                          f"CE QUE TU AVAIS SOUS LES YEUX :\n{lu[-9000:]}\n\nSON MESSAGE : {t}\n\nTON MESSAGE :\n{reponse}\n\nDÉFAUTS :\n"
+                                          f"{relecture.consigne(vus)}", temperature=0.3, max_tokens=600, json_mode=False) or "").strip()
+        except Exception as e:
+            logger.warning(f"[relecture] {type(e).__name__}")
+            refaite = ""
+        if refaite and not _looks_truncated(refaite):
+            encore = relecture.defauts(refaite, t, lu, avant, **dits)
+            if len(relecture.graves(encore)) < len(graves):
+                reponse, vus = refaite, encore
+                _compter_relecture("refaites")
+    return relecture.reparer(reponse, vus)
+
+
+def _compter_relecture(quoi: str) -> None:
+    """Combien, jamais quoi : ni le message ni la réponse."""
+    try:
+        cache.ajouter(f"_relecture:{datetime.now(timezone.utc):%Y-%m-%d}:{quoi}", 1, 8 * 86400)
+    except Exception as e:
+        logger.warning(f"[relecture] compteur : {type(e).__name__}")
+
+
+_DEFAUTS_DITS = {"montant": "montant sans source", "pourcentage": "statistique inventée", "date": "date sans source", "nom": "établissement sans source",
+                 "promesse": "promesse", "vide": "question sans réponse", "combien": "« combien » ou « quand » sans réponse", "repete": "phrase déjà dite",
+                 "connu": "information redemandée"}
+
+
+def _bilan_relecture() -> str:
+    """La ligne de `/ia` : sept jours de réponses relues."""
+    total: Counter = Counter()
+    for cle in cache.cles("_relecture:"):
+        total[cle.rpartition(":")[2]] += int(cache.get(cle) or 0)
+    if not total["lues"]:
+        return ""
+    trouves = " · ".join(f"{_DEFAUTS_DITS[c]} {n}" for c, n in total.most_common() if c in _DEFAUTS_DITS)
+    return (f"\n\n🔎 Réponses du conseiller relues sur 7 jours : *{total['lues']}*, réécrites : *{total['refaites']}*" + (f"\n_{trouves}_" if trouves else ""))
+
+
 def _recent_user_text(session: dict, n: int = 6) -> str:
     """Uniquement les derniers messages de l'UTILISATEUR (pas ceux du bot) — pour détecter une
     INTENTION réelle sans être pollué par le texte des offres/relances postées par le bot."""
@@ -5228,13 +5313,13 @@ async def _orientation_reply(session: dict, question: str) -> str:
     known = _orient_memo_text(session)
     user = (f"CE QUE TU SAIS DÉJÀ DE LA PERSONNE (ne le redemande pas) :\n{known or '(rien pour l’instant)'}\n\n"
             f"DIALOGUE RÉCENT :\n{_fil(session, masque := Masque())}\n\nSON MESSAGE : {question}")
-    system = (CONSEILLER_PERSONA + ORIENT_METHOD +
-              ' Réponds en JSON STRICT : {"reponse":"<ton message>","memo":{"niveau":"","serie":"","interets":[],'
+    system = (CONSEILLER_PERSONA + ORIENT_METHOD + " " + relecture.REFLECHIR +
+              ' Réponds en JSON STRICT : {' + relecture.FORME_LU + ',"reponse":"<ton message>","memo":{"niveau":"","serie":"","interets":[],'
               '"forces":[],"contraintes":[],"valeurs":[],"pistes":[]}}. Dans "memo", ne mets QUE ce que la personne '
               'a dit elle-même dans SON MESSAGE (mots courts) ; dans "pistes", les métiers/filières que TU viens de proposer.')
     rep = ""
     try:
-        r = await call_groq(system, user, temperature=0.4, max_tokens=900, json_mode=True, tier="smart")
+        r = await call_groq(system, user, temperature=0.4, max_tokens=1200, json_mode=True, tier="smart")
         if isinstance(r, dict):
             rep = str(r.get("reponse") or "").strip()
             _orient_merge(session, r.get("memo"))
@@ -5243,6 +5328,8 @@ async def _orientation_reply(session: dict, question: str) -> str:
     if not rep or _looks_truncated(rep):
         rep = await _gen_text(CONSEILLER_PERSONA + ORIENT_METHOD, user, max_tokens=700, temperature=0.4, tier="smart") or rep
     _orient_touch(session)
+    if rep:
+        rep = await _relire_avant_denvoyer(session, question, rep, user, masque)
     rep = masque.rendre(rep) or _orientation_sans_ia(session, question)
     return rep + _orient_jeune_note(session)
 
@@ -7396,14 +7483,13 @@ _REPONDRE_D_ABORD = (
     "question ou propose UN pas. Si on lui a pris de l'argent : ne plus rien payer, appeler son opérateur Mobile Money ou sa banque tout de suite, "
     "garder les preuves, porter plainte (au Bénin : https://www.cnin.bj/plainte). Si c'est contre NexMove : excuse-toi une fois, sans te défendre. "
     "Si le message est une simple demande, ignore ce paragraphe.")
-# L'IA n'a pas répondu. « Dis-moi ce que tu cherches (offres, école, logement…) » à qui vient de confier un échec, c'est ne pas l'avoir lu.
 # Un mot de la phrase appelait un outil, et la phrase n'en demandait pas (`attend_une_reponse`). Le modèle, lui aussi, se laisse prendre au mot.
 _UNE_QUESTION = (
     "\n\nCE MESSAGE POSE UNE QUESTION OU RACONTE QUELQUE CHOSE. Réponds-y toi-même : champ \"message\", action vide. Donne ta réponse dès la première "
     "phrase, puis la raison, puis UN pas concret si c'est utile. N'ouvre une action que si la personne demande clairement une liste, une recherche ou un document.")
 _SECOURS_QUESTION = ("🙏 *Je n'arrive pas à te répondre correctement tout de suite*, et je préfère te le dire que répondre à côté. "
                      "Renvoie-moi ta question dans une minute.")
-# L'IA n'a pas répondu à qui confie quelque chose.
+# L'IA n'a pas répondu. « Dis-moi ce que tu cherches (offres, école, logement…) » à qui vient de confier un échec, c'est ne pas l'avoir lu.
 _SECOURS_QUI_PESE = ("💛 *Je t'ai lu, et je ne veux pas te répondre à côté.* Dis-m'en un peu plus : qu'est-ce qui s'est passé, "
                      "et qu'est-ce qui t'aiderait le plus maintenant ?")
 
@@ -7434,6 +7520,8 @@ CE QUE TU SAIS DÉJÀ (contexte mémorisé · ne le redemande JAMAIS) :
 DIALOGUE RÉCENT (souviens-toi de ce que tu viens de dire) :
 {garde.bloc("DIALOGUE", dialogue)}
 
+{relecture.REFLECHIR}
+
 L'utilisateur écrit librement. Deux cas :
 1) Il veut une ACTION → renvoie la commande + son argument (champ "action" + "argument").
 2) C'est une conversation (salutation, question ouverte, remerciement) → réponds toi-même (champ "message"), sans action.
@@ -7442,9 +7530,9 @@ COMMANDES: orientation <question> (CHOISIR un métier/une filière/des études, 
 REGLES du "message": français, TUTOIE (jamais « vous » ni « Bonjour »). INTERDIT de redemander une info déjà dans CE QUE TU SAIS DÉJÀ (ni le CV, ni l'objectif, ni le pays s'ils y figurent). Raisonne comme un conseiller d'orientation : appuie tes conseils sur ses POINTS FORTS, ses AXES à renforcer, son SAVOIR-ÊTRE et ses CONTRAINTES quand ils sont connus (réponse logique et personnalisée). Avance : propose UNE SEULE action concrète suivante — la PROCHAINE ÉTAPE LA PLUS UTILE indiquée dans CE QUE TU SAIS (pas un menu, pas une liste de 4 options ; au bon niveau pour là où il en est). Max 90 mots. Ne PRÉTENDS JAMAIS avoir lu un lien/URL : invite à le coller pour l'analyser. ANTI-INVENTION ABSOLUE : ne cite JAMAIS de bourse, programme, université, entreprise, concours ou URL précis de ta mémoire (les opportunités viennent UNIQUEMENT de la recherche web via mobilite/veille). Pas de noms inventés.
 MULTI-ÉTAPES : si la demande contient DEUX besoins enchaînés (ex. « cherche X ET dis-moi mes chances », « trouve une bourse PUIS prépare mon dossier »), renseigne aussi "then" avec la 2e action (sinon laisse "then" vide). Max 2 actions.
 RETOUR SUR LE PRODUIT : si le message dit que QUELQUE CHOSE NE VA PAS chez NexMove (panne, lenteur, réponse à côté, information fausse, question reposée, attente sans réponse) mets "retour":"négatif" ; s'il dit que ça lui a servi ou qu'il est content, "retour":"positif" ; sinon "retour":"". Une difficulté de SA VIE (visa refusé, marché de l'emploi, école fermée, famille) n'est PAS un retour sur le produit : "". Ce champ ne change pas ta réponse : réponds normalement.
-JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"action":"","argument":""}},"message":"<réponse si pas d'action>","retour":"<négatif|positif ou vide>"}}"""
+JSON: {{{relecture.FORME_LU},"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"action":"","argument":""}},"message":"<réponse si pas d'action>","retour":"<négatif|positif ou vide>"}}"""
     try:
-        r = await call_groq(system, t, temperature=0.3, max_tokens=650)   # marge suffisante : le JSON ne se coupe plus
+        r = await call_groq(system, t, temperature=0.3, max_tokens=950)   # ce qu'il pose d'abord, puis sa réponse : le JSON ne se coupe pas
     except Exception as e:
         logger.error(f"Erreur LLM: {e}")
         r = {}
@@ -7477,7 +7565,10 @@ JSON: {{"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"act
             await _enregistre_retour(session, t, _ton_llm, repere=" · vu par le conseiller")
         except Exception as e:
             logger.warning(f"[retour-llm] {e}")
-    _raw_msg = masque.rendre(str(r.get("message") or "")).strip()
+    _raw_msg = _trim_to_sentence(str(r.get("message") or "").strip())
+    if _raw_msg and not _est_politesse(t):
+        _raw_msg = await _relire_avant_denvoyer(session, t, _raw_msg, f"{contexte}\n\n{dialogue}", masque) or _SECOURS_QUESTION
+    _raw_msg = masque.rendre(_raw_msg)
     message = _trim_to_sentence(_raw_msg) \
         or (_SECOURS_QUI_PESE if _pese else _SECOURS_QUESTION if _question else
             "Je suis là pour t'aider · dis-moi ce que tu cherches (offres, école, logement, entretien, dossier…).")
@@ -7912,6 +8003,7 @@ async def _cmd_ia(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
         msg = "\n".join(lignes)
     if TCHAVI_API_KEY or _llm.OPENROUTER_API_KEY:
         msg += "\n\n" + depense.resume()
+    msg += _bilan_relecture()
     for variable, (ecrit, utilise) in _llm.REMPLACES.items():
         msg += f"\n\n⚠️ À corriger dans le .env : `{variable}={ecrit}` est retiré. J'utilise `{utilise}`."
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now

@@ -2,6 +2,33 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.5 — Comprendre avant d'écrire, puis relire
+
+Suite du plan accepté par le Propriétaire le 31/12/2026 : « Ensuite le 5.5 et la suite ».
+
+**Comprendre.** Avant sa réponse, et dans le même appel, le modèle pose quatre choses : ce que la personne veut vraiment, ce qu'on sait déjà d'elle, l'émotion que ses mots montrent,
+la seule information qui manque. Un modèle écrit dans l'ordre : ce qu'il vient de poser guide la suite. Ces lignes ne sont ni envoyées, ni gardées, ni journalisées. Le conseiller et
+l'orientation le font.
+
+**Relire** (`api/relecture.py`). Nos consignes disaient déjà « n'invente aucun chiffre » et « ne promets pas ». Rien ne vérifiait. Le code compare maintenant la réponse à ce que le modèle
+avait lu :
+- un montant, une statistique, une date, un nombre de jours restants ou un établissement qui n'y sont pas. Un calcul juste passe, un ordre de grandeur annoncé comme tel aussi ;
+- une promesse que personne ne tiendra (« je te recontacte demain »), un résultat garanti ;
+- une question sans réponse, « combien » ou « quand » sans chiffre ni aveu ;
+- une phrase déjà dite, une information redemandée, plusieurs questions à la fois.
+
+Un défaut de fond est rendu au modèle une seule fois, nommé. S'il recommence, la phrase sort. S'il ne reste rien, le bot dit qu'il n'arrive pas à répondre.
+
+**Mesuré** sur des réponses inventées, lues une seule fois avant correction : 39 sur 41 bien jugées, une fausse alerte et un oubli. Sur 147 textes du bot écrits à la main, aucune fausse
+promesse ni fausse statistique signalée. C'est nous qui avons écrit ces réponses : le vrai chiffre viendra du serveur. `/ia` montre sur sept jours combien de réponses ont été relues,
+réécrites, et pourquoi, sans aucun texte.
+
+**Aussi.**
+- « L'informatique ça recrute vraiment ? » ouvrait une recherche. C'est un avis qu'on demande. « Qui recrute ? » cherche toujours.
+- Avant l'inscription, une consigne faisait dire au bot « je cherche » alors que rien ne partait. Il donne maintenant la phrase à écrire.
+
+**Ce que ça coûte.** Environ 150 jetons de consigne de plus par réponse, et un second appel seulement quand un défaut est trouvé.
+
 ## v5.4 — Suivre la conversation, et répondre à la question
 
 Demandé par le Propriétaire le 31/12/2026 : « Qu'est ce qu'on peut améliorer dans la conversation, les réponses ? La compréhension du contexte et tout ce qu'il faut pour

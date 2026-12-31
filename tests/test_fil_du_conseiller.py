@@ -24,7 +24,7 @@ from coordonnees import Masque
 
 JEU = Path(__file__).parent / "jeu_questions.jsonl"
 # Première lecture, avant toute correction : lot 2 à 42 sur 46, lot 3 à 26 sur 30. Sans le tri : 24 sur 46 et 16 sur 30.
-PLANCHERS = {1: 1.0, 2: 1.0, 3: 0.96}
+PLANCHERS = {1: 1.0, 2: 1.0, 3: 0.96, 4: 1.0}
 
 TROIS_VOIES = ("Avec un bac D et l'envie de travailler vite, trois voies tiennent la route.\n\n*1. Comptabilité et gestion*. Un BTS ou une licence pro, deux à trois ans. "
                "Les petites entreprises de Cotonou recrutent toute l'année, mais les débutants commencent souvent par un stage.\n\n*2. Logistique et transit*. Le port donne du "
