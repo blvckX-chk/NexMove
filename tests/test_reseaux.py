@@ -125,7 +125,7 @@ def test_les_emojis_ne_deviennent_pas_des_carres():
 
 def test_les_polices_partent_avec_le_code():
     """deploy.sh recopie les fichiers un par un : un dossier oublié casse la construction sur le serveur, pas ici."""
-    assert "COPY polices" in (RACINE / "api/Dockerfile").read_text() and "polices/*" in (RACINE / "scripts/deploy.sh").read_text()
+    assert "COPY polices" in (RACINE / "api/Dockerfile").read_text()
     assert {p.name for p in (RACINE / "api/polices").glob("*.ttf")} == {"titre.ttf", "texte.ttf", "texte-gras.ttf"}
     assert len(list((RACINE / "api/polices").glob("OFL-*.txt"))) == 2                               # la licence voyage avec elles
 

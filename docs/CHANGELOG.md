@@ -35,6 +35,9 @@ les offres de France. »
 - « Volontariat dans la santé » s'affiche avec ses accents.
 - Un stage ou une alternance pendant un master n'est plus « corrigé » en projet d'études dans le profil.
 
+**Déploiement.** `deploy.sh` lit dans le Dockerfile ce qu'il doit copier. La liste des métiers (`rome.txt`) n'y était pas : la construction aurait échoué sur le serveur, et
+l'ancienne version serait restée en place.
+
 **La place du Bénin ne bouge pas.** Sur le site, vu du Bénin, aucune offre de France dans les trente premières ; vu de France, elles sont devant. Sur la chaîne WhatsApp, la France
 tient en une ligne, avec le lien de sa page. Un matin où il n'y aurait que la France, la chaîne ne reçoit rien. Le banc des cinquante demandes de la v5.2 rend
 les mêmes chiffres sur la même base (4 % hors de propos, deux oublis), et 3 % avec les offres de France en plus : elles ne débordent pas sur les autres demandes.
