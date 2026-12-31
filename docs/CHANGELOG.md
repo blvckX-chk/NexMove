@@ -2,6 +2,83 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.6 — Mesurer avec de vrais modèles, et préparer le meilleur pour les questions difficiles
+
+La suite du même plan. Rien ici ne change ce que reçoit un compte gratuit.
+
+**Un banc de conversations** (`scripts/banc-conversations.py`), à lancer sur le serveur, où sont les clés. Vingt-quatre conversations inventées passent par la vraie consigne du
+conseiller. Pour chaque modèle, le code compte les réponses qui tiennent compte de ce qui a été dit, les outils ouverts à tort, les défauts que la relecture trouve et ceux qui restent,
+le délai et le coût. `--voir` montre les réponses. La base des utilisateurs n'est pas touchée, sa dépense entre dans le plafond du jour.
+
+**Les questions difficiles** (`intentions.difficile`) : un choix à peser, un récit, un long message, une peine. Le chemin vers un meilleur modèle est prêt pour les comptes gratuits, et
+**fermé** : `depense.OUVERT_A` ne les nomme pas, et un test l'empêche tant que la page de confidentialité ne le dit pas. `/ia` compte ces questions sur sept jours et donne le prix que
+coûterait Claude Haiku. La décision revient au Propriétaire, avec ces deux chiffres.
+
+**Trouvé en écrivant le banc.**
+- Sans IA, « ma mère est décédée », « je suis à bout » ou « on m'a viré hier » recevaient « dis-moi ce que tu cherches (offres, école, logement…) ». Treize phrases de peine sur seize
+  n'étaient pas reconnues. Elles le sont.
+- La relecture refusait un total juste quand il additionnait trois montants.
+
+## v5.5 — Comprendre avant d'écrire, puis relire
+
+Suite du plan accepté par le Propriétaire le 31/12/2026 : « Ensuite le 5.5 et la suite ».
+
+**Comprendre.** Avant sa réponse, et dans le même appel, le modèle pose quatre choses : ce que la personne veut vraiment, ce qu'on sait déjà d'elle, l'émotion que ses mots montrent,
+la seule information qui manque. Un modèle écrit dans l'ordre : ce qu'il vient de poser guide la suite. Ces lignes ne sont ni envoyées, ni gardées, ni journalisées. Le conseiller et
+l'orientation le font.
+
+**Relire** (`api/relecture.py`). Nos consignes disaient déjà « n'invente aucun chiffre » et « ne promets pas ». Rien ne vérifiait. Le code compare maintenant la réponse à ce que le modèle
+avait lu :
+- un montant, une statistique, une date, un nombre de jours restants ou un établissement qui n'y sont pas. Un calcul juste passe, un ordre de grandeur annoncé comme tel aussi ;
+- une promesse que personne ne tiendra (« je te recontacte demain »), un résultat garanti ;
+- une question sans réponse, « combien » ou « quand » sans chiffre ni aveu ;
+- une phrase déjà dite, une information redemandée, plusieurs questions à la fois.
+
+Un défaut de fond est rendu au modèle une seule fois, nommé. S'il recommence, la phrase sort. S'il ne reste rien, le bot dit qu'il n'arrive pas à répondre.
+
+**Mesuré** sur des réponses inventées, lues une seule fois avant correction : 39 sur 41 bien jugées, une fausse alerte et un oubli. Sur 147 textes du bot écrits à la main, aucune fausse
+promesse ni fausse statistique signalée. C'est nous qui avons écrit ces réponses : le vrai chiffre viendra du serveur. `/ia` montre sur sept jours combien de réponses ont été relues,
+réécrites, et pourquoi, sans aucun texte.
+
+**Aussi.**
+- « L'informatique ça recrute vraiment ? » ouvrait une recherche. C'est un avis qu'on demande. « Qui recrute ? » cherche toujours.
+- Avant l'inscription, une consigne faisait dire au bot « je cherche » alors que rien ne partait. Il donne maintenant la phrase à écrire.
+
+**Ce que ça coûte.** Environ 150 jetons de consigne de plus par réponse, et un second appel seulement quand un défaut est trouvé.
+
+## v5.4 — Suivre la conversation, et répondre à la question
+
+Demandé par le Propriétaire le 31/12/2026 : « Qu'est ce qu'on peut améliorer dans la conversation, les réponses ? La compréhension du contexte et tout ce qu'il faut pour
+fournir de bonnes réponses réfléchies comme un humain. » Puis « Oui, prépare la v5.4 sur la branche ».
+
+**Ce qui n'allait pas**, mesuré avec des phrases inventées et une IA simulée :
+
+| | v5.3 | v5.4 |
+|---|---|---|
+| Le conseiller a sous les yeux de quoi répondre (40 suites de conversation) | 18 sur 36 | 39 sur 39 |
+| Trente questions humaines qui recevaient un outil ou une réponse à côté | 19 | 0 |
+| Question ou commande, phrases lues une seule fois (76) | 40 | 68 |
+
+La première ligne a servi à écrire la correction. La dernière est la seule qui dise ce que ça vaut sur des phrases nouvelles : environ neuf sur dix.
+
+**Le fil** (`api/fil.py`). Le conseiller recevait quatre messages coupés à 160 caractères. Il reçoit la conversation dans un budget de 6 000 : sa dernière réponse presque entière,
+tout ce que la personne a dit, et le temps passé entre deux messages. Les offres montrées y sont avec leur numéro et leurs jours restants, comptés par le code. Ni nom, ni adresse,
+ni numéro de téléphone : ils reviennent dans la réponse si elle en parle. Six chemins de réponse s'en servent, dont l'orientation et l'accueil d'un nouveau.
+
+**Question ou commande ?** (`intentions.attend_une_reponse`). « Une bourse ça se rembourse ? » lançait une recherche, « mon mari ne veut pas que je parte en stage loin » aussi. Un
+mot ne suffit plus : il faut une demande. Le conseiller peut toujours ouvrir l'outil s'il le juge utile.
+
+**Sa vie n'est pas une panne du bot.** « J'ai eu un échec au bac », « mon passeport est périmé », « mon contrat est arrêté » recevaient « Désolé, ça n'aurait pas dû arriver, envoie une
+capture ». Douze phrases de vie sur les trente-trois essayées. « Je comprends pas » reçoit maintenant une autre explication, au lieu de « quelle partie ? ».
+
+**Aussi.**
+- `/formations` sans domaine cherchait de l'informatique, pour tout le monde. Le bot demande le domaine.
+- « J'ai menti sur mon CV, je fais quoi ? » ouvrait la page sur les données personnelles.
+- Quand l'IA ne répond pas, une question reçoit « je n'arrive pas à te répondre, renvoie-la dans une minute », et non une liste au hasard.
+- Le bouton WhatsApp quitte l'en-tête du site. Ceux des pages restent.
+
+**Pas fait.** Aucun vrai modèle n'a été essayé : le bac à sable n'a pas de clé. La qualité des textes se jugera sur le serveur.
+
 ## v5.3 — La France : alternance, stage, emploi
 
 Demandé par le Propriétaire le 31/12/2026 : « Quelqu'un en France qui cherche une alternance, un travail, un stage, NexMove lui présente quoi ? », puis « Oui, commence

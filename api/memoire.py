@@ -232,6 +232,8 @@ def _lue(q: str):
         return Demande("tout")
     while (court := _REMPLISSAGE.sub(" ", quoi).strip()) != quoi:
         quoi = re.sub(r"\s+", " ", court)
+    if re.search(r"\b(?:de|du|sur|dans)\s+(?:mon|ma|le|la|un)?\s*(?:cv|curriculum|lettre|annonce|dossier)\b", quoi):   # « enlever mon adresse de mon CV » : le document, pas la mémoire
+        return None
     if not quoi or re.search(r"[,;.?!]\s*\w|\b(?:mais|plutot|je\s+(?:veux|cherche|prefere)\s+(?!aider)\w+\s+(?:un|une|du|des))\b", quoi):
         return None
     return Demande("oublier", quoi)
