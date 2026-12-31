@@ -296,6 +296,7 @@ def nettoie_lien(url: str) -> str:
 
 _TYPES = [      # le plus précis d'abord : « stage rémunéré dans une ONG » est un stage
     ("bourse", r"\bbourses?\b|scholarship"), ("fellowship", r"fellowship"),
+    ("alternance", r"\balternan(?:ce|te?s?)\b|\bcontrat d['’]apprentissage\b"),
     ("stage", r"\bstag(?:e|es|iaires?)\b|internship|\bintern\b"),
     ("benevolat", r"b[ée]n[ée]vol|volunteer|volontari"),
     ("financement", r"appel [àa] projets?|subvention|\bgrants?\b|call for proposals"),

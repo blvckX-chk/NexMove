@@ -287,7 +287,7 @@ def test_les_commandes_demasquees_repondent():
     ("je ne veux pas étudier, je veux un travail", {"objectif": "emploi"}),
     ("j'ai fait un stage en banque", {"domaine": "banque"}),
     ("je vis à Lomé et je veux travailler au Canada", {"vit": "tg", "pays": ["ca"], "objectif": "emploi"}),
-    ("je suis infirmière à Parakou", {"vit": "bj", "domaine": "infirmière", "situation": "pro"}),
+    ("je suis infirmière à Parakou", {"vit": "bj", "villes": ["parakou"], "domaine": "infirmière", "situation": "pro"}),
     ("j'ai un bac D", {"serie": "D", "situation": "bachelier"}),
     ("mes données sont protégées ?", {}),
     ("j'ai besoin d'aide", {}),

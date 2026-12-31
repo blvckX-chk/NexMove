@@ -372,11 +372,11 @@ class OppStore:
             "SELECT id,url FROM sources_offres WHERE url LIKE '%adzuna.%'").fetchall() if self._cle(u) != i])
         return len(copies)
 
-    def search_sources(self, keywords, limit=10, prefer_scope=None, types=None, **profil):
+    def search_sources(self, keywords, limit=10, prefer_scope=None, types=None, en_plus=(), **profil):
         """Les meilleures annonces du pool pour cette personne (classement : pertinence.py).
 
         `types` : types admis, filtrés AVANT la coupe. `profil` : vises, candidat, langues,
-        garde, refuses, transmis tels quels à `pertinence.classe`.
+        garde, refuses, transmis tels quels à `pertinence.classe`. `en_plus` : annonces venues d'ailleurs à l'instant, classées avec les nôtres.
         """
         # On ne ressert JAMAIS une offre dont l'échéance est passée. Une échéance vide veut
         # dire « aucune date sûre lue » : on garde tant que la source la publiait récemment.
@@ -396,7 +396,7 @@ class OppStore:
         for o in offres:
             o["type"], o["scope"] = o["type"] or "bourse", o["scope"] or "both"
             fiches.completer(o)
-        return pertinence.classe(offres, keywords, limite=limit, prefer_scope=prefer_scope, **profil)
+        return pertinence.classe([*offres, *en_plus], keywords, limite=limit, prefer_scope=prefer_scope, **profil)
 
     def offres_ouvertes(self, garde=None) -> list:
         """Les annonces encore servables que `garde` accepte, la plus récente d'abord. Même règle d'ouverture que `search_sources`.

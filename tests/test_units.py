@@ -2853,11 +2853,11 @@ def test_bug_mode_annule_par_texte_normal():
 
 # ── Type demandé & rendu du lien (v2.80.1) ──
 def test_requested_type():
-    assert main._requested_type("emploi à temps partiel au Bénin", "tous") == "emploi"
-    assert main._requested_type("bourse master France", "tous") == "bourse"
-    assert main._requested_type("", "travailler") == "emploi"
-    assert main._requested_type("", "étudier") == "bourse"
-    assert main._requested_type("", "tous") == ""
+    assert annonces._requested_type("emploi à temps partiel au Bénin", "tous") == "emploi"
+    assert annonces._requested_type("bourse master France", "tous") == "bourse"
+    assert annonces._requested_type("", "travailler") == "emploi"
+    assert annonces._requested_type("", "étudier") == "bourse"
+    assert annonces._requested_type("", "tous") == ""
 
 def test_offer_link_masque_selon_canal():
     url = "https://api.example/l/abc123"
@@ -4412,12 +4412,12 @@ def test_requested_type_conflit_la_demande_prime_v429():
     # l'inscription écrit « du travail en Grèce dans l'informatique » et reçoit Campus France,
     # DAAD et Erasmus. Une case cochée une fois ne peut pas contredire une phrase écrite à
     # l'instant : c'est désormais la DEMANDE DU MOMENT qui tranche quand elle est claire.
-    assert main._requested_type("software engineering, find me jobs", "bourse") == "emploi"
-    assert main._requested_type("je veux un emploi maintenant", "travailler") == "emploi"
+    assert annonces._requested_type("software engineering, find me jobs", "bourse") == "emploi"
+    assert annonces._requested_type("je veux un emploi maintenant", "travailler") == "emploi"
     # L'objectif reste l'arbitre quand la demande ne dit rien, ou dit les deux.
-    assert main._requested_type("bourse ou emploi", "tous") == ""   # vraiment indifférent
-    assert main._requested_type("bourse ou emploi", "bourse") == "bourse"
-    assert main._requested_type("Allemagne", "bourse") == "bourse"
+    assert annonces._requested_type("bourse ou emploi", "tous") == ""   # vraiment indifférent
+    assert annonces._requested_type("bourse ou emploi", "bourse") == "bourse"
+    assert annonces._requested_type("Allemagne", "bourse") == "bourse"
 
 
 # --- Feedback PAR offre en une réponse (retour terrain : noter chaque offre) v3.86 ---

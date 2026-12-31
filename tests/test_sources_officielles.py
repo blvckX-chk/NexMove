@@ -165,7 +165,8 @@ def test_chaque_source_a_un_lecteur_et_les_officielles_se_nomment():
         assert (s.get("kind") or "rss") in lecteurs, s["url"]
     for s in officielles:
         assert s.get("organisme"), s["url"]
-        assert not s.get("national") or s.get("pays") or s.get("eligibles"), s["url"]
+        # PASS et les postes français d'Afrique écrivent le pays dans chaque annonce ; celle qui ne le dit pas ne passe pas (voir plus bas).
+        assert not s.get("national") or s.get("pays") or s.get("eligibles") or s["kind"] in ("pass", "service_public"), s["url"]
 
 
 def test_une_source_officielle_en_panne_narrete_pas_la_collecte(monkeypatch):

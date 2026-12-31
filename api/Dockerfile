@@ -21,6 +21,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # sans avoir à modifier ce fichier : un oubli ici = ModuleNotFoundError au démarrage.
 COPY *.py .
 COPY polices ./polices
+# Le répertoire officiel des métiers français (france.py).
+COPY rome.txt .
 # Le compte sans droits qui fait tourner l'API (demarrer.py). Il ne peut pas écrire ici : le code se compile maintenant.
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin nexmove && python -m compileall -q .
 

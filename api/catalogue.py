@@ -22,7 +22,7 @@ import sources_officielles as so
 #   formation   un cours, un MOOC, une école d'été
 # Pourquoi « bourse » et « fellowship » restent séparés alors qu'ils se recouvrent : c'est un
 # arbitrage du Propriétaire, pas une mesure. Noté dans docs/ETAT-ACTUEL.md.
-TYPES_DE_SOURCE = ("emploi", "stage", "bourse", "fellowship", "formation",
+TYPES_DE_SOURCE = ("emploi", "stage", "alternance", "bourse", "fellowship", "formation",
                    "ong", "financement", "benevolat")
 
 # FUN-MOOC dit lui-même si l'on peut encore s'inscrire (`state.priority`) : 0 à 3 = ouvert ou à
@@ -669,6 +669,20 @@ SOURCE_CATALOG = [
      "organisme": "Guichet-Emplois Canada"},
     {"url": "https://euraxess.ec.europa.eu/job-feed", "type": "emploi", "scope": "intl",
      "officiel": 1, "organisme": "EURAXESS (UE)"},
+    # ── France (v5.3), lue le 31/12/2026 à la demande du Propriétaire : « Quelqu'un en France qui cherche une alternance, un travail un stage,
+    # NexMove lui présente quoi ? » Réponse mesurée ce jour-là : trois stages et treize emplois.
+    # PASS est le portail de l'État pour les stages et l'apprentissage. Son robots.txt n'interdit que l'administration du site.
+    *[{"url": f"https://www.pass.fonction-publique.gouv.fr/flux/{_f}", "type": _t, "scope": "both", "kind": "pass",
+       "officiel": 1, "national": 1, "organisme": "Service public français"} for _f, _t in (("offres_stages", "stage"), ("offres", "alternance"))],
+    # « Choisir le service public » ne sert que ses vingt dernières annonces par flux, et un flux par domaine : chacun a son jour de la semaine, le site ne
+    # reçoit donc que cinq demandes par jour au plus. `Rss_Contract=2267` ne garde que les postes ouverts aux contractuels, les seuls qu'un étranger non
+    # européen peut occuper. Laissés : défense, renseignement, justice et sécurité, où l'emploi est le plus souvent réservé aux Français.
+    *[{"url": f"https://place-ep-recrute.talent-soft.com/handlers/offerRss.ashx?LCID=1036&Rss_Contract=2267&Rss_JobFamily={_c}", "type": "emploi",
+       "scope": "both", "kind": "service_public", "officiel": 1, "national": 1, "pays": "fr", "organisme": "Service public français", "jour": _i % 7}
+      for _i, _c in enumerate((3522, 3521, 3516, 3520, 3528, 3509, 3530, 3508, 3513, 3525, 3531, 3505, 3503, 3514, 3526, 3507, 3510, 3517, 3523, 3524, 3506, 3504, 3515, 3519))],
+    # Les postes français en Afrique : ambassades, IRD, experts auprès des ministères. Le pays est dans l'annonce.
+    {"url": "https://place-ep-recrute.talent-soft.com/handlers/offerRss.ashx?LCID=1036&Rss_JobGeographicalArea=19", "type": "emploi", "scope": "both",
+     "kind": "service_public", "officiel": 1, "national": 1, "organisme": "Service public français"},
     # Agences nationales de l'emploi des pays voisins : c'est là que vivent les métiers manuels
     # que les organismes internationaux ne publient jamais.
     {"url": "https://anpetogo.org/offres", "type": "emploi", "scope": "both", "kind": "html",

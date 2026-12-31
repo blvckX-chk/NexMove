@@ -50,7 +50,7 @@ import jury_cv
 import lecture_cv
 from annonces import (SEUIL_RECOUPEMENT, _DELAI_LECTURE_PAGE, _PLACEHOLDER_RE, _date_de_la_page, _domain, _est_page_de_liste, _etat_de_lannonce, _geo_terms_in,
                       _ouvertes_a, _parse_pays_prefs, _rank_urgent,
-                      _requested_type, _restriction_de_nationalite, _result_pays_exclu, _sans_sites_morts,
+                      _restriction_de_nationalite, _result_pays_exclu, _sans_sites_morts,
                       _type_label, fusionner_doublons, signaux_arnaque_offre)
 from coordonnees import CONSIGNE as COORDONNEES_CONSIGNE, Masque
 from dates import (_MOIS_FR, _annee_courante, _annee_scolaire, _date_ecrite, _date_fr_courte, _deadline_is_past, _echeance_de_loffre, _echeance_du_corps)
@@ -462,6 +462,7 @@ import pertinence             # classement du pool pour une personne (module pur
 import forme                  # tu ou vous, comme la personne (module pur)
 import extraits               # l'essentiel d'une annonce, pour sa page publique (module pur)
 import fiches                 # ce qu'une annonce exige, lu à la collecte (module pur)
+import france                 # alternance, stage et emploi public en France, et la règle du séjour
 import garde                  # textes piégés et réponses d'IA relues
 import reseaux                # quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn (module pur)
 import story                  # l'image du jour pour le statut WhatsApp (module pur)
@@ -3248,6 +3249,8 @@ def _objectif_coherence(profil: dict) -> dict:
                   -> à clarifier (#8), surtout si l'objectif stocké est un simple « étudier » peu sûr."""
     prefs = (profil.get("preferences") or {})
     obj = str(prefs.get("objectif") or "").strip().lower()
+    if obj in ("stage", "alternance"):       # l'un et l'autre se font pendant des études : « master » dans le profil ne les contredit pas
+        return {"state": "ok", "suggere": "", "raison": ""}
     # Texte-signal : ce que la personne VEUT. On n'inclut l'objectif en clair QUE s'il n'est pas déjà
     # un label canonique (étudier/travailler/…) — sinon il polluerait le comptage (circulaire).
     pp = profil.get("profil_plus") or {}
@@ -3463,8 +3466,12 @@ def _detect_target_switch(session: dict, t: str):
     # Objectif éventuellement mis à jour selon la phrase.
     if "bourse" in low:
         obj = "bourse"
+    elif "alternan" in low:                  # avant les études : « une alternance en master de droit »
+        obj = "alternance"
     elif any(k in low for k in _OBJ_ETUDE):
         obj = "étudier"
+    elif "stage" in low:
+        obj = "stage"
     elif any(k in low for k in _OBJ_TRAVAIL) or any(k in low for k in ("travailler", "emploi", "poste", "job", "bosser")):
         obj = "travailler"
     else:
@@ -3567,9 +3574,9 @@ def valider_pref(field: str, value: str) -> tuple[bool, str]:
     if len(v) < 2:
         return False, "Réponse trop courte, précise un peu."
     if field == "objectif":
-        if any(k in low for k in ("travail", "étud", "etud", "bourse", "fellowship", "tous", "tout", "stage", "emploi", "job", "master", "doctorat")):
+        if any(k in low for k in ("travail", "étud", "etud", "bourse", "fellowship", "tous", "tout", "stage", "alternan", "emploi", "job", "master", "doctorat")):
             return True, ""
-        return False, "Choisis parmi : travailler / étudier / bourse / fellowship / tous."
+        return False, "Choisis parmi : travailler / stage / alternance / étudier / bourse / fellowship / tous."
     if field == "financement":
         if any(k in low for k in ("bourse", "auto", "finance", "peu importe", "propre", "moyen", "fonds", "économie", "economie", "parent", "épargne", "epargne")):
             return True, ""
@@ -6246,11 +6253,14 @@ def _accueil_pays_connu(session: dict) -> str:
     iso = _residence(session.get("profil") or {}, str(session.get("user_id") or ""), session.get("channel", ""))
     return so.nom_pays(iso) if iso else ""
 
+# Le but tel que l'accueil le lit → tel que le profil l'écrit.
+_OBJECTIF_DU_PROFIL = {"emploi": "travailler", "stage": "stage", "alternance": "alternance", "bourse": "bourse", "étudier": "étudier"}
+
+
 def _accueil_prefs(faits: dict) -> dict:
     """Les faits dits, au format des préférences que toute la recherche lit déjà."""
     f = faits or {}
-    out = {"objectif": {"emploi": "travailler", "stage": "stage", "bourse": "bourse",
-                        "étudier": "étudier"}.get(f.get("objectif"), ""),
+    out = {"objectif": _OBJECTIF_DU_PROFIL.get(f.get("objectif"), ""),
            "mots_cles": f.get("domaine", ""),
            "pays_cibles": ", ".join(so.nom_pays(i) for i in f.get("pays", [])) or f.get("zone", ""),
            "type_emploi": "télétravail" if f.get("distance") else "",
@@ -6350,7 +6360,7 @@ def _accueil_queue(session: dict, base: str) -> str:
     # après une question sur un programme (qui ne passe pas ici), le réclamer noyait le seul geste
     # utile, « colle-moi le lien ». Relevé le 12/12/2026 en relisant le rendu réel.
     if (not session.get("cv_parsed") and _cv_nudge_due(session) and base not in ("orientation", "testorientation", "programme")
-            and a["dits"].get("objectif") in ("emploi", "stage") and not a["dits"].get("tiers")
+            and a["dits"].get("objectif") in accueil.DES_POSTES and not a["dits"].get("tiers")
             and a["dits"].get("situation") not in ("college", "lycee", "metier")):
         return "\n\n📄 _Pour des offres notées sur ton parcours, envoie ton CV (PDF, Word ou photo), ou tape /creercv._"
     return ""
@@ -6375,7 +6385,7 @@ def _accueil_sans_repeter(session: dict, cmd: str) -> str:
 
 # Buts servis par une recherche : « à Lomé », dit après une liste de stages, la précise. Une
 # conversation d'orientation encore ouverte ne doit pas s'en saisir.
-_EN_RECHERCHE = ("emploi", "stage", "bourse", "formation", "financement")
+_EN_RECHERCHE = (*accueil.DES_POSTES, "bourse", "formation", "financement")
 
 async def _accueil_agir(session: dict, cmd: str, now: str, t: str = "") -> tuple:
     """Lance la commande choisie pour la personne, puis ajoute la suite qui lui va."""
@@ -6423,7 +6433,7 @@ async def _activer_profil(session: dict) -> None:
 def _objectif_cle(objectif) -> str:
     """Un seul nom par objectif : « Travailler », « travailler » et « emploi » sont le même. "" sinon."""
     obj = str(objectif or "").lower()
-    return ("bourse" if "bourse" in obj or "fellowship" in obj else "stage" if "stage" in obj
+    return ("bourse" if "bourse" in obj or "fellowship" in obj else "stage" if "stage" in obj else "alternance" if "alternance" in obj
             else "emploi" if _is_travail(obj) or "télétravail" in obj
             else "étudier" if any(k in obj for k in _OBJ_ETUDE) else "")
 
@@ -6528,7 +6538,7 @@ def _ce_qui_change(session: dict, t: str, faits: dict, precis: bool) -> dict:
     nommes = so.pays_dans(t, phrase=False)
     if (pays := [x for x in faits.get("pays") or [] if x in nommes]) and set(pays) != set(actuel["pays"]):
         neuf["pays_cibles"] = ", ".join(so.nom_pays(x) for x in pays)
-    but = {"emploi": "travailler", "stage": "stage", "bourse": "bourse", "étudier": "étudier"}.get(faits.get("objectif"))
+    but = _OBJECTIF_DU_PROFIL.get(faits.get("objectif"))
     if but and dits.get("objectif") and faits["objectif"] != actuel["objectif"]:
         neuf["objectif"] = but
     if dits.get("distance") and not _is_remote_profil(prefs, ""):
@@ -7133,7 +7143,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
             _push(session, "assistant", msg); session["derniere_activite"] = now
             return msg, session
     # « Belgique ou Canada », dit par quelqu'un qui cherche une bourse, donne deux pays à fouiller.
-    if base == "canada" and "?" not in t and (len(neuf.get("pays") or []) > 1 or faits.get("objectif") in ("bourse", "stage")):
+    if base == "canada" and "?" not in t and (len(neuf.get("pays") or []) > 1 or faits.get("objectif") in ("bourse", "stage", "alternance")):
         intent_cmd = base = ""
     if base == "canada" and faits.get("domaine"):
         intent_cmd = "/canada " + (t if neuf.get("domaine") else accueil.en_bref(faits))
@@ -7153,7 +7163,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
     # au hasard. On demande d'abord dans quoi, une fois ; ensuite on cherche avec ce qu'on a.
     if base == "mobilite" and not (faits.get("domaine") or faits.get("pays") or faits.get("vise")
                                    or faits.get("distance") or "domaine" in a["poses"]) \
-            and faits.get("objectif") in ("emploi", "stage", "bourse"):
+            and faits.get("objectif") in (*accueil.DES_POSTES, "bourse"):
         msg = "\n\n".join(x for x in (_accueil_presente(session), _accueil_question(session)) if x)
         _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
@@ -7186,7 +7196,9 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
             cmd = _accueil_commande(session) or _accueil_par_defaut(session)
             # « j'ai arrêté en 3e », dit après une liste, ne change pas ce qu'on cherche : relancer la
             # même recherche brûlait une des trois du jour. Le conseiller répond, avec ce fait en main.
-            if cmd and cmd == a.get("derniere"):
+            # La ville où l'on vit non plus : « je suis à Cotonou », après des offres du Bénin, n'apprend rien de neuf.
+            sans_ville = accueil.commande({**a["dits"], "villes": []}, _accueil_pays_connu(session)) if "vit" in neuf and "pays" not in neuf else cmd
+            if cmd and a.get("derniere") in (cmd, sans_ville):
                 msg = await _preonboarding_reply(session, t)
                 _push(session, "assistant", msg); session["derniere_activite"] = now
                 return msg, session
@@ -13959,8 +13971,7 @@ async def ingest_feeds() -> int:
     total, lues = 0, {}
     async for meta, offres in collecte.lire_de_front(catalogue.du_jour(datetime.now(timezone.utc).weekday())):
         lues[meta["url"]] = len(offres)
-        total += await _range_au_pool([collecte._enrichit(it, meta) for it in offres
-                                       if not pertinence.pas_une_offre(it.get("titre", ""), it.get("url", "")) and not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))])
+        total += await _range_au_pool(collecte.a_ranger(offres, meta))
     surveillance.noter_sources("catalogue", lues, catalogue.SOURCE_FEEDS)
     return total
 
@@ -14319,14 +14330,21 @@ async def _sources_du_pool(dem: rc.Demande, vues: set) -> list:
                                 types=types, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
                                 garde=rc.garde(dem, vues, payees), a_distance=dem.a_distance, atouts=dem.atouts,
                                 apres="stage" if dem.type_voulu == "emploi" and not dem.stage else "",
-                                metier_dabord=dem.dite and not dem.familles and not _TYPES_PAR_BESOIN.get(dem.type_mot)) or (payees and _chercher(types, False)) or []
+                                villes=dem.villes, metier_dabord=dem.dite and not dem.familles and not _TYPES_PAR_BESOIN.get(dem.type_mot)) or (payees and _chercher(types, False)) or []
     if dem.genre:                # le genre et le sujet, puis le genre seul, puis ce qui s'en approche
+        # Les alternances de tout un pays ne tiennent pas en base : celles du métier demandé viennent de l'API de l'État, au moment de répondre.
+        en_france = dem.genre.rayon == "alternance" and ("fr" in dem.vises_large or not dem.vises_large)
+        de_france = await france.alternances(dem.mots, dem.villes) if en_france else []
+        du_sujet = [m for m in dem.mots if not dem.sans_sujet]
+        passes = ((du_sujet, False), (du_sujet, True)) if dem.genre.du_metier and du_sujet else ((dem.mots, False), ([], False), ([], True))
+
         def _par_genre():
             trouves = {}
-            for mots, voisins in ((dem.mots, False), ([], False), ([], True)):
-                if len(trouves) < 6 and (mots or not voisins or dem.genre.voisins):
+            for mots, voisins in passes:
+                if len(trouves) < 6 and (mots or not voisins or dem.genre.voisins or dem.genre.a_cote):
                     for s in _feed_candidates(mots or [rc._SANS_SUJET], "", None, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
-                                              garde=rc.garde(dem, vues, dem.tout_paye, voisins), a_distance=dem.a_distance, atouts=dem.atouts):
+                                              garde=rc.garde(dem, vues, dem.tout_paye, voisins), a_distance=dem.a_distance, atouts=dem.atouts,
+                                              villes=dem.villes, en_plus=de_france):
                         trouves.setdefault(s["url"], s)
             return sorted(trouves.values(), key=lambda s: s.get("type") in rc._POSTES)      # un contrat de l'ONU après un programme ouvert à tous
         return await asyncio.to_thread(_par_genre)
@@ -15063,12 +15081,15 @@ async def _choisir_ses_offres(s: dict, profil: dict) -> list:
         return ((not _vises or not o.get("pays") or o["pays"] in _vises) and o.get("url") not in _vues
                 and o.get("pays") not in _exc_iso and not _result_pays_exclu(vue, _exc)
                 and not _restriction_de_nationalite(vue, _pays_c))
-    genres = _TYPES_PAR_BESOIN.get(_requested_type("", prefs.get("objectif") or ""))
+    genres = rc.types_voulus(prefs)
     # Sans objectif dit : un poste, une bourse, un programme, à tour de rôle. Les postes, cinq annonces sur six, prenaient toutes les places.
     familles = () if genres else rc.FAMILLES
+    # Une alternance en France : la base n'a que celles de l'État, l'API de La bonne alternance a les autres. Une demande par personne et par matin.
+    en_france = genres and "alternance" in genres and ("fr" in vises or (not vises and _cand["residence"] == "fr"))
+    de_france = await france.alternances(metier, so.villes_dans(str(prefs.get("pays_cibles") or ""), {"fr"})) if en_france else []
     srcs = rc.varier([o for f in familles or (genres,) for o in await asyncio.to_thread(
         opp_store.search_sources, metier, atouts=atouts, voisins=False, prefer_scope=prefer if not familles or "emploi" in f else None, types=f,
-        vises=vises, candidat=_cand, langues=_langues_du_profil(profil), garde=_garde,
+        vises=vises, candidat=_cand, langues=_langues_du_profil(profil), garde=_garde, en_plus=de_france,
         a_distance=_is_remote_profil(prefs, ""))], familles)[:12]
     comps = (profil.get("competences", {}).get("techniques", []) + profil.get("competences", {}).get("securite", []))[:8]
     # SANS NATIONALITÉ, DÉLIBÉRÉMENT (noté le 20/12/2026 en corrigeant les deux

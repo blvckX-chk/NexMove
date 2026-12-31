@@ -19,7 +19,10 @@ import httpx
 
 import employeurs as emp
 import fiches
+import france
+import genres
 import pannes
+import pertinence
 import routage as rt
 import sources_officielles as so
 from dates import _echeance_de_loffre, _echeance_du_corps, _lit_dates_limite
@@ -585,7 +588,7 @@ def _pays_du_plan(offres: list, s: dict) -> list:
     return offres
 
 
-_LECTEURS_SIMPLES = {"unicef": so.lire_unicef, "nhs": so.lire_nhs, "unvacancies": so.lire_unvacancies}
+_LECTEURS_SIMPLES = {"unicef": so.lire_unicef, "nhs": so.lire_nhs, "unvacancies": so.lire_unvacancies, "pass": france.lire_pass, "service_public": france.lire_service_public}
 
 
 async def lire_source(s: dict) -> list:
@@ -722,7 +725,9 @@ _ENCADRE_DES_STAGIAIRES = re.compile(r"\b(?:encadr\w*|responsable|chargee?|gesti
 
 
 def nature(titre: str, url: str) -> str:
-    """« stage », « benevolat », « bourse » quand l'annonce le dit, "" sinon. Le titre d'abord ; l'adresse quand le site y range ses annonces."""
+    """« stage », « alternance », « benevolat », « bourse » quand l'annonce le dit, "" sinon. Le titre d'abord ; l'adresse quand le site y range ses annonces."""
+    if genres.est(genres.GENRES["alternance"], titre):
+        return "alternance"
     t = so.plie(titre)
     if re.search(r"\bprogrammes? de bourses?\b|^bourses?\b", t):
         return "bourse"
@@ -759,13 +764,22 @@ def _enrichit(it: dict, meta: dict) -> dict:
         return it
     if meta.get("titre_adresse"):              # le lieu est resté dans la carte, pas dans l'adresse
         titre += " | " + str(it.get("resume") or "")
-    poste = it["type"] in ("emploi", "stage", "ong")
+    poste = it["type"] in pertinence.POSTES
     # Les organismes mettent la ville dans le titre ou dans l'adresse de l'annonce.
     lieu = f"{titre} | " + (unquote(urlparse(url).path).replace("-", " ") if it.get("officiel") else "")
     it["pays"] = ((so.pays_dans(lieu, phrase=False) or [""])[0]
                   or ((so.pays_du_site(url) or _pays_ecrit_ailleurs(it, meta)) if poste
                       else so.iso_nationalite(titre) if it.get("officiel") else ""))
     return it
+
+
+def a_ranger(offres: list, meta: dict) -> list:
+    """Ce qu'une source du catalogue vient de rendre, prêt pour la base : sans les pages qui ne sont pas des offres, et sans l'annonce nationale dont on
+    ignore le pays. « Enseignant de philosophie », publié par un ministère pour une école à l'étranger, ne dit pas à la personne où elle irait."""
+    gardees = [_enrichit(it, meta) for it in offres if not pertinence.pas_une_offre(it.get("titre", ""), it.get("url", ""))
+               and not (meta.get("sauf") and re.search(meta["sauf"], it.get("titre", "")))]
+    return [it for it in gardees if not it.get("national") or it.get("pays") or it.get("eligibles")]
+
 
 # ---------- Sources d'emplois structurées (APIs open data) ----------
 async def fetch_arbeitnow() -> list:

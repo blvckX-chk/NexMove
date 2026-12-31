@@ -41,13 +41,14 @@ SORTIS = {                                     # module : les autres modules du 
     "lecture_cv": {"garde", "texte"},
     "jury_cv": {"garde", "sources_officielles"},
     "annonces": {"dates", "pertinence", "routage", "sources_officielles"},
-    "genres": {"sources_officielles"},
-    "recherche": {"accueil", "annonces", "catalogue", "conditions", "dates", "fiches", "garde", "genres", "pertinence", "routage", "sources_officielles", "texte"},
+    "france": {"http_client", "pannes", "pertinence", "sources_officielles"},
+    "genres": {"pertinence", "sources_officielles"},
+    "recherche": {"accueil", "annonces", "catalogue", "conditions", "dates", "fiches", "france", "garde", "genres", "pertinence", "routage", "sources_officielles", "texte"},
     "catalogue": {"sources_officielles"},
     "langage": {"sources_officielles"},
     "intentions": {"genres", "langage", "orientation", "pertinence", "recherche", "routage", "sources_officielles"},
     "ciblee": {"annonces", "collecte", "dates", "employeurs", "fiches", "pertinence", "sources_officielles"},
-    "collecte": {"dates", "employeurs", "fiches", "http_client", "pannes", "routage", "sources_officielles"},
+    "collecte": {"dates", "employeurs", "fiches", "france", "genres", "http_client", "pannes", "pertinence", "routage", "sources_officielles"},
 }
 
 

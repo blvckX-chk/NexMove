@@ -95,7 +95,7 @@ def test_un_poste_ne_devient_pas_un_programme():
 
 
 def test_le_sujet_reste_apres_le_genre():
-    for phrase, reste in (("volontariat dans la santé", "sante"), ("conférence sur le climat", "climat"), ("je cherche un programme de bénévolat international", "")):
+    for phrase, reste in (("volontariat dans la santé", "santé"), ("conférence sur le climat", "climat"), ("je cherche un programme de bénévolat international", "")):
         dem = rc.comprendre({}, phrase, "1", "whatsapp")
         assert (("" if dem.sans_sujet else dem.domaine), dem.dite) == (reste, True), phrase
 

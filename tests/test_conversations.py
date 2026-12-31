@@ -199,7 +199,7 @@ def test_une_ville_apres_la_liste_precise_la_recherche(_sans_ia_ni_recherche):  
     s = _neuf("22961000000", "whatsapp")
     main._orient_touch(s)                    # une conversation d'orientation est restée ouverte
     _parle(s, "bonjour", "je cherche un stage en comptabilité", "à Lomé")
-    assert _sans_ia_ni_recherche["recherches"][-1] == "stage comptabilité Togo"
+    assert _sans_ia_ni_recherche["recherches"][-1] == "stage comptabilité Lomé Togo"
 
 
 def test_deux_pays_pour_une_bourse_ne_sont_pas_une_fiche_canada(_sans_ia_ni_recherche):  # noqa: F811

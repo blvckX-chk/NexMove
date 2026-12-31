@@ -178,7 +178,7 @@ def test_et_le_master_nutrition_reste_dans_lorientation(monkeypatch):
 # ── 4. Une recherche, puis un seul point qui change ──────────────────────────────────────────
 A = accueil.lire("emploi comptable au Bénin")
 SUITES = [
-    ("et au Canada ?", "emploi comptable Canada"), ("plutôt à Dakar", "emploi comptable Sénégal"),
+    ("et au Canada ?", "emploi comptable Canada"), ("plutôt à Dakar", "emploi comptable Dakar Sénégal"),
     ("en télétravail", "emploi comptable à distance"), ("non, un stage", "stage comptable Bénin"),
     ("la même chose en Allemagne", "emploi comptable Allemagne"), ("pareil mais au Sénégal", "emploi comptable Sénégal"),
     ("oublie le Bénin, plutôt le Togo", "emploi comptable Togo sauf Bénin"), ("pas le Bénin", "emploi comptable sauf Bénin"),
@@ -282,7 +282,7 @@ def test_un_vrai_cv_nest_pas_remplace_par_celui_des_cinq_questions():
 
 def test_un_lieu_remplace_la_distance():
     loin = accueil.reprise(A, "en télétravail")
-    assert accueil.phrase_de_recherche(accueil.reprise(loin, "plutôt à Dakar")) == "/mobilite emploi comptable Sénégal"
+    assert accueil.phrase_de_recherche(accueil.reprise(loin, "plutôt à Dakar")) == "/mobilite emploi comptable Dakar Sénégal"
 
 
 def test_une_longue_phrase_est_une_demande_pas_une_suite():
