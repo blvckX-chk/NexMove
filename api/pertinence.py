@@ -74,7 +74,7 @@ caissier*;caissiere*;cashier*;employe de caisse;employee de caisse;employe(e) de
 serveuse*;serveur de restaurant;chef de rang;barman;barmaid;waiter*;waitress*|restaura*;hotel*;catering
 nounou*;garde d'enfant*;baby sitter*;babysitter*;nanny;auxiliaire de vie|menage;petite enfance
 carreleur*;carrelage;etancheur*;staffeur*;vitrier*;ferrailleur*|construction;batiment
-teleconseiller*;teleoperateur*;call center;centre d'appel*;customer support|relation client;customer service
+teleconseiller*;teleoperateur*;call center;centre d'appel*;customer support;customer service executive*;customer service representative*|relation client;customer service
 transitaire*;declarant en douane;agent de transit;freight forward*;customs broker*|logisti*;transport*;import*
 banquier*;banquiere*|banque*;finance*;credit
 kinesitherapeute*;physiotherap*|sante;health
@@ -88,7 +88,7 @@ logisti*;supply chain;approvisionnement*;chaine d'approvisionnement|transport*;p
 achat*;acheteu*;procurement;purchasing;passation de marches|logisti*;supply
 magasinier*;magasiniere*;warehouse*;storekeeper*;gestion de stock*|logisti*;supply
 transport*;transit;douane*;customs;freight|logisti*
-commercial*;vente*;vendeu*;sales;business development|commerce;marketing;client*
+commercial*;vente*;vendeu*;sales;business development;area business manager*;regional business manager*;store executive*;store coordinator*;account executive*|commerce;marketing;client*
 commerce;commercant*;trade|commercial*;vente*;marketing;private sector
 marketing;marketing digital;digital marketing;community manager;community management|communication*;media*;commercial*
 communication*;charge de communication;communications officer;relations publiques;public information|media*;journalis*;marketing

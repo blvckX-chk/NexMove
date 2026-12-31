@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v4.99.20** · 30 décembre 2026
+> **Statut : À JOUR** · version applicative **v5.0** · 31 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -111,19 +111,24 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**216 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **207 actives** et 9 derrière une
-variable d'environnement. 177 se lisent chaque jour : 172 tous les matins, et 5 des 35 flux par pays de VueRadar, un pays par
-semaine (clé `jour`), pour ne jamais demander plus de six pages par jour au même site ; celui du Bénin est des 172.
-Par type, **sources actives** : **147 emplois**, 27 bourses,
+**260 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **251 actives** et 9 derrière une
+variable d'environnement. 180 se lisent tous les matins, dont toutes celles du Bénin. Les 71 autres sont les flux par pays de VueRadar, d'AGL,
+de CFAO et des Opportunités : un jour par semaine chacun (clé `jour`), pour ne pas peser sur un même site. Soit 189 à 192 lectures par jour.
+Par type, **sources actives** : **191 emplois**, 27 bourses,
 16 formations (dont 7 pages d'une même plateforme, FUN-MOOC), 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 1 stage.
-Par portée : 5 locales, 157 mixtes, 45 purement
+Par portée : 5 locales, 201 mixtes, 45 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API, et ReliefWeb (emplois et formations) avec l'appname du serveur. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
 purement local.
 
-**Plus 70 employeurs lus à la source** (v4.66, `api/employeurs.py`) : l'API ouverte de leur
-logiciel de recrutement (Greenhouse, Lever, Ashby, Recruitee, Breezy). 1 740 offres le 23/12/2026,
+**Au Bénin, chez l'employeur d'abord** (v5.0) : Sun King, AGL, CFAO, Lapaire, Afreximbank, Reengine Ventures, MTN, Ecobank et le cabinet Falcon publient
+eux-mêmes leurs postes, et on les lit là. Une offre du Bénin n'est jamais coupée par la limite de 40 par employeur. Talents Plus Afrique et Les Opportunités
+interdisent la reproduction : le lien seulement. Un site relais qui garde ses archives en liste est relu page par page (`collecte.relire_les_pages`) :
+close, ou parue depuis plus de trente jours sans date limite, l'annonce n'entre pas.
+
+**Plus 74 employeurs lus à la source** (v4.66, `api/employeurs.py`) : l'API ouverte de leur
+logiciel de recrutement (Greenhouse, Lever, Ashby, Recruitee, Breezy, Pinpoint, Workable). 1 740 offres le 23/12/2026,
 sur tous les continents. C'est la réponse à « comment avoir les offres de LinkedIn » : LinkedIn
 interdit la lecture automatique et n'a pas d'API publique de recherche, mais beaucoup de ses
 annonces ne sont que la copie de celles-ci. Pour le reste, l'administrateur colle le texte et le

@@ -405,6 +405,7 @@ _Q_OBJECTIF = {
     "reconversion": "De quel métier viens-tu, et vers quoi aimerais-tu aller\u00a0?",
     "vers": "Tu veux d'abord te former, ou chercher tout de suite un premier poste là-dedans\u00a0?",
     "projet": "De quoi ton projet a-t-il besoin d'abord\u00a0: un financement, ou une formation\u00a0?",
+    "sur_place": "Tu y cherches un emploi, un stage ou une formation\u00a0?",
     "partir": "Tu veux partir pour étudier ou pour travailler\u00a0? Ce ne sont ni les mêmes pays, ni les mêmes papiers.",
 }
 _Q_DOMAINE = {
@@ -446,8 +447,11 @@ def prochaine_question(faits: dict, poses=(), pays_connu: bool = False) -> tuple
             return ou_tiers("objectif", _Q_OBJECTIF["vers"])      # le métier visé est déjà dit
         if situation in _Q_OBJECTIF:
             return ou_tiers("objectif", _Q_OBJECTIF[situation])
-        if f.get("partir") or f.get("pays"):
+        # « Responsable des ressources humaines à Cotonou » ne parle pas de partir : un métier et un lieu, il ne manque que ce qu'on y cherche.
+        if f.get("partir") or (f.get("pays") and not f.get("domaine")):
             return ou_tiers("objectif", _Q_OBJECTIF["partir"])
+        if f.get("pays"):
+            return ou_tiers("objectif", _Q_OBJECTIF["sur_place"])
         if f.get("domaine"):
             return ou_tiers("objectif", _Q_OBJECTIF["pro"])
         if tiers:

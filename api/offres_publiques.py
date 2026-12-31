@@ -34,7 +34,8 @@ MAIGRE = 3                 # en dessous, la page existe mais on demande aux mote
 
 # Relevé le 28/12/2026. Les employeurs et les institutions publient eux-mêmes leurs postes pour qu'ils circulent. Les autres ont écrit
 # qu'on pouvait reprendre leurs annonces, ou diffusent un flux public sans rien interdire. Un doute se règle en ne donnant que le lien.
-LOGICIELS_DES_EMPLOYEURS = ("greenhouse.io", "ashbyhq.com", "lever.co", "breezy.hr", "recruitee.com")
+LOGICIELS_DES_EMPLOYEURS = ("greenhouse.io", "ashbyhq.com", "lever.co", "breezy.hr", "recruitee.com", "pinpointhq.com", "workable.com",
+                            "talent-soft.com", "applytojob.com", "oraclecloud.com")
 SITES = {
     "unvacancies.org": "assemble les postes officiels des organisations, conditions sans interdiction",
     "myjobmag.com": "« You have the right to redistribute the service (alerts) »",
@@ -47,6 +48,7 @@ SITES = {
     "youthopportunitieshub.com": "flux public, page « disclaimer » lue, aucune interdiction",
     "vueradar.org": "conditions lues le 29/12/2026, aucune interdiction de reprise",
     "oyaop.com": "flux public, le site n'a pas de page de conditions",
+    "falcon-consulting-international.odoo.com": "site du cabinet lui-même, sans page de conditions (lu le 31/12/2026)",
 }
 # Lus le même jour, et refusés. Les nommer évite de les relire pour les ajouter par erreur.
 REFUSES = {
@@ -54,6 +56,8 @@ REFUSES = {
     "emploisbenin.bj": "interdit la reproduction et les systèmes automatisés",
     "minajobs.net": "« Toute reproduction sans autorisation est interdite »",
     "novojob.com": "consultation personnelle seulement",
+    "talentsplusafrique.com": "« Toute utilisation, reproduction, diffusion […] sans autorisation de l'Éditeur est prohibée » (lu le 31/12/2026)",
+    "lesopportunites.com": "« Toute reproduction partielle ou totale des pages de ce site web est strictement interdite » (lu le 31/12/2026)",
     "yaemploi-ici.com": "interdit d'aspirer le service de façon automatisée",
     "asako.mg": "interdit robots et reproduction",
     "mediacongo.net": "reproduction soumise à autorisation",
@@ -124,7 +128,8 @@ _CHEMIN_DU_PAYS = {i: c for c, i in PAYS.items()}
 # Les villes qu'on cherche dans une annonce de CE pays, jamais ailleurs : il y a un Saint-Louis au Sénégal et un autre aux États-Unis.
 _VILLES = {
     "bj": "Cotonou;Porto-Novo;Abomey-Calavi;Parakou;Abomey;Bohicon;Ouidah;Djougou;Natitingou;Lokossa;Kandi;Godomey;Sèmè-Kpodji;Allada;Comè;Grand-Popo;"
-          "Malanville;Savè;Savalou;Dassa-Zoumè;Pobè;Kétou;Sakété;Tanguiéta;Nikki;Banikoara;Aplahoué;Dogbo;Tchaourou;Bassila",
+          "Malanville;Savè;Savalou;Dassa-Zoumè;Pobè;Kétou;Sakété;Tanguiéta;Nikki;Banikoara;Aplahoué;Dogbo;Tchaourou;Bassila;"
+          "Kouandé;Kilibo;Tchatchou;Zinvié;Glo-Djigbé;Bembèrèkè;Ségbana;Karimama;Covè;Zagnanado;Glazoué;Ouèssè",
     "tg": "Lomé;Kara;Sokodé;Atakpamé;Kpalimé;Dapaong;Tsévié", "bf": "Ouagadougou;Bobo-Dioulasso;Koudougou;Ouahigouya;Kaya;Fada N'Gourma",
     "ne": "Niamey;Zinder;Maradi;Agadez;Tahoua;Diffa;Dosso;Tillabéri", "ci": "Abidjan;Bouaké;Yamoussoukro;San-Pédro;Korhogo;Daloa;Man;Odienné",
     "sn": "Dakar;Thiès;Saint-Louis;Kaolack;Ziguinchor;Tambacounda;Kolda;Diourbel", "ml": "Bamako;Sikasso;Kayes;Ségou;Mopti;Gao;Tombouctou",
@@ -265,7 +270,7 @@ def titre_propre(titre: str, organisme: str = "") -> str:
     t = _SUFFIXE.sub("", t).strip(" -–—|·:") or t
     lettres = [c for c in t if c.isalpha()]
     if " " in t and len(t) > 12 and sum(c.isupper() for c in lettres) > 0.8 * len(lettres):
-        t = t.capitalize()                        # un titre tout en capitales se lit mal, et crie
+        t = t.capitalize().replace("(h/f)", "(H/F)")          # un titre tout en capitales se lit mal, et crie
     return _court(t, 130)
 
 

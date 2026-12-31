@@ -5,7 +5,7 @@ propre connexion (timeout 10s) et la referment ; c'est le pattern historique.
 """
 from __future__ import annotations
 import os, json, re, sqlite3, hashlib, time, secrets
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from itertools import islice
 from typing import Optional
 from urllib.parse import urlparse
@@ -238,7 +238,8 @@ class OppStore:
     def add_source(self, it) -> bool:
         """Ajoute une annonce. Rend False si on la connaissait (sa présence est alors rafraîchie)."""
         oid = self._cle(it.get("url"))
-        jour = datetime.now(timezone.utc).date()
+        # Un site relais montre encore en décembre ce qu'il a publié en septembre : là, la preuve de vie est la parution, pas le passage du jour.
+        jour = min(datetime.now(timezone.utc).date(), date.fromisoformat(it.get("vu_le") or "9999-12-31"))
         faits = [it.get(k) or (0 if k in ("officiel", "national", "tous_domaines") else "") for k in self._FAITS]
         con = sqlite3.connect(self._path, timeout=10)
         try:

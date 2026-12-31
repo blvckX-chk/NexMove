@@ -2,6 +2,34 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.0 — Le Bénin, chez l'employeur d'abord
+
+Demandé par le Propriétaire le 31/12/2026 : « On commence par les offres au Bénin à enrichir. »
+
+**Le constat.** 56 offres au Bénin en ligne ce jour-là, dont 44 venues de deux sites qui refusent la reprise : un titre et un lien. Et presque tout à Cotonou.
+
+**Ce qui est lu maintenant**, au Bénin tous les matins :
+- chez l'employeur lui-même, donc avec sa fiche chez nous : Sun King (18 postes, de Kétou à Tanguiéta), AGL, CFAO, Lapaire, Afreximbank, Reengine Ventures, MTN, Ecobank,
+  et le cabinet Falcon Consulting International ;
+- par le lien seulement, parce que leurs conditions interdisent la reproduction : Talents Plus Afrique et Les Opportunités.
+
+**Mesuré** en rejouant la vraie collecte sur une base vide : **31 offres béninoises de plus**, dont 23 reprises chez l'employeur ; 5 au moins étaient déjà en ligne sous un autre titre.
+Dix villes, dont Kouandé, Tchatchou, Zinvié, Tanguiéta, Savalou et Kétou, qui n'avaient rien. Le reste de l'Afrique y gagne aussi : Côte d'Ivoire, Cameroun, Kenya, Sénégal,
+Guinée, Gabon, Ouganda reçoivent chacun une vingtaine d'offres d'AGL ou plus.
+
+**Corrigé en chemin**
+- Le partage des 40 offres par employeur entre pays n'en gardait que trois sur les dix-huit de Sun King au Bénin. Le Bénin passe devant, sans coupe.
+- Un site relais montre ses archives : l'UNFPA cherchait encore six stagiaires en décembre, pour une annonce de septembre. Chaque page est relue ; sur dix, trois restent.
+  Sans date limite, une annonce de relais vit 45 jours après sa **parution**, plus 45 jours après la dernière fois qu'on l'a croisée.
+- « Expertise France recrute au Gabon » était classée en France, un centre suisse à Abidjan en Suisse : là où le site range par pays, c'est son adresse qui parle.
+- « Recrute six stagiaires » était rangé en emploi. Le titre décide maintenant ; « responsable des stages » reste un emploi.
+- « Responsable des ressources humaines à Cotonou » recevait « Tu veux partir pour étudier ou pour travailler ? ».
+
+**Refusés, notés dans `catalogue.py`** : afriqueemplois.com et cdiscussion.com interdisent les robots, yop.l-frii.com l'extraction, unjoblink.org et orabank.net répondent 403.
+**Ce qui manque encore** : les entreprises béninoises qui ne publient que sur Facebook, WhatsApp ou par affiche. Les affiches (v4.99.18) et les accords avec les sites y répondent.
+
+**La numérotation** revient à deux nombres : 5.0, puis 5.1. Le troisième ne sert qu'à une réparation urgente.
+
 ## v4.99.20 — Sans diplôme, dans ta ville, et prévenu avant la date
 
 Demandé par le Propriétaire le 30/12/2026 : « Les différences avec les autres concurrents ont-ils été appliquées ? » Trois manquaient.

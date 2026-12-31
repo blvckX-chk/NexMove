@@ -42,6 +42,8 @@ def test_les_employeurs_sont_uniques_et_leur_logiciel_est_lu():
                                "location": "Abidjan", "published_at": "2026-12-01 08:00:00 UTC"}]}),
     ("breezy", [{"name": "Comptable", "url": "https://e.test/1", "published_date": "2026-12-01T00:00:00Z",
                  "location": {"city": "Abidjan", "country": {"id": "CI", "name": "Ivory Coast"}}}]),
+    ("workable", {"jobs": [{"title": "Comptable", "url": "https://e.test/1", "city": "Abidjan", "country": "Côte d'Ivoire",
+                            "published_on": "2026-12-01"}]}),
 ])
 def test_chaque_logiciel_rend_le_format_commun(logiciel, brut):
     (o,) = emp.lire({"logiciel": logiciel, "id": "x", "nom": "Exemple", "type": "emploi"}, brut)

@@ -9,7 +9,7 @@ des offres. Mais une grande partie de ces annonces n'y est qu'une COPIE. L'origi
 logiciel de recrutement de l'employeur, qui le publie sur une API ouverte, faite pour être lue.
 On lit donc l'original : plus complet, plus frais, et le lien mène droit au formulaire.
 
-Cinq logiciels sont lus. Deux sont écartés, et pas par oubli :
+Sept logiciels sont lus ici (Talentsoft, dont le flux est du RSS, est dans le catalogue). Deux sont écartés, et pas par oubli :
   · SmartRecruiters (Accor, SGS, Bosch…) : robots.txt « User-agent: * / Disallow: / » sur son
     API, ouverte au seul robot de LinkedIn. Un refus est un refus.
   · Workday (HCR, PAM, Interpol) : 429 à la première requête. Ces organismes passent par le
@@ -20,6 +20,7 @@ Pour ce qui n'existe QUE sur LinkedIn (un post, une photo d'affiche), un humain 
 """
 from __future__ import annotations
 
+import html
 import re
 from collections import OrderedDict
 from datetime import UTC, datetime
@@ -34,6 +35,8 @@ API = {
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{}",
     "recruitee": "https://{}.recruitee.com/api/offers/",
     "breezy": "https://{}.breezy.hr/json",
+    "pinpoint": "https://{}.pinpointhq.com/postings.json",
+    "workable": "https://apply.workable.com/api/v1/widget/accounts/{}",
 }
 
 # logiciel|identifiant|nom affiché|type. Chacun a été LU le 23/12/2026 : offres présentes, et
@@ -49,6 +52,10 @@ greenhouse|givedirectly|GiveDirectly|ong
 greenhouse|jumia|Jumia|emploi
 lever|apolloagriculture|Apollo Agriculture|emploi
 breezy|gozem|Gozem|emploi
+pinpoint|sunking|Sun King|emploi
+workable|afreximbank|Afreximbank|emploi
+breezy|reengineventures|Reengine Ventures|emploi
+lever|Yassir|Yassir|emploi
 breezy|djamo|Djamo|emploi
 breezy|cowrywise|Cowrywise|emploi
 breezy|lulalend|Lula|emploi
@@ -115,8 +122,10 @@ greenhouse|gitlab|GitLab|emploi
 EMPLOYEURS = [dict(zip(("logiciel", "id", "nom", "type"), ligne.split("|"), strict=True))
               for ligne in _TABLE.strip().splitlines()]
 
-# Un employeur de 400 postes ne doit pas chasser les autres du pool.
+# Un employeur de 400 postes ne doit pas chasser les autres du pool. Le Bénin passe devant et n'est pas coupé : Sun King y recrute à
+# Kétou, Tanguiéta ou Savalou, et le partage entre ses quatorze pays n'en gardait que trois sur dix-huit (31/12/2026).
 PAR_EMPLOYEUR = 40
+D_ABORD = "bj"
 
 # Ni un poste, ni une date, ni un lieu : ces « offres » servent à constituer un vivier.
 _RE_VIVIER = re.compile(
@@ -189,10 +198,27 @@ def _champs(logiciel: str, o: dict) -> tuple:
     if logiciel == "recruitee":
         return (o.get("title"), o.get("careers_url"), o.get("location"), o.get("country_code"),
                 o.get("published_at"), bool(o.get("remote")), o.get("department"))
+    if logiciel == "pinpoint":
+        lieu = o.get("location") or {}
+        return (o.get("title"), o.get("url"), ", ".join(x for x in (lieu.get("city"), lieu.get("name")) if x), "", "",
+                o.get("workplace_type") == "remote", ((o.get("job") or {}).get("department") or {}).get("name"))
+    if logiciel == "workable":
+        return (o.get("title"), o.get("url"), ", ".join(x for x in (o.get("city"), o.get("country")) if x), "",
+                o.get("published_on"), bool(o.get("telecommuting")), o.get("department"))
     lieu = o.get("location") or {}
     pays = lieu.get("country") or {}
     return (o.get("name"), o.get("url"), f"{lieu.get('city') or ''}, {pays.get('name') or ''}".strip(", "),
             pays.get("id"), o.get("published_date"), bool(lieu.get("is_remote")), o.get("department"))
+
+
+_CORPS = ("description", "key_responsibilities", "skills_knowledge_expertise", "benefits")
+
+
+def corps_de(logiciel: str, o: dict) -> str:
+    """Le texte entier de l'annonce, quand le flux le donne : c'est là que sont le niveau, l'expérience et la date limite."""
+    if logiciel != "pinpoint":
+        return ""
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", " ".join(str(o.get(k) or "") for k in _CORPS)))).strip()[:20000]
 
 
 def lire(employeur: dict, data) -> list:
@@ -202,7 +228,7 @@ def lire(employeur: dict, data) -> list:
     ses huit postes d'Abidjan arrivaient après la coupe.
     """
     if isinstance(data, dict):
-        data = data.get("jobs") or data.get("offers") or []
+        data = data.get("jobs") or data.get("offers") or data.get("data") or []
     par_pays: OrderedDict = OrderedDict()
     vus = set()
     for o in data if isinstance(data, list) else []:
@@ -221,8 +247,11 @@ def lire(employeur: dict, data) -> list:
         par_pays.setdefault(pays, []).append({
             "titre": f"{titre} · {employeur['nom']}"[:180], "url": lien,
             "resume": " · ".join(x for x in faits if x)[:300], "type": employeur["type"],
-            "scope": "both", "date": _jour(jour), "pays": pays, "organisme": employeur["nom"]})
-    out, files = [], list(par_pays.values())
+            "scope": "both", "date": _jour(jour), "pays": pays, "organisme": employeur["nom"],
+            **({"deadline_iso": fin} if (fin := _jour(o.get("deadline_at"))) else {}),
+            **({"corps": corps} if (corps := corps_de(employeur["logiciel"], o)) else {})})
+    out = par_pays.pop(D_ABORD, [])
+    files = list(par_pays.values())
     while files and len(out) < PAR_EMPLOYEUR:
         for f in list(files):
             out.append(f.pop(0))
