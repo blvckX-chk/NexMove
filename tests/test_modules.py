@@ -35,7 +35,7 @@ SORTIS = {                                     # module : les autres modules du 
     "relance": set(),
     "conditions": {"dates", "pertinence", "sources_officielles"},
     "fiches": {"conditions", "pertinence", "sources_officielles"},
-    "copie": set(),
+    "copie": {"confidences"},
     "portes": set(),
     "confidences": {"coordonnees", "dates", "fil", "langage"},
     "memoire": {"confidences", "langage", "orientation", "sources_officielles", "texte"},

@@ -18,7 +18,8 @@ bien écrite, et garde la sienne.
 **Ne jamais garder.** Santé, grossesse, religion, politique, ethnie, vie intime, justice, deuil, papiers. Ni ce qu'elle dit d'elle un jour de découragement (« je suis un échec »). L'interdit
 est dans le code, il vaut aussi pour le modèle et pour les captures plus anciennes, qui n'en avaient pas. Un élève ne laisse rien sur sa famille, comme la page de confidentialité le promet.
 
-**Montrer et oublier.** « Que sais-tu de moi ? » les liste une par une. « Oublie mes enfants » demande confirmation et n'efface que celle-là, y compris dans le fil.
+**Montrer et oublier.** « Que sais-tu de moi ? » les liste une par une. « Oublie mes enfants » demande confirmation et n'efface que celle-là, y compris dans le fil. La copie
+de ses données les donne aussi, en clair.
 
 **Prendre des nouvelles.** Elle avait un entretien mercredi, elle revient dire bonjour samedi : « Tu m'avais dit : « j'ai un entretien mercredi à la banque ». Ça s'est passé comment ? » Une
 seule fois, et seulement quand elle revient d'elle-même. Rien n'est envoyé.

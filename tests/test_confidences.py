@@ -192,6 +192,14 @@ def test_la_fiche_montre_tout_ce_qui_est_note():
     assert all(f"cousine numéro {i} " in memoire.fiche(s) for i in range(1, 13))
 
 
+def test_la_copie_de_ses_donnees_les_montre_en_clair():
+    s = _inscrit("conf-copie")
+    _, s = _parle(s, "j'ai deux enfants")
+    copie_ = main.copie.rediger({"profiles": [{"data": json.dumps({"profil": s["profil"]})}], "sessions": [{"data": json.dumps(s)}]}, "conf-copie", [], datetime.datetime(2026, 12, 31))
+    assert "choses confiées :" in copie_ and "« j'ai deux enfants » (28 décembre 2026)" in copie_
+    assert not re.search(r"^\s*(?:f|dit) :", copie_, re.M)
+
+
 # ── 5. Prendre des nouvelles ────────────────────────────────────────────────────
 @pytest.mark.parametrize("dit,jour", [("j'ai un entretien demain", "2026-12-29"), ("j'ai un examen mardi", "2026-12-29"), ("je passe le concours le 12 janvier", "2027-01-12"),
                                       ("j'ai un entretien dans trois jours à la banque", "2026-12-31"), ("j'ai rendez-vous à la banque après-demain", "2026-12-30"), ("j'ai un oral lundi", "2027-01-04")])
