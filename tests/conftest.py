@@ -60,6 +60,17 @@ def _pas_d_attente_entre_deux_recherches(monkeypatch, request):
         monkeypatch.setattr(sys.modules["main"], "_laisse_souffler", _aussitot, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _une_panne_simulee_ne_survit_pas_au_test():
+    """Un test qui simule une clé refusée laissait la panne en base, et celui de la surveillance échouait trois mille tests plus loin : sur GitHub,
+    où tout tourne à la suite, et pas ici, où les fichiers tournent en quatre parts (31/12/2026)."""
+    import sys
+    yield
+    if pannes := sys.modules.get("pannes"):
+        for service in pannes.en_cours():
+            pannes.db.cache.rendre(pannes._PREFIXE + service)
+
+
 # Ces fichiers parlent de dates réelles : la fin du lancement, des bourses qui ferment. Sans jour fixe, ils
 # tombaient tous le lendemain du 1er mars, et la CI refusait toute correction ce jour-là (essayé le 27/12/2026, en
 # avançant l'horloge).
