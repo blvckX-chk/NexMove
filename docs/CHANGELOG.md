@@ -2,6 +2,47 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.2 — Ne pas montrer autre chose, ne pas dire « rien » à tort
+
+Demandé par le Propriétaire le 31/12/2026 : « Améliorer le filtre de manière senior et experte pour éviter de présenter autre chose à quelqu'un ou lui dire aucun
+résultat alors qu'il y a une offre mais mal rangée. »
+
+**Mesuré d'abord.** Une vraie collecte (4 695 annonces), cinquante demandes de tous les jours dans treize pays, sans web ni IA : le tri seul. Un arbitre écrit à part relit
+le titre, le texte et l'adresse de chaque annonce, sans regarder comment nous l'avons rangée.
+
+| | v5.1 | v5.2 |
+|---|---|---|
+| Offre existante oubliée | 9 demandes | 2 |
+| Réponses hors de propos | 87 sur 182 (47 %) | 7 sur 147 (4 %) |
+| Bon métier, mais ailleurs, et le bot le dit | 27 | 53 |
+| Aucune annonce, portails seulement | 2 | 3 |
+
+Les deux oublis restants sont discutables : une coordination logistique pour un magasinier, une responsable des soins pour une sage-femme. La seconde est montrée, présentée comme
+un poste du même domaine.
+
+**Ce qui faisait dire « rien » à tort.**
+- Deux postes au même intitulé étaient réunis : « Responsable des ressources humaines » à Cotonou disparaissait derrière celui de Bamako. Jamais plus entre deux pays, ni à plus de
+  deux jours d'écart entre les dates limites, ni sur un simple nom de métier.
+- « Emploi en informatique » ne connaissait pas « Développeur mobile ». Un domaine demandé trouve les métiers qui en sont ; un métier demandé ne ramène pas tout son domaine.
+- « Agents médicaux » et « commerciaux » échappaient à « médical » et « commercial ». « Business Developer » n'était pas un commercial.
+- « L'hôpital recrute 14 agents » se montre à l'infirmier du pays : « Plusieurs postes dans cette annonce : ouvre-la pour voir si le tien y est. »
+- « Dans une ONG » : c'est l'employeur qui répond, quel que soit le poste.
+- À défaut du métier, ce qui est ouvert dans le même domaine et dans le pays, annoncé comme tel, avant les portails.
+
+**Ce qui montrait autre chose.**
+- Un pays nommé compte : ni annonce sans pays, ni poste à l'autre bout du monde. D'abord le pays, puis les voisins, avec leur pays écrit sur la ligne. S'il n'y a rien sur place, le bot le
+  dit avant la liste. Un poste à distance complète, avec « pays à vérifier ». Un titre trouvé sur le web qui nomme un autre pays est écarté.
+- Hors du continent seulement si rien n'est ouvert plus près.
+- Un stage demandé ne rend que des stages. Une formation demandée ne rend ni bourse, ni camp de leadership.
+- « Formateur en sécurité », « PhD Position in Energy » : on y enseigne ou on y étudie le métier, on ne l'exerce pas.
+- « Enseignant de français » ne ramène plus un assistant bilingue. Un sujet d'examen corrigé n'est pas une offre.
+- La bourse du domaine passe avant celle qui s'ouvre à tous ; un fonds pour jeunes pousses n'est pas une bourse d'études.
+
+`tests/test_filtre_juste.py` : un test par famille. **Pas mesuré** : l'effet avec le modèle d'IA et la recherche web, que le poste de développement n'a pas.
+
+**Documents.** Relus pour les doublons : une seule phrase commune à deux documents. Cinq chiffres ou commandes périmés corrigés dans `docs/ETAT-ACTUEL.md` (taille du code, fichiers de
+test, déploiement sans sauvegarde). `CLAUDE.md` dit où va le suivi sur le Drive : un autre projet a un dossier du même nom, et nos entrées y partaient depuis le 14 décembre.
+
 ## v5.1 — Viser les bons sites, garder ce qu'on trouve, préparer ce qu'on demande
 
 Demandé par le Propriétaire le 31/12/2026, capture d'une offre de stage à l'appui (PNUD Togo, limite 13 janvier) : « On peut y ajouter du Google dorking pour des

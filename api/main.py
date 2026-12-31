@@ -82,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.1"
+VERSION = "5.2"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -14318,6 +14318,7 @@ async def _sources_du_pool(dem: rc.Demande, vues: set) -> list:
         return _feed_candidates(dem.mots + [dem.domaine], dem.type_mot, dem.portee if types is None or "emploi" in types else None,
                                 types=types, vises=dem.vises_large, candidat=dem.candidat, langues=dem.langues,
                                 garde=rc.garde(dem, vues, payees), a_distance=dem.a_distance, atouts=dem.atouts,
+                                apres="stage" if dem.type_voulu == "emploi" and not dem.stage else "",
                                 metier_dabord=dem.dite and not dem.familles and not _TYPES_PAR_BESOIN.get(dem.type_mot)) or (payees and _chercher(types, False)) or []
     if dem.genre:                # le genre et le sujet, puis le genre seul, puis ce qui s'en approche
         def _par_genre():
@@ -14347,6 +14348,17 @@ async def _autres_stages(dem: rc.Demande, vues: set) -> list:
     ici, admis = dem.vises_large or {dem.candidat["residence"]}, rc.garde(dem, vues)
     trouves = await asyncio.to_thread(_feed_candidates, [rc._SANS_SUJET], "emploi", None, types=("stage",), vises=ici, candidat=dem.candidat,
                                       langues=dem.langues, garde=lambda o: o.get("pays") in ici and admis(o))
+    offres = [{**rc._offre(s, dem, _sans_note=True), "_hors_sujet": True} for s in trouves[:8]]
+    return fusionner_doublons(offres, journal=opp_store.add_recoupement)[:3]
+
+
+async def _meme_domaine(dem: rc.Demande, vues: set) -> list:
+    """Les postes du même domaine, dans le pays demandé. « Sage-femme au Niger » ne trouvait rien : MSF y cherchait un cadre infirmier (31/12/2026)."""
+    ici, admis, domaines = dem.vises_large or {dem.candidat["residence"]}, rc.garde(dem, vues), pertinence.meme_domaine(dem.mots)
+    if not domaines or len(ici) > 5:
+        return []
+    trouves = await asyncio.to_thread(_feed_candidates, domaines, "emploi", None, vises=ici, candidat=dem.candidat, langues=dem.langues,
+                                      garde=lambda o: o.get("pays") in ici and admis(o), apres="stage")
     offres = [{**rc._offre(s, dem, _sans_note=True), "_hors_sujet": True} for s in trouves[:8]]
     return fusionner_doublons(offres, journal=opp_store.add_recoupement)[:3]
 
@@ -14495,7 +14507,9 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
             conseil = corrige or conseil
     if not offres and dem.stage and not dem.sans_sujet and (dem.vises_large or dem.candidat["residence"]):
         offres, etat = await _autres_stages(dem, vues), "voisins"      # rien dans son domaine : beaucoup de stages prennent plusieurs filières
-    if not offres and (etat in ("sans_ia", "voisins") or not sources):
+    elif not offres and dem.type_voulu == "emploi" and not dem.sans_sujet and not dem.genre and not dem.a_distance and (dem.vises_large or dem.candidat["residence"]):
+        offres, etat = await _meme_domaine(dem, vues), "domaine"
+    if not offres and (etat in ("sans_ia", "voisins", "domaine") or not sources):
         offres, etat = rc.portails_de_secours(dem), "portails"
     elif session is not None and _urgence_active(session):
         offres = _rank_urgent(offres)
@@ -15341,16 +15355,6 @@ async def _attendre_le_retour(s: dict) -> None:
         await _maj_session(s.get("user_id"), lambda x: x.__setitem__("retour_du", True))
 
 
-def _lieu_du_matin(titre: str, raison: str, typ: str, pays: str) -> str:
-    """Le pays, ou l'aveu qu'on ne le connaît pas : se taire laissait croire que le poste était dans le pays demandé."""
-    if pays:
-        return f" · {_md_clean(pays)}"
-    if typ not in ("emploi", "stage", "ong"):
-        return ""
-    loin = re.search(r"\bremote\b|t[ée]l[ée]travail|[àa] distance", f"{titre} {raison}", re.I)
-    return " · à distance, pays à vérifier" if loin else " · pays à vérifier"
-
-
 def _digest(s: dict, jour) -> tuple[str, list, list]:
     """Les meilleures offres en attente pour cette personne, les identifiants à marquer comme servis, et ces offres.
     Le texte est vide quand il n'y a rien à montrer."""
@@ -15368,7 +15372,8 @@ def _digest(s: dict, jour) -> tuple[str, list, list]:
         # n'ont pas d'empreinte : on ne garde que celles qui parlent bien de son métier.
         if choisie_pour != pour if choisie_pour else metier and not pertinence.parle_de(titre, raison, metier):
             continue
-        ligne = f"*{len(lignes) + 1}. {_md_clean(titre)[:60]}*\n   {_type_label(typ)} · {_md_clean(orga)}" + _lieu_du_matin(titre, raison, typ, pays)
+        ligne = f"*{len(lignes) + 1}. {_md_clean(titre)[:60]}*\n   {_type_label(typ)} · {_md_clean(orga)}" \
+            + (f" · {_md_clean(pays)}" if pays else rc.lieu_inconnu(f"{titre} {raison}", typ))
         _lk = _offer_link(_short(str(url)) if url else "", s.get("channel", "telegram"))
         if _lk:
             ligne += "\n   " + _lk

@@ -144,6 +144,25 @@ def _proximite_offres(a: dict, b: dict, w: dict | None = None) -> float:
 SEUIL_RECOUPEMENT = 0.75
 
 
+def _peut_etre_la_meme(a: dict, b: dict) -> bool:
+    """Le même titre ne fait pas la même annonce : « Responsable des ressources humaines » à Cotonou et à Bamako, ce sont deux postes.
+
+    Réunis, on n'en gardait qu'un, celui du Mali, et une personne de Cotonou lisait « rien au Bénin » (31/12/2026)."""
+    if a.get("pays") and b.get("pays") and a["pays"] != b["pays"]:
+        return False
+    fins = [str(o.get("deadline_iso") or "")[:10] for o in (a, b)]
+    if all(fins) and abs((date.fromisoformat(fins[0]) - date.fromisoformat(fins[1])).days) > 2:      # deux jours : les relais arrondissent
+        return False
+    # Un titre qui ne dit qu'un métier (« Chauffeur livreur ») ne distingue rien : il faut alors la même date limite, ou le même employeur.
+    reste = [_jetons_titre(pertinence.sans_les_metiers(str(o.get("titre") or ""))) for o in (a, b)]
+    return bool(reste[0] & reste[1]) or all(fins) or _meme_employeur(a, b)
+
+
+def _meme_employeur(a: dict, b: dict) -> bool:
+    x, y = (rt._plie(str(o.get("organisation") or o.get("organisme") or "")).strip() for o in (a, b))
+    return bool(x) and x == y
+
+
 def _rang(o: dict) -> tuple:
     """Lequel des doublons garder. L'ordre répond à l'exigence du Propriétaire : le PROFIL
     décide d'abord. On garde l'offre la mieux notée pour CETTE personne, puis la source la
@@ -188,7 +207,7 @@ def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT,
         if ti and tj and ti != tj:
             continue
         _p = _proximite_offres(opps[i], opps[j], w)
-        if _p >= seuil:
+        if _p >= seuil and _peut_etre_la_meme(opps[i], opps[j]):
             ri, rj = trouve(i), trouve(j)
             if ri != rj:
                 parent[rj] = ri
