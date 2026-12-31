@@ -22,7 +22,7 @@ import sources_officielles as so
 #   formation   un cours, un MOOC, une école d'été
 # Pourquoi « bourse » et « fellowship » restent séparés alors qu'ils se recouvrent : c'est un
 # arbitrage du Propriétaire, pas une mesure. Noté dans docs/ETAT-ACTUEL.md.
-TYPES_DE_SOURCE = ("emploi", "stage", "bourse", "fellowship", "formation",
+TYPES_DE_SOURCE = ("emploi", "stage", "alternance", "bourse", "fellowship", "formation",
                    "ong", "financement", "benevolat")
 
 # FUN-MOOC dit lui-même si l'on peut encore s'inscrire (`state.priority`) : 0 à 3 = ouvert ou à
@@ -415,7 +415,6 @@ SOURCE_CATALOG = [
     {"url": "https://www.scholarshipregion.com/feed/",          "type": "bourse", "scope": "both"},
     {"url": "https://www.scholarshiproar.com/feed/",            "type": "bourse", "scope": "intl"},
     {"url": "https://scholarshipunion.com/feed/",               "type": "bourse", "scope": "intl"},
-    {"url": "https://youthopportunitieshub.com/feed/",          "type": "bourse", "scope": "both"},
     {"url": "https://opportunitiescorners.info/feed/",          "type": "bourse", "scope": "intl"},
     # Opportunities for Youth, flux général. La variante « www. » a été RETIRÉE le 19/12/2026 :
     # elle avait été gardée le 18/12 comme redondance (« si l'un des deux retombe, l'autre
@@ -532,9 +531,7 @@ SOURCE_CATALOG = [
         ("https://www.scholars4dev.com/any-developing-country-scholarships/feed/", "bourse"),
         ("https://www.scholars4dev.com/april-june-deadline/feed/", "bourse"),
         # opportunitydesk — le flux général a été désactivé le 18/12 (35 s de délai) ; ses
-        # rubriques, elles, répondent en une seconde. Trois niveaux d'études séparés.
-        ("https://opportunitydesk.org/category/fellowships-and-scholarships/undergraduate/feed/",
-         "bourse"),
+        # rubriques, elles, répondent en une seconde.
         ("https://opportunitydesk.org/category/fellowships-and-scholarships/masters-postgraduate/feed/",
          "bourse"),
         ("https://opportunitydesk.org/category/training-and-conference/feed/", "formation"),
@@ -555,7 +552,6 @@ SOURCE_CATALOG = [
          "fellowship"),
         # opportunitiesforyouth — six rubriques, dont les deux seules sources « ONG » et
         # « fellowship » gagnées ce jour-là en dehors de scholarshipregion.
-        ("https://opportunitiesforyouth.org/category/scholarships/phd/feed/", "bourse"),
         ("https://opportunitiesforyouth.org/category/short-courses/feed/", "formation"),
         ("https://opportunitiesforyouth.org/category/conferences/feed/", "formation"),
         ("https://opportunitiesforyouth.org/category/fellowship/feed/", "fellowship"),
@@ -568,6 +564,18 @@ SOURCE_CATALOG = [
         ("https://youthopportunitieshub.com/category/entrepreneurship/feed/", "formation"),
         ("https://youthopportunitieshub.com/category/internships/feed/", "emploi"),
     )],
+
+    # ── LES ARTICLES QUI SORTENT DU FLUX, relevés le 31/12/2026 ────────────────────────────
+    # Un flux ne rend que ses dix derniers articles. Le stage rémunéré de la FAO pour l'Afrique, paru le 21 septembre et ouvert jusqu'au
+    # 31 décembre, était sur deux de ces sites et n'est jamais arrivé chez nous. Sur cinq mois, 220 appels encore ouverts manquaient ainsi.
+    # Ces sites sont sous WordPress, qui rend cent articles entiers par demande, avec leur rubrique : `collecte.lire_archives` y lit
+    # chaque jour les trois derniers jours, et `main.rattraper_les_vieux_appels` remonte cinq mois une fois par mois.
+    # robots.txt lu pour chacun : `/wp-json/` est permis. scholars4dev.com n'y est pas : ses conditions interdisent la reproduction.
+    # Quatre flux devenus inutiles sont partis, pour rester à six demandes par site : ce qu'ils rendaient est ici.
+    *[{"url": f"https://{_h}/wp-json/wp/v2/posts?per_page=100&_fields=date,link,title,content,class_list", "kind": "archives",
+       "type": "bourse", "scope": "both"} for _h in (
+        "www.opportunitiesforafricans.com", "opportunitydesk.org", "opportunitiesforyouth.org", "oyaop.com",
+        "youthopportunitieshub.com", "www.opportunitiescircle.com")],
 
     # ── ÉLARGISSEMENT DU 19/12/2026 (2e passe) · LES PLACES LIBRES ────────────────────────
     # Celle-ci ne part pas d'une liste de sites, mais d'un COMPTE : après la 1re passe, le
@@ -599,7 +607,6 @@ SOURCE_CATALOG = [
         ("https://www.opportunitiescircle.com/fellowships/",    "fellowship"),
         ("https://www.opportunitiescircle.com/training/",       "formation"),
         ("https://www.opportunitiescircle.com/online-courses/",  "formation"),
-        ("https://www.opportunitiescircle.com/internships/",     "emploi"),
         ("https://www.opportunitiescircle.com/summer-course/",   "formation"),
     )],
     # Opportunity Desk, rubrique « grants » : la DERNIÈRE place libre de cet hôte. On lui a
@@ -669,6 +676,20 @@ SOURCE_CATALOG = [
      "organisme": "Guichet-Emplois Canada"},
     {"url": "https://euraxess.ec.europa.eu/job-feed", "type": "emploi", "scope": "intl",
      "officiel": 1, "organisme": "EURAXESS (UE)"},
+    # ── France (v5.3), lue le 31/12/2026 à la demande du Propriétaire : « Quelqu'un en France qui cherche une alternance, un travail un stage,
+    # NexMove lui présente quoi ? » Réponse mesurée ce jour-là : trois stages et treize emplois.
+    # PASS est le portail de l'État pour les stages et l'apprentissage. Son robots.txt n'interdit que l'administration du site.
+    *[{"url": f"https://www.pass.fonction-publique.gouv.fr/flux/{_f}", "type": _t, "scope": "both", "kind": "pass",
+       "officiel": 1, "national": 1, "organisme": "Service public français"} for _f, _t in (("offres_stages", "stage"), ("offres", "alternance"))],
+    # « Choisir le service public » ne sert que ses vingt dernières annonces par flux, et un flux par domaine : chacun a son jour de la semaine, le site ne
+    # reçoit donc que cinq demandes par jour au plus. `Rss_Contract=2267` ne garde que les postes ouverts aux contractuels, les seuls qu'un étranger non
+    # européen peut occuper. Laissés : défense, renseignement, justice et sécurité, où l'emploi est le plus souvent réservé aux Français.
+    *[{"url": f"https://place-ep-recrute.talent-soft.com/handlers/offerRss.ashx?LCID=1036&Rss_Contract=2267&Rss_JobFamily={_c}", "type": "emploi",
+       "scope": "both", "kind": "service_public", "officiel": 1, "national": 1, "pays": "fr", "organisme": "Service public français", "jour": _i % 7}
+      for _i, _c in enumerate((3522, 3521, 3516, 3520, 3528, 3509, 3530, 3508, 3513, 3525, 3531, 3505, 3503, 3514, 3526, 3507, 3510, 3517, 3523, 3524, 3506, 3504, 3515, 3519))],
+    # Les postes français en Afrique : ambassades, IRD, experts auprès des ministères. Le pays est dans l'annonce.
+    {"url": "https://place-ep-recrute.talent-soft.com/handlers/offerRss.ashx?LCID=1036&Rss_JobGeographicalArea=19", "type": "emploi", "scope": "both",
+     "kind": "service_public", "officiel": 1, "national": 1, "organisme": "Service public français"},
     # Agences nationales de l'emploi des pays voisins : c'est là que vivent les métiers manuels
     # que les organismes internationaux ne publient jamais.
     {"url": "https://anpetogo.org/offres", "type": "emploi", "scope": "both", "kind": "html",

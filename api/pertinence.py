@@ -210,8 +210,12 @@ _AUTRE_GESTION = re.compile(r"\b(?:unite\s+de\s+)?gestion\s+(?:(?:de\s+la|de|du|
 _AUTRE_RESEAU = re.compile(r"\breseaux?\s+(?:sociaux|electriques?|routiers?|commercia\w+|de\s+(?:distribution|vente|transport)|d'agences?)\b|"
                            r"\b(?:au|du)\s+reseau\b|\bsocial\s+networks?\b")
 _SUR_MESURE = re.compile(r"\btailor(?:ed|ing)?[- ](?:made|to|for)\b|\btailored\b")
+# « Serveur » cherche une salle de restaurant, pas « une infrastructure systèmes et réseaux » (essai du 31/12/2026).
+_AUTRE_SERVEUR = re.compile(r"\bserveurs?\b(?=.{0,40}\b(?:linux|windows|web|informati\w+|systemes?|bases? de donnees|applicati\w+|fichiers?|virtuel\w*))|"
+                            r"\b(?:linux|windows|web|informati\w+|systemes?|reseaux?|infrastructures?|cloud|bases? de donnees|administrat\w+)\b.{0,40}\bserveurs?\b")
+_MEME_METIER = {"serveur": "serveuse", "serveurs": "serveuse"}          # le lexique ne connaît que « serveuse » : « serveur » y ramènerait des informaticiens
 _MASQUES = (("securite", _AUTRE_SECURITE), ("developer*", _AUTRE_DEV), ("gestion", _AUTRE_GESTION), ("reseau*", _AUTRE_RESEAU),
-            ("tailor*", _SUR_MESURE))
+            ("tailor*", _SUR_MESURE), ("serveuse*", _AUTRE_SERVEUR))
 
 
 # Un domaine dit d'un mot, dont les postes portent d'autres noms : « du travail dans le commerce » ne trouvait pas « recrute des
@@ -240,7 +244,8 @@ class Terme:
     __slots__ = ("mot", "exact", "voisin", "partiel", "large", "noms", "masque", "metiers", "enseigne")
 
     def __init__(self, mot: str):
-        self.mot = plie(mot)
+        brut = plie(mot)
+        self.mot = _MEME_METIER.get(brut, brut)
         exacts, larges = [], []
         # Le métier reconnu apporte ses équivalents français ET anglais. On retient les lignes
         # dont le mot EST le métier ; à défaut celles qu'il contient (« comptable junior »).
@@ -253,16 +258,17 @@ class Terme:
         du_domaine = [n for e, larges_ in _GROUPES if larges_ and _motif(larges_).fullmatch(self.mot) for n in e] if self.mot in _DOMAINES else []
         self.metiers = _motif(du_domaine) if du_domaine else None
         self.enseigne = any(n in exacts for n in ("enseignant*", "formateur*", "recherche", "education*"))
-        self.masque = next((m for cle, m in _MASQUES
-                            if (cle in exacts or cle in du_domaine) and not m.search(self.mot)), None)
-        self.exact = _motif([self.mot])
+        # Tous ceux qui valent : l'informatique a ses faux développeurs ET ses faux réseaux.
+        masques = [m.pattern for cle, m in _MASQUES if (cle in exacts or cle in du_domaine) and not m.search(self.mot)]
+        self.masque = re.compile("|".join(masques)) if masques else None
+        self.exact = _motif(list({brut, self.mot}))
         self.voisin = _motif(exacts) if exacts else None
         bouts = [w for w in re.split(r"[^a-z0-9+#]+", self.mot)
                  if len(w) >= 4 and w not in _VIDES and w not in _GENERIQUES and w not in _VAGUES]
         self.partiel = (_motif([b + ("*" if len(b) >= 6 else "") for b in bouts])
                         if bouts and not entiers else None)
         self.large = _motif(larges) if larges else None
-        self.noms = {self.mot, *exacts, *larges, *du_domaine, *(b + ("*" if len(b) >= 6 else "") for b in bouts)}
+        self.noms = {brut, self.mot, *exacts, *larges, *du_domaine, *(b + ("*" if len(b) >= 6 else "") for b in bouts)}
 
     def force(self, titre: str, resume: str) -> float:
         """0 à 1 : dans le titre plutôt que le résumé, le métier plutôt que son domaine."""
@@ -412,7 +418,7 @@ _APPUI = re.compile(r"\b(?:assistant|assistante|associate|driver|clerk|chauffeur
 TELETRAVAIL = re.compile(r"\b(?:remote|teletravail|a distance|work from home)\b")
 _A_DISTANCE = ("weworkremotely.com", "jobicy.com", "remoteok.com", "remotive.com", "himalayas.app",
                "workingnomads.com", "arbeitnow.com")
-_POSTES = ("emploi", "stage", "ong")
+POSTES = ("emploi", "stage", "alternance", "ong")          # ce qui se tient quelque part : le pays de la personne compte. La seule liste, les autres modules la lisent
 _FINANCE = re.compile(r"\b(?:fully|entierement|integralement)[ -](?:funded|financ\w+)")
 _AFRICAIN = re.compile(r"\b(?:africa|africans?|afrique|africaine?s?|developing countr\w+)\b")
 # « Recrutement multipostes », « recrute (02 postes) » : le titre ne nomme aucun poste, le métier est dans le texte.
@@ -437,8 +443,9 @@ def _plis(titre: str, resume: str) -> tuple:
 
 # Ce que des sites publient au milieu de leurs offres. « Banque, microfinance, assurance » est arrivé à une personne
 # comme une offre du jour : c'était un onglet du menu (26/12/2026).
-_PAS_UNE_OFFRE = re.compile(r"\b(?:list of successful candidates|successful candidates for|candidatures spontanees|"
-                            r"liste des (?:admis|candidats retenus)|tips for|"
+_PAS_UNE_OFFRE = re.compile(r"^how to (?:craft|improve|boost|write|make|prepare|win|apply|get|find|choose|become)\b(?!.*\b(?:courses?|training|workshops?|webinars?|class)\b)|"
+                            r"\b(?:list of successful candidates|successful candidates for|candidatures spontanees|"
+                            r"liste des (?:admis|candidats retenus)|tips (?:for|to)|"
                             r"epreuves? (?:de|d'|et)[^|]*\b(?:reponses|corriges?)|(?:anciens )?sujets (?:et|avec) corriges?|annales)\b")
 _ONGLETS = re.compile(r"minajobs\.net/emplois/(?:ong-nationale-internationale|nations-unies-organisations-internationales|"
                       r"banque-assurance-finance|fonction-publique-concours|candidatures-spontanees|commercial-vente|"
@@ -466,7 +473,7 @@ def meme_domaine(mots) -> list:
 
 def palier(o: dict, chez_lui: set, large: bool = False) -> int:
     """`CHEZ_SOI` à `LOIN`. `large` : le poste est du domaine, pas du métier exact ; chez soi, il passe encore avant le métier exact au loin."""
-    if not chez_lui or o.get("type") not in _POSTES:
+    if not chez_lui or o.get("type") not in POSTES:
         return SANS_LIEU                      # un programme se choisit pour ce qu'il offre : presque tous sont ailleurs
     lieu = o.get("pays") or ("bj" if o.get("scope") == "local" else "")
     if not lieu and str(o.get("resume") or "").startswith(so.REGION_GOLFE):
@@ -479,7 +486,7 @@ def palier(o: dict, chez_lui: set, large: bool = False) -> int:
 def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = None,
            vises=(), candidat: dict | None = None, langues=None, garde=None,
            refuses: list | None = None, a_distance: bool = False, atouts=(),
-           voisins: bool = True, metier_dabord: bool = False, apres: str = "") -> list:
+           voisins: bool = True, metier_dabord: bool = False, apres: str = "", villes=()) -> list:
     """Les `limite` meilleures offres pour cette personne.
 
     offres    : dicts titre, url, resume, type, scope, officiel, pays, eligibles, niveaux…
@@ -491,6 +498,7 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
                 « Excel », compté comme un métier, envoyait à un infirmier « LEAD (Learn, Excel, Achieve…) Field
                 Engineer » (26/12/2026).
     apres     : type d'annonce qui complète sans passer devant. Qui veut un emploi voit les stages en dernier.
+    villes    : les villes nommées dans la demande. « Alternance à Lyon » : Lyon d'abord, le reste de la France ensuite.
     voisins   : faux = le métier seulement, jamais son domaine. Pour ce qu'on envoie sans qu'on nous l'ait demandé.
     metier_dabord : elle a écrit « soudeur », rien de plus. Les programmes ouverts à tous complètent une réponse
                 maigre, comme les offres du domaine voisin : ils prenaient neuf places sur dix (27/12/2026).
@@ -506,6 +514,7 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
     precis = vises if len(vises) <= 5 and not a_distance else set()
     autour = (so.proches(precis) | chez_lui) - precis if precis else set()
     ong = any(t.mot in _VEUT_UNE_ONG for t in ts)
+    la_ville = so._regex_de(villes) if villes else None
     # Un seul motif pour écarter d'un coup les neuf offres sur dix qui ne parlent pas du sujet.
     noms = {n for t in ts for n in t.noms}
     crible = _motif(sorted(noms)) if noms else None
@@ -516,7 +525,7 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
         if crible and not o.get("tous_domaines") and not dans_une_ong and not crible.search(titre) and not crible.search(resume):
             continue
         f = [0.9 if dans_une_ong and t.mot in _VEUT_UNE_ONG else t.force(titre, resume) for t in ts]
-        if o.get("type") in _POSTES and _ON_L_ENSEIGNE.match(titre):
+        if o.get("type") in POSTES and _ON_L_ENSEIGNE.match(titre):
             f = [x if t.enseigne else min(x, 0.35) for x, t in zip(f, ts, strict=True)]
         for i, x in enumerate(f):
             df[i] += x > 0
@@ -532,7 +541,7 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
     for rang, (o, f, ouvert) in enumerate(notes):
         base = max(sum(sorted((x * p for x, p in zip(f, poids, strict=True)), reverse=True)[:3]), ouvert) if ts else 0.4 if ouvert else 0.25
         # Le poids d'un mot très répandu (« informatique », dans une annonce sur six) mettait les bourses du domaine derrière celles qui prennent tout.
-        if o.get("type") not in _POSTES and max(f, default=0) >= 0.45:
+        if o.get("type") not in POSTES and max(f, default=0) >= 0.45:
             base = max(base, 0.4 + 0.5 * max(f))
         if ouvert:                            # entre dix programmes ouverts à tous : le daté, le financé, celui qui vise le continent
             t_plie = plie(o.get("titre"))
@@ -556,12 +565,12 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
         # du « local » pour quelqu'un dont on ignore où il vit.
         if chez_lui and portee == "local" and not lieu:
             lieu = "bj"                       # annonces collectées avant que la source ne dise son pays
-        if lieu and chez_lui and (portee == "local" or o.get("type") in _POSTES):
+        if lieu and chez_lui and (portee == "local" or o.get("type") in POSTES):
             portee = "local" if lieu in chez_lui else "intl" if portee == "local" else portee
         if prefer_scope and portee != "both":
             base += 0.6 if portee == prefer_scope else -0.5
         golfe = not lieu and str(o.get("resume") or "").startswith(so.REGION_GOLFE)
-        poste, dehors = o.get("type") in _POSTES, False
+        poste, dehors = o.get("type") in POSTES, False
         if precis and metier_dabord and o.get("type") == "formation" and lieu not in precis:
             continue                          # « agent de sécurité Lomé » cherche un poste, pas un cours en ligne sur l'incendie
         if precis and lieu not in precis and not (golfe and precis & so.GOLFE):
@@ -579,8 +588,8 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
         elif vises and lieu:
             base += 0.6 if lieu in vises else -0.2 if poste and lieu in autour else -0.5
         elif lieu and chez_lui:               # sans savoir où vit la personne, rien n'est « loin »
-            # Un poste local d'un autre pays est loin ; un organisme, lui, recrute partout.
-            base += 0.35 if lieu in chez_lui else -0.1 if o.get("officiel") or o.get("type") not in _POSTES else -0.3
+            # Un poste local d'un autre pays est loin, même publié par son État ; un organisme international, lui, recrute partout.
+            base += 0.35 if lieu in chez_lui else -0.1 if (o.get("officiel") and not o.get("national")) or o.get("type") not in POSTES else -0.3
         if not a_distance and (vises or prefer_scope == "local") and any(
                 h in str(o.get("url") or "").lower() for h in _A_DISTANCE):
             base -= 0.5
@@ -590,16 +599,18 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
             # même quand l'annonce ne le dit pas. Un indice, donc un recul, pas une exclusion.
             if lieu and lieu not in chez_lui and not o.get("national") and _APPUI.search(plie(o.get("titre"))):
                 base -= 0.45
-        if len(candidat.get("niveaux") or ()) == 1 and o.get("niveaux") and o.get("type") not in _POSTES:
+        if len(candidat.get("niveaux") or ()) == 1 and o.get("niveaux") and o.get("type") not in POSTES:
             base += 0.3                       # « bourse de doctorat » : celle qui dit PhD, avant celle qui ne dit rien
         if o.get("eligibles") and candidat.get("iso"):
             base += 0.3                       # la liste officielle le nomme : c'est un vrai oui
         if apres and o.get("type") == apres:
             base -= 0.3
+        if la_ville and poste and la_ville.search(plie(f"{o.get('titre')} | {o.get('resume') or ''}")):
+            base += 0.5
         if plus:
             base += 0.15 * max(t.force(*_plis(str(o.get("titre") or ""), str(o.get("resume") or ""))) for t in plus)
         # Une bourse dit ses domaines dans sa page, un poste dit son métier dans son titre.
-        du_domaine = o.get("type") not in _POSTES and max(f, default=0) >= 0.45
+        du_domaine = o.get("type") not in POSTES and max(f, default=0) >= 0.45
         if du_domaine:
             base += 0.2                       # celle de son domaine, avant celle qui s'ouvre à tous
         if ts and base < _NOTE_MIN:
@@ -620,7 +631,7 @@ def classe(offres: list, mots, *, limite: int = 10, prefer_scope: str | None = N
         # sa place devant une bourse ouverte à tous, à qui veut étudier l'informatique (31/12/2026).
         du_sujet = (ong and o.get("type") == "ong") or (not poste and max(f, default=0) >= 0.7)
         marque = {"_plusieurs": True} if plusieurs else {"_du_sujet": True} if du_sujet else {}
-        hors_continent = ou == LOIN and bool(ici & _AFRIQUE) and lieu not in _AFRIQUE
+        hors_continent = ou == LOIN and bool(ici & _AFRIQUE) != (lieu in _AFRIQUE)      # dans les deux sens : un serveur de Lyon n'attend pas une salle d'Abomey-Calavi
         scores.append((en_reserve, ou, hors_continent, -base, rang, {**o, **marque}, large))
     scores.sort(key=lambda x: x[:5])
     out, par_hote, vus, du_domaine_ici, du_metier, pres = [], {}, set(), 0, 0, False

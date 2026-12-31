@@ -9,9 +9,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import pertinence
 import sources_officielles as so
 
-_EMPLOIS = ("emploi", "stage", "ong")
+_EMPLOIS = pertinence.POSTES
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,9 @@ class Genre:
     sauf: re.Pattern | None = None   # titres trompeurs : « crypto exchange », « residential »
     poste: re.Pattern | None = None  # rangée en emploi par la source, l'annonce est quand même de ce genre si le titre dit cela
     portails: tuple = ()           # (titre, adresse, pays ou "") : lus un par un le 29/12/2026
+    rayon: str = ""                # le type de la base qui suffit : une source d'alternances n'écrit pas « alternance » dans chaque titre
+    a_cote: str = ""               # le type de la base qu'on propose après, en disant que c'est autre chose
+    du_metier: bool = False        # le sujet compte autant que le genre : une alternance de cuisinier ne répond pas à qui cherche en comptabilité
 
 
 def _r(motif: str) -> re.Pattern:
@@ -38,7 +42,22 @@ _ECHANGE = r"exchange (?:program|student|visit|opportunit|fellowship|20\d\d)|(?:
 _ETE = r"(?:summer|winter|spring|autumn) (?:school|academy|camp|institute|course|universit|program|scholar|student)|(?:ecole|universite) d'(?:ete|hiver)|summer (?:\w+ ){0,2}(?:school|program|camp|institute)"
 _FAUX_ECHANGE = _r(r"crypto\w*|stock exchange|foreign exchange|fx\b|exchange server|blockchain|recruitment|consultant|online courses?|tutor")
 
+# « Alternant(e) chargé(e) de communication », « Apprenti cuisinier » : un contrat de travail et des cours. Ni un stage, ni un emploi à plein temps.
+_ALTERNANT = (r"alternan(?:ce|te?s?)\b|apprentie?s?\b|contrats? (?:d'|de )?(?:apprentissage|professionnalisation)\b|apprenticeships?\b|apprentices?\b|"
+              r"apprentissage\b(?! (?:automatique|profond|de |du |des |d'))")
+# Le responsable du centre de formation, et celui qui suit les alternants, ont un emploi.
+_SUIT_LES_ALTERNANTS = _r(r"(?:encadr\w*|responsable|chargee?|gestionnaire|coordinat\w*|coordonnat\w*|format(?:eur|rice)|conseill\w*|suivi)(?: \w+){0,4} (?:des? |en |d'|aux |l')+(?:alternan\w+|apprenti\w*)|"
+                          # « Suivi, évaluation, redevabilité et apprentissage » : le métier de qui mesure les résultats d'un projet.
+                          r"(?:evaluation|redevabilite).{0,30}\bapprentissage|\bapprentissage.{0,30}(?:evaluation|redevabilite)|"
+                          r"apprentices?(?:hips?)? (?:manager|coordinator|officer|assessor|supervisor|programme)")
+
 GENRES = {g.nom: g for g in (
+    # Dit par quelqu'un de Cotonou, « un apprentissage en couture » est un atelier du quartier ; dit en France, c'est un contrat (voir `lire`).
+    Genre("alternance", _r(r"alternan(?:ce|te?)s?\b|contrats? (?:d'|de )?(?:apprentissage|professionnalisation)\b|contrats? pro\b|"
+                           r"(?:apprentissage|apprentie?)s?\b(?! (?:automatique|profond|de |du |des |d'))(?=.*\bfrance\b)"),
+          _r(_ALTERNANT), "alternance", ("offre alternance contrat d'apprentissage", "apprenticeship"), sauf=_SUIT_LES_ALTERNANTS, poste=_r(_ALTERNANT),
+          portails=(("La bonne alternance, toutes les offres d'alternance en France (site de l'État)", "https://labonnealternance.apprentissage.beta.gouv.fr/", "fr"),),
+          rayon="alternance", a_cote="stage", du_metier=True),
     Genre("service civique", _r(r"service civique"), _r(r"service civique|civic service"), "benevolat",
           ("service civique mission", "civic service volunteering"), ("bénévolat",),
           portails=(("Service Civique en France, missions pour les 16 à 25 ans", "https://www.service-civique.gouv.fr/", ""), _FV)),
@@ -91,9 +110,11 @@ _RACONTE = re.compile(r"\bj'(?:ai|etais)\b|\bje (?:suis|fais) (?:deja |un |une |
 _CHERCHE = re.compile(r"\b(?:cherche|trouve|veu[xt]|voudrais|voulons|aimerais|besoin|propose|montre|donne|participer|postuler|devenir|existe|y a|avez|as-tu|interesse\w*)\b")
 
 
-def lire(phrase: str) -> Genre | None:
-    """Le genre que cette phrase nomme, None quand elle parle d'emploi, d'études ou d'autre chose."""
+def lire(phrase: str, residence: str = "") -> Genre | None:
+    """Le genre que cette phrase nomme, None quand elle parle d'emploi, d'études ou d'autre chose. `residence` : le code du pays où l'on vit."""
     p = so.plie(phrase).replace("’", "'")
+    if residence == "fr" or "fr" in so.pays_dans(p):
+        p += " . france"
     return next((g for g in GENRES.values() if g.demande.search(p)), None)
 
 
@@ -108,14 +129,21 @@ def sujet(phrase: str, genre: Genre) -> str:
     return re.sub(r"\s+", " ", _VIDES.sub(" ", genre.demande.sub(" ", so.plie(phrase).replace("’", "'")))).strip()
 
 
+def _sans_marque_de_genre(titre: str) -> str:
+    """« Apprenti·e », « Alternant(e) », « Chargé.e » : le même mot pour nos motifs."""
+    return re.sub(r"(?<=\w)(?:[·.(/-]e\b\)?)", "e", so.plie(titre).replace("’", "'"))
+
+
 def est(genre: Genre, titre: str, type_source: str = "") -> bool:
-    t = so.plie(titre)
+    if genre.rayon and type_source == genre.rayon:
+        return True
+    t = _sans_marque_de_genre(titre)
     return bool(genre.titre.search(t) and not (genre.sauf and genre.sauf.search(t))
                 and (type_source not in _EMPLOIS or (genre.poste and genre.poste.search(t))))
 
 
 def voisin(genre: Genre, titre: str, type_source: str = "") -> bool:
-    return any(est(GENRES[v], titre, type_source) for v in genre.voisins)
+    return bool(genre.a_cote and type_source == genre.a_cote) or any(est(GENRES[v], titre, type_source) for v in genre.voisins)
 
 
 def portails(genre: Genre, vises=()) -> list:

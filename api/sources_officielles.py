@@ -111,7 +111,7 @@ dk|Danemark|EU|45|Denmark|danoise|
 es|Espagne|EU|34|Spain|espagnole|
 ee|Estonie|EU|372|Estonia|estonienne|
 fi|Finlande|EU|358|Finland|finlandaise|
-fr|France|EU|33|France|française|*paris;*lille;*marseille;*toulouse;*bordeaux;*nantes;*rennes;*strasbourg;*montpellier;*grenoble
+fr|France|EU|33|France|française|*paris;*lyon;*lille;*marseille;*toulouse;*bordeaux;*nantes;*rennes;*strasbourg;*montpellier;*grenoble;*toulon;*dijon;*villeurbanne;*clermont-ferrand;*saint-etienne;*le havre;*havre;*aix-en-provence;*nanterre;*creteil;*versailles;*ile-de-france;*perpignan;*besancon;*poitiers;*mulhouse;*limoges;*amiens;*nice, france;*nice france
 gr|Grèce|EU|30|Greece|grecque|
 hu|Hongrie|EU|36|Hungary|hongroise|
 ie|Irlande|EU|353|Ireland|irlandaise|
@@ -307,6 +307,8 @@ montevideo:uy|asuncion:py|brasilia:br|caracas:ve|georgetown:gy|paramaribo:sr|nas
 lao people's democratic republic:la|syrian arab republic:sy|republic of korea:kr
 republic of moldova:md|viet nam:vn|russian federation:ru|cabo verde:cv
 incheon:kr|benghazi:ly|rio de janeiro:br|havana:cu|jenin:ps|thimphu:bt|ashkhabad:tm|sidon:lb
+londres:gb|le caire:eg|beyrouth:lb|pekin:cn|singapour:sg|hong kong:hk|katmandou:np|dar es salam:tz|tananarive:mg|djibouti:dj
+abu dhabi:ae|al dhafra:ae|sydney:au|canberra:au|helsinki:fi|bratislava:sk|dusseldorf:de|santiago de chile:cl|panama ciudad:pa|la nouvelle-orleans:us
 """.strip().replace("\n", "|").split("|"))
 
 
@@ -337,6 +339,45 @@ def sans_lieux(texte: str, par: str = " ") -> str:
     portait « Côte d'Ivoire » dans son titre."""
     p = _RE_LIEUX.sub(lambda m: m.group(0).replace(m.group(1), par * len(m.group(1))), plie(texte))
     return p if "banque" in p else RE_ZONE.sub(lambda m: par * len(m.group(0)), p)
+
+
+# Les villes qu'on cherche dans une annonce de CE pays, jamais ailleurs : il y a un Saint-Louis au Sénégal et un autre aux États-Unis.
+VILLES_ECRITES = {
+    "bj": "Cotonou;Porto-Novo;Abomey-Calavi;Parakou;Abomey;Bohicon;Ouidah;Djougou;Natitingou;Lokossa;Kandi;Godomey;Sèmè-Kpodji;Allada;Comè;Grand-Popo;"
+          "Malanville;Savè;Savalou;Dassa-Zoumè;Pobè;Kétou;Sakété;Tanguiéta;Nikki;Banikoara;Aplahoué;Dogbo;Tchaourou;Bassila;"
+          "Kouandé;Kilibo;Tchatchou;Zinvié;Glo-Djigbé;Bembèrèkè;Ségbana;Karimama;Covè;Zagnanado;Glazoué;Ouèssè",
+    "tg": "Lomé;Kara;Sokodé;Atakpamé;Kpalimé;Dapaong;Tsévié", "bf": "Ouagadougou;Bobo-Dioulasso;Koudougou;Ouahigouya;Kaya;Fada N'Gourma",
+    "ne": "Niamey;Zinder;Maradi;Agadez;Tahoua;Diffa;Dosso;Tillabéri", "ci": "Abidjan;Bouaké;Yamoussoukro;San-Pédro;Korhogo;Daloa;Man;Odienné",
+    "sn": "Dakar;Thiès;Saint-Louis;Kaolack;Ziguinchor;Tambacounda;Kolda;Diourbel", "ml": "Bamako;Sikasso;Kayes;Ségou;Mopti;Gao;Tombouctou",
+    "gn": "Conakry;Kankan;Nzérékoré;Labé;Kindia;Boké", "cm": "Douala;Yaoundé;Garoua;Bafoussam;Maroua;Bamenda;Ngaoundéré;Bertoua",
+    "ga": "Libreville;Port-Gentil;Franceville;Oyem;Mouila", "cg": "Brazzaville;Pointe-Noire;Dolisie",
+    "cd": "Kinshasa;Lubumbashi;Goma;Bukavu;Kisangani;Bunia;Matadi;Kananga;Mbuji-Mayi;Kolwezi", "td": "N'Djamena;Moundou;Abéché;Sarh",
+    "ng": "Lagos;Abuja;Ibadan;Port Harcourt;Kano;Maiduguri;Enugu", "gh": "Accra;Kumasi;Tamale;Takoradi",
+    "fr": "Paris;Lyon;Villeurbanne;Marseille;Aix-en-Provence;Toulouse;Lille;Bordeaux;Nantes;Rennes;Strasbourg;Montpellier;Grenoble;Nice;Toulon;Dijon;"
+          "Clermont-Ferrand;Saint-Étienne;Le Havre;Nanterre;Créteil;Versailles;Perpignan;Besançon;Poitiers;Mulhouse;Limoges;Amiens;Île-de-France",
+}
+_ECRITE = {plie(v): v for noms in VILLES_ECRITES.values() for v in noms.split(";")}
+_VILLES = {plie(v): iso for iso, p in PAYS.items() for v in p["villes"]}
+_RE_VILLES = _regex_de(_VILLES)
+
+
+_ALIAS = {"nice, france": "nice", "nice france": "nice", "havre": "le havre"}
+
+
+def villes_dans(texte: str, pays) -> list:
+    """Les villes de ces pays que nomme une demande, sans accents : « alternance à Lyon » → ["lyon"]."""
+    return list(dict.fromkeys(_ALIAS.get(v, v) for v in _RE_VILLES.findall(plie(texte)) if _VILLES[v] in pays))
+
+
+def nom_ville(ville: str) -> str:
+    """« lome » → « Lomé », pour l'écrire à la personne."""
+    return _ECRITE.get(plie(ville)) or str(ville).title()
+
+
+def a_la_ville(ville: str) -> str:
+    """« à Lyon », « au Havre », « en Île-de-France »."""
+    nom = nom_ville(ville)
+    return f"en {nom}" if nom == "Île-de-France" else f"au {nom[3:]}" if nom.startswith("Le ") else f"à {nom}"
 
 
 def retire_lieux(texte: str) -> str:
@@ -408,10 +449,29 @@ def lieux_lus(motif: re.Pattern, plie_: str):
         yield m, sens
 
 
+# « Étudiant à Cotonou, … » ouvre la phrase sans verbe ; « un logement étudiant à Lyon » ou « un visa étudiant au Canada » ne disent pas où l'on est.
+JE_SUIS_A = re.compile(r"\bje\s+(?:suis|vis|habite|reside|travaille|bosse|etudie)\b"
+                       r"|(?:^|[,.;:!]\s*)(?:etudiante?|lyceen(?:ne)?|eleve|bachelier|bacheliere|diplomee?)\b")
+_MOUVEMENT = re.compile(r"\b(?:partir|aller|veux|voudrais|cherche|etudier|travailler|rejoindre|visa|vers|"
+                        r"immigrer|aimerais|postuler|bourse|(?<!en )(?<!sans )(?:emploi|poste|stage|alternance))\b")
+_RE_LA_OU = re.compile(r"\b(?:a|au|aux|en)\s+$")
+
+
+def chez_soi(texte: str) -> list:
+    """Pays où la personne dit être : « je suis étudiant en licence à Cotonou ». On ne lit que les mots placés AVANT le lieu :
+    « plombier à Porto-Novo, je veux gagner plus » ne veut partir nulle part."""
+    t = plie(texte)
+    ou = JE_SUIS_A.search(t)
+    return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m in _RE_PAYS.finditer(t, ou.end())
+                              if _RE_LA_OU.search(t[:m.start()]) and not _MOUVEMENT.search(t[ou.end():m.start()]))) if ou else []
+
+
 def destinations(texte: str) -> list:
     """Pays VISÉS par une phrase : ceux qu'elle nomme, moins ceux qu'elle écarte et ceux d'où l'on part."""
-    return list(dict.fromkeys(_VERS_ISO[m.group(1)] for m, sens in lieux_lus(_RE_PAYS, plie(texte))
-                              if sens == "vise" and m.group(1) not in _AMBIGUS_DANS_UNE_PHRASE))
+    vus = list(dict.fromkeys(_VERS_ISO[m.group(1)] for m, sens in lieux_lus(_RE_PAYS, plie(texte))
+                             if sens == "vise" and m.group(1) not in _AMBIGUS_DANS_UNE_PHRASE))
+    # « Étudiant à Cotonou, je veux une alternance en France » cherchait aussi au Bénin (31/12/2026). Seul pays nommé, il reste : on cherche là où l'on vit.
+    return ([x for x in vus if x not in chez_soi(texte)] or vus) if len(vus) > 1 else vus
 
 
 def pays_cites(texte: str) -> set:
@@ -581,6 +641,7 @@ tg|emploi|ANPE Togo, offres d'emploi|https://anpetogo.org/offres
 tg|emploi|Ministère de la Fonction publique du Togo|https://fonctionpublique.gouv.tg/
 zw|emploi|Public Service Commission du Zimbabwe|https://psc.gov.zw/
 fr|emploi|France Travail, offres d'emploi|https://candidat.francetravail.fr/offres/recherche
+fr|emploi|PASS, stages et apprentissage de l'État (France)|https://www.pass.fonction-publique.gouv.fr/
 fr|emploi|Choisir le service public (France)|https://choisirleservicepublic.gouv.fr/
 fr|etudes|CampusBourses, annuaire officiel des bourses (Campus France)|https://campusbourses.campusfrance.org/
 fr|etudes|Campus France|https://www.campusfrance.org/fr

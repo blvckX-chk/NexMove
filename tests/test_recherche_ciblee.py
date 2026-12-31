@@ -202,7 +202,7 @@ def test_qui_demande_un_stage_voit_les_stages_dabord(bot):
 def test_les_stages_ranges_en_emploi_sont_remis_a_leur_place(bot):
     for t, i in (("Stagiaire en développement local", 1), ("Policy Intern", 2), ("Responsable des stagiaires", 3), ("Internal Auditor", 4)):
         bot.base.add_source({"titre": t, "url": f"https://a.tg/annonce/{i}0001", "type": "emploi", "pays": "tg", "deadline_iso": "2027-02-01"})
-    assert bot.base.relire_les_types(collecte.nature) == 2 and bot.base.relire_les_types(collecte.nature) == 0
+    assert bot.base.relire_les_types(collecte.type_dit) == 2 and bot.base.relire_les_types(collecte.type_dit) == 0
     assert {o["titre"] for o in bot.base.offres_ouvertes() if o["type"] == "stage"} == {"Stagiaire en développement local", "Policy Intern"}
 
 

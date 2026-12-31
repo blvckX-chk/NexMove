@@ -345,12 +345,14 @@ class OppStore:
     def relire_les_types(self, lire) -> int:
         """« Stagiaire en développement local », rangé en emploi avant la v5.0 : la rubrique Stages du Togo restait vide avec l'offre en base (31/12/2026).
 
-        `add_source` ne touche pas au type d'une annonce connue. `lire(titre, url)` : `collecte.nature`, la même règle qu'à l'entrée."""
+        Le même jour, une centaine de stages et des recrutements dormaient en « Bourses ». `add_source` ne touche pas au type d'une annonce
+        connue. `lire(type, titre, url)` : `collecte.type_dit`, la même règle qu'à l'entrée."""
         con, n = sqlite3.connect(self._path, timeout=10), 0
         try:
             for table in ("sources_offres", "offres"):
-                a_changer = [(dit, oid) for oid, titre, url in con.execute(f"SELECT id,titre,url FROM {table} WHERE type='emploi'").fetchall()
-                             if (dit := lire(titre or "", url or ""))]
+                a_changer = [(dit, oid) for oid, genre, titre, url in con.execute(
+                    f"SELECT id,type,titre,url FROM {table} WHERE type IN ('emploi','bourse','fellowship')").fetchall()
+                             if (dit := lire(genre, titre or "", url or "")) != genre]
                 con.executemany(f"UPDATE {table} SET type=? WHERE id=?", a_changer)
                 n += len(a_changer)
             con.commit()
@@ -372,11 +374,11 @@ class OppStore:
             "SELECT id,url FROM sources_offres WHERE url LIKE '%adzuna.%'").fetchall() if self._cle(u) != i])
         return len(copies)
 
-    def search_sources(self, keywords, limit=10, prefer_scope=None, types=None, **profil):
+    def search_sources(self, keywords, limit=10, prefer_scope=None, types=None, en_plus=(), **profil):
         """Les meilleures annonces du pool pour cette personne (classement : pertinence.py).
 
         `types` : types admis, filtrés AVANT la coupe. `profil` : vises, candidat, langues,
-        garde, refuses, transmis tels quels à `pertinence.classe`.
+        garde, refuses, transmis tels quels à `pertinence.classe`. `en_plus` : annonces venues d'ailleurs à l'instant, classées avec les nôtres.
         """
         # On ne ressert JAMAIS une offre dont l'échéance est passée. Une échéance vide veut
         # dire « aucune date sûre lue » : on garde tant que la source la publiait récemment.
@@ -396,7 +398,7 @@ class OppStore:
         for o in offres:
             o["type"], o["scope"] = o["type"] or "bourse", o["scope"] or "both"
             fiches.completer(o)
-        return pertinence.classe(offres, keywords, limite=limit, prefer_scope=prefer_scope, **profil)
+        return pertinence.classe([*offres, *en_plus], keywords, limite=limit, prefer_scope=prefer_scope, **profil)
 
     def offres_ouvertes(self, garde=None) -> list:
         """Les annonces encore servables que `garde` accepte, la plus récente d'abord. Même règle d'ouverture que `search_sources`.

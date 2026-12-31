@@ -80,6 +80,8 @@ def recherche(f: dict) -> str:
         return _phrase("votre recherche de travail à distance", domaine)
     if but == "stage":
         return _phrase("votre recherche de stage", domaine, pays)
+    if but == "alternance":
+        return _phrase("votre recherche d'alternance", domaine, pays)
     if but == "bourse":
         return _phrase("votre recherche de bourse", domaine, pays)
     if but == "étudier":
@@ -92,6 +94,7 @@ def _souhait(f: dict) -> str:
     return {"emploi": _phrase("le poste", _de(metier) if metier else "", "que vous cherchez", domaine, pays),
             "télétravail": _phrase("le travail à distance que vous cherchez", domaine),
             "stage": _phrase("le stage que vous cherchez", domaine, pays),
+            "alternance": _phrase("l'alternance que vous cherchez", domaine, pays),
             "bourse": _phrase("la bourse que vous visez", domaine, pays),
             "étudier": _phrase("l'admission que vous visez", domaine, pays)}.get(f.get("objectif"), "des portes qui s'ouvrent")
 
@@ -99,7 +102,7 @@ def _souhait(f: dict) -> str:
 def _aide(f: dict) -> str:
     """UN geste pour la suite, celui qui sert à cette personne."""
     but = f.get("objectif")
-    if but in ("emploi", "stage", "télétravail"):
+    if but in ("emploi", "stage", "alternance", "télétravail"):
         return "préparer vos candidatures" if f.get("cv") else "préparer votre CV"
     if but in ("bourse", "étudier"):
         return "préparer votre dossier tôt plutôt qu'à la dernière minute"

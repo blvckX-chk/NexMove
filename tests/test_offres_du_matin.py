@@ -102,8 +102,8 @@ def matin(monkeypatch):
     monkeypatch.setattr(main, "ADMIN_CHAT_ID", "9"); monkeypatch.setattr(main, "TELEGRAM_TOKEN", "t")
     monkeypatch.setattr(main.session_manager, "list_active", lambda: [main.session_manager.get(u) for u in M.comptes])
     pool = []
-    monkeypatch.setattr(main.opp_store, "search_sources", lambda mots, limit=10, prefer_scope=None, types=None, **k:
-                        pertinence.classe([dict(o) for o in pool], mots, limite=limit, prefer_scope=prefer_scope, **k))
+    monkeypatch.setattr(main.opp_store, "search_sources", lambda mots, limit=10, prefer_scope=None, types=None, en_plus=(), **k:
+                        pertinence.classe([*(dict(o) for o in pool), *en_plus], mots, limite=limit, prefer_scope=prefer_scope, **k))
     M.pool = pool
 
     def compte(uid, profil, **plus):

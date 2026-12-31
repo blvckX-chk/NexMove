@@ -81,10 +81,18 @@ if [ "$DEPLOY_DIR" != "$SRC_API" ]; then
       echo "   ✓ $f"
     fi
   done
-  # Les polices des images à publier. Le Dockerfile les copie : sans ce dossier, la construction échoue.
-  mkdir -p "$DEPLOY_DIR/polices"
-  cp -f "$SRC_API"/polices/* "$DEPLOY_DIR/polices/"
-  echo "   ✓ polices/"
+  # Le reste de ce que le Dockerfile copie (polices des images, liste des métiers), lu dans le Dockerfile lui-même : un fichier
+  # nommé là-bas et oublié ici faisait échouer la construction.
+  while read -r _quoi; do
+    case "$_quoi" in requirements.txt|*.py) continue ;; esac
+    if [ -d "$SRC_API/$_quoi" ]; then
+      mkdir -p "$DEPLOY_DIR/$_quoi"
+      cp -f "$SRC_API/$_quoi"/* "$DEPLOY_DIR/$_quoi/"
+    else
+      cp -f "$SRC_API/$_quoi" "$DEPLOY_DIR/$_quoi"
+    fi
+    echo "   ✓ $_quoi"
+  done < <(awk '$1 == "COPY" && $2 !~ /^--/ {print $2}' "$SRC_API/Dockerfile")
 else
   echo "➤ 3/4  Déploiement en place (le repo contient .env)."
 fi

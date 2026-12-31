@@ -76,10 +76,10 @@ def gardee(titre: str, fin: str, jour: date, *, joignable: bool, coupe: bool, li
         f"\n\n📅 *Pour ne pas la rater*, mets-la dans l'agenda de ton téléphone. Un appui suffit, et il sonne avant la fin : {lien}" if lien else "")
 
 
-def rappel(titre: str, fin: str, jour: date, lien: str = "") -> str:
+def rappel(titre: str, fin: str, jour: date, lien: str = "", alerte: str = "") -> str:
     d = _jour_iso(fin)
     reste = (d - jour).days
     combien = "C'est aujourd'hui le dernier jour" if not reste else "Dernier jour demain" if reste == 1 else f"Plus que {reste} jours"
     return (f"⏰ *{combien}*\n🗂️ {titre[:90]}\n📅 Jusqu'au {_date_ecrite(d)}" + (f"\n👉 {lien}" if lien else "")
-            + f"\n\nTon CV et ta lettre ne sont pas prêts ? `/postuler {titre[:34].strip()}`\nC'est déjà envoyé ? `/candidature envoyée {titre[:34].strip()}` et je n'en parle plus."
+            + (f"\n⚠️ {alerte}" if alerte else "") + f"\n\nTon CV et ta lettre ne sont pas prêts ? `/postuler {titre[:34].strip()}`\nC'est déjà envoyé ? `/candidature envoyée {titre[:34].strip()}` et je n'en parle plus."
               "\n\n_/stop pour ne plus recevoir de rappels._")

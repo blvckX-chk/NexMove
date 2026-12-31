@@ -174,7 +174,8 @@ def test_un_poste_de_son_pays_passe_avant_un_poste_au_loin_mieux_tourne():
     for iso, attendu in (("bj", ["bj", "ci"]), ("ci", ["ci", "bj"]), ("ga", ["cm"]), ("mx", ["mx"])):
         r = [o["pays"] for o in p.classe(offres + _AUTRES, ["commerce"], candidat={"iso": iso})]
         # Le Mexique n'arrive plus derrière : au loin et hors du continent, on ne complète que si rien n'est ouvert plus près (31/12/2026).
-        assert r[:len(attendu)] == attendu and set(r) <= {"bj", "ci", "cm"} | {iso} and len(r) == 3, iso
+        # Et dans l'autre sens : à qui vit au Mexique, une boutique de Cotonou n'est pas un complément (31/12/2026).
+        assert r[:len(attendu)] == attendu and (r == ["mx"] if iso == "mx" else set(r) <= {"bj", "ci", "cm"} and len(r) == 3), iso
 
 
 def test_le_domaine_chez_soi_passe_avant_le_metier_exact_au_loin():

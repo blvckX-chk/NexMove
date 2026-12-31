@@ -65,7 +65,9 @@ _ORAL = [(re.compile(m, re.I), r) for m, r in (
     # « je veux allé », « pour travaillé » : même son, et l'infinitif est ce que toutes nos règles attendent.
     (r"\b((?:veux|voudrais?|peux|dois|vais|aimerais?|pour|faut|sans|comment|me)\s+(?:me\s+|m'|te\s+)?[a-zà-ÿ]{2,})(?:é|ée|és|ez)\b", r"\1er"),
     (r"^([a-zà-ÿ]{3,})é\s+(?=(?:mon|ma|mes|un|une)\b)", r"\1er "),
-    (r"\bimport\s+quel\b", "importe quel"))]
+    (r"\bimport\s+quel\b", "importe quel"),
+    # « nice » est aussi un mot anglais : avec son pays, la ville se lit partout.
+    (r"\bà\s+nice\b(?!,? (?:en )?france)", "à Nice, France"))]
 _O_PAYS = re.compile(r"\b(?:o|au?x?)\s+(?=([a-zà-ÿ-]+))", re.I)
 
 # ── 2. Les fautes ───────────────────────────────────────────────────────────────────────────

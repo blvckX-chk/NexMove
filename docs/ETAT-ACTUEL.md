@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v5.2** · 31 décembre 2026
+> **Statut : À JOUR** · version applicative **v5.3** · 31 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -39,15 +39,15 @@ API      api-nexmove.blvckunlimited.space
 ## Code
 | | |
 |---|---|
-| Modules Python | 52 dans `api/` : `main.py`, `ciblee.py` (viser des sites précis, garder l'annonce trouvée sur le web, préparer chaque matin ce qu'on demande le plus), `affiches.py` (une affiche photographiée devient une annonce : contact lu à part, chaque case vérifiée), `arrivees.py` (d'où vient la personne : la phrase que WhatsApp propose, et sa lecture), `rubriques.py` (les textes des réseaux qui ne sont pas des offres), `reseaux.py` (quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn), `suivi.py` (garder une offre et prévenir avant sa date limite), `story.py` (dessiner l'image du statut et l'aperçu d'un lien), `relance.py` (prévenir sur WhatsApp après 24 h de silence), `depense.py` (modèles payants : quel travail, quel compte, quel plafond par jour), `jury_cv.py` (relire un CV avec huit regards : ligne vérifiée, mêmes faits, question quand il manque quelque chose), `genres.py` (bénévolat, échange, concours, école d'été : les reconnaître dans la phrase et dans le titre d'une annonce), `extraits.py` (l'essentiel d'une annonce, relevé sur sa page), `offres_publiques.py` (la page `/offres` et le message de la chaîne WhatsApp : ce qu'on a le droit de montrer, les adresses, le tri), `temoignages.py` (publier un avis, avec l'accord de son auteur), `fiches.py` (ce qu'un programme exige, lu une fois à la collecte : âge, date, domaines, ouvert à tous), `conditions.py` (vérifier une opportunité sur la page de l'organisme), `accords.py` (accepter ou refuser nos actualités), `copie.py` (la copie de ses données), `forme.py` (tu ou vous, comme la personne), `memoire.py` (ce qu'on retient d'une personne : le montrer, l'oublier), `portes.py` (qui entre, combien il envoie, où le bot va chercher une page), `garde.py` (séparer nos consignes des textes lus par l'IA, relire ses réponses), `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `intentions.py` (quelle commande une phrase libre demande), `langage.py` (remettre au propre SMS, fautes et anglais, pour comprendre seulement), `collecte.py` (lire une source, quel que soit son format), `recherche.py` (une recherche en étapes : comprendre, écarter, choisir, rédiger), `annonces.py` (juger une annonce : ouverte à qui, close, douteuse, en double), `lecture_cv.py` (reconnaître un CV, en tirer le nom et le récapitulatif), `texte.py` (nettoyer et couper un texte), `catalogue.py` (les sources, et la raison de chaque refus), `dates.py` (lire une date limite), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `atelier.py` (ouvrir un fichier reçu dans un processus enfermé), `demarrer.py` (lancer l'API sans droits d'administrateur), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
-| Taille | ~37 750 lignes au total, dont **~16 200 dans `main.py`** (monolithe assumé, extraction progressive) |
+| Modules Python | 54 dans `api/` : `main.py`, `guichets.py` (le site où l'on postule est-il ouvert : lu chaque matin, dit à côté de l'offre), `france.py` (les offres de l'État français, l'API La bonne alternance, la règle du séjour à dire avant de postuler), `ciblee.py` (viser des sites précis, garder l'annonce trouvée sur le web, préparer chaque matin ce qu'on demande le plus), `affiches.py` (une affiche photographiée devient une annonce : contact lu à part, chaque case vérifiée), `arrivees.py` (d'où vient la personne : la phrase que WhatsApp propose, et sa lecture), `rubriques.py` (les textes des réseaux qui ne sont pas des offres), `reseaux.py` (quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn), `suivi.py` (garder une offre et prévenir avant sa date limite), `story.py` (dessiner l'image du statut et l'aperçu d'un lien), `relance.py` (prévenir sur WhatsApp après 24 h de silence), `depense.py` (modèles payants : quel travail, quel compte, quel plafond par jour), `jury_cv.py` (relire un CV avec huit regards : ligne vérifiée, mêmes faits, question quand il manque quelque chose), `genres.py` (bénévolat, échange, concours, école d'été : les reconnaître dans la phrase et dans le titre d'une annonce), `extraits.py` (l'essentiel d'une annonce, relevé sur sa page), `offres_publiques.py` (la page `/offres` et le message de la chaîne WhatsApp : ce qu'on a le droit de montrer, les adresses, le tri), `temoignages.py` (publier un avis, avec l'accord de son auteur), `fiches.py` (ce qu'un programme exige, lu une fois à la collecte : âge, date, domaines, ouvert à tous), `conditions.py` (vérifier une opportunité sur la page de l'organisme), `accords.py` (accepter ou refuser nos actualités), `copie.py` (la copie de ses données), `forme.py` (tu ou vous, comme la personne), `memoire.py` (ce qu'on retient d'une personne : le montrer, l'oublier), `portes.py` (qui entre, combien il envoie, où le bot va chercher une page), `garde.py` (séparer nos consignes des textes lus par l'IA, relire ses réponses), `db.py`, `llm.py`, `channels.py`, `http_client.py`, `orientation.py`, `routage.py`, `commandes.py` (quel mot appelle quelle commande), `intentions.py` (quelle commande une phrase libre demande), `langage.py` (remettre au propre SMS, fautes et anglais, pour comprendre seulement), `collecte.py` (lire une source, quel que soit son format), `recherche.py` (une recherche en étapes : comprendre, écarter, choisir, rédiger), `annonces.py` (juger une annonce : ouverte à qui, close, douteuse, en double), `lecture_cv.py` (reconnaître un CV, en tirer le nom et le récapitulatif), `texte.py` (nettoyer et couper un texte), `catalogue.py` (les sources, et la raison de chaque refus), `dates.py` (lire une date limite), `coordonnees.py` (l'e-mail et le téléphone d'un CV restent chez nous), `atelier.py` (ouvrir un fichier reçu dans un processus enfermé), `demarrer.py` (lancer l'API sans droits d'administrateur), `documents.py` (lire un CV ou une image, écrire CV et lettres, assembler et alléger des PDF), `journal.py` (les journaux, sans personne dedans), `surveillance.py` (tâches planifiées, sauvegarde, base et disque : prévenir), `voeux.py` (fêtes, vœux envoyés et reçus), `sources_officielles.py` (pays, portails d'État, règles d'accès), `pertinence.py` (classement du pool pour une personne), `employeurs.py` (offres prises chez l'employeur, annonces transmises), `accueil.py` (l'arrivée d'une personne : ce qu'elle a dit, la question suivante, les mots de l'accueil), `fond.py` (tâches de fond gardées et attendues à l'arrêt), `pannes.py` (un service refuse l'accès : prévenir une fois) |
+| Taille | ~38 200 lignes au total, dont **~16 200 dans `main.py`** (monolithe assumé, extraction progressive) |
 | Base de données | SQLite, un fichier, mode WAL — 25 tables |
 | Fournisseurs IA | **En cascade** : si l'un tombe, le suivant prend le relais. La place des modèles payants (Tchavi, puis OpenRouter) dépend du travail et du compte : table dans `api/depense.py`. Abonné et administrateur : CV et lettres par le modèle fort, conseil et images par le modèle courant, puis les gratuits. Comprendre une phrase : gratuits d'abord pour tous. Testeurs : les mêmes modèles que les abonnés, avec la moitié du budget (`depense.OUVERT_A`, que la page de confidentialité doit suivre). Gratuits : modèles gratuits. Ordre des gratuits : Gemini d'abord pour le conseil et la rédaction (`SMART_LEAD_PROVIDER`), puis Cerebras et Groq ; pour les petites tâches, Cerebras, Groq, Gemini. Plafond : `IA_BUDGET_JOUR_FCFA`, 500 F CFA par jour ; dépense du jour dans `/ia` |
 
 ## Qualité
 | | |
 |---|---|
-| Tests | **5565**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **5693**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 118, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -111,12 +111,12 @@ API      api-nexmove.blvckunlimited.space
 | En cas de panne | [RUNBOOK.md](RUNBOOK.md) |
 
 ## Sources d'opportunités
-**260 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **251 actives** et 9 derrière une
-variable d'environnement. 180 se lisent tous les matins, dont toutes celles du Bénin. Les 71 autres sont les flux par pays de VueRadar, d'AGL,
-de CFAO et des Opportunités : un jour par semaine chacun (clé `jour`), pour ne pas peser sur un même site. Soit 189 à 192 lectures par jour.
-Par type, **sources actives** : **191 emplois**, 27 bourses,
-16 formations (dont 7 pages d'une même plateforme, FUN-MOOC), 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 1 stage.
-Par portée : 5 locales, 201 mixtes, 45 purement
+**289 sources** dans `SOURCE_CATALOG` (`api/catalogue.py`), dont **280 actives** et 9 derrière une
+variable d'environnement. 185 se lisent tous les matins, dont toutes celles du Bénin. Les 95 autres sont les flux par pays de VueRadar, d'AGL,
+de CFAO et des Opportunités, et les domaines du service public français : un jour par semaine chacun (clé `jour`), pour ne pas peser sur un même site. Soit 197 à 201 lectures par jour.
+Par type, **sources actives** : **215 emplois**, 30 bourses,
+16 formations (dont 7 pages d'une même plateforme, FUN-MOOC), 9 fellowships, 2 financements, 3 ONG, 2 bénévolat, 2 stages, 1 alternance.
+Par portée : 5 locales, 230 mixtes, 45 purement
 internationales. Plus Adzuna, Himalayas, The Muse, Arbeitnow, RemoteOK, Remotive, Jobicy et
 EURAXESS en API, et ReliefWeb (emplois et formations) avec l'appname du serveur. Chaque entrée porte un `scope` — `local`, `intl` ou `both` — et
 `_sources_for_profile` écarte les sources 100 % internationales quand l'objectif déclaré est
@@ -126,6 +126,17 @@ purement local.
 eux-mêmes leurs postes, et on les lit là. Une offre du Bénin n'est jamais coupée par la limite de 40 par employeur. Talents Plus Afrique et Les Opportunités
 interdisent la reproduction : le lien seulement. Un site relais qui garde ses archives en liste est relu page par page (`collecte.relire_les_pages`) :
 close, ou parue depuis plus de trente jours sans date limite, l'annonce n'entre pas.
+
+**Les articles qui sortent des flux** (v5.3, sources `archives`, `collecte.lire_archives`) : six sites de bourses et de stages donnent leurs articles entiers, cent par demande. On y lit
+trois jours chaque matin, et cinq mois une fois par mois (`main.rattraper_les_vieux_appels`, en tâche de fond après la collecte).
+
+**Le site où l'on postule est-il ouvert ?** (v5.3, `api/guichets.py`) : celui de la FAO, de l'OMS, de l'OMPI et de l'AIEA est lu chaque matin. Fermé, il l'est dit partout où l'offre se
+montre (`guichets.marquer`), et une offre dont la date limite tombe avant la réouverture sort. Pour en ajouter un : lire son `robots.txt`, ouvrir la page d'une fiche, puis `GUICHETS`.
+
+**En France** (v5.3, `api/france.py`, `tests/test_france.py`) : les stages et apprentissages de l'État (PASS) et les postes de Choisir le service public ouverts aux
+contractuels, un domaine par jour. Les alternances des entreprises viennent de l'API La bonne alternance, au moment où une personne en cherche une : il faut
+`LBA_API_KEY` dans le `.env`. Sans elle, le bot donne le lien du site. La France passe devant pour qui y vit ou la vise, jamais devant l'Afrique pour les autres.
+Ajouter une ville : `sources_officielles.VILLES_ECRITES`, et son département dans `france._DEPARTEMENTS` (un test compare les deux).
 
 **Plus 74 employeurs lus à la source** (v4.66, `api/employeurs.py`) : l'API ouverte de leur
 logiciel de recrutement (Greenhouse, Lever, Ashby, Recruitee, Breezy, Pinpoint, Workable). 1 740 offres le 23/12/2026,
@@ -146,7 +157,7 @@ depuis la v4.16. `scripts/sonde-sources.py` donne ce relevé en une commande.
 
 | Niveau | Ce que ça veut dire | Combien |
 |---|---|---|
-| **Lue** | NexMove collecte ses annonces | 33 sources : Bénin (gouv.bj, ANIP, Direction des Bourses), agences de l'emploi du Togo, Cameroun, Nigéria, Tchad et Mali, Campus France, ONU, FNUAP, OIM, OIT, UIT, UNESCO, ONUDI, CICR, Union africaine, Enabel, LuxDev, Expertise France, EURAXESS, Guichet-Emplois Canada, UNICEF (plan du site), NHS Jobs, service public suédois de l'emploi, et par le flux partenaire d'unvacancies.org : PNUD, HCR, PAM, stages de l'ONU |
+| **Lue** | NexMove collecte ses annonces | 60 sources : Bénin (gouv.bj, ANIP, Direction des Bourses), agences de l'emploi du Togo, Cameroun, Nigéria, Tchad et Mali, Campus France, ONU, FNUAP, OIM, OIT, UIT, UNESCO, ONUDI, CICR, Union africaine, Enabel, LuxDev, Expertise France, PASS et Choisir le service public (France), EURAXESS, Guichet-Emplois Canada, UNICEF (plan du site), NHS Jobs, service public suédois de l'emploi, et par le flux partenaire d'unvacancies.org : PNUD, HCR, PAM, stages de l'ONU |
 | **Orientée** | on ne lit pas, mais on donne le bon portail d'État, vérifié | 136 pays sur 198 |
 | **Reconnue** | le pays est compris dans une phrase, sans portail sûr à donner | les 62 autres |
 
@@ -158,7 +169,7 @@ Refusés avec leur raison sous `SOURCE_CATALOG` : la BID (membres seulement), l'
 chez eux : on passe par le relais qui offre leurs postes, et on dit « via unvacancies.org ».
 
 **Ce qui répond, ce qui complète, ce qui n'a rien à y faire** (v5.2, `tests/test_filtre_juste.py`) : un pays nommé écarte les annonces sans pays et celles du bout du monde ; les voisins
-complètent, pays écrit sur la ligne ; s'il n'y a rien sur place, le bot le dit avant la liste. Un stage demandé ne rend que des stages, une formation ni bourse ni emploi. Deux postes au
+complètent, pays écrit sur la ligne ; un poste d'un autre continent ne paraît que si rien n'est ouvert plus près, dans les deux sens ; s'il n'y a rien sur place, le bot le dit avant la liste. Un stage demandé ne rend que des stages, une formation ni bourse ni emploi. Deux postes au
 même intitulé dans deux pays restent deux offres. À défaut du métier, le même domaine dans le pays, annoncé comme tel.
 
 **Classement** : `api/pertinence.py`. Tout le pool est lu, le métier est cherché en français et

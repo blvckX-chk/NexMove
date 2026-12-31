@@ -116,7 +116,7 @@ def _date(valeur: str, texte: str) -> str:
     return _date_ecrite(date.fromisoformat(seule)) if seule else ""
 
 
-_SORTES = {"stage": "Stage", "benevolat": "Bénévolat", "formation": "Formation", "bourse": "Bourse", "fellowship": "Bourse"}
+_SORTES = {"stage": "Stage", "alternance": "Alternance", "benevolat": "Bénévolat", "formation": "Formation", "bourse": "Bourse", "fellowship": "Bourse"}
 
 
 def _sorte(titre: str, contrat: str) -> str:

@@ -105,7 +105,7 @@ const appel = (ref, titre, texte) => `<div class="cta">
 const faits = (o, entiere) => [
   o.genre && `<span class="puce">${e(o.genre)}</span>`, o.lieu && `<span>${e(o.lieu)}</span>`,
   o.fin_dite ? `<span class="${o.bientot ? "fin bientot" : "fin"}">Jusqu'au ${e(o.fin_dite)}</span>` : entiere && `<span>Date limite à vérifier sur l'annonce</span>`,
-  o.reserve && `<span class="reserve">${e(o.reserve)}</span>`,
+  o.reserve && `<span class="reserve">${e(o.reserve)}</span>`, o.guichet && `<span class="reserve">${e(o.guichet)}</span>`,
 ].filter(Boolean).join("");
 
 const web = (u) => (/^https?:\/\//.test(u ?? "") ? u : "");

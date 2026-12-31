@@ -150,7 +150,7 @@ def _lequipe_ecrit(monkeypatch, uid, texte, **plus):
     return dit, envois
 
 
-@pytest.mark.parametrize("dit, cherche", [("comptable au Bénin", "emploi comptable Bénin"), ("Infirmier\nCotonou", "emploi infirmier Bénin"),
+@pytest.mark.parametrize("dit, cherche", [("comptable au Bénin", "emploi comptable Bénin"), ("Infirmier\nCotonou", "emploi infirmier Cotonou Bénin"),
                                          ("1. chauffeur 2. Togo", "emploi chauffeur Togo"), ("Merci", None)])
 def test_repondre_a_lequipe(monkeypatch, _sans_ia_ni_recherche, dit, cherche):  # noqa: F811
     uid = "22901970310"

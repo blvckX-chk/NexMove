@@ -13,10 +13,11 @@ import sys
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
+import annonces
 import main
 
 _free_text_to_command = main._free_text_to_command
-_requested_type = main._requested_type
+_requested_type = annonces._requested_type
 
 
 # ───────────────────────── 1. La demande du moment prime ─────────────────────────

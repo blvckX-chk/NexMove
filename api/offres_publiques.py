@@ -75,12 +75,13 @@ REFUSES = {
     "arbeitnow.com": "usage personnel et non commercial",
 }
 
-_POSTES = {"emploi": "Emploi", "stage": "Stage", "ong": "Emploi", "benevolat": "Bénévolat"}
+_POSTES = {"emploi": "Emploi", "stage": "Stage", "alternance": "Alternance", "ong": "Emploi", "benevolat": "Bénévolat"}
 _GENRES = {**_POSTES, "bourse": "Bourse", "fellowship": "Bourse", "formation": "Formation", "financement": "Financement"}
 # chemin : (types du pool, nom)
 RUBRIQUES = {
     "emplois": (("emploi", "ong"), "Emplois"),
     "stages": (("stage", "benevolat"), "Stages et bénévolat"),
+    "alternances": (("alternance",), "Alternances"),
     "bourses": (("bourse", "fellowship"), "Bourses"),
     "formations": (("formation",), "Formations"),
     "financements": (("financement",), "Financements"),
@@ -114,6 +115,7 @@ FAMILLES = {
 }
 _FAMILLE_DE = {ligne: f for f, (_, _, lignes) in FAMILLES.items() for ligne in lignes.split(";")}
 _AFRIQUE = frozenset(i for i, p in so.PAYS.items() if p["continent"] == "AF")
+_SERVIS = _AFRIQUE | {"fr"}           # les pays qui ont leur page. La France depuis la v5.3 : ses services publics publient des centaines de stages et de postes
 _VOISINS = so.proches({"bj"})
 AILLEURS = "international"
 
@@ -122,25 +124,12 @@ def _chemin(nom: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", so.plie(nom)).strip("-")
 
 
-PAYS = {_chemin(so.nom_pays(i)): i for i in _AFRIQUE}
+PAYS = {_chemin(so.nom_pays(i)): i for i in _SERVIS}
 _CHEMIN_DU_PAYS = {i: c for c, i in PAYS.items()}
 
-# Les villes qu'on cherche dans une annonce de CE pays, jamais ailleurs : il y a un Saint-Louis au Sénégal et un autre aux États-Unis.
-_VILLES = {
-    "bj": "Cotonou;Porto-Novo;Abomey-Calavi;Parakou;Abomey;Bohicon;Ouidah;Djougou;Natitingou;Lokossa;Kandi;Godomey;Sèmè-Kpodji;Allada;Comè;Grand-Popo;"
-          "Malanville;Savè;Savalou;Dassa-Zoumè;Pobè;Kétou;Sakété;Tanguiéta;Nikki;Banikoara;Aplahoué;Dogbo;Tchaourou;Bassila;"
-          "Kouandé;Kilibo;Tchatchou;Zinvié;Glo-Djigbé;Bembèrèkè;Ségbana;Karimama;Covè;Zagnanado;Glazoué;Ouèssè",
-    "tg": "Lomé;Kara;Sokodé;Atakpamé;Kpalimé;Dapaong;Tsévié", "bf": "Ouagadougou;Bobo-Dioulasso;Koudougou;Ouahigouya;Kaya;Fada N'Gourma",
-    "ne": "Niamey;Zinder;Maradi;Agadez;Tahoua;Diffa;Dosso;Tillabéri", "ci": "Abidjan;Bouaké;Yamoussoukro;San-Pédro;Korhogo;Daloa;Man;Odienné",
-    "sn": "Dakar;Thiès;Saint-Louis;Kaolack;Ziguinchor;Tambacounda;Kolda;Diourbel", "ml": "Bamako;Sikasso;Kayes;Ségou;Mopti;Gao;Tombouctou",
-    "gn": "Conakry;Kankan;Nzérékoré;Labé;Kindia;Boké", "cm": "Douala;Yaoundé;Garoua;Bafoussam;Maroua;Bamenda;Ngaoundéré;Bertoua",
-    "ga": "Libreville;Port-Gentil;Franceville;Oyem;Mouila", "cg": "Brazzaville;Pointe-Noire;Dolisie",
-    "cd": "Kinshasa;Lubumbashi;Goma;Bukavu;Kisangani;Bunia;Matadi;Kananga;Mbuji-Mayi;Kolwezi", "td": "N'Djamena;Moundou;Abéché;Sarh",
-    "ng": "Lagos;Abuja;Ibadan;Port Harcourt;Kano;Maiduguri;Enugu", "gh": "Accra;Kumasi;Tamale;Takoradi",
-}
-VILLES = {_chemin(v): (i, v) for i, noms in _VILLES.items() for v in noms.split(";")}
+VILLES = {_chemin(v): (i, v) for i, noms in so.VILLES_ECRITES.items() for v in noms.split(";")}
 _VILLE_ECRITE = {i: re.compile(rf"(?<![\w-])(?:{'|'.join(sorted((re.escape(so.plie(v)) for v in noms.split(';')), key=len, reverse=True))})(?![\w-])")
-                 for i, noms in _VILLES.items()}
+                 for i, noms in so.VILLES_ECRITES.items()}
 _AU_PLUS_DE_VILLES = 4         # une annonce qui en cite davantage recrute dans tout le pays
 
 
@@ -186,6 +175,8 @@ def demande_locale(texte: str) -> dict | None:
         return None
     lu = {}
     for iso, motif in _VILLE_ECRITE.items():             # « à Parakou », jamais « Parakou » seul : c'est peut-être là qu'elle vit
+        if iso not in _AFRIQUE:                          # un travail à Lyon : la recherche du bot en trouve plus que cette page
+            continue
         if v := re.search(rf"\b(?:a|sur|vers) (?P<v>{motif.pattern})", t):
             lu = {"pays": _CHEMIN_DU_PAYS[iso], "ville": _chemin(v["v"])}
             break
@@ -241,7 +232,7 @@ _CONTACT = re.compile(r"\S+@\S+\.\w|(?:\+|\b00)?\d(?:[ .-]?\d){7,}")
 def utile(o: dict) -> bool:
     if o.get("type") not in _POSTES:
         return True
-    if o.get("pays") in _AFRIQUE:
+    if o.get("pays") in _SERVIS:
         return True
     if o.get("officiel"):                         # un poste international s'ouvre à toute nationalité ; un poste national, non
         return not o.get("national") and o.get("scope") == "intl"
@@ -305,7 +296,7 @@ def _une(o: dict) -> dict:
         "direct": direct, "bref": "" if direct else _bref(o, titre),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "genre": _GENRES[o["type"]],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
-        "pour": pour, "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o),
+        "pour": pour, "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
         "familles": sorted({_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(titre)}) if o["type"] != "financement" else [],
     }
 
@@ -314,7 +305,7 @@ _DETAILS = (("contrat", "Contrat"), ("description", "Missions"), ("profil_recher
 
 
 # Une affiche annonce aussi une bourse ou une formation. Le début de la case compte, pas un mot au milieu : « formateur en bureautique » est un emploi.
-_NATURES = (("stage", r"\bstage|\bstagiaire|\bapprenti"), ("formation", r"^formation\b"), ("bourse", r"^bourse"), ("benevolat", r"^benevol"))
+_NATURES = (("alternance", r"\balternan|\bcontrat d.apprentissage"), ("stage", r"\bstage|\bstagiaire|\bapprenti"), ("formation", r"^formation\b"), ("bourse", r"^bourse"), ("benevolat", r"^benevol"))
 
 
 def des_recruteurs(deposees: list) -> list:
@@ -401,7 +392,7 @@ def _rubriques(o: dict) -> list:
 
 def _repond(o: dict, lu: dict) -> bool:
     if p := lu.get("pays"):
-        if o["pays"] in _AFRIQUE if p == AILLEURS else o["pays"] != PAYS[p]:
+        if o["pays"] in _SERVIS if p == AILLEURS else o["pays"] != PAYS[p]:
             return False
     if (lu.get("ville") and lu["ville"] not in o["villes"]) or (lu.get("rubrique") and lu["rubrique"] not in _rubriques(o)):
         return False
@@ -412,9 +403,9 @@ CHEZ = "bj"                # là où vivent la plupart de nos lecteurs, et ce qu
 
 
 def chez(code) -> str:
-    """Le pays du visiteur s'il est en Afrique, sinon le Bénin : la page ne porte pas assez d'offres de France pour les mettre en tête."""
+    """Le pays du visiteur s'il a sa page, sinon le Bénin."""
     code = str(code or "").strip().lower()
-    return code if code in _AFRIQUE else CHEZ
+    return code if code in _SERVIS else CHEZ
 
 
 def _rang(o: dict, ici: str = CHEZ) -> int:
@@ -431,7 +422,7 @@ def _titre(lu: dict) -> str:
     if lu.get("famille"):
         quoi += " " + FAMILLES[lu["famille"]][1]
     if v := lu.get("ville"):
-        quoi += f" à {VILLES[v][1]}"
+        quoi += f" {so.a_la_ville(VILLES[v][1])}"
     elif p := lu.get("pays"):
         quoi += " à l'international" if p == AILLEURS else " " + so.dans_pays(PAYS[p])
     return quoi if lu else "Offres d'emploi, stages, bourses et formations"
@@ -478,7 +469,7 @@ def _reserve(o: dict) -> str:
 def _a_montrer(o: dict, jour: date) -> dict:
     fin = date.fromisoformat(o["fin"]) if o["fin"] else None
     lieu = f"{VILLES[o['villes'][0]][1]}, {o['lieu']}" if len(o["villes"]) == 1 else o["lieu"]
-    return {**{k: o[k] for k in _MONTRE}, "lieu": lieu, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o),
+    return {**{k: o[k] for k in _MONTRE}, "lieu": lieu, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o), "guichet": o["guichet"],
             **({"url": o["url"]} if o["direct"] else {})}
 
 
@@ -596,7 +587,11 @@ _TROP = 12              # un matin ordinaire en fait trois ou quatre. Soixante-d
 
 def pour_la_chaine(offres: list, jour: date) -> list:
     """Toutes ces offres, en messages prêts à coller dans WhatsApp (`*gras*`). Chacun se suffit : il a son titre et son lien vers le site.
-    Au-delà de `_TROP` messages, le dernier dit combien d'offres restent à lire sur le site."""
+    Au-delà de `_TROP` messages, le dernier dit combien d'offres restent à lire sur le site.
+
+    Les postes de France tiennent en une ligne : l'État en publie des dizaines par jour, et la chaîne est lue d'abord au Bénin."""
+    en_france = sum(o["pays"] == "fr" and o["type"] in _POSTES for o in offres)
+    offres = [o for o in offres if o["pays"] != "fr" or o["type"] not in _POSTES]
     if not offres:
         return []
     groupes = {}
@@ -607,10 +602,11 @@ def pour_la_chaine(offres: list, jour: date) -> list:
         for o in groupes.get(g, []):
             fin = f"avant le {_date_ecrite(date.fromisoformat(o['fin']))}" if o["fin"] else ""
             details = [d for d in (_court(o["organisme"], 50), o["lieu"] if o["pays"] != "bj" else "", _reserve(o) if g != _ORDRE[0] else "", fin,
-                                   f"sur {o['source']}" if o["direct"] else "") if d]
+                                   f"sur {o['source']}" if o["direct"] else "", o.get("guichet") and f"⚠️ {o['guichet']}") if d]
             blocs.append((f"*{g} ({len(groupes[g])})*", f"▪️ {_court(o['titre'], 90)}" + (f"\n{' · '.join(details)}" if details else "") + f"\n{SITE}/o/{o['id']}"))
     s = "s" if len(offres) > 1 else ""
-    pied = f"\n\nToutes les offres ouvertes : {SITE}/offres\nPour postuler, NexMove t'aide sur WhatsApp : {SITE}/wa/src_chaine_wa"
+    france = f"\n\n🇫🇷 Et {en_france} autre{'s' if en_france > 1 else ''} offre{'s' if en_france > 1 else ''} en France (stages, alternances, emplois) : {SITE}/offres/{_CHEMIN_DU_PAYS['fr']}" if en_france else ""
+    pied = f"{france}\n\nToutes les offres ouvertes : {SITE}/offres\nPour postuler, NexMove t'aide sur WhatsApp : {SITE}/wa/src_chaine_wa"
     parties, corps, groupe = [], "", ""
     for i, (titre, ligne) in enumerate(blocs):
         ajout = ("" if titre == groupe else f"\n\n{titre}") + f"\n\n{ligne}"

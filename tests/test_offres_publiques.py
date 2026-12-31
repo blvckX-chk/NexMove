@@ -563,7 +563,7 @@ def test_le_site_mène_aux_offres():
     assert accueil.count('href="/offres"') >= 2 and "/offres/sitemap.xml" in (RACINE / "web" / "robots.txt").read_text()
 
 
-@pytest.mark.parametrize("code, attendu", [("tg", "tg"), (" SN ", "sn"), ("fr", "bj"), ("", "bj"), (None, "bj"), ("zz", "bj"), ("' OR 1", "bj")])
+@pytest.mark.parametrize("code, attendu", [("tg", "tg"), (" SN ", "sn"), ("fr", "fr"), ("be", "bj"), ("", "bj"), (None, "bj"), ("zz", "bj"), ("' OR 1", "bj")])
 def test_le_pays_du_visiteur_compte_sil_est_en_afrique(code, attendu):
     assert op.chez(code) == attendu
 
@@ -653,7 +653,7 @@ def test_une_annonce_nest_jugee_quune_fois_par_jour_sauf_si_elle_change(monkeypa
 
 def test_aucune_ville_ne_porte_le_nom_dune_autre_page():
     assert not set(op.VILLES) & {*op.PAYS, *op.FAMILLES, *op.RUBRIQUES, op.AILLEURS}
-    assert len(op.VILLES) == sum(len(v.split(";")) for v in op._VILLES.values()), "une ville écrite dans deux pays"
+    assert len(op.VILLES) == sum(len(v.split(";")) for v in op.so.VILLES_ECRITES.values()), "une ville écrite dans deux pays"
 
 
 @pytest.mark.parametrize("pays,titre,villes", [

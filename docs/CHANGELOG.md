@@ -2,6 +2,76 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.3 — La France : alternance, stage, emploi
+
+Demandé par le Propriétaire le 31/12/2026 : « Quelqu'un en France qui cherche une alternance, un travail, un stage, NexMove lui présente quoi ? », puis « Oui, commence
+les offres de France. »
+
+**La réponse était : presque rien.** Trois stages, treize emplois, aucune alternance, et le mot « alternance » inconnu du bot. Après une collecte avec les nouvelles sources :
+
+| En France | v5.2 | v5.3 |
+|---|---|---|
+| Alternances | 0 | 26 |
+| Stages | 3 | 352 |
+| Emplois | 13 | 465 |
+
+**D'où viennent ces offres** (`api/france.py`). Des flux que l'État met à disposition, sous licence ouverte.
+- PASS : stages et apprentissages dans les services de l'État. Une annonce parue il y a trop longtemps ne passe pas, une alternance déjà commencée non plus.
+- Choisir le service public : vingt-quatre domaines, trois ou quatre par jour, seulement les postes ouverts aux contractuels. Un poste réservé aux fonctionnaires n'est pas proposé.
+- La bonne alternance : les alternances des entreprises, France Travail comprise. L'API est gratuite, sa clé se demande. On l'appelle au moment où une personne cherche, et chaque
+  matin pour qui attend une alternance. **Écrit d'après la documentation officielle, pas encore essayé avec une vraie clé.** Sans clé, le bot donne le lien du site.
+
+**Ce que la personne lit.**
+- « Alternance », « contrat pro », « apprentissage en cuisine en France » mènent à des alternances. Au Bénin, « un apprentissage en couture » reste un atelier. Un « chargé de
+  développement de l'alternance » a un emploi, pas une alternance.
+- À défaut d'alternance dans son métier, un stage, marqué « proche mais pas alternance ».
+- La règle du séjour, avec la fiche officielle, avant de postuler. Un numéro français ne dit pas une nationalité : on la donne aussi à l'étudiant béninois de Lyon.
+- La ville compte : ses annonces d'abord, et « aucune ne dit être à Lyon » quand c'est le cas. Vrai aussi pour Parakou, Lomé ou Dakar.
+
+**Corrigé au passage, pour tous les pays.**
+- « Je suis étudiant à Cotonou, je veux une alternance en France » cherchait aussi au Bénin. Où l'on vit n'est plus pris pour où l'on va (`sources_officielles.chez_soi`).
+- « Je suis à Lyon », écrit d'un numéro béninois, cherche à Lyon. Le passeport, lui, ne change pas : les conditions de nationalité se lisent toujours comme avant.
+- « Serveur » ne ramène plus un administrateur de serveurs. « Réseaux électriques » n'est plus de l'informatique.
+- « Volontariat dans la santé » s'affiche avec ses accents.
+- Un stage ou une alternance pendant un master n'est plus « corrigé » en projet d'études dans le profil.
+
+**Déploiement.** `deploy.sh` lit dans le Dockerfile ce qu'il doit copier. La liste des métiers (`rome.txt`) n'y était pas : la construction aurait échoué sur le serveur, et
+l'ancienne version serait restée en place.
+
+**La place du Bénin ne bouge pas.** Sur le site, vu du Bénin, aucune offre de France dans les trente premières ; vu de France, elles sont devant. Sur la chaîne WhatsApp, la France
+tient en une ligne, avec le lien de sa page. Un matin où il n'y aurait que la France, la chaîne ne reçoit rien. Le banc des cinquante demandes de la v5.2 rend
+les mêmes chiffres sur la même base (4 % hors de propos, deux oublis), et 3 % avec les offres de France en plus : elles ne débordent pas sur les autres demandes.
+
+**Limites.** Ce sont surtout des postes publics : un serveur ou un vendeur de Lyon reçoit pour l'instant le portail de France Travail, pas des annonces. L'API de France Travail est
+réservée aux organismes, l'accès se demande.
+
+### « On a cette offre ? » : les vieux appels, le site fermé, le bon rayon
+
+Le même jour, le Propriétaire montre un stage rémunéré de la FAO pour l'Afrique, à rendre le soir même. Nous ne l'avions pas. L'annonce, parue le 21 septembre, était sortie des
+flux avant qu'on les lise, et le site où l'on postule était déjà fermé. Il demande de corriger les trois causes.
+
+**Les vieux appels encore ouverts** (`collecte.lire_archives`, `main.rattraper_les_vieux_appels`).
+- Un flux ne rend que ses dix derniers articles. Six sites de bourses et de stages donnent aussi leurs articles entiers, cent par demande, avec leur rubrique.
+- Chaque matin, on y lit les trois derniers jours. Une fois par mois, on remonte cinq mois, une page toutes les vingt secondes, après la collecte. Une remontée coupée repart le lendemain.
+- Mesuré le 31/12/2026 contre les offres en ligne : environ 350 annonces encore ouvertes manquaient. Une même annonce sous deux titres y compte deux fois.
+- `robots.txt` lu pour chacun. scholars4dev.com n'y est pas : ses conditions interdisent la reproduction.
+
+**Le site officiel fermé** (`api/guichets.py`).
+- Chaque matin, on lit le site de candidature de la FAO, de l'OMS, de l'OMPI et de l'AIEA : le même logiciel, qui annonce ses fermetures avec le jour et l'heure.
+- Pendant la fermeture, l'offre porte « Site de candidature fermé jusqu'au lundi 4 janvier, 8 h 30 » : dans la conversation, les offres du matin, les rappels de date limite, sur le site et
+  sur la chaîne, sur tous les canaux. L'avis s'efface à l'heure dite. Une offre dont la date limite tombe avant la réouverture n'est plus proposée.
+- Un avis sans date, sans heure ou sans fuseau ne ferme rien. Un site qui ne répond pas garde l'avis de la veille.
+
+**Une embauche n'est pas une bourse** (`collecte.type_dit`). Sur les 2 215 annonces rangées en « Bourses » en ligne, 154 étaient des emplois et 95 des stages : « Management Trainee
+Program », « Graduate Programmes ». Relues une par une, aucune vraie bourse ne bouge. Celles déjà en base se rangent à la collecte suivante.
+
+**Une date limite lue de travers, trouvée en chemin** (`dates.py`). « Deadline: 1 Dec 2026 (annual) Course starts September 2027 » donnait le 30 septembre 2027 : une bourse close passait
+pour ouverte neuf mois de plus. On garde la date qui suit le mot, ou la dernière de celles qu'il énumère. Sur 4 066 articles réels : 2 641 datés au lieu de 2 211, et 99 dates corrigées.
+Parmi les offres déjà en ligne, 264 recevront une date limite qu'elles n'affichaient pas.
+
+**Limites.** Les autres agences de l'ONU ont d'autres logiciels, qui ne disent pas leurs fermetures de cette façon : elles ne sont pas surveillées. opportunitiescircle.com ne donne pas ses dates
+limites par cette voie : ses annonces de plus de trente jours ne sont pas reprises.
+
 ## v5.2 — Ne pas montrer autre chose, ne pas dire « rien » à tort
 
 Demandé par le Propriétaire le 31/12/2026 : « Améliorer le filtre de manière senior et experte pour éviter de présenter autre chose à quelqu'un ou lui dire aucun

@@ -58,6 +58,16 @@ def synchronise(tmp_path):
     return prod
 
 
+def test_tout_ce_que_le_dockerfile_copie_arrive_sur_le_serveur(synchronise):
+    """`rome.txt`, ajouté au Dockerfile en v5.3 et oublié par deploy.sh, aurait fait échouer la construction sur le serveur."""
+    copies = [li.split()[1] for li in (API / "Dockerfile").read_text(encoding="utf-8").splitlines() if li.startswith("COPY ") and not li.startswith("COPY --")]
+    assert {"polices", "rome.txt"} <= set(copies)
+    for quoi in copies:
+        dossier = (API / quoi).is_dir()
+        attendus = {p.name for p in API.glob(f"{quoi}/*" if dossier else quoi)}
+        assert attendus and attendus <= {p.name for p in (synchronise / quoi if dossier else synchronise).iterdir()}, quoi
+
+
 def test_deploy_copie_tous_les_modules_python(synchronise):
     """Tout module de api/ doit arriver dans le dossier de production."""
     attendus = {p.name for p in API.glob("*.py")}

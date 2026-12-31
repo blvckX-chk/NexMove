@@ -33,9 +33,11 @@ _NIE = re.compile(r"\b(?:je\s+)?(?:ne\s+|n')?(?:veux|cherche|souhaite|compte|vou
 
 _VEUT = (r"(?:cherche\w*|recherche|veux|voudrais|veut|souhait\w*|aimerai\w*|besoin|trouver?|need|want|looking\s+for|postuler|vise|"
          r"envie|espere|interesse\w*|disponible)")
+_UNE_ALTERNANCE = r"alternan(?:ce|te?)s?|contrats?\s+(?:d'apprentissage|pro|de\s+professionnalisation)"
 _MOTS_OBJECTIF = (
     ("bourse", r"bourses?|scholarships?|fellowships?"),
-    ("stage", r"stages?|stagiaire|internships?|alternance|apprentissage"),
+    ("alternance", _UNE_ALTERNANCE),
+    ("stage", r"stages?|stagiaire|internships?|apprentissage"),
     ("financement", r"(?:financement|financer|subvention|investisseur|pret)s?"),
     ("formation", r"formations?|former|apprendre|cours|certifications?|mooc"),
     ("étudier", r"etudes|etudier|universite|inscription|master|licence|doctorat|bts|ecole"),
@@ -45,10 +47,11 @@ _MOTS_OBJECTIF = (
 # Dits sans verbe, ces mots suffisent : personne ne les emploie pour parler d'autre chose.
 _SEUL = {"emploi": r"chomage|chomeu\w+|sans emploi|du travail|un emploi|offres? d'emploi|un boulot|un job|taff?|"
                   r"postes? d(?:e\b|')",
-         "stage": r"un stage|des stages|une alternance", "bourse": r"bourses?|fellowships?",
+         "stage": r"un stage|des stages", "alternance": rf"(?:une?|en|des) (?:{_UNE_ALTERNANCE})", "bourse": r"bourses?|fellowships?",
          "formation": r"une formation|me former",
          "financement": r"(?:argent|fonds|capital|credit)\s+pour\s+(?:lancer|ouvrir|demarrer|creer|agrandir|monter|"
                         r"(?:mon|ma|notre|un|une)\s+(?:commerce|projet|entreprise|business|boutique|atelier|activite))"}
+DES_POSTES = ("emploi", "stage", "alternance")          # ce qu'on obtient d'un employeur : un métier, un lieu, un CV
 _RE_OBJECTIF = [(cle, re.compile(rf"\b{_VEUT}\b[^.?!]{{0,45}}\b(?:{mots})\b"), re.compile(rf"\b(?:{mots})\b"),
                  re.compile(rf"\b(?:{_SEUL[cle]})\b") if cle in _SEUL else None)
                 for cle, mots in _MOTS_OBJECTIF]
@@ -190,10 +193,6 @@ def _domaine(texte: str, p: str) -> str:
     return (brut[i:i + len(libre)] if len(brut) == len(p) and i >= 0 else libre).lower()
 
 
-_JE_SUIS_A = re.compile(r"\bje\s+(?:suis|vis|habite|reside|travaille|bosse|etudie)\b")
-_LIEU = re.compile(r"\b(?:a|au|aux|en)\s+([\w'-]+(?:\s+[\w'-]+)?)")
-_MOUVEMENT = re.compile(r"\b(?:partir|aller|veux|voudrais|cherche|etudier|travailler|rejoindre|visa|vers|"
-                        r"immigrer|aimerais|postuler|bourse)\b")
 # Réponses courtes à « qu'est-ce qui t'aiderait ? », avec les mots que nos questions proposent.
 _REPONSE_OBJECTIF = (
     ("orientation", re.compile(r"\b(?:y\s+voir\s+clair|la\s+suite|changer|orienter|orientation)\b")),
@@ -237,7 +236,7 @@ def est_un_salut(texte: str) -> bool:
 
 def _objectif(p: str, reponse: bool) -> str:
     if (m := _EN_TETE.match(p)) and not reponse:
-        return {"job": "emploi", "poste": "emploi", "alternance": "stage"}.get(m.group(1), m.group(1))
+        return {"job": "emploi", "poste": "emploi"}.get(m.group(1), m.group(1))
     p = _A_DEJA.sub(" ", _NIE.sub(" ", p))
     for cle, voulu, nu, seul in _RE_OBJECTIF:
         if voulu.search(p) or (seul and seul.search(p) and not _RECIT.search(p)) or (reponse and nu.search(p)):
@@ -296,7 +295,7 @@ def lire(texte: str, attend: str = "", lexique=frozenset()) -> dict:
         domaine = ""
     if domaine:
         out["domaine"] = domaine
-        if not situation and re.search(r"\b(?:je\s+suis|moi\s+c'?est|je\s+fais)\b", p):
+        if not situation and re.search(r"\b(?:je\s+suis(?!\s+a\b)|moi\s+c'?est|je\s+fais)\b", p):
             situation = "metier" if _ATELIER.search(p) else "pro"
     if situation in ("", "en_poste") and _ATELIER.search(p) and not re.search(r"\b(?:apprendre|devenir)\b", p):
         situation = "metier"
@@ -308,16 +307,13 @@ def lire(texte: str, attend: str = "", lexique=frozenset()) -> dict:
         out["sans_pays"] = ecartes           # « non, oublie le Maroc »
         nommes = [x for x in nommes if x not in ecartes]
     vit = [x for x in nommes if x not in vises]
-    if vises and (ou := _JE_SUIS_A.search(p)):
-        # « Infirmière à Parakou » dit où l'on est, pas où l'on va. On ne lit que les mots placés
-        # AVANT le lieu : « plombier à Porto-Novo, je veux gagner plus » ne veut partir nulle part.
-        for m in _LIEU.finditer(p, ou.end()):
-            la = [x for x in so.pays_dans(m.group(1), phrase=False) if x in vises]
-            if la and not _MOUVEMENT.search(p[ou.end():m.start()]):
-                vit, vises = vit + la, [x for x in vises if x not in la]
+    if la := [x for x in so.chez_soi(texte) if x in vises]:          # « infirmière à Parakou » dit où l'on est, pas où l'on va
+        vit, vises = vit + la, [x for x in vises if x not in la]
     # « logement à Lyon », « université à Dakar » : on cherche quelque chose là-bas, on n'y vit pas.
-    if vit and not (_CHOSE_A.search(p) and not _JE_SUIS_A.search(p)):
+    if vit and not (_CHOSE_A.search(p) and not so.JE_SUIS_A.search(p)):
         out["vit"] = vit[0]
+    if villes := so.villes_dans(texte, vises or [out.get("vit")]):
+        out["villes"] = villes[:2]           # « plutôt à Lyon » cherchait dans toute la France
     if vises:
         out["pays"] = vises[:4]
     elif not vit and (attend == "pays" or court) and (m := _ZONE.search(p)) and "banque africaine" not in p:
@@ -372,6 +368,8 @@ def fusionner(faits: dict, nouveaux: dict) -> dict:
                 out.pop("pays", None); out.pop("zone", None)
         elif k in ("pays", "zone"):          # le dernier lieu dit remplace l'autre
             out.pop("zone" if k == "pays" else "pays", None)
+            if not nouveaux.get("villes"):
+                out.pop("villes", None)
             out[k] = v
         elif k == "sans_pays":
             out["pays"] = [x for x in out.get("pays", []) if x not in v]
@@ -411,6 +409,7 @@ _Q_OBJECTIF = {
 _Q_DOMAINE = {
     "emploi": "Dans quel métier ou quel domaine\u00a0?",
     "stage": "Un stage dans quel domaine\u00a0?",
+    "alternance": "Une alternance dans quel métier\u00a0?",
     "bourse": "Une bourse pour étudier quoi, et à quel niveau (licence, master, doctorat)\u00a0?",
     "étudier": "Tu veux étudier quoi, et tu pars de quel niveau\u00a0?",
     "formation": "Tu veux apprendre quoi, exactement\u00a0?",
@@ -419,6 +418,7 @@ _Q_DOMAINE = {
 _Q_PAYS = {
     "emploi": "Tu es dans quel pays\u00a0? Et tu cherches là où tu es, ailleurs, ou à distance\u00a0?",
     "stage": "Tu es dans quel pays, et tu cherches un stage là-bas ou ailleurs\u00a0?",
+    "alternance": "Tu cherches dans quel pays, et dans quelle ville si tu en as une en tête\u00a0?",
     "étudier": _Q_OU,
     "financement": "Ton projet est dans quel pays\u00a0?",
 }
@@ -484,8 +484,12 @@ def _nommes(codes) -> list:
 def _ou(f: dict, ici: str = "") -> str:
     """Où chercher : le pays visé, sinon l'étranger si elle veut partir, sinon là où elle vit.
     `ici` : le pays de son numéro, jamais appliqué à un proche dont on ne sait rien."""
-    return _noms(f.get("pays")) or f.get("zone", "") or ("à l'étranger" if f.get("partir") else "") \
-        or _noms([f["vit"]] if f.get("vit") else []) or ("" if f.get("tiers") or ici in _nommes(f.get("sans_pays")) else ici)
+    def lieu(codes):
+        return " ".join(x for x in (*(so.nom_ville(v) for v in f.get("villes") or []), _noms(codes)) if x)
+    if f.get("pays"):
+        return lieu(f["pays"])
+    return f.get("zone", "") or ("à l'étranger" if f.get("partir") else "") or (lieu([f["vit"]]) if f.get("vit") else "") \
+        or ("" if f.get("tiers") or ici in _nommes(f.get("sans_pays")) else ici)
 
 
 # « N'importe quoi », dit par quelqu'un qui a quitté l'école en 3e : chercher sans métier rendait
@@ -502,7 +506,7 @@ def commande(faits: dict, ici: str = "") -> str:
     large = "domaine" in f.get("sans_avis", [])
     if objectif == "emploi" and large and not domaine and f.get("situation") in ("arret", "college"):
         domaine = SANS_DIPLOME
-    if objectif in ("emploi", "stage"):
+    if objectif in DES_POSTES:
         bouts = [objectif, domaine, "à distance" if f.get("distance") else pays]
         return "/mobilite " + " ".join(b for b in bouts if b) if domaine or f.get("pays") or f.get("distance") or large else ""
     if objectif == "bourse":
@@ -558,7 +562,7 @@ def reprise(avant: dict, texte: str, tiers: bool = False) -> dict:
     avant = avant or {}
     qui = _POUR_QUI.search(p) if tiers else None
     dit = texte[:qui.start()] + " " + texte[qui.end():] if qui else texte
-    neuf = {k: v for k, v in lire(dit).items() if k in ("objectif", "domaine", "pays", "zone", "vit", "sans_pays", "distance", "vise")}
+    neuf = {k: v for k, v in lire(dit).items() if k in ("objectif", "domaine", "pays", "villes", "zone", "vit", "sans_pays", "distance", "vise")}
     if "vit" in neuf:                        # « et Cotonou ? » : sans verbe, un lieu nommé est un lieu demandé
         neuf.setdefault("pays", [neuf.pop("vit")])
     neuf.pop("vit", None)
@@ -772,7 +776,7 @@ def a_retenir(faits: dict) -> bool:
     """De quoi envoyer des alertes utiles : un but que la veille sait servir, et un domaine.
     Jamais pour quelqu'un d'autre, ni pour un collégien ou un lycéen (voir confidentialité § 9)."""
     f = faits or {}
-    return bool(f.get("objectif") in ("emploi", "stage", "bourse", "étudier") and f.get("domaine")
+    return bool(f.get("objectif") in (*DES_POSTES, "bourse", "étudier") and f.get("domaine")
                 and not f.get("tiers") and f.get("situation") not in ("college", "lycee"))
 
 
@@ -781,7 +785,7 @@ def en_bref(faits: dict, ici: str = "") -> str:
     f = faits or {}
     libelles = {"étudier": "études"}
     bouts = [libelles.get(f.get("objectif"), f.get("objectif") or ""), f.get("domaine", ""),
-             "à distance" if f.get("distance") else _ou(f, ici if f.get("objectif") in ("emploi", "stage") else "")]
+             "à distance" if f.get("distance") else _ou(f, ici if f.get("objectif") in DES_POSTES else "")]
     return " · ".join(b for b in bouts if b)
 
 
@@ -841,7 +845,7 @@ def ce_que_je_fais(faits: dict) -> str:
     f = faits or {}
     if f.get("tiers"):
         return ""
-    if f.get("objectif") in ("emploi", "stage"):
+    if f.get("objectif") in DES_POSTES:
         return "Je cherche les offres, je prépare ton CV et ta lettre, et je t'entraîne à l'entretien."
     if f.get("situation") == "reconversion":
         return "On part de ce que tu sais déjà faire\u00a0: une bonne partie peut servir dans le nouveau métier."
@@ -900,7 +904,7 @@ def suite(faits: dict, cv: bool = False) -> str:
     f = faits or {}
     objectif, vise = f.get("objectif"), (f.get("pays") or [""])[0]
     gestes = ["/veille (de nouvelles offres)"]
-    if objectif in ("emploi", "stage", "télétravail"):
+    if objectif in (*DES_POSTES, "télétravail"):
         gestes.append("/postuler <poste> (CV et lettre)" if cv else "/creercv (ton CV en cinq questions)")
         gestes.append("/simulation (s'entraîner à l'entretien)")
     elif objectif in ("étudier", "bourse"):
