@@ -217,8 +217,7 @@ def test_rien_de_sur_lancien_conseil_repond(bot):
 
 def test_une_question_sur_le_cv_reste_une_question(bot):
     asyncio.run(main._answer_doc_followup(bot.s, "il y a combien d'années d'expérience dedans ?"))
-    # Le faux modèle ne donne pas de nombre à « combien » : la relecture (v5.5) lui rend sa réponse. Ce second appel n'est pas une lecture du CV.
-    assert "cv_jury" not in bot.s and len([p for p in bot.partis if main.relecture.REECRIRE not in p]) == 1
+    assert "cv_jury" not in bot.s and len(bot.partis) == 1
 
 
 def test_le_cv_dun_proche_ne_touche_pas_au_sien(bot):

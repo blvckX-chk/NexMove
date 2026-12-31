@@ -368,96 +368,10 @@ def _valide_nom_programme(brut: str, phrase: str, nu: bool = False) -> str:
 def _free_text_to_command(low: str, t: str) -> str:
     """La commande que cette phrase demande, lue au propre d'abord, telle quelle sinon. "" quand rien n'est sûr.
     Le message part avec la commande comme la personne l'a écrit : seul le sens a été remis au propre."""
-    cmd = commande_probable(low, t)
-    return "" if cmd and attend_une_reponse(t, cmd) else cmd
-
-
-def commande_probable(low: str, t: str) -> str:
-    """La commande dont la phrase porte les mots, sans se demander si elle est demandée. Sert seul quand l'IA ne répond pas."""
     propre = langage.au_propre(t)
     if (bas := langage.au_propre(low)) != low and (cmd := _reconnaitre(bas.lower(), propre)):
         return cmd.removesuffix(propre) + t if propre and cmd.endswith(" " + propre) else cmd
     return _reconnaitre(low, t)
-
-
-# ── Une question, ou une commande ? (v5.4) ──────────────────────────────────────────────────────
-# Mesuré le 31/12/2026 sur trente questions humaines : dix-neuf ouvraient un outil parce qu'un MOT y figurait. « Une bourse ça se
-# rembourse ? » lançait une recherche, « je peux postuler même si je n'ai pas toute l'expérience ? » fabriquait un dossier. Ces
-# commandes-là se déclenchent sur un sujet, pas sur une demande : elles seules passent par ce tri. « Supprime mon compte » ou « mon
-# PDF est trop lourd » disent ce qu'il faut faire, et n'y passent pas.
-_SUR_UN_SUJET = frozenset(("/formations", "/logement", "/budget", "/ecoles", "/mobilite", "/canada", "/visa", "/campusfrance",
-                           "/postuler", "/dossier", "/programme", "/recours", "/monmaster"))
-_CHOSES = (r"(?:bourses?|ecoles?|formations?|stages?|logements?|chambres?|universites?|facs?|masters?|licences?|offres?|emplois?|programmes?|jobs?|"
-           r"boulots?|postes?|cours|concours|financements?|alternances?|budget|doctorats?|metiers?|opportunites?|visas?)")
-# Il demande qu'on fasse. Le passé composé est retiré avant (« on m'a proposé un CDD » ne demande pas qu'on en propose).
-_PASSE = re.compile(r"\b(?:ai|as|a|avons|avez|ont|avoir|avait|avais)\s+(?:(?:pas|deja|enfin|jamais|rien|toujours|encore|bien|plus)\s+){0,2}"
-                    r"(?:trouve|cherche|recherche|propose|envoye|montre|recrute|donne)e?s?\b")
-_DEMANDE = re.compile(
-    r"\b(?:cherche[rsz]?|cherchons|cherchais|recherche[rsz]?|trouve[rsz]?(?!\s+(?:que|ca|cela)\b)|montre[rsz]?|envoie[sz]?|envoyer|envoyez|propose[rsz]?|liste[rsz]?|"
-    r"prepare[rsz]?|cree[rsz]?|genere[rsz]?|redige[rsz]?|recrute(?:nt|s|r)?|embauche(?:nt|s|r)?|find|show|looking|need|want|send)\b"
-    r"|\bdonne[rsz]?(?:[ -](?:moi|nous|lui))?\s+(?!un\s+exemple|des\s+exemples|ton\s+avis|raison|envie)"
-    r"|\bje\s+(?:veux|voudrais|souhaite\w*|vise)\b(?!\s+(?:juste\s+|bien\s+)?(?:savoir|comprendre|dire|ton\s+avis|te\s+parler|demander|pas))"
-    r"|\bj'?\s?(?:aimerais?|voudrais)\b(?!\s+(?:juste\s+|bien\s+)?(?:savoir|comprendre|ton\s+avis|te\s+parler|demander))"
-    r"|\bbesoin\s+(?:d'|de|du)\b|\bdisponible\s+pour\b")
-# Il demande ce qui existe, ou combien il faut : une liste ou un chiffrage répond.
-_CE_QUI_EXISTE = re.compile(
-    r"\b(?:y\s*a(?:[ -]?t[ -]?il)?|existe\w*|reste\w*|(?:vous\s+)?(?:avez|auriez)(?:[ -]vous)?|(?:tu\s+)?(?:as|aurais)(?:[ -]tu)?|t'as)\s+(?:pas\s+)?(?:encore\s+|aussi\s+|deja\s+|la\s+)?"
-    r"(?:des|une?|d'|de|du|quelques?|les|quoi\s+comme)\s*(?!ans?\b|mois\b|semaines?\b)"
-    r"|\bou\s+(?:est[ -]ce\s+que\s+)?(?:je|on|puis[ -]je|peut[ -]on)?\s*(?:peux|peut|pourrais|vais|se)?\s*(?:trouver|chercher|avoir|obtenir|loger|dormir|habiter|apprendre|etudier|me\s+former)\b"
-    r"|\bcomment\s+(?:je\s+(?:peux\s+)?|faire\s+pour\s+|on\s+(?:peut\s+)?)?(?:trouver|avoir|obtenir|decrocher|trouve|obtiens?)\b"
-    rf"|\bquel(?:le)?s?\s+(?:sont\s+|est\s+)?(?:les?\s+|la\s+)?(?:\w+\s+)?{_CHOSES}\b|\bc'?\s?est\s+quoi\s+les\s+(?:\w+\s+)?{_CHOSES}\b"
-    r"|\bcomment\s+(?:je\s+fais|on\s+fait|faire|ca\s+(?:marche|se\s+passe|fonctionne)|fonctionne|marche)\b"
-    r"|\bqui\s+(?:finance|propose|offre|forme|accueille)\w*\b|\bcombien\b.{0,30}\b(?:vivre|par\s+mois|prevoir|budget)\b|\bcout\s+de\s+la\s+vie\b")
-# Il demande un avis, une raison, une permission : aucune liste n'y répond.
-_AVIS = re.compile(
-    r"\btu\s+(?:en\s+|me\s+|m'en\s+)?(?:penses|crois|trouves\s+(?:que|ca)|ferais|choisirais|prendrais|conseilles|conseillerais|m'avais\s+dit|as\s+dit)\b|\b(?:a|selon)\s+ton\s+avis\b|\bqu'en\s+penses\b"
-    r"|\bc'?\s?est\s+(?:(?:pas|encore|vraiment|toujours|bien|deja)\s+){0,2}(?:grave|normal|trop|mieux|sur|vrai|jouable|faisable|foutu|correct|risque|serieux|dangereux|legal|possible|obligatoire|cher|dur|utile)\b.*\?"
-    r"|\best[ -]ce\s+(?:que\s+c'est\s+)?(?:grave|normal|trop|mieux|vrai|possible|utile|risque|obligatoire)\b|\bvau(?:t|drait)\s+(?:le\s+coup|mieux|la\s+peine|un|une)\b"
-    r"|\b(?:il|elle|ils|elles)\s+(?:a|ont)\s+raison\b|\btrop\s+(?:tard|vieux|vieille|jeune|age)\b|\bj'?\s?hesite\b|\bpourquoi\b"
-    r"|\b(?:ca\s+)?sert\s+a\s+(?:quoi|rien)\b|\ba\s+quoi\s+(?:ca\s+)?ser\w+|\bcompten?t?\s+(?:pour|encore|comme)\b|\bmeme\s+si\b"
-    r"|\bje\s+(?:fais\s+quoi|fais\s+comment|prends|choisis|dois|devrais|accepte|refuse|le\s+(?:dis|laisse|garde)|la\s+(?:dis|laisse|garde)|lui\s+dis)\b.*\?|\bmoi\s+non\b|\b(?:un|des|d'autres)\s+exemples?\b"
-    # « L'informatique ça recrute vraiment ? » interroge un secteur. « Qui recrute ? », « ça recrute où ? » demandent des offres.
-    r"|^(?!.*\b(?:qui|quel(?:le)?s?|ou\s+(?:en\s+ce|exactement|ca|est)|ou\s*\?)).*\b(?:recrute|embauche)(?:nt)?\s+(?:vraiment|encore|toujours|bien|beaucoup|autant|facilement|peu|moins|plus)\b.*\?"
-    r"|\bca\s+(?:recrute|embauche)\s*\?")
-_EN_PHRASE = re.compile(
-    r"\b(?:je|j|tu|il|elle|on|nous|vous|ils|elles|ca|cela|est|sont|sera|serait|peut|peuvent|faut|fait|vaut|suffit|sert|dure|coute|paie|paye|compte|couvre|marche|permet|aide|prend|demande|"
-    r"rembourse|donne|existe|commence|finit|accepte|refuse|mettre|dire|annoncer|parler|expliquer)\b|\bqu'|\best-ce\b|\bc'|\bj'|\bfaut-il\b|\bpeut-on\b")
-_INTERROGE = re.compile(r"^(?:\W|et|mais|alors|donc|sinon|bonjour|bonsoir|salut)*(?:est[ -]ce|pourquoi|comment|quand|combien|faut[ -]il|peut[ -]on|puis[ -]je|dois[ -]je|si\s+(?:je|on|j'|jamais)|a\s+quel|qu'est[ -]ce)\b")
-# Il raconte ce qui lui arrive. Un entourage qui refuse, une peur, une perte : on répond à la personne avant de sortir une liste.
-_RECIT = re.compile(
-    r"^(?:\W|et|mais|alors|donc|bon|ah|bonjour|bonsoir|salut|bjr|slt)*(?:(?:mon|ma|mes|notre|nos|le|la|les)\s+\w+(?:\s+(?:de|du|des|d')\s*\w+(?:\s+(?!m'|me\b)\w+)?)?|l'\w+|ils?|elles?|on)\s+(?:qui\s+)?"
-    r"(?:ne\s|n'|me\s|m'|a\s|ont\s|est\s|sont\s|veu(?:t|lent)|di(?:t|sent)|deman\w+|refus\w+|travaill\w+|etai\w+|va\s|vont\s|pren\w+|fini\w*|dure\w*|commence\w*|detest\w+)"
-    r"|\bj'\s?ai\s+(?:tres\s+|trop\s+|un\s+peu\s+)?(?:peur|honte|menti|rate|quitte|arrete|perdu|trouve|oublie|signe|accepte|refuse)\b|\bje\s+(?:n'ose|ne\s+(?:dors|supporte)|crains)\b"
-    r"|\bque\s+je\s+n'ai\s+pas\b|\bdepuis\s+que\b|\bje\s+n'ai\s+pas\s+(?:de\s+quoi|les\s+moyens|l'argent)\b|\bmais\s+(?:le|la|mon|ma|mes|il|elle|on|moi|ils)\b")
-
-
-def attend_une_reponse(t: str, cmd: str) -> bool:
-    """La phrase attend-elle qu'on lui réponde, plutôt que l'outil `cmd` que ses mots appellent ? Le conseiller peut encore ouvrir
-    l'outil s'il le juge utile : se tromper ici coûte un appel, se tromper dans l'autre sens fait lire une liste à qui demandait un avis."""
-    base = (cmd or "").split(" ")[0]
-    if base not in _SUR_UN_SUJET:
-        return False
-    p = re.sub(r"\s+", " ", rt._plie(langage.au_propre(t))).strip()
-    if _AVIS.search(p):
-        return True
-    if base == "/programme":            # une question sur un programme nommé a déjà sa réponse, lue sur le site du programme
-        return False
-    p = _PASSE.sub(" ", p)
-    if base == "/recours":              # « on m'a refusé le visa » est la demande elle-même
-        return "?" in p and bool(_EN_PHRASE.search(p)) and not re.search(r"\bm'?\s?a\b|\bj'\s?ai\b|\bcomment\b|\brecours\b|\bcontest", p)
-    if base == "/budget" and not (re.search(r"\b(?:vivre|cout\s+de\s+la\s+vie|mois|mensuel\w*)\b", p) or not _EN_PHRASE.search(p) or so.pays_dans(t)):
-        return True
-    if _DEMANDE.search(p) or (_CE_QUI_EXISTE.search(p) and base != "/budget"):
-        return False
-    if _RECIT.search(p):
-        return True
-    return base != "/budget" and bool(_EN_PHRASE.search(p)) and ("?" in p or bool(_INTERROGE.search(p)))
-
-
-def difficile(t: str) -> bool:
-    """Une question où un meilleur modèle change la réponse : un choix à peser, un récit, un long message. « C'est quoi un BTS ? » n'en est pas une."""
-    p = re.sub(r"\s+", " ", rt._plie(langage.au_propre(t))).strip()
-    return rt.pese(t) or bool(_AVIS.search(p) or _RECIT.search(p)) or len(p.split()) >= 30
 
 
 # Quelqu'un qui exerce, pas un domaine : « comptable », « infirmière », « maçon », et non « santé » ou « banque ».
@@ -559,7 +473,7 @@ def _reconnaitre(low: str, t: str) -> str:
                          r"[a-zà-ÿ]{3,}", low) \
             or re.search(r"\bcours\s+(?:de|d'|en)\s+[a-zà-ÿ]{3,}", low):
         return "/formations " + t
-    if (any(k in low for k in ("logement", "loger", "appartement", " appart ", "crous", "résidence", "residence"))
+    if (any(k in low for k in ("logement", "loger", "appartement", "crous", "résidence", "residence"))
             # Une résidence d'artiste est un programme, pas une chambre.
             and not re.search(r"\br[ée]sidences?\b[^.?!]{0,25}\b(?:artist|cr[ée]ation|[ée]criture|musi|financement|programme)", low)) \
             or re.search(r"\b(chambre|studio|colocation|coloc|se\s+loger|où\s+(dormir|habiter)|ou\s+(dormir|habiter))\b", low):
@@ -569,7 +483,7 @@ def _reconnaitre(low: str, t: str) -> str:
                          r"co[uû]te\s+la\s+vie|pr[ée]voir)\b", low):
         return "/budget " + t
     # « elle peut continuer l'école en même temps ? » pose une question, elle ne veut pas une liste.
-    if any(k in low for k in ("école", "ecole", "universit", "quelle formation", "quel master", "quels master", "les masters", "les licences", "programme d'étude")) \
+    if any(k in low for k in ("école", "ecole", "universit", "quelle formation", "quel master", "programme d'étude")) \
             and not re.search(r"\b(?:continu|reprend|repris|quitt|arr[eê]t|abandonn|retourn|fini|pendant|apr[èe]s)\w*\b"
                               r"[^.?!]{0,20}\b[ée]cole\b", low):
         return "/ecoles " + t

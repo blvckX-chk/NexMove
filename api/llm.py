@@ -421,14 +421,14 @@ async def call_groq(system_prompt: str, user_prompt: str, temperature: float = 0
                     tier: str = "smart", fidele: bool = False) -> Any:
     """Routeur LLM multi-fournisseurs. tier="fast" = petit modèle (conversation) ;
     tier="smart" (défaut) = haut de gamme (analyse, sélection) ;
-    tier="quality" = rédaction (CV, lettre) ; tier="difficile" = une question à peser (`intentions.difficile`). Où passe un modèle payant, et pour quel compte : `depense.droit`.
+    tier="quality" = rédaction (CV, lettre). Où passe un modèle payant, et pour quel compte : `depense.droit`.
     `fidele` : rendre le texte tel quel (une traduction ne se censure pas)."""
     # La date du jour en tête de CHAQUE prompt système — voir bloc_date().
     system_prompt = bloc_date() + system_prompt
     approx = (len(system_prompt) + len(user_prompt)) // 4 + max_tokens
     last = None
     tried = False
-    place, niveau = _droit({"quality": "redaction", "fast": "tri", "difficile": "difficile"}.get(tier, "conseil"))
+    place, niveau = _droit({"quality": "redaction", "fast": "tri"}.get(tier, "conseil"))
     gratuits = [p for p in _LLM_PROVIDERS if p["name"] not in _PREMIUM_PROVIDER_NAMES]
     payants = sorted((p for p in _LLM_PROVIDERS if p["name"] in _PREMIUM_PROVIDER_NAMES), key=lambda p: p["name"] != "tchavi")
     if tier != "fast":      # le gratuit préféré d'abord : meilleur suivi du contexte et des consignes. Tri stable.

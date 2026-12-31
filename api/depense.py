@@ -36,9 +36,6 @@ _DROITS = {
     "redaction": ((TETE, COURANT), (TETE, FORT), (TETE, FORT), (SECOURS, COURANT)),       # CV, lettre, relecture du CV
     "image": ((SECOURS, COURANT), (TETE, COURANT), (TETE, COURANT), (SECOURS, COURANT)),     # capture, photo d'une annonce
     "conseil": ((SECOURS, COURANT), (TETE, COURANT), (TETE, COURANT), (SECOURS, COURANT)),  # conversation, choix des offres
-    # Un choix à peser, un récit, ou une réponse que la relecture a refusée (v5.6). Prêt pour les comptes gratuits : rien ne part tant que `OUVERT_A` ne
-    # les nomme pas, et la page de confidentialité avec lui.
-    "difficile": ((TETE, COURANT), (TETE, COURANT), (TETE, COURANT), (SECOURS, COURANT)),
     "profil": ((JAMAIS, COURANT), (TETE, COURANT), (TETE, COURANT), (JAMAIS, COURANT)),    # lire un CV à plusieurs modèles
     "tri": ((SECOURS, COURANT),) * 4,                                                        # comprendre une phrase, classer
 }

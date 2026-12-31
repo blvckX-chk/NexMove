@@ -166,27 +166,3 @@
 {"msg": "il manque quels documents pour le dossier", "attendu": "", "lot": 3, "source": "écrit"}
 {"_": "lot 4 = TERRAIN. Messages réellement reçus, repris du rapport du bot. Surappris par construction (le détecteur a été corrigé dessus) : ils valent comme non-régression, pas comme mesure. Aucune donnée personnelle : les messages portant un nom, un numéro ou une adresse ne sont jamais recopiés ici, le dépôt est public."}
 {"msg": "T'as pas mis mon nom au complet", "attendu": "négatif", "lot": 4, "source": "terrain", "note": "20/12/2026 · reçu après l'envoi d'un CV rédigé par le bot · rapporté « Ce qui n'a pas marché : aucun »"}
-{"_": "Lot 5 (31/12/2026, v5.4) : des phrases de VIE prises pour une panne du bot, et des pannes qui leur ressemblent. Inventées. Le détecteur a été corrigé dessus."}
-{"msg": "mon âge va me bloquer ?", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "mon diplôme est bloqué à l'université", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "mon contrat est arrêté", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "mon compte en banque est vide", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "j'ai eu un échec au bac", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "j'arrive pas à dormir à cause de ça", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "la formation est arrêtée faute d'argent", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "mon passeport est périmé", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "je comprends pas le point 4", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "j'ai pas compris le mot caution", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "ma sœur n'existe pas aux yeux de la famille", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "ils m'ont dit que mon diplôme est faux", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "mes papiers sont bizarres", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "je suis en échec scolaire", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "j'ai honte de mon niveau en français, ça va me bloquer ?", "attendu": "", "lot": 5, "source": "écrit"}
-{"msg": "mon cv ne s'ouvre pas", "attendu": "négatif", "lot": 5, "source": "écrit"}
-{"msg": "ma photo ne charge pas", "attendu": "négatif", "lot": 5, "source": "écrit"}
-{"msg": "mon fichier est vide", "attendu": "négatif", "lot": 5, "source": "écrit"}
-{"msg": "j'arrive pas à ouvrir le pdf", "attendu": "négatif", "lot": 5, "source": "écrit"}
-{"msg": "j'arrive pas à envoyer mon cv", "attendu": "négatif", "lot": 5, "source": "écrit"}
-{"msg": "je comprends pas ta réponse", "attendu": "négatif", "lot": 5, "source": "écrit"}
-{"msg": "mes résultats sont vides", "attendu": "négatif", "lot": 5, "source": "écrit"}
-{"msg": "mon frère clique sur ton lien et ça bug", "attendu": "négatif", "lot": 5, "source": "écrit"}

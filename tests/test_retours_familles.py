@@ -38,7 +38,7 @@ JEU = RACINE / "tests" / "jeu_retours.jsonl"
 
 # Planchers par lot, mesurés le 10/12/2026. Ils ne montent, jamais l'inverse : baisser un
 # plancher pour faire passer la CI, c'est se mentir (CLAUDE.md §2).
-PLANCHERS = {1: 1.0, 2: 0.86, 3: 0.58, 4: 1.0, 5: 1.0}
+PLANCHERS = {1: 1.0, 2: 0.86, 3: 0.58, 4: 1.0}
 
 # Lot 4 = TERRAIN : des messages réellement reçus, repris du rapport du bot. Comme le lot 1,
 # il est surappris par construction — le détecteur a été corrigé dessus — donc il ne mesure
