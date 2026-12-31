@@ -277,6 +277,7 @@ def test_la_chaine_ne_se_noie_pas_dans_les_postes_de_france():
     offres = op.choisir([_site(i) for i in range(40)] + [_site(99, typ="emploi", pays="bj")], JOUR)
     (message,) = op.pour_la_chaine(offres, JOUR)
     assert "1 nouvelle offre" in message and "🇫🇷 Et 40 autres offres en France" in message and message.count("/o/") == 1
+    assert op.pour_la_chaine([o for o in offres if o["pays"] == "fr"], JOUR) == [], "une chaîne pour l'Afrique ne sonne pas pour la seule France"
     assert "🇫🇷" not in op.pour_la_chaine([o for o in offres if o["pays"] == "bj"], JOUR)[0]
 
 
