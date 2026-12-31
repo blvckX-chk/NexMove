@@ -82,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.6"
+VERSION = "5.7"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -450,6 +450,7 @@ import accueil                # accueil adaptatif : lire, demander, agir (module
 import arrivees               # d'où vient la personne, dit avec ses mots (module pur)
 import accords                # actualités : demander, comprendre la réponse (module pur)
 import commandes
+import confidences            # ce qu'elle a confié, avec ses mots, au-delà du fil (module pur)
 import conditions             # vérifier une opportunité nommée : lire sa page, la confronter à la personne (module pur)
 import copy
 import affiches               # une affiche transférée devient une annonce (module pur)
@@ -4111,18 +4112,19 @@ async def _cvbuild_finish(session: dict) -> tuple[str, dict]:
                   "experience": [], "resume_profil": raw[:200],
                   "competences": {"techniques": [c.strip() for c in data.get("competences", "").split(",") if c.strip()]}}
     profil["formation"] = _sort_formations(profil.get("formation"))
-    session["profil"] = profil
-    session["cv_parsed"] = True
+    deja_la = _changer_de_cv(session, profil)
     _quota_bump(session, "cv")
-    session["etape"] = "CV_RECU"
+    session["etape"] = "ACTIF" if deja_la else "CV_RECU"
     nom = (profil.get("identite") or {}).get("nom") or data.get("nom") or "Candidat"
     session["cv_cree"] = True
     parti = await _envoyer_cv_cree(session)
     recap = (f"✅ *Profil créé* pour *{_md_clean(nom)}*" + (" · CV *ATS* généré ci-dessus.\n" if parti else
                                                           ".\n😕 Ton CV n'est pas parti\u00a0: tape /cv pour le recevoir.\n") +
-             "🎨 Tu veux aussi une *version graphique* (pour un envoi direct au recruteur) ? Tape `/cv graphique` ou `/cv deux`.\n\n"
-             "On continue avec tes préférences ? Réponds *Oui* 👇 (ou envoie un vrai CV pour l'affiner).")
-    session["_kb_options"] = [("✅ Oui, continuer", "onb:oui"), ("🎨 CV graphique", "act:cv_graphique"), ("🔄 Recommencer", "onb:reset")]
+             "🎨 Tu veux aussi une *version graphique* (pour un envoi direct au recruteur) ? Tape `/cv graphique` ou `/cv deux`.\n\n" +
+             ("Ce que tu cherches n'a pas changé : je m'en sers toujours." if deja_la else
+              "On continue avec tes préférences ? Réponds *Oui* 👇 (ou envoie un vrai CV pour l'affiner)."))
+    session["_kb_options"] = [("🎨 CV graphique", "act:cv_graphique")] if deja_la else [
+        ("✅ Oui, continuer", "onb:oui"), ("🎨 CV graphique", "act:cv_graphique"), ("🔄 Recommencer", "onb:reset")]
     session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
     _push(session, "assistant", recap)
     return recap, session
@@ -4629,6 +4631,9 @@ def _conversation_context(session: dict) -> str:
     for k, lab in _PP_LABELS.items():
         if pp.get(k):
             lignes.append(f"- {lab} : {pp[k]}")
+    if dits := confidences.pour_le_conseiller(pp.get("dits"), session.get("historique"), _aujourdhui(), str(ident.get("nom") or "")):
+        lignes.append("- Ce qu'elle a confié plus tôt, avec ses mots (sers-t'en quand ça change ta réponse, sans le réciter ; la plus récente l'emporte) :")
+        lignes += ["  - " + x for x in dits]
     # COMMENT la personne veut qu'on lui réponde / livre (préférences de forme EXPLICITES) : à RESPECTER.
     _COMMENT = {"style_cv": "Style de CV préféré", "langue_doc": "Langue des documents voulue",
                 "ton": "Ton de réponse voulu", "contrainte_dure": "Contrainte NON négociable"}
@@ -4977,9 +4982,10 @@ def _capture_life_constraints(session: dict, t: str) -> bool:
     profil = session.setdefault("profil", {})
     contr = profil.setdefault("contraintes", {})
     changed = False
+    mineur = accords.mineur(session)
     for key, rx in _LIFE_RE:
         m = rx.search(low)
-        if m and contr.get(key) != m.group(0)[:50]:
+        if m and not confidences.sensible(m.group(0), mineur) and contr.get(key) != m.group(0)[:50]:
             contr[key] = m.group(0)[:50]
             changed = True
     if changed:
@@ -4987,6 +4993,19 @@ def _capture_life_constraints(session: dict, t: str) -> bool:
         session["profil"] = profil
         logger.info(f"[contraintes] captées pour {session.get('user_id')}")
     return changed
+
+def _aujourdhui():
+    return datetime.now(timezone.utc).date()
+
+
+def _noter_confidences(session: dict, t: str, montree: str = "") -> None:
+    """Ce que ce message dit d'elle et qui servira encore dans un mois (`confidences`). `montree` : la phrase que le modèle a désignée."""
+    mineur, jour, deja = accords.mineur(session), _aujourdhui(), _dits(session)
+    neuves = confidences.proposee(montree, t, jour, mineur) if montree else confidences.lues(t, jour, mineur)
+    if neuves or deja:                       # rien à écrire, rien n'est écrit : un profil vide dit « première visite »
+        pp = session.setdefault("profil", {}).setdefault("profil_plus", {})
+        pp["dits"] = confidences.garder(deja, neuves, jour, mineur)
+
 
 def _capture_user_prefs(session: dict, t: str) -> bool:
     """Capte les préférences EXPLICITES de forme (comment la personne veut qu'on lui réponde / livre).
@@ -5006,7 +5025,7 @@ def _capture_user_prefs(session: dict, t: str) -> bool:
         pp["langue_doc"] = "français"; changed = True
     if _PREF_CONCIS.search(low) and pp.get("ton") != "concis":
         pp["ton"] = "concis"; changed = True
-    if _PREF_CONTR.search(low):
+    if _PREF_CONTR.search(low) and not confidences.sensible(t[:80], accords.mineur(session)):
         _c = t.strip()[:80]
         if pp.get("contrainte_dure") != _c:
             pp["contrainte_dure"] = _c; changed = True
@@ -5042,10 +5061,10 @@ async def _enrich_profile(session: dict, t: str) -> None:
     profil = session.setdefault("profil", {})
     pp = profil.setdefault("profil_plus", {})
     _VIDES = ("", "néant", "neant", "aucun", "aucune", "non précisé", "non precise", "n/a", "-", "rien")
-    changed = False
-    for k in ("motivation", "aspiration", "contraintes", "interets", "savoir_etre"):
+    changed, mineur = False, accords.mineur(session)
+    for k in ("interets", "aspiration") if mineur else ("motivation", "aspiration", "contraintes", "interets", "savoir_etre"):
         v = str(r.get(k, "") or "").strip()
-        if v and v.lower() not in _VIDES and v != pp.get(k):
+        if v and v.lower() not in _VIDES and v != pp.get(k) and not confidences.sensible(v, mineur):
             pp[k] = v[:300]
             changed = True
     if changed:
@@ -5299,7 +5318,7 @@ def _orient_merge(session: dict, upd) -> None:
         cur = [str(x) for x in (memo.get(k) or [])]
         for v in vals:
             v = re.sub(r"\s+", " ", str(v)).strip(" .")[:60]
-            if v and v.lower() not in _ONBOARD_VIDES and v.lower() not in (c.lower() for c in cur):
+            if v and not confidences.sensible(v, k != "pistes" and accords.mineur(session)) and v.lower() not in _ONBOARD_VIDES and v.lower() not in (c.lower() for c in cur):
                 cur.append(v)
         if cur:
             memo[k] = cur[-8:]
@@ -5316,8 +5335,8 @@ async def _orientation_reply(session: dict, question: str) -> str:
     known = _orient_memo_text(session)
     user = (f"CE QUE TU SAIS DÉJÀ DE LA PERSONNE (ne le redemande pas) :\n{known or '(rien pour l’instant)'}\n\n"
             f"DIALOGUE RÉCENT :\n{_fil(session, masque := Masque())}\n\nSON MESSAGE : {question}")
-    system = (CONSEILLER_PERSONA + ORIENT_METHOD + " " + relecture.REFLECHIR +
-              ' Réponds en JSON STRICT : {' + relecture.FORME_LU + ',"reponse":"<ton message>","memo":{"niveau":"","serie":"","interets":[],'
+    system = (CONSEILLER_PERSONA + ORIENT_METHOD + " " + relecture.REFLECHIR + confidences.A_RETENIR +
+              ' Réponds en JSON STRICT : {' + relecture.FORME_LU + "," + confidences.FORME_RETENIR + ',"reponse":"<ton message>","memo":{"niveau":"","serie":"","interets":[],'
               '"forces":[],"contraintes":[],"valeurs":[],"pistes":[]}}. Dans "memo", ne mets QUE ce que la personne '
               'a dit elle-même dans SON MESSAGE (mots courts) ; dans "pistes", les métiers/filières que TU viens de proposer.')
     rep = ""
@@ -5326,6 +5345,8 @@ async def _orientation_reply(session: dict, question: str) -> str:
         if isinstance(r, dict):
             rep = str(r.get("reponse") or "").strip()
             _orient_merge(session, r.get("memo"))
+            if r.get("retenir"):
+                _noter_confidences(session, question, str(r["retenir"]))
     except Exception as e:
         logger.warning(f"[orientation] {e}")
     if not rep or _looks_truncated(rep):
@@ -7522,6 +7543,9 @@ def _consigne_conseiller(session: dict, t: str, low: str) -> _Demande:
     _pese = rt.pese(t)
     _probable = commande_probable(low, t)
     _question = "?" in t or bool(_probable and attend_une_reponse(t, _probable))
+    _passe = confidences.des_nouvelles(_dits(session), _aujourdhui()) if accueil.est_un_salut(t) else None
+    _nouvelles = (f"\n\nELLE REVIENT TE SALUER. Elle t'avait dit : {garde.bloc('CONFIDENCE', _passe['dit'])} et ce jour est passé. Demande-lui en une phrase comment ça s'est passé, "
+                  "sans supposer le résultat.") if _passe else ""
     _d_abord = _REPONDRE_D_ABORD if _pese else _UNE_QUESTION if _question else ""
     system = f"""Tu es NexMove. {CONSEILLER_PERSONA}{_liste_exc}{_d_abord}
 
@@ -7531,7 +7555,7 @@ CE QUE TU SAIS DÉJÀ (contexte mémorisé · ne le redemande JAMAIS) :
 DIALOGUE RÉCENT (souviens-toi de ce que tu viens de dire) :
 {garde.bloc("DIALOGUE", dialogue)}
 
-{relecture.REFLECHIR}
+{relecture.REFLECHIR}{confidences.A_RETENIR}{_nouvelles}
 
 L'utilisateur écrit librement. Deux cas :
 1) Il veut une ACTION → renvoie la commande + son argument (champ "action" + "argument").
@@ -7541,8 +7565,21 @@ COMMANDES: orientation <question> (CHOISIR un métier/une filière/des études, 
 REGLES du "message": français, TUTOIE (jamais « vous » ni « Bonjour »). INTERDIT de redemander une info déjà dans CE QUE TU SAIS DÉJÀ (ni le CV, ni l'objectif, ni le pays s'ils y figurent). Raisonne comme un conseiller d'orientation : appuie tes conseils sur ses POINTS FORTS, ses AXES à renforcer, son SAVOIR-ÊTRE et ses CONTRAINTES quand ils sont connus (réponse logique et personnalisée). Avance : propose UNE SEULE action concrète suivante — la PROCHAINE ÉTAPE LA PLUS UTILE indiquée dans CE QUE TU SAIS (pas un menu, pas une liste de 4 options ; au bon niveau pour là où il en est). Max 90 mots. Ne PRÉTENDS JAMAIS avoir lu un lien/URL : invite à le coller pour l'analyser. ANTI-INVENTION ABSOLUE : ne cite JAMAIS de bourse, programme, université, entreprise, concours ou URL précis de ta mémoire (les opportunités viennent UNIQUEMENT de la recherche web via mobilite/veille). Pas de noms inventés.
 MULTI-ÉTAPES : si la demande contient DEUX besoins enchaînés (ex. « cherche X ET dis-moi mes chances », « trouve une bourse PUIS prépare mon dossier »), renseigne aussi "then" avec la 2e action (sinon laisse "then" vide). Max 2 actions.
 RETOUR SUR LE PRODUIT : si le message dit que QUELQUE CHOSE NE VA PAS chez NexMove (panne, lenteur, réponse à côté, information fausse, question reposée, attente sans réponse) mets "retour":"négatif" ; s'il dit que ça lui a servi ou qu'il est content, "retour":"positif" ; sinon "retour":"". Une difficulté de SA VIE (visa refusé, marché de l'emploi, école fermée, famille) n'est PAS un retour sur le produit : "". Ce champ ne change pas ta réponse : réponds normalement.
-JSON: {{{relecture.FORME_LU},"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"action":"","argument":""}},"message":"<réponse si pas d'action>","retour":"<négatif|positif ou vide>"}}"""
+JSON: {{{relecture.FORME_LU},{confidences.FORME_RETENIR},"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"action":"","argument":""}},"message":"<réponse si pas d'action>","retour":"<négatif|positif ou vide>"}}"""
     return _Demande(system, f"{contexte}\n\n{dialogue}", masque, _question, bool(_pese))
+
+
+def _dits(session: dict) -> list:
+    return ((session.get("profil") or {}).get("profil_plus") or {}).get("dits") or []
+
+
+def _demander_des_nouvelles(session: dict, t: str) -> str:
+    """« Bonjour », trois jours après l'entretien qu'elle redoutait. Une fois : la question est notée comme posée, que le modèle l'ait écrite ou nous."""
+    passe = confidences.des_nouvelles(_dits(session), _aujourdhui()) if accueil.est_un_salut(t) else None
+    if not passe:
+        return ""
+    passe["demande"] = True
+    return f"Bonjour 👋 Tu m'avais dit : « {passe['dit']} ». Ça s'est passé comment ?"
 
 
 CONSEIL_JETONS = 950           # ce qu'il pose d'abord, puis sa réponse : le JSON ne se coupe pas
@@ -7561,6 +7598,9 @@ async def _ap_conseiller(session: dict, t: str, low: str, now: str, valeur):
     except Exception as e:
         logger.error(f"Erreur LLM: {e}")
         r = {}
+    if r.get("retenir"):
+        _noter_confidences(session, t, str(r["retenir"]))
+    nouvelles = _demander_des_nouvelles(session, t)
     action = str(r.get("action", "") or "").strip().lower().lstrip("/")
     if action in _VALID_INTENTS:
         arg = " ".join(str(r.get("argument", "") or "").split())[:300]
@@ -7594,7 +7634,7 @@ async def _ap_conseiller(session: dict, t: str, low: str, now: str, valeur):
     if _raw_msg and not _est_politesse(t):
         _raw_msg = await _relire_avant_denvoyer(session, t, _raw_msg, demande.lu, masque) or _SECOURS_QUESTION
     _raw_msg = masque.rendre(_raw_msg)
-    message = _trim_to_sentence(_raw_msg) \
+    message = _trim_to_sentence(_raw_msg) or nouvelles \
         or (_SECOURS_QUI_PESE if demande.pese else _SECOURS_QUESTION if demande.question else
             "Je suis là pour t'aider · dis-moi ce que tu cherches (offres, école, logement, entretien, dossier…).")
     # Garde-fou déterministe : si le CV est DÉJÀ analysé, on ne laisse jamais le conseiller le redemander.
@@ -11459,6 +11499,11 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     session["_retenu"] = {"avant": (session.get("_retenu") or {}).get("ici"), "ici": memoire.empreinte(session)}
     jeton, ton = _DANS_UN_MESSAGE.set(text or " "), forme.VOUS.set(_suivre_la_forme(session, text))
     try:
+        if text and not session.get("bug_mode") and not rt.Etat.depuis_session(session, text, False).guide_exclusif:
+            _noter_confidences(session, apostrophes_droites(text))
+    except Exception as e:
+        logger.warning(f"[confidences] {type(e).__name__}")
+    try:
         return await _repondre(session, text)
     finally:
         _DANS_UN_MESSAGE.reset(jeton)
@@ -12642,19 +12687,28 @@ async def _pas_un_cv(session: dict, profil: dict, octets: bytes, nom: str, quoi:
     return False
 
 
-async def _adopter_le_cv(session: dict, profil: dict, octets: bytes, nom: str, texte: str, legende: str) -> bool:
-    """Le CV est celui de la personne : il devient son profil, et elle vérifie ce qu'on a lu."""
-    lecture_cv.ranger(profil, nom, texte)
-    message = lecture_cv.recapitulatif(profil)
-    # Un nouveau CV ne refait pas l'accueil et ne touche pas à ce que la personne cherche : l'analyse d'un
-    # document ne fait que supposer, elle, elle l'a dit.
+def _changer_de_cv(session: dict, profil: dict) -> bool:
+    """Le profil lu dans un CV remplace l'ancien, sauf ce qu'elle a dit elle-même : ce qu'elle cherche, ses contraintes, son test d'orientation, ce
+    qu'elle a confié. Un document n'en sait rien. Rend vrai si l'accueil était déjà fait : on ne le refait pas."""
+    ancien = session.get("profil") or {}
     deja_la, dits = bool(session.get("onboarding_complete")), _accueil(session)["dits"]
-    voulu = (session.get("profil") or {}).get("preferences") or {}
+    voulu = ancien.get("preferences") or {}
     if deja_la and voulu:
         profil["preferences"] = {**(profil.get("preferences") or {}), **voulu}
     elif dits and not dits.get("tiers"):
         profil["preferences"] = {**(profil.get("preferences") or {}), **_accueil_prefs(dits)}
+    for k in ("profil_plus", "contraintes"):
+        if ancien.get(k):
+            profil[k] = {**(profil.get(k) or {}), **ancien[k]}
     session["profil"], session["cv_parsed"] = profil, True
+    return deja_la
+
+
+async def _adopter_le_cv(session: dict, profil: dict, octets: bytes, nom: str, texte: str, legende: str) -> bool:
+    """Le CV est celui de la personne : il devient son profil, et elle vérifie ce qu'on a lu."""
+    lecture_cv.ranger(profil, nom, texte)
+    message = lecture_cv.recapitulatif(profil)
+    deja_la = _changer_de_cv(session, profil)
     for k in ("cv_jury", "cv_avant"):        # la relecture parlait de l'ancien CV
         session.pop(k, None)
     session.pop("cv_cree", None)             # son CV à elle : on ne le remplace pas par un autre si le nom change

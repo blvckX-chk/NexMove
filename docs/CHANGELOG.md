@@ -2,6 +2,32 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.7 — Se souvenir de ce qu'une personne a confié
+
+Suite de « on continue les améliorations » (31/12/2026). Le conseiller relit les derniers messages. Ce qui avait été dit avant était perdu : « j'ai deux enfants et je ne peux pas quitter
+Cotonou », puis seize échanges plus loin il proposait un poste à Parakou.
+
+**Mesuré.** Sur 104 confidences inventées, 5 étaient encore sous les yeux du conseiller seize échanges plus tard. Il en voit maintenant 102. Ces phrases ont servi à écrire le code : sur les
+trois derniers lots, lus une seule fois avant toute correction, 38 phrases sur 64 étaient reconnues, soit 59 %. C'est ce dernier chiffre qui vaut pour une phrase nouvelle, sans l'aide
+de l'IA. Aucune des 34 phrases à écarter de ces trois lots n'est passée.
+
+**Retenir** (`api/confidences.py`). On garde sa phrase, avec ses mots et la date, jamais une déduction. Douze au plus, la plus récente remplace celle qu'elle contredit (« je n'ai pas
+d'ordinateur », puis « j'ai acheté un ordinateur »). Le modèle peut désigner une phrase que nos motifs n'ont pas vue, dans le même appel, sans coût de plus : le code vérifie qu'elle l'a
+bien écrite, et garde la sienne.
+
+**Ne jamais garder.** Santé, grossesse, religion, politique, ethnie, vie intime, justice, deuil, papiers. Ni ce qu'elle dit d'elle un jour de découragement (« je suis un échec »). L'interdit
+est dans le code, il vaut aussi pour le modèle et pour les captures plus anciennes, qui n'en avaient pas. Un élève ne laisse rien sur sa famille, comme la page de confidentialité le promet.
+
+**Montrer et oublier.** « Que sais-tu de moi ? » les liste une par une. « Oublie mes enfants » demande confirmation et n'efface que celle-là, y compris dans le fil.
+
+**Prendre des nouvelles.** Elle avait un entretien mercredi, elle revient dire bonjour samedi : « Tu m'avais dit : « j'ai un entretien mercredi à la banque ». Ça s'est passé comment ? » Une
+seule fois, et seulement quand elle revient d'elle-même. Rien n'est envoyé.
+
+**Trouvé en chemin.** Envoyer ou créer un nouveau CV effaçait le test d'orientation et les contraintes. Créer un CV faisait aussi oublier ce qu'on cherchait. Les deux chemins passent maintenant par
+la même fonction.
+
+**Pas encore vrai.** La page de confidentialité ne parle pas de ces phrases gardées. La version ne sort pas tant que le Propriétaire n'a pas tranché le texte. Aucun vrai modèle n'a été essayé.
+
 ## v5.6 — Mesurer avec de vrais modèles, et préparer le meilleur pour les questions difficiles
 
 La suite du même plan. Rien ici ne change ce que reçoit un compte gratuit.

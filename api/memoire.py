@@ -14,6 +14,7 @@ import re
 import zlib
 from dataclasses import dataclass
 
+import confidences
 import langage
 import orientation as ori
 import sources_officielles as so
@@ -60,6 +61,7 @@ LIGNES = (
     Ligne("plus:langue_doc", "Langue de tes documents", (*_X, "langue_doc")),
     Ligne("plus:ton", "Façon de te répondre", (*_X, "ton"), "ton"),
     Ligne("plus:no_menu", "Menus", (*_X, "no_menu"), "menu"),
+    Ligne("dit:", "Une chose que tu m'as confiée", (*_X, "dits"), "ce\\s+que\\s+je\\s+t'ai\\s+(?:dit|raconte|confie)|confidences?"),
     Ligne("cv:nom", "Nom", (*_I, "nom"), "prenoms?|noms?|identite"),
     Ligne("cv:telephone", "Téléphone", (*_I, "telephone"), "numeros?|numero\\s+de\\s+telephone|tel|contact|portable"),
     Ligne("cv:email", "E-mail", (*_I, "email"), "mails?|emails?|gmail|adresse\\s+(?:e-?)?mail|adresse\\s+electronique"),
@@ -79,7 +81,9 @@ LIGNES = (
     Ligne("ici:urgence", "Urgence", ("urgence",), "delai|echeance"),
 )
 _PAR_CLE = {x.cle: x for x in LIGNES}
-_GROUPES = (("pref", "🎯 *Ce que tu cherches*"), ("plus vie", "💬 *Ce que tu m'as dit*"), ("cv", "📄 *Lu dans ton CV ou donné par toi*"),
+_DITES_AUSSI = {x.cle for x in LIGNES if x.cle.startswith("vie:")} | {"plus:contrainte_dure"}      # des bouts de phrases, relevés par un motif
+_GROUPES = (("pref", "🎯 *Ce que tu cherches*"), ("plus vie", "💬 *Ce que tu m'as dit*"), ("dit", "🗣️ *Ce que tu m'as confié* (tes mots)"),
+            ("cv", "📄 *Lu dans ton CV ou donné par toi*"),
             ("ici", "🕐 *Du moment* (je n'en tiens plus compte après quelques heures)"))
 # Dans le profil, mais pas des faits sur la personne : des réglages de lecture et des traces techniques, vidés avec ce qui les a produits.
 TECHNIQUE = {"reconversion_active", "memoire", "_meta", "est_cv", "raison_rejet", "delai_min_jours"}
@@ -124,8 +128,16 @@ def _en_clair(cle: str, v) -> str:
 
 def retenu(session: dict) -> list:
     """[(ligne, valeur)] : tout ce qui est gardé, dans l'ordre où on le montre. Le numéro affiché est la place dans cette liste."""
-    lus = [(x, _en_clair(x.cle, _lire(session, x.chemin))) for x in LIGNES]
+    lus = [(x, _en_clair(x.cle, _lire(session, x.chemin))) for x in LIGNES if x.cle != "dit:"]
+    dits = _lire(session, (*_X, "dits")) or []
+    lus = [(x, v) for x, v in lus if not (x.cle in _DITES_AUSSI and confidences.redit(v, dits))]
+    x = _PAR_CLE["dit:"]                      # une ligne par confidence : on en oublie une sans toucher aux autres
+    lus += [(Ligne(_cle_dite(n), x.nom, x.chemin, x.mots), confidences.en_clair(n)) for n in dits]
     return [(x, v) for g, _ in _GROUPES for x, v in lus if v and x.cle.split(":")[0] in g.split()]
+
+
+def _cle_dite(note: dict) -> str:
+    return f"dit:{_marque(note['dit'])}"
 
 
 def _court(v: str, n: int = 160) -> str:
@@ -139,12 +151,12 @@ def fiche(session: dict, en_plus: tuple = ()) -> str:
         return ""
     blocs = []
     for g, titre in _GROUPES:
-        lignes = [f"{i}. {x.nom}\u00a0: {_court(v)}" for i, (x, v) in enumerate(tout, 1) if x.cle.split(":")[0] in g.split()]
+        lignes = [f"{i}. " + ("" if x.cle.startswith("dit:") else f"{x.nom}\u00a0: ") + _court(v) for i, (x, v) in enumerate(tout, 1) if x.cle.split(":")[0] in g.split()]
         if lignes:
             blocs.append(titre + "\n" + "\n".join(lignes))
     if en_plus:
         blocs.append("🗂️ *Et aussi*\n" + "\n".join(f"• {x}" for x in en_plus))
-    exemple = next((i for i, (x, _) in enumerate(tout, 1) if x.cle.split(":")[0] in ("plus", "vie", "cv")), 1)
+    exemple = next((i for i, (x, _) in enumerate(tout, 1) if x.cle.split(":")[0] in ("plus", "vie", "dit", "cv")), 1)
     return ("👤 *Voici tout ce que je retiens de toi*\n\n" + "\n\n".join(blocs) +
             "\n\n✏️ *Corriger*\u00a0: `pays: Canada`, `niveau: master`, `nom: …`"
             f"\n🧹 *Oublier un point*\u00a0: « oublie le {exemple} » ou « oublie mon CV »"
@@ -264,8 +276,9 @@ def viser(session: dict, quoi: str, numeros: bool = False) -> list:
     if re.fullmatch(r"(?:c\.?v\.?|curriculum(?:\s+vitae)?)", nom):
         return [(x, v) for x, v in tout if x.cle.startswith("cv:")]
     nommees = [(x, v) for x, v in tout if re.fullmatch(rf"{re.escape(so.plie(x.nom))}s?|{x.mots or '(?!)'}", nom)]
-    if nommees:
-        return nommees
+    if nommees:                               # « oublie mon visa » : la ligne « Papiers », et ce qu'elle en a raconté
+        dits = _mots(nom)
+        return nommees + [(x, v) for x, v in tout if x.cle.startswith("dit:") and dits and dits <= _mots(v) and not any(x.cle == y.cle for y, _ in nommees)]
     dits = _mots(quoi)
     if not dits:
         return []
@@ -294,7 +307,7 @@ def question(lignes: list, quoi: str = "") -> tuple:
         return ("🧹 *J'oublie tout ce que j'ai lu dans ton CV\u00a0?*\n" + ", ".join(x.nom for x, _ in lignes) +
                 ".\n\nTu pourras me le renvoyer quand tu veux. Réponds *oui* ou *non*.", "CV")
     dites = [f"{x.nom}\u00a0: {_partie(x, v, quoi) or _court(v)}" for x, v in lignes]
-    noms = ", ".join(x.nom for x, _ in lignes)
+    noms = ", ".join(dict.fromkeys(x.nom for x, _ in lignes))
     if len(lignes) == 1:
         return f"🧹 *J'oublie ça\u00a0?*\n• {dites[0]}\n\nRéponds *oui* ou *non*.", noms
     return ("🧹 *J'oublie tout ça\u00a0?*\n" + "\n".join(f"{i}. {d}" for i, d in enumerate(dites, 1)) +
@@ -312,7 +325,7 @@ def accord(texte: str, cles: list) -> list:
 
 def oublies(session: dict, cles: list, quoi: str) -> str:
     """Ce qui va partir, pour le confirmer ensuite. Les noms seuls : redire un fait oublié le remettrait dans le fil."""
-    return ", ".join(x.nom.lower() + (f" · {p}" if (p := _partie(x, v, quoi)) else "") for x, v in retenu(session) if x.cle in cles)
+    return ", ".join(dict.fromkeys(x.nom.lower() + (f" · {p}" if (p := _partie(x, v, quoi)) else "") for x, v in retenu(session) if x.cle in cles))
 
 
 # ── Oublier ─────────────────────────────────────────────────────────────────────────────────
@@ -338,6 +351,16 @@ def oublier(session: dict, cles: list, quoi: str = "") -> None:
     """Efface ces lignes de la session, et ce qui en était tiré. `quoi` : l'élément d'une liste, quand un seul est visé."""
     valeurs = []
     for cle in cles:
+        if cle.startswith("dit:"):
+            plus = _lire(session, _X) or {}
+            partent = [n for n in plus.get("dits") or [] if _cle_dite(n) == cle]
+            plus["dits"] = [n for n in plus.get("dits") or [] if _cle_dite(n) != cle]
+            valeurs += [n["dit"] for n in partent]
+            for x in map(_PAR_CLE.get, _DITES_AUSSI):               # le bout de phrase relevé à côté part avec elle
+                parent = _lire(session, x.chemin[:-1]) or {}
+                if confidences.redit(str(parent.get(x.chemin[-1]) or ""), partent):
+                    del parent[x.chemin[-1]]
+            continue
         x = _PAR_CLE[cle]
         parent, champ = _lire(session, x.chemin[:-1]) if len(x.chemin) > 1 else session, x.chemin[-1]
         if not isinstance(parent, dict) or champ not in parent:

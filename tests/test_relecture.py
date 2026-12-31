@@ -169,4 +169,5 @@ def test_le_bilan_compte_sans_rien_montrer(ia):
 def test_la_reflexion_vient_avant_la_reponse():
     """Un modèle écrit dans l'ordre. « lu » après « message » ne servirait à rien."""
     source = Path(main.__file__).read_text(encoding="utf-8")
-    assert re.search(r'JSON: \{\{\{relecture\.FORME_LU\},"action"', source) and re.search(r"relecture\.FORME_LU \+ ',\"reponse\"", source)
+    assert re.search(r'JSON: \{\{\{relecture\.FORME_LU\},\{confidences\.FORME_RETENIR\},"action"', source)
+    assert re.search(r"relecture\.FORME_LU \+ \",\" \+ confidences\.FORME_RETENIR \+ ',\"reponse\"", source)
