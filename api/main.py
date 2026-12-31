@@ -469,6 +469,7 @@ import story                  # l'image du jour pour le statut WhatsApp (module 
 import suivi                  # garder une offre, et prévenir avant sa date limite (module pur)
 import offres_publiques       # la page /offres du site et le message du matin pour la chaîne WhatsApp (module pur)
 import fond                   # tâches de fond gardées et attendues à l'arrêt
+import guichets               # le site où l'on postule est-il ouvert ?
 import pannes                 # un service extérieur refuse l'accès : prévenir
 import temoignages            # publier un avis, avec l'accord de son auteur (module pur)
 import relance                # prévenir sur WhatsApp après 24 h de silence (module pur)
@@ -5681,7 +5682,7 @@ async def _ai_offres_locales(session: dict, t: str, low: str, now: str, valeur):
         for n, o in enumerate(p["offres"], 1):
             sous = " · ".join(x for x in ("" if o["direct"] else _md_clean(o["organisme"]), o["lieu"], f"jusqu'au {o['fin_dite']}" if o["fin_dite"] else "") if x)
             lien = _offer_link(_short(o["url"]) if o["direct"] else o["url"], canal, f"Lire sur {o['source']}" if o["direct"] else "Voir l'offre")
-            lignes.append("\n".join(x for x in (f"{n}. *{_md_clean(o['titre'])}*", sous, lien) if x))
+            lignes.append("\n".join(x for x in (f"{n}. *{_md_clean(o['titre'])}*", sous, o["guichet"] and f"⚠️ {o['guichet']}", lien) if x))
         s = "s" if p["total"] > 1 else ""
         msg = "\n\n".join(x for x in (f"{ailleurs}🔎 *{p['titre']}* : {p['total']} offre{s} ouverte{s}.", *lignes, p["note"] and f"_{p['note']}_",
                                       p["total"] > len(lignes) and f"Toutes les voir : {p['adresse']}",
@@ -7604,6 +7605,7 @@ async def _depuis_une_offre(session: dict, t: str, ident: str, revient: bool, no
             annonce = "\n".join(x for x in (
                 f"📌 *{_md_clean(o['titre'])}*", _md_clean(" · ".join(x for x in (o["organisme"], o["lieu"]) if x)),
                 f"⏳ Jusqu'au {vue['fin_dite']}" if vue["fin_dite"] else "", f"🛂 {vue['reserve']}" if vue["reserve"] else "",
+                f"⚠️ {vue['guichet']}" if vue["guichet"] else "",
                 *(f"\n*{titre}*\n" + "\n".join(f"• {_md_clean(x[:160])}" for x in ce[:3]) + "\n" for titre, ce in (("Profil demandé", demande), ("Pour candidater", a_fournir)) if ce),
                 _offer_link(o["url"], session.get("channel", "telegram"), "Lire l'annonce")) if x)
         session["offer_ctx"] = {"titre": o["titre"], "organisation": o["organisme"], "criteres": criteres}     # `/postuler` et `/chances` s'en servent
@@ -13603,7 +13605,7 @@ async def _sans_les_clos(resultats: list, iso: str = "") -> list:
             avis = f"La page pose une condition de nationalité ({noms}) : vérifie que tu y as droit."
         avis = r.get("_a_verifier") or avis         # déjà dit fermé : une date manquante n'y change rien
         gardes.append({**r, "_a_verifier": avis} if avis else r)
-    return gardes
+    return guichets.marquer(gardes)
 
 
 async def _summarize_academic_doc(session: dict, text: str) -> str:
@@ -13964,7 +13966,8 @@ async def _range_au_pool(offres: list) -> int:
     Une transaction par annonce, 1,8 ms chacune : les 1 740 offres d'employeurs auraient tenu
     trois secondes le fil qui répond aux messages, et davantage sur le disque du serveur.
     """
-    return await asyncio.to_thread(lambda: sum(bool(opp_store.add_source(o)) for o in offres))
+    return await asyncio.to_thread(lambda: sum(bool(opp_store.add_source(
+        {**o, "type": collecte.type_dit(o.get("type") or "bourse", str(o.get("titre") or ""), str(o.get("url") or ""))})) for o in offres))
 
 
 async def ingest_feeds() -> int:
@@ -13973,6 +13976,33 @@ async def ingest_feeds() -> int:
         lues[meta["url"]] = len(offres)
         total += await _range_au_pool(collecte.a_ranger(offres, meta))
     surveillance.noter_sources("catalogue", lues, catalogue.SOURCE_FEEDS)
+    return total
+
+
+async def rattraper_les_vieux_appels(depuis_jours: int = 150, pause: float = 20) -> int:
+    """Une fois par mois et par site, remonte cinq mois d'articles et garde les appels encore ouverts. Rend le nombre d'annonces neuves.
+
+    Le stage de la FAO, sorti en septembre et ouvert jusqu'en décembre, n'est jamais arrivé chez nous : un flux ne rend que ses dix derniers
+    articles. Une demande toutes les `pause` secondes par site : le plus gros en demande une vingtaine, et rien ne presse. Une remontée
+    coupée en route n'est pas faite : elle repart le lendemain."""
+    depuis = datetime.now(timezone.utc).date() - timedelta(days=depuis_jours)
+
+    async def _un(meta: dict) -> int:
+        cle, neuves, finie = f"archives:{_domain(meta['url'])}", 0, False
+        if not cache.prendre(cle, 30 * 86400):
+            return 0
+        try:
+            async for offres in collecte.lire_archives(meta["url"], depuis, pause):
+                neuves += await _range_au_pool(collecte.a_ranger(offres, meta))
+            finie = True
+        except Exception as e:
+            logger.warning(f"[archives] {_domain(meta['url'])} : {type(e).__name__} {e}")
+        finally:
+            if not finie:                      # un redéploiement en pleine remontée passe aussi par ici
+                cache.set(cle, 1, 0)
+        return neuves
+    total = sum(await asyncio.gather(*[_un(m) for m in catalogue.SOURCE_CATALOG if m.get("kind") == "archives" and catalogue._source_active(m)]))
+    logger.info(f"[archives] {total} vieux appel(s) encore ouvert(s) ajouté(s)")
     return total
 
 
@@ -14243,7 +14273,7 @@ def _feed_candidates(kws: list, type_mot: str, prefer_scope, types: tuple | None
     """
     types = types or _TYPES_PAR_BESOIN.get(type_mot)
     try:
-        srcs = opp_store.search_sources([k for k in kws if k], prefer_scope=prefer_scope, types=types, **profil)
+        srcs = guichets.marquer(opp_store.search_sources([k for k in kws if k], prefer_scope=prefer_scope, types=types, **profil))
     except Exception as e:
         logger.warning(f"[feeds] search_sources: {e}")
         return []
@@ -14852,7 +14882,7 @@ def _trier_les_offres_publiques(jour: date) -> list:
         o["fin"] = _fin_de_lannonce(o, datetime.fromisoformat(o["decided_at"]))
         if o["fin"] >= jour.isoformat():
             deposees.append(o)
-    return offres_publiques.des_recruteurs(deposees) + offres_publiques.choisir(opp_store.offres_ouvertes(offres_publiques.montrable), jour)
+    return offres_publiques.des_recruteurs(deposees) + offres_publiques.choisir(guichets.marquer(opp_store.offres_ouvertes(offres_publiques.montrable)), jour)
 
 
 async def _offres_publiques(neuves: bool = False) -> list:
@@ -15132,17 +15162,22 @@ async def collect(_auth: bool = Depends(verify_api_key)):
     try:
         purge = await asyncio.to_thread(opp_store.purge_perimees)
         purge["cartes"] = await asyncio.to_thread(opp_store.relire_cartes, collecte.lire_la_carte)
-        purge["types"] = await asyncio.to_thread(opp_store.relire_les_types, collecte.nature)
+        purge["types"] = await asyncio.to_thread(opp_store.relire_les_types, collecte.type_dit)
         if any(purge.values()):
             logger.info(f"[collect] nettoyage : {purge}")
     except Exception as e:
         logger.error(f"[collect] nettoyage : {e}")
         purge = {}
+    try:
+        logger.info(f"[collect] sites de candidature fermés : {await guichets.verifier(lambda url: collecte._page(url, 25.0))}")
+    except Exception as e:                     # la collecte vaut sans cet avis
+        logger.error(f"[collect] guichets : {type(e).__name__} {e}")
     ingested = await ingest_feeds() + await ingest_structured()
     try:
         logger.info(f"[collect] fiches de programmes faites : {await lire_les_programmes()}")
     except Exception as e:                     # la collecte vaut sans les fiches
         logger.error(f"[collect] fiches : {type(e).__name__} {e}")
+    fond.lancer(rattraper_les_vieux_appels(), "archives")
     try:
         if n := await asyncio.to_thread(purger_tampon):
             logger.info(f"[collect] fichiers déposés et abandonnés, effacés : {n} dossier(s)")
@@ -15389,6 +15424,8 @@ def _digest(s: dict, jour) -> tuple[str, list, list]:
         ids.append(oid)
         if deadline and _deadline_is_past(deadline, jour):
             continue
+        if not (etat := guichets.marquer([{"titre": titre, "organisme": orga, "type": typ, "url": url, "deadline_iso": fin}])):
+            continue
         # Choisie pour d'autres critères : la personne a changé de métier ou de pays depuis. Celles d'avant la v4.91.1
         # n'ont pas d'empreinte : on ne garde que celles qui parlent bien de son métier.
         if choisie_pour != pour if choisie_pour else metier and not pertinence.parle_de(titre, raison, metier):
@@ -15400,6 +15437,8 @@ def _digest(s: dict, jour) -> tuple[str, list, list]:
             ligne += "\n   " + _lk
         if deadline:
             ligne += "\n   📅 " + _md_clean(deadline)
+        if etat[0].get("_guichet"):
+            ligne += f"\n   ⚠️ {etat[0]['_guichet']}"
         lignes.append(ligne)
         offres.append({"titre": titre, "organisation": orga, "type": typ, "url": url})
         if len(lignes) >= 5:
@@ -15434,7 +15473,8 @@ def _rappels_dus(jour, user_id=None) -> list:
         palier = suivi.palier(diso, jour)
         if palier is None or str(palier) in (sent or "").split(","):
             continue
-        dus.append((cid, uid, palier, suivi.rappel(_md_clean(cible), diso, jour, _short(url) if url else "")))
+        guichet, au = guichets.ferme_jusqua({"titre": cible, "type": "emploi", "url": url})
+        dus.append((cid, uid, palier, suivi.rappel(_md_clean(cible), diso, jour, _short(url) if url else "", guichets.dire(guichet, au) if guichet else "")))
     return dus
 
 # B2 · cadence des relances par palier (heures d'inactivité avant une relance). Admin : jamais.

@@ -1129,7 +1129,7 @@ def test_une_rubrique_sans_flux_est_lue_en_html_avec_son_motif():
     Le seuil est le garde-fou : ce test interdit qu'on l'abaisse sans le voir."""
     vues = 0
     for s in catalogue.SOURCE_CATALOG:
-        if "opportunitiescircle.com" not in s["url"]:
+        if "opportunitiescircle.com" not in s["url"] or s.get("kind") == "archives":
             continue
         if s["url"].endswith("/feed/"):
             assert s.get("kind") in (None, "rss"), "le flux général de ce site est du vrai RSS"
@@ -1139,7 +1139,9 @@ def test_une_rubrique_sans_flux_est_lue_en_html_avec_son_motif():
         assert "{20,}" in s.get("motif", ""), (
             f"{s['url']} : le motif doit exiger un slug long, sinon les rubriques entrent "
             "comme des offres")
-    assert vues == 5, f"5 rubriques attendues en HTML sur cet hôte, {vues} trouvées"
+    assert vues == 4, f"4 rubriques attendues en HTML sur cet hôte, {vues} trouvées"
+    # La cinquième, les stages, arrive par l'interface du site depuis la v5.3 : cent articles datés au lieu d'une liste de titres.
+    assert any(s.get("kind") == "archives" and "opportunitiescircle.com" in s["url"] for s in catalogue.SOURCE_CATALOG)
 
 
 def test_aucun_hote_ne_depasse_six_requetes_par_cycle():

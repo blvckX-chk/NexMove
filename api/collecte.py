@@ -267,6 +267,18 @@ async def _page(url: str, delai: float) -> httpx.Response:
         return await _essai()
 
 
+def _faits_de_larticle(titre: str, resume: str, corps: str, ecrit_le: date | None = None) -> dict:
+    """Ce qu'un article entier dit de l'offre : sa date limite, ses conditions, les nationalités admises. Un champ absent n'a pas été lu."""
+    faits = {}
+    if not _echeance_de_loffre(titre, resume) and (fin := _echeance_du_corps(titre, corps, ecrit_le)):
+        faits["deadline_iso"] = fin
+    if corps:
+        faits["conditions"] = fiches.faire(titre, corps, datetime.now(timezone.utc).date())
+    if exiges := so.pays_exiges(corps, corps=True)[0]:
+        faits["eligibles"] = ",".join(sorted(exiges))
+    return faits
+
+
 async def fetch_rss(url: str) -> list:
     try:
         r = await _page(url, 15.0)
@@ -295,19 +307,12 @@ async def fetch_rss(url: str) -> list:
                 desc = entier[:300]
                 pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
-                    offre = {"titre": titre, "url": link, "resume": desc, "date": pub}
                     # L'article entier est souvent dans le flux : ni la date ni la nationalité
                     # exigée ne coûtent une requête de plus.
                     # Talentsoft, lui, le met dans la description : la date limite d'AGL y est à la dernière ligne.
                     corps = _texte_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000] \
                         or (entier if len(entier) > 600 else "")
-                    if not _echeance_de_loffre(titre, desc) and (fin := _echeance_du_corps(titre, corps)):
-                        offre["deadline_iso"] = fin
-                    if corps:
-                        offre["conditions"] = fiches.faire(titre, corps, datetime.now(timezone.utc).date())
-                    if exiges := so.pays_exiges(corps, corps=True)[0]:
-                        offre["eligibles"] = ",".join(sorted(exiges))
-                    items.append(offre)
+                    items.append({"titre": titre, "url": link, "resume": desc, "date": pub, **_faits_de_larticle(titre, desc, corps)})
                     if len(items) >= 30:       # au-delà, la coupe finale jetait le travail
                         break
         except Exception:
@@ -399,6 +404,53 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
 # Au-delà, une annonce sans date limite lue est plus probablement close qu'ouverte : l'UNFPA cherchait encore six stagiaires sur la page du Bénin
 # le 31/12/2026, pour une annonce parue en septembre.
 _JOURS_DU_RELAIS = 30
+
+
+# La rubrique que le site donne à son article, de la plus précise à la plus large : un parent (« jobs-and-internships ») suit son enfant.
+_RAYONS = (("benevolat", r"volunteering"), ("financement", r"grants|grants-funding"), ("emploi", r"(?:.*-)?(?:jobs|internships|careers)"), ("fellowship", r"fellowships?"),
+           ("bourse", r".*(?:scholarship|bachelor|master|undergraduate|phd|doctoral).*"), ("formation", r".*(?:training|course|conference).*"))
+_PAS_DES_OFFRES = {"blog", "how-to-series", "help-center", "weekly-roundup"}
+PAR_PAGE = 100
+
+
+def lire_articles(articles: list, jour: date) -> list:
+    """Les offres d'une page de l'interface publique de WordPress : cent articles entiers, datés, rangés par le site lui-même.
+
+    Un article clos est laissé, comme celui paru depuis plus de trente jours sans date limite : rien ne dit qu'il est encore ouvert."""
+    out = []
+    for a in articles:
+        rubriques = a.get("class_list") or []
+        rubriques = [x[9:] for x in (rubriques.values() if isinstance(rubriques, dict) else rubriques) if str(x).startswith("category-")]
+        titre, url, paru = _texte_de_flux((a.get("title") or {}).get("rendered") or "")[:180], str(a.get("link") or ""), str(a.get("date") or "")[:10]
+        if len(titre) < 6 or not url.startswith("http") or not paru or _PAS_DES_OFFRES & set(rubriques) or fiches._LISTE.search(so.plie(titre)):
+            continue
+        corps = _texte_de_flux((a.get("content") or {}).get("rendered") or "")[:20000]
+        faits = _faits_de_larticle(titre, corps[:300], corps, date.fromisoformat(paru))
+        fin = faits.get("deadline_iso") or _echeance_de_loffre(titre, corps[:300])
+        if fin < jour.isoformat() if fin else paru < (jour - timedelta(days=_JOURS_DU_RELAIS)).isoformat():
+            continue
+        genre = next((g for g, motif in _RAYONS if any(re.fullmatch(motif, r) for r in rubriques)), "")
+        out.append({"titre": titre, "url": url, "resume": corps[:300], "date": paru, **faits, "deadline_iso": fin,
+                    **({"type": genre} if genre else {}), **({} if fin else {"vu_le": paru})})
+    return out
+
+
+async def lire_archives(url: str, depuis: date, pause: float = 0):
+    """Rend, page par page, les offres parues depuis ce jour. `pause` : secondes entre deux demandes au même site.
+
+    Lève une erreur quand le site refuse : une remontée coupée en route se refait, elle ne passe pas pour finie."""
+    for page in range(1, 41):
+        if page > 1:
+            await asyncio.sleep(pause)
+        r = await _page(f"{url}&after={depuis.isoformat()}T00:00:00&page={page}", 60.0)
+        if r.status_code == 400 and page > 1:                # la page d'après la dernière, quand celle-ci était pleine
+            return
+        if r.status_code != 200 or len(r.content) > _FLUX_MAX_OCTETS:
+            raise OSError(f"HTTP {r.status_code}, {len(r.content)} octets")
+        articles = await asyncio.to_thread(r.json)
+        yield await asyncio.to_thread(lire_articles, articles, datetime.now(timezone.utc).date())
+        if len(articles) < PAR_PAGE:
+            return
 
 
 async def relire_les_pages(offres: list, corps: str) -> list:
@@ -615,6 +667,8 @@ async def lire_source(s: dict) -> list:
         return await fetch_cartes(url, s["carte"], s["champs"])
     if kind == "odoo":
         return await fetch_odoo(url)
+    if kind == "archives":                     # trois jours : une collecte manquée se rattrape toute seule le lendemain
+        return [o async for page in lire_archives(url, datetime.now(timezone.utc).date() - timedelta(days=3), 1.0) for o in page]
     try:
         brut = await _corps(url)
         if not brut:
@@ -720,8 +774,10 @@ def titre_de_carte(titre: str) -> tuple:
 
 
 # Un site d'emploi publie aussi des stages et du volontariat, et tout arrivait rangé en « emploi » : qui cherchait un stage ne les voyait pas.
-_POUR_STAGIAIRES = re.compile(r"\bstagiaires?\b|^(?:(?:offres?|programmes?|avis|opportunites?) d[e'] ?|candidatures? . programme de )?stages?\b|\bstage (?:professionnel|academique|remunere)|\binternships?\b|\bintern\b")
-_ENCADRE_DES_STAGIAIRES = re.compile(r"\b(?:encadr\w*|responsable|chargee?|gestionnaire|coordinat\w*|formateur|suivi)\b[^,:]{0,30}\b(?:stagiaires?|stages?|interns?|internships?)\b")
+_POUR_STAGIAIRES = re.compile(r"\bstagiaires?\b|^(?:(?:offres?|programmes?|avis|opportunites?) d[e'] ?|candidatures? . programme de )?stages?\b|\bstage (?:professionnel|academique|remunere)|\binternships?\b|\bintern\b|"
+                            r"(?<!management )(?<!graduate )\btraineeships?\b")
+_ENCADRE_DES_STAGIAIRES = re.compile(r"\b(?:encadr\w*|responsable|chargee?|gestionnaire|coordinat\w*|formateur|suivi)\b[^,:]{0,30}\b(?:stagiaires?|stages?|interns?|internships?)\b|"
+                                      r"\bmanagers?, intern programs?\b")
 
 
 def nature(titre: str, url: str) -> str:
@@ -738,17 +794,56 @@ def nature(titre: str, url: str) -> str:
     return "benevolat" if "/volontaires/" in url else ""
 
 
+# Les sites de bourses publient aussi des embauches et des stages. Le 31/12/2026, sur 2 219 annonces rangées en « Bourses », on trouvait le recrutement
+# de Coronation, celui de Sundry Foods et une centaine de stages : qui cherche du travail ne les voyait pas, qui cherche une bourse les voyait pour rien.
+_BOURSE_DITE = re.compile(r"\b(?:scholarships?|scholars?|bourses?|bursar(?:y|ies)|fellowships?|fellows?|studentships?|grants?|awards?|prizes?|exchange|"
+                          r"summer schools?|competitions?|challenge|mentorship|volunteer\w*|ambassadors?)\b")
+_ETUDES_DITES = re.compile(r"\b(?:ph\.? ?d|d\.? ?phil|(?:pre)?doctora\w*|doctorant\w*|dokto\w*|esr\b|early[- ]stage|msca|marie curie|masters?|msc|mba|students?|"
+                           r"thes[ie]s|theses|tuition|degrees?|courses?|training|certificat\w*)\b")
+_EMBAUCHE = re.compile(r"\b(?:(?:management|graduate|technical|sales|engineer(?:ing)?|associate) (?:\w+ ){0,2}train(?:ee|eeship)s?|train(?:ee|eeship)s? (?:program|scheme|recruit)\w*|"
+                       r"graduate (?:recruit|scheme|development program|analyst)\w*|early careers? program\w*|research analyst program\w*|young (?:\w+ )?professionals? program\w*|junior professional officers?|"
+                       r"(?:global|management) (?:graduate|management|development) program\w*|entry[- ]level (?:job|graduate)\w*)")
+_PROGRAMME_DE_DIPLOMES = re.compile(r"\bgraduate (?:\w+ )?(?:program\w*|academy)\b")
+_PAIE_DITE = re.compile(r"\bjobs?\b|\bcareers?\b|\brecruit\w*|\bearn\b|\bsalary\b|\bfor (?:\w+ ){0,5}graduates\b")
+_POSTE_DIT = re.compile(r"\b(?:professors?|professeure?s?|lecturers?|lectureships?|technicians?|research (?:assistants?|associates?|engineers?|scientists?|managers?)|"
+                        r"(?:project|program\w*|communications?|laboratory|finance|hr|data|operations|policy|country|regional) (?:managers?|officers?|coordinators?|analysts?|specialists?|assistants?)|"
+                        r"\w+ jobs? (?:20\d\d|opportunit\w*|in\b)|jobs 20\d\d|summer jobs program|is (?:now )?(?:recruiting|hiring)|recruitment 20\d\d|vacanc(?:y|ies)|work contract|international staff|consultants?)\b")
+_PAS_UNE_EMBAUCHE = re.compile(r"\bsap young\b|\bstudy program|\buniversit(?:y|ies)\b.{0,30}\bgraduate program|\bfully funded\b")
+
+
+def nature_dite(titre: str) -> str:
+    """« stage » ou « emploi » quand une annonce rangée en bourse dit dans son titre que c'en est un, "" au moindre mot de bourse ou d'études.
+
+    Le NOM du programme tranche, avant les deux points : « Gilman Scholarship 2027: Study or Intern Abroad » reste une bourse."""
+    t = so.plie(titre).replace("’", "'")
+    nom = re.split(r"\s*[:|]\s| [–-] ", t, maxsplit=1)[0]
+    if _BOURSE_DITE.search(nom):
+        return ""
+    if _POUR_STAGIAIRES.search(nom) and not _ENCADRE_DES_STAGIAIRES.search(t):
+        return "stage"
+    if _PAS_UNE_EMBAUCHE.search(t):
+        return ""
+    if _EMBAUCHE.search(nom) or (_PROGRAMME_DE_DIPLOMES.search(nom) and _PAIE_DITE.search(t)):
+        return "emploi"
+    return "emploi" if _POSTE_DIT.search(nom) and not _BOURSE_DITE.search(t) and not _ETUDES_DITES.search(t) else ""
+
+
+def type_dit(genre: str, titre: str, url: str) -> str:
+    """Le rayon d'une annonce : celui de la source, sauf quand le titre en nomme un autre. La même règle à l'entrée et pour ce qui est déjà en base."""
+    if genre == "emploi":
+        return nature(titre, url) or genre
+    return (nature_dite(titre) or genre) if genre in ("bourse", "fellowship") else genre
+
+
 def _enrichit(it: dict, meta: dict) -> dict:
     if meta.get("titre_sans"):
         it["titre"] = re.sub(meta["titre_sans"], "", str(it.get("titre") or "")).strip()
     it["titre"], fin, secteur = lire_la_carte(it.get("titre"), it.get("url"))
-    if (it.get("type") or meta.get("type")) == "emploi" and (dite := nature(it["titre"], str(it.get("url") or ""))):
-        it["type"] = dite
+    it["type"] = type_dit(it.get("type") or meta.get("type") or "bourse", it["titre"], str(it.get("url") or ""))
     if fin and not it.get("deadline_iso"):
         it["deadline_iso"] = fin
     if secteur:
         it["resume"] = f"Secteur : {secteur}. {it.get('resume') or ''}".strip()
-    it.setdefault("type", meta.get("type", "bourse"))
     it.setdefault("scope", meta.get("scope", "both"))
     for k in _FAITS_DE_SOURCE:
         if meta.get(k) and it.get(k) in (None, ""):      # un 0 est une réponse : « pas national »

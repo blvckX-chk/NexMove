@@ -415,7 +415,6 @@ SOURCE_CATALOG = [
     {"url": "https://www.scholarshipregion.com/feed/",          "type": "bourse", "scope": "both"},
     {"url": "https://www.scholarshiproar.com/feed/",            "type": "bourse", "scope": "intl"},
     {"url": "https://scholarshipunion.com/feed/",               "type": "bourse", "scope": "intl"},
-    {"url": "https://youthopportunitieshub.com/feed/",          "type": "bourse", "scope": "both"},
     {"url": "https://opportunitiescorners.info/feed/",          "type": "bourse", "scope": "intl"},
     # Opportunities for Youth, flux général. La variante « www. » a été RETIRÉE le 19/12/2026 :
     # elle avait été gardée le 18/12 comme redondance (« si l'un des deux retombe, l'autre
@@ -532,9 +531,7 @@ SOURCE_CATALOG = [
         ("https://www.scholars4dev.com/any-developing-country-scholarships/feed/", "bourse"),
         ("https://www.scholars4dev.com/april-june-deadline/feed/", "bourse"),
         # opportunitydesk — le flux général a été désactivé le 18/12 (35 s de délai) ; ses
-        # rubriques, elles, répondent en une seconde. Trois niveaux d'études séparés.
-        ("https://opportunitydesk.org/category/fellowships-and-scholarships/undergraduate/feed/",
-         "bourse"),
+        # rubriques, elles, répondent en une seconde.
         ("https://opportunitydesk.org/category/fellowships-and-scholarships/masters-postgraduate/feed/",
          "bourse"),
         ("https://opportunitydesk.org/category/training-and-conference/feed/", "formation"),
@@ -555,7 +552,6 @@ SOURCE_CATALOG = [
          "fellowship"),
         # opportunitiesforyouth — six rubriques, dont les deux seules sources « ONG » et
         # « fellowship » gagnées ce jour-là en dehors de scholarshipregion.
-        ("https://opportunitiesforyouth.org/category/scholarships/phd/feed/", "bourse"),
         ("https://opportunitiesforyouth.org/category/short-courses/feed/", "formation"),
         ("https://opportunitiesforyouth.org/category/conferences/feed/", "formation"),
         ("https://opportunitiesforyouth.org/category/fellowship/feed/", "fellowship"),
@@ -568,6 +564,18 @@ SOURCE_CATALOG = [
         ("https://youthopportunitieshub.com/category/entrepreneurship/feed/", "formation"),
         ("https://youthopportunitieshub.com/category/internships/feed/", "emploi"),
     )],
+
+    # ── LES ARTICLES QUI SORTENT DU FLUX, relevés le 31/12/2026 ────────────────────────────
+    # Un flux ne rend que ses dix derniers articles. Le stage rémunéré de la FAO pour l'Afrique, paru le 21 septembre et ouvert jusqu'au
+    # 31 décembre, était sur deux de ces sites et n'est jamais arrivé chez nous. Sur cinq mois, 220 appels encore ouverts manquaient ainsi.
+    # Ces sites sont sous WordPress, qui rend cent articles entiers par demande, avec leur rubrique : `collecte.lire_archives` y lit
+    # chaque jour les trois derniers jours, et `main.rattraper_les_vieux_appels` remonte cinq mois une fois par mois.
+    # robots.txt lu pour chacun : `/wp-json/` est permis. scholars4dev.com n'y est pas : ses conditions interdisent la reproduction.
+    # Quatre flux devenus inutiles sont partis, pour rester à six demandes par site : ce qu'ils rendaient est ici.
+    *[{"url": f"https://{_h}/wp-json/wp/v2/posts?per_page=100&_fields=date,link,title,content,class_list", "kind": "archives",
+       "type": "bourse", "scope": "both"} for _h in (
+        "www.opportunitiesforafricans.com", "opportunitydesk.org", "opportunitiesforyouth.org", "oyaop.com",
+        "youthopportunitieshub.com", "www.opportunitiescircle.com")],
 
     # ── ÉLARGISSEMENT DU 19/12/2026 (2e passe) · LES PLACES LIBRES ────────────────────────
     # Celle-ci ne part pas d'une liste de sites, mais d'un COMPTE : après la 1re passe, le
@@ -599,7 +607,6 @@ SOURCE_CATALOG = [
         ("https://www.opportunitiescircle.com/fellowships/",    "fellowship"),
         ("https://www.opportunitiescircle.com/training/",       "formation"),
         ("https://www.opportunitiescircle.com/online-courses/",  "formation"),
-        ("https://www.opportunitiescircle.com/internships/",     "emploi"),
         ("https://www.opportunitiescircle.com/summer-course/",   "formation"),
     )],
     # Opportunity Desk, rubrique « grants » : la DERNIÈRE place libre de cet hôte. On lui a

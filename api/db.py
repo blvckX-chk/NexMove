@@ -345,12 +345,14 @@ class OppStore:
     def relire_les_types(self, lire) -> int:
         """« Stagiaire en développement local », rangé en emploi avant la v5.0 : la rubrique Stages du Togo restait vide avec l'offre en base (31/12/2026).
 
-        `add_source` ne touche pas au type d'une annonce connue. `lire(titre, url)` : `collecte.nature`, la même règle qu'à l'entrée."""
+        Le même jour, une centaine de stages et des recrutements dormaient en « Bourses ». `add_source` ne touche pas au type d'une annonce
+        connue. `lire(type, titre, url)` : `collecte.type_dit`, la même règle qu'à l'entrée."""
         con, n = sqlite3.connect(self._path, timeout=10), 0
         try:
             for table in ("sources_offres", "offres"):
-                a_changer = [(dit, oid) for oid, titre, url in con.execute(f"SELECT id,titre,url FROM {table} WHERE type='emploi'").fetchall()
-                             if (dit := lire(titre or "", url or ""))]
+                a_changer = [(dit, oid) for oid, genre, titre, url in con.execute(
+                    f"SELECT id,type,titre,url FROM {table} WHERE type IN ('emploi','bourse','fellowship')").fetchall()
+                             if (dit := lire(genre, titre or "", url or "")) != genre]
                 con.executemany(f"UPDATE {table} SET type=? WHERE id=?", a_changer)
                 n += len(a_changer)
             con.commit()

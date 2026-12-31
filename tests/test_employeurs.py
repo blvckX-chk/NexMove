@@ -232,9 +232,9 @@ def test_ranger_les_annonces_ne_bloque_pas_les_messages(monkeypatch):
     class Pool:
         def add_source(self, o):
             fils.add(threading.get_ident())
-            return o != 2
+            return o["titre"] != "2"
     monkeypatch.setattr(main, "opp_store", Pool())
-    assert asyncio.run(main._range_au_pool([1, 2, 3])) == 2
+    assert asyncio.run(main._range_au_pool([{"titre": t} for t in "123"])) == 2
     assert threading.get_ident() not in fils
 
 

@@ -296,7 +296,7 @@ def _une(o: dict) -> dict:
         "direct": direct, "bref": "" if direct else _bref(o, titre),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "genre": _GENRES[o["type"]],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
-        "pour": pour, "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o),
+        "pour": pour, "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
         "familles": sorted({_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(titre)}) if o["type"] != "financement" else [],
     }
 
@@ -469,7 +469,7 @@ def _reserve(o: dict) -> str:
 def _a_montrer(o: dict, jour: date) -> dict:
     fin = date.fromisoformat(o["fin"]) if o["fin"] else None
     lieu = f"{VILLES[o['villes'][0]][1]}, {o['lieu']}" if len(o["villes"]) == 1 else o["lieu"]
-    return {**{k: o[k] for k in _MONTRE}, "lieu": lieu, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o),
+    return {**{k: o[k] for k in _MONTRE}, "lieu": lieu, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o), "guichet": o["guichet"],
             **({"url": o["url"]} if o["direct"] else {})}
 
 
@@ -602,7 +602,7 @@ def pour_la_chaine(offres: list, jour: date) -> list:
         for o in groupes.get(g, []):
             fin = f"avant le {_date_ecrite(date.fromisoformat(o['fin']))}" if o["fin"] else ""
             details = [d for d in (_court(o["organisme"], 50), o["lieu"] if o["pays"] != "bj" else "", _reserve(o) if g != _ORDRE[0] else "", fin,
-                                   f"sur {o['source']}" if o["direct"] else "") if d]
+                                   f"sur {o['source']}" if o["direct"] else "", o.get("guichet") and f"⚠️ {o['guichet']}") if d]
             blocs.append((f"*{g} ({len(groupes[g])})*", f"▪️ {_court(o['titre'], 90)}" + (f"\n{' · '.join(details)}" if details else "") + f"\n{SITE}/o/{o['id']}"))
     s = "s" if len(offres) > 1 else ""
     france = f"\n\n🇫🇷 Et {en_france} autre{'s' if en_france > 1 else ''} offre{'s' if en_france > 1 else ''} en France (stages, alternances, emplois) : {SITE}/offres/{_CHEMIN_DU_PAYS['fr']}" if en_france else ""

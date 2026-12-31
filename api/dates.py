@@ -35,7 +35,7 @@ _LETTRE = "a-zéèêûôàç"
 _MOIS = rf"(?<![{_LETTRE}])(" + "|".join(sorted(_FR_MONTHS, key=len, reverse=True)) + rf")(?![{_LETTRE}])"
 _JOUR = r"(?<!\d)(\d{1,2})"
 _ENTRE = r"(?:\s+|[-/.])?(?:of\s+|du\s+mois\s+de\s+|de\s+)?"          # « 5 janvier », « 30-nov », « 5 of january »
-_ORDINAL = re.compile(r"(?<=\d)\s?(?:st|nd|rd|th|ers?|ère|e|è?me|eme)\b")
+_ORDINAL = re.compile(r"(?<=\d)\s?(?:st|nd|rd|th|ers?|ère|e|è?me|eme)\b", re.I)
 _ISO = re.compile(r"(?<!\d)(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)")
 _CHIFFRES = re.compile(_JOUR + r"\s?[-/.]\s?(\d{1,2})\s?[-/.]\s?(20\d{2})(?!\d)")
 _CHIFFRES_COURT = re.compile(_JOUR + r"([/.])(\d{1,2})\2(\d{2})(?![\d/.]\d|\d)")
@@ -110,12 +110,17 @@ def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
     là où un mot d'échéance précède la date — c'est-à-dire dans `_echeance_de_loffre`, qui
     ne lit que la fenêtre qui suit « date limite », « deadline », « avant le »…
     """
-    t = str(text or "").lower().strip()
+    return sorted({d for _, _, d in _dates_situees(text, sans_annee, aujourdhui)})
+
+
+def _dates_situees(text, sans_annee: bool = False, aujourdhui=None) -> list:
+    """[(début, fin, date)] dans l'ordre du texte, ordinaux retirés. La place sert à savoir quelle date suit le mot d'échéance."""
+    t = _ORDINAL.sub("", str(text or "").strip()).lower()      # « 1er », « 31st », « 5th »
     if not t or any(k in t for k in _SANS_ECHEANCE):
         return []
-    vues = set()
+    vues = []
 
-    def _ajoute(an, mois, jour):
+    def _ajoute(m, an, mois, jour):
         """Un jour hors du mois est ramené au DERNIER jour réel de ce mois-là.
 
         Pas à 28 : « 31 décembre 2026 » lu 28 décembre serait déclaré clos trois jours trop
@@ -128,32 +133,31 @@ def _lit_dates_limite(text, sans_annee: bool = False, aujourdhui=None) -> list:
         # seules entrées douteuses sont le mois et l'année, vérifiés juste au-dessus ; le jour
         # est borné au calendrier réel, donc la date construite est toujours valide.
         fin_de_mois = calendar.monthrange(an, mois)[1]
-        vues.add(date(an, mois, min(max(jour, 1), fin_de_mois)))
+        vues.append((m.start(), m.end(), date(an, mois, min(max(jour, 1), fin_de_mois))))
 
-    t = _ORDINAL.sub("", t)                       # « 1er », « 31st », « 5th »
     for m in _ISO.finditer(t):
-        _ajoute(int(m[1]), int(m[2]), int(m[3]))
+        _ajoute(m, int(m[1]), int(m[2]), int(m[3]))
     for m in _CHIFFRES.finditer(t):
         jour, mois = int(m[1]), int(m[2])
         # « 12/31/2026 » : il n'y a pas de trente et unième mois, c'est l'ordre américain. Quand les
         # deux lectures sont possibles, on garde la nôtre.
-        _ajoute(int(m[3]), *((jour, mois) if mois > 12 else (mois, jour)))
+        _ajoute(m, int(m[3]), *((jour, mois) if mois > 12 else (mois, jour)))
     for m in _JOUR_MOIS_AN.finditer(t):
-        _ajoute(int(m[3]), _FR_MONTHS[m[2]], int(m[1]) if m[1] else 31)
+        _ajoute(m, int(m[3]), _FR_MONTHS[m[2]], int(m[1]) if m[1] else 31)
     for m in _MOIS_JOUR_AN.finditer(t):
-        _ajoute(int(m[3]), _FR_MONTHS[m[1]], int(m[2]))
-    if sans_annee:                                # uniquement sur demande (voir la docstring)
+        _ajoute(m, int(m[3]), _FR_MONTHS[m[1]], int(m[2]))
+    if sans_annee:                                # uniquement sur demande (voir `_lit_dates_limite`)
         ref = aujourdhui or datetime.now(timezone.utc).date()
         for m in _CHIFFRES_COURT.finditer(t):     # « 31/12/26 »
-            _ajoute(2000 + int(m[4]), int(m[3]), int(m[1]))
-        for jour, mois in ([(m[1], m[2]) for m in _JOUR_MOIS.finditer(t)]
-                           + [(m[2], m[1]) for m in _MOIS_JOUR.finditer(t)]):
+            _ajoute(m, 2000 + int(m[4]), int(m[3]), int(m[1]))
+        for m, jour, mois in ([(m, m[1], m[2]) for m in _JOUR_MOIS.finditer(t)]
+                              + [(m, m[2], m[1]) for m in _MOIS_JOUR.finditer(t)]):
             proches = []
             for an in (ref.year - 1, ref.year, ref.year + 1):
                 fin = calendar.monthrange(an, _FR_MONTHS[mois])[1]
                 d = date(an, _FR_MONTHS[mois], min(max(int(jour), 1), fin))
                 proches.append((abs((d - ref).days), d))
-            vues.add(min(proches)[1])
+            vues.append((m.start(), m.end(), min(proches)[1]))
     return sorted(vues)
 
 
@@ -188,22 +192,40 @@ def _echeance_de_loffre(titre: str, resume: str = "") -> str:
     return max(trouvees).isoformat() if trouvees else ""
 
 
-def _dates_annoncees(txt: str, ecrit_le: date | None = None) -> list:
-    """Toutes les dates qui suivent un mot d'échéance.
+# Une phrase finie, ou une autre case du tableau : ce qui suit ne parle plus de la date limite.
+_FIN_DE_PHRASE = re.compile(r"(?:^|(?<=[a-zà-ÿ]{4}))\s*[.!?]\s+(?=[A-ZÀ-Ý])")
+_AUTRE_CASE = re.compile(r"\s+[A-ZÀ-Ý]|\s*[.;!?]\s")
+_AUTRE_TOUR = re.compile(r"\W*(?:(?:second|third|final|deuxi[èe]me|troisi[èe]me|dernier|derni[èe]re) )?(?:stage|round|phase|tour|session|cycle|intake|vague)\b", re.I)     # « Stage One: June 26; Stage Two - August 17 »
+_AUTRE_MOMENT = re.compile(r"\b(?:start|begin|commenc|d[ée]but|rentr[ée]e|ouvert|open|interview|entretien|result|r[ée]sultat|notif|announc|annonc|publi)", re.I)
 
+
+def _dates_annoncees(txt: str, ecrit_le: date | None = None) -> list:
+    """La clôture que donne chaque mot d'échéance : la date qui le suit, ou la dernière de celles qu'il énumère.
+
+    On prenait toutes les dates des 120 caractères suivants. « Deadline: 1 Dec 2026 (annual) Course starts September 2027 » donnait le
+    30 septembre 2027 : une bourse close depuis un mois passait pour ouverte (31/12/2026). « 4 Feb/8 Apr/11 Jun 2027 » reste une liste de
+    tours, et c'est le dernier qui ferme.
     `ecrit_le` : jour de publication. « jusqu'au 30 avril », écrit en avril 2025, parle d'avril
     2025 ; lu en décembre 2026 sans ce repère, il devenait avril 2027."""
     trouvees = []
     for m in _MOTS_ECHEANCE.finditer(txt or ""):
-        fenetre = txt[m.end():m.end() + _FENETRE_ECHEANCE]
+        fenetre = _ORDINAL.sub("", _FIN_DE_PHRASE.split(txt[m.end():m.end() + _FENETRE_ECHEANCE], maxsplit=1)[0].strip())
         # `sans_annee` est sûr ICI, et seulement ici : la fenêtre suit déjà un mot d'échéance.
-        trouvees += _lit_dates_limite(fenetre, sans_annee=True, aujourdhui=ecrit_le)
+        fin = tour = None
+        for debut, bout, jour in _dates_situees(fenetre, sans_annee=True, aujourdhui=ecrit_le):
+            if fin is not None:
+                entre = fenetre[fin:debut]
+                if debut >= fin and (_AUTRE_CASE.match(entre) and not _AUTRE_TOUR.match(entre) or _AUTRE_MOMENT.search(entre)):
+                    break
+            fin, tour = max(bout, fin or 0), max(jour, tour or jour)
+        if tour:
+            trouvees.append(tour)
     return trouvees
 
 
 # « chaque master fixe sa propre date limite » : l'article en donne une, elle n'est pas LA sienne.
 _ECHEANCES_MULTIPLES = re.compile(r"propre (?:date|échéance)|dates? varie|deadlines? var(?:y|ies)|"
-                                  r"different deadlines|échelonne|s['’]étale|depends? on the", re.I)
+                                  r"different deadlines|own (?:\w+ )?deadline|échelonne|s['’]étale|(?:deadline|date)s? (?:may |will )?depends? on", re.I)
 
 
 def _echeance_du_corps(titre: str, corps: str, ecrit_le: date | None = None) -> str:

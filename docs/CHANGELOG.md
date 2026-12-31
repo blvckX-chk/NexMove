@@ -45,6 +45,33 @@ les mêmes chiffres sur la même base (4 % hors de propos, deux oublis), et 3 % 
 **Limites.** Ce sont surtout des postes publics : un serveur ou un vendeur de Lyon reçoit pour l'instant le portail de France Travail, pas des annonces. L'API de France Travail est
 réservée aux organismes, l'accès se demande.
 
+### « On a cette offre ? » : les vieux appels, le site fermé, le bon rayon
+
+Le même jour, le Propriétaire montre un stage rémunéré de la FAO pour l'Afrique, à rendre le soir même. Nous ne l'avions pas. L'annonce, parue le 21 septembre, était sortie des
+flux avant qu'on les lise, et le site où l'on postule était déjà fermé. Il demande de corriger les trois causes.
+
+**Les vieux appels encore ouverts** (`collecte.lire_archives`, `main.rattraper_les_vieux_appels`).
+- Un flux ne rend que ses dix derniers articles. Six sites de bourses et de stages donnent aussi leurs articles entiers, cent par demande, avec leur rubrique.
+- Chaque matin, on y lit les trois derniers jours. Une fois par mois, on remonte cinq mois, une page toutes les vingt secondes, après la collecte. Une remontée coupée repart le lendemain.
+- Mesuré le 31/12/2026 contre les offres en ligne : environ 350 annonces encore ouvertes manquaient. Une même annonce sous deux titres y compte deux fois.
+- `robots.txt` lu pour chacun. scholars4dev.com n'y est pas : ses conditions interdisent la reproduction.
+
+**Le site officiel fermé** (`api/guichets.py`).
+- Chaque matin, on lit le site de candidature de la FAO, de l'OMS, de l'OMPI et de l'AIEA : le même logiciel, qui annonce ses fermetures avec le jour et l'heure.
+- Pendant la fermeture, l'offre porte « Site de candidature fermé jusqu'au lundi 4 janvier, 8 h 30 » : dans la conversation, les offres du matin, les rappels de date limite, sur le site et
+  sur la chaîne, sur tous les canaux. L'avis s'efface à l'heure dite. Une offre dont la date limite tombe avant la réouverture n'est plus proposée.
+- Un avis sans date, sans heure ou sans fuseau ne ferme rien. Un site qui ne répond pas garde l'avis de la veille.
+
+**Une embauche n'est pas une bourse** (`collecte.type_dit`). Sur les 2 215 annonces rangées en « Bourses » en ligne, 154 étaient des emplois et 95 des stages : « Management Trainee
+Program », « Graduate Programmes ». Relues une par une, aucune vraie bourse ne bouge. Celles déjà en base se rangent à la collecte suivante.
+
+**Une date limite lue de travers, trouvée en chemin** (`dates.py`). « Deadline: 1 Dec 2026 (annual) Course starts September 2027 » donnait le 30 septembre 2027 : une bourse close passait
+pour ouverte neuf mois de plus. On garde la date qui suit le mot, ou la dernière de celles qu'il énumère. Sur 4 066 articles réels : 2 641 datés au lieu de 2 211, et 99 dates corrigées.
+Parmi les offres déjà en ligne, 264 recevront une date limite qu'elles n'affichaient pas.
+
+**Limites.** Les autres agences de l'ONU ont d'autres logiciels, qui ne disent pas leurs fermetures de cette façon : elles ne sont pas surveillées. opportunitiescircle.com ne donne pas ses dates
+limites par cette voie : ses annonces de plus de trente jours ne sont pas reprises.
+
 ## v5.2 — Ne pas montrer autre chose, ne pas dire « rien » à tort
 
 Demandé par le Propriétaire le 31/12/2026 : « Améliorer le filtre de manière senior et experte pour éviter de présenter autre chose à quelqu'un ou lui dire aucun

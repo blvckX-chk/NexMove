@@ -443,8 +443,9 @@ def _plis(titre: str, resume: str) -> tuple:
 
 # Ce que des sites publient au milieu de leurs offres. « Banque, microfinance, assurance » est arrivé à une personne
 # comme une offre du jour : c'était un onglet du menu (26/12/2026).
-_PAS_UNE_OFFRE = re.compile(r"\b(?:list of successful candidates|successful candidates for|candidatures spontanees|"
-                            r"liste des (?:admis|candidats retenus)|tips for|"
+_PAS_UNE_OFFRE = re.compile(r"^how to (?:craft|improve|boost|write|make|prepare|win|apply|get|find|choose|become)\b(?!.*\b(?:courses?|training|workshops?|webinars?|class)\b)|"
+                            r"\b(?:list of successful candidates|successful candidates for|candidatures spontanees|"
+                            r"liste des (?:admis|candidats retenus)|tips (?:for|to)|"
                             r"epreuves? (?:de|d'|et)[^|]*\b(?:reponses|corriges?)|(?:anciens )?sujets (?:et|avec) corriges?|annales)\b")
 _ONGLETS = re.compile(r"minajobs\.net/emplois/(?:ong-nationale-internationale|nations-unies-organisations-internationales|"
                       r"banque-assurance-finance|fonction-publique-concours|candidatures-spontanees|commercial-vente|"
