@@ -800,6 +800,21 @@ _RE_BIEN = re.compile(rf"\b({_BIEN})", re.I)
 _RE_BIEN_FAIBLE = re.compile(rf"\b({_BIEN_FAIBLE})", re.I)
 _RE_HORS_PRODUIT = re.compile(_HORS_PRODUIT, re.I)
 _RE_DEMANDE = re.compile(_DEMANDE, re.I)
+# Sa vie, quand rien dans la phrase ne nomme le bot (v5.4). « J'ai eu un échec au bac », « mon passeport est périmé », « mon âge va me
+# bloquer ? » s'entendaient répondre « Désolé, ça n'aurait pas dû arriver, envoie une capture » : douze phrases sur trente-trois,
+# essayées le 31/12/2026. Lister les sujets d'une vie n'a pas de fin. On liste donc ce qui est à NOUS, et « mon », « ma », « mes » devant
+# autre chose parlent d'elle.
+_A_NOUS = (r"cv|pdf|word|fichiers?|documents?|photos?|images?|messages?|vocal|vocaux|audios?|liens?|lettres?|profil|noms?|pr[ée]noms?|offres?|r[ée]sultats?|recherches?|"
+           r"t[ée]l[ée]phone|num[ée]ro|[ée]cran|codes?|abonnement|paiement|quota|alertes?|temps|patience|rappels?|questions?|demandes?|r[ée]ponses?|tests?|captures?|compte\s+(?!en\s+banque|bancaire|bloqu)")
+_RE_NOTRE = re.compile(rf"\b(?:il\s+manque|tu|toi|vous|bot|nexmove|robot|appli\w*|site|page|bouton|menu|commande|lien|(?:be?u|bu)g\w*|plante\w*|rame|lague|charge\w*|(?:mon|ma|mes)\s+(?:{_A_NOUS}))\b", re.I)
+_RE_SA_VIE = re.compile(
+    rf"\b(?:mon|ma|mes|notre|nos)\s+(?!(?:{_A_NOUS})\b)\w+|\b[ée]chec\s+(?:scolaire|au|aux|[àa]|en|dans)\b|\b(?:la|une|cette)\s+(?:formation|vie)\b|"
+    r"\barriv\w+\s+(?:pas|plus)\s+[àa]\s+(?!(?:l'|le\s+|la\s+|te\s+|t'|vous\s+)?(?:ouvr|envoy|t[ée]l[ée]charg|voir|lire|cliqu|[ée]cout|utilis|m'inscri|me\s+connect|acc[ée]d|copi|tap|re[cç]ev|"
+    r"enregistr|modifi|chang|supprim|parl\w+\s+avec\s+toi)\w*)\w+", re.I)
+# Elle nomme ce qu'elle n'a pas compris : « le point 4 », « le mot caution ». Lui demander « quelle partie ? », c'est ne pas l'avoir lue.
+_RE_PARTIE_NOMMEE = re.compile(
+    r"\b(?:compr[ei]\w+\s+(?:pas|rien)|pas\s+(?:bien\s+|tr[èe]s\s+bien\s+)?compris|rien\s+compris)\s+(?:du\s+tout\s+)?(?:[àa]\s+|sur\s+|pour\s+)?(?:le|la|les|l'|au|aux|du|ce\s+que\s+(?:veut|c'est|[çc]a)|ce\s+qu|comment|pourquoi)\s*"
+    r"(?!(?:r[ée]ponses?|messages?|offres?|r[ée]sultats?|bot|questions?|truc|syst[èe]me|fonctionnement)\b|tu\b)\w+", re.I)
 # Une plainte sans cible nommée reste crédible si la phrase est courte : « page introuvable »,
 # « toujours rien ». Au-delà, le mot de panne est probablement dans un récit (« le concours est
 # bloqué pour les étrangers »), et on se tait.
@@ -835,7 +850,9 @@ def _retour_lu(texte: str) -> str:
     if _RE_DEMANDE.search(t) or (suite_recherche(t) or ("",))[0] == "stop":
         return ""
     cible = bool(_RE_CIBLE.search(t))
-    hors = bool(_RE_HORS_PRODUIT.search(t))
+    hors = bool(_RE_HORS_PRODUIT.search(t)) or bool(_RE_SA_VIE.search(t) and not _RE_NOTRE.search(t))
+    if _RE_PARTIE_NOMMEE.search(t):
+        return ""
     if not hors:
         if (_RE_SIGNALEMENT.search(t) or _RE_A_COTE.search(t) or _RE_PANNE_FORTE.search(t)
                 or _RE_REPROCHE.search(t) or _REPROCHE_SEUL.fullmatch(t)):

@@ -2,6 +2,39 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.4 — Suivre la conversation, et répondre à la question
+
+Demandé par le Propriétaire le 31/12/2026 : « Qu'est ce qu'on peut améliorer dans la conversation, les réponses ? La compréhension du contexte et tout ce qu'il faut pour
+fournir de bonnes réponses réfléchies comme un humain. » Puis « Oui, prépare la v5.4 sur la branche ».
+
+**Ce qui n'allait pas**, mesuré avec des phrases inventées et une IA simulée :
+
+| | v5.3 | v5.4 |
+|---|---|---|
+| Le conseiller a sous les yeux de quoi répondre (40 suites de conversation) | 18 sur 36 | 39 sur 39 |
+| Trente questions humaines qui recevaient un outil ou une réponse à côté | 19 | 0 |
+| Question ou commande, phrases lues une seule fois (76) | 40 | 68 |
+
+La première ligne a servi à écrire la correction. La dernière est la seule qui dise ce que ça vaut sur des phrases nouvelles : environ neuf sur dix.
+
+**Le fil** (`api/fil.py`). Le conseiller recevait quatre messages coupés à 160 caractères. Il reçoit la conversation dans un budget de 6 000 : sa dernière réponse presque entière,
+tout ce que la personne a dit, et le temps passé entre deux messages. Les offres montrées y sont avec leur numéro et leurs jours restants, comptés par le code. Ni nom, ni adresse,
+ni numéro de téléphone : ils reviennent dans la réponse si elle en parle. Six chemins de réponse s'en servent, dont l'orientation et l'accueil d'un nouveau.
+
+**Question ou commande ?** (`intentions.attend_une_reponse`). « Une bourse ça se rembourse ? » lançait une recherche, « mon mari ne veut pas que je parte en stage loin » aussi. Un
+mot ne suffit plus : il faut une demande. Le conseiller peut toujours ouvrir l'outil s'il le juge utile.
+
+**Sa vie n'est pas une panne du bot.** « J'ai eu un échec au bac », « mon passeport est périmé », « mon contrat est arrêté » recevaient « Désolé, ça n'aurait pas dû arriver, envoie une
+capture ». Douze phrases de vie sur les trente-trois essayées. « Je comprends pas » reçoit maintenant une autre explication, au lieu de « quelle partie ? ».
+
+**Aussi.**
+- `/formations` sans domaine cherchait de l'informatique, pour tout le monde. Le bot demande le domaine.
+- « J'ai menti sur mon CV, je fais quoi ? » ouvrait la page sur les données personnelles.
+- Quand l'IA ne répond pas, une question reçoit « je n'arrive pas à te répondre, renvoie-la dans une minute », et non une liste au hasard.
+- Le bouton WhatsApp quitte l'en-tête du site. Ceux des pages restent.
+
+**Pas fait.** Aucun vrai modèle n'a été essayé : le bac à sable n'a pas de clé. La qualité des textes se jugera sur le serveur.
+
 ## v5.3 — La France : alternance, stage, emploi
 
 Demandé par le Propriétaire le 31/12/2026 : « Quelqu'un en France qui cherche une alternance, un travail, un stage, NexMove lui présente quoi ? », puis « Oui, commence

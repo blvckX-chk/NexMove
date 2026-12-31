@@ -1,0 +1,134 @@
+{"_": "JEU D'ÉVALUATION : LA PERSONNE POSE-T-ELLE UNE QUESTION, OU DEMANDE-T-ELLE UN OUTIL ? (v5.4). Tout est écrit par nous, aucun message d'utilisateur."}
+{"_": "veut : reponse = le conseiller répond ; outil = une commande part tout de suite. Lot 1 : a servi à écrire la règle. Lot 2 : écrit le même jour, avant la règle, et lu une seule fois à la fin."}
+{"lot":1,"dit":"mon budget est serré, c'est grave ?","veut":"reponse"}
+{"lot":1,"dit":"tu penses que mon école est sérieuse ?","veut":"reponse"}
+{"lot":1,"dit":"est-ce que je peux postuler même si je n'ai pas toute l'expérience demandée ?","veut":"reponse"}
+{"lot":1,"dit":"le logement est cher là-bas non ?","veut":"reponse"}
+{"lot":1,"dit":"pourquoi un visa peut être refusé ?","veut":"reponse"}
+{"lot":1,"dit":"est-ce qu'un stage non payé vaut le coup à mon âge ?","veut":"reponse"}
+{"lot":1,"dit":"ma formation de caissière compte pour quelque chose ?","veut":"reponse"}
+{"lot":1,"dit":"une bourse ça se rembourse ?","veut":"reponse"}
+{"lot":1,"dit":"mon père dit que l'école d'infirmière ne sert à rien, il a raison ?","veut":"reponse"}
+{"lot":1,"dit":"je peux garder mon travail pendant la formation ?","veut":"reponse"}
+{"lot":1,"dit":"entre une école privée chère et un concours public, tu choisirais quoi ?","veut":"reponse"}
+{"lot":1,"dit":"mon mari ne veut pas que je parte en stage loin","veut":"reponse"}
+{"lot":1,"dit":"je n'ai pas de quoi payer le logement et l'école en même temps","veut":"reponse"}
+{"lot":1,"dit":"mon amie a eu un visa en un mois, pourquoi moi non ?","veut":"reponse"}
+{"lot":1,"dit":"si je pars au Canada mes diplômes comptent encore ?","veut":"reponse"}
+{"lot":1,"dit":"est-ce que je suis trop vieille pour une formation à 38 ans ?","veut":"reponse"}
+{"lot":1,"dit":"on m'a proposé un CDD de trois mois, je prends ?","veut":"reponse"}
+{"lot":1,"dit":"j'ai menti sur mon CV, je fais quoi maintenant ?","veut":"reponse"}
+{"lot":1,"dit":"j'ai honte de mon niveau en français, ça va me bloquer ?","veut":"reponse"}
+{"lot":1,"dit":"pour la troisième il faut quel budget au départ déjà ?","veut":"reponse"}
+{"lot":1,"dit":"cette école à 450 000 c'est jouable ?","veut":"reponse"}
+{"lot":1,"dit":"tu m'avais dit que je pouvais postuler sans passeport, c'est sûr ?","veut":"reponse"}
+{"lot":1,"dit":"j'hésite entre l'agent de transit et la bourse au Maroc, tu ferais quoi ?","veut":"reponse"}
+{"lot":1,"dit":"donne moi un exemple pour les stages","veut":"reponse"}
+{"lot":1,"dit":"mon patron refuse de me donner une attestation de travail","veut":"reponse"}
+{"lot":1,"dit":"ça sert à quoi une lettre de recommandation pour une bourse ?","veut":"reponse"}
+{"lot":1,"dit":"je dois démissionner avant de passer l'entretien ?","veut":"reponse"}
+{"lot":1,"dit":"mes parents veulent que je fasse droit mais moi c'est la cuisine","veut":"reponse"}
+{"lot":1,"dit":"l'emploi que j'ai eu ne correspond pas à l'annonce","veut":"reponse"}
+{"lot":1,"dit":"j'ai trouvé un logement mais le propriétaire veut six mois d'avance, c'est normal ?","veut":"reponse"}
+{"lot":1,"dit":"combien de temps après un stage on peut demander un vrai contrat ?","veut":"reponse"}
+{"lot":1,"dit":"mon frère a quitté l'école à 14 ans et il traîne, je suis inquiète","veut":"reponse"}
+{"lot":1,"dit":"ils demandent un certificat de travail que je n'ai pas","veut":"reponse"}
+{"lot":1,"dit":"avec une licence de lettres je suis condamné à enseigner ?","veut":"reponse"}
+{"lot":1,"dit":"tu crois qu'ils vont me rappeler pour le poste ?","veut":"reponse"}
+{"lot":1,"dit":"trouve moi une formation en couture","veut":"outil"}
+{"lot":1,"dit":"tu peux me trouver un logement à Lyon ?","veut":"outil"}
+{"lot":1,"dit":"quelles bourses pour le Maroc ?","veut":"outil"}
+{"lot":1,"dit":"y a des stages en banque à Cotonou ?","veut":"outil"}
+{"lot":1,"dit":"logement Paris","veut":"outil"}
+{"lot":1,"dit":"formation informatique","veut":"outil"}
+{"lot":1,"dit":"je cherche un emploi de gardien","veut":"outil"}
+{"lot":1,"dit":"budget pour vivre à Montréal","veut":"outil"}
+{"lot":1,"dit":"quel budget pour vivre à Lyon ?","veut":"outil"}
+{"lot":1,"dit":"vous avez des formations gratuites en ligne ?","veut":"outil"}
+{"lot":1,"dit":"je veux postuler à la bourse Eiffel","veut":"outil"}
+{"lot":1,"dit":"montre moi les stages en droit","veut":"outil"}
+{"lot":1,"dit":"où trouver une chambre pas chère à Dakar ?","veut":"outil"}
+{"lot":1,"dit":"j'ai besoin d'un boulot vite","veut":"outil"}
+{"lot":1,"dit":"stage en communication Lomé","veut":"outil"}
+{"lot":1,"dit":"c'est quoi les écoles de journalisme au Sénégal ?","veut":"outil"}
+{"lot":1,"dit":"on m'a refusé le visa","veut":"outil"}
+{"lot":1,"dit":"bonjour je suis comptable et je cherche un poste à Cotonou","veut":"outil"}
+{"lot":1,"dit":"il y a des bourses pour les infirmiers ?","veut":"outil"}
+{"lot":1,"dit":"combien il faut prévoir par mois à Rabat ?","veut":"outil"}
+{"lot":2,"dit":"l'école m'a exclu pour retard de paiement, je peux récupérer mes notes ?","veut":"reponse"}
+{"lot":2,"dit":"est-ce qu'un CDD peut se transformer en CDI ?","veut":"reponse"}
+{"lot":2,"dit":"ma tante dit que les bourses c'est pour les enfants de ministres","veut":"reponse"}
+{"lot":2,"dit":"je suis enceinte, je le dis pendant le stage ?","veut":"reponse"}
+{"lot":2,"dit":"le boulot me plaît mais le chef me crie dessus","veut":"reponse"}
+{"lot":2,"dit":"c'est mieux un petit emploi tout de suite ou continuer les études ?","veut":"reponse"}
+{"lot":2,"dit":"une formation en ligne ça vaut un vrai diplôme ?","veut":"reponse"}
+{"lot":2,"dit":"je n'ose pas dire à mes parents que j'ai arrêté l'université","veut":"reponse"}
+{"lot":2,"dit":"pourquoi on demande toujours un budget avant de donner le visa ?","veut":"reponse"}
+{"lot":2,"dit":"si j'accepte ce poste je perds ma bourse ?","veut":"reponse"}
+{"lot":2,"dit":"mon CV parle d'un stage que je n'ai pas fini, je le laisse ?","veut":"reponse"}
+{"lot":2,"dit":"tu trouves que 60 000 F c'est correct pour un premier emploi ?","veut":"reponse"}
+{"lot":2,"dit":"je peux vivre dans un logement étudiant avec mon bébé ?","veut":"reponse"}
+{"lot":2,"dit":"depuis que j'ai perdu mon travail je dors mal","veut":"reponse"}
+{"lot":2,"dit":"faut-il mettre une photo sur le cv pour une école ?","veut":"reponse"}
+{"lot":2,"dit":"le recruteur m'a posé des questions sur ma religion","veut":"reponse"}
+{"lot":2,"dit":"on peut travailler avec un visa étudiant ?","veut":"reponse"}
+{"lot":2,"dit":"j'ai deux offres, un stage payé et un emploi mal payé, je choisis lequel ?","veut":"reponse"}
+{"lot":2,"dit":"ma candidature est partie avec une faute dans l'objet, c'est foutu ?","veut":"reponse"}
+{"lot":2,"dit":"comment annoncer à mon patron que je pars en formation ?","veut":"reponse"}
+{"lot":2,"dit":"un BTS ça suffit pour un poste de chef ?","veut":"reponse"}
+{"lot":2,"dit":"ils ont pris quelqu'un d'autre pour l'emploi","veut":"reponse"}
+{"lot":2,"dit":"j'ai peur que l'école de Porto-Novo ferme avant la fin","veut":"reponse"}
+{"lot":2,"dit":"qu'est-ce qu'on fait pendant une formation d'aide-soignante ?","veut":"reponse"}
+{"lot":2,"dit":"à quel moment je parle du salaire pour un stage ?","veut":"reponse"}
+{"lot":2,"dit":"la bourse couvre aussi le billet d'avion d'habitude ?","veut":"reponse"}
+{"lot":2,"dit":"mon ami travaille au Canada et il dit que c'est dur","veut":"reponse"}
+{"lot":2,"dit":"est-ce grave si je n'ai jamais fait de stage ?","veut":"reponse"}
+{"lot":2,"dit":"peux tu me chercher un stage en agronomie","veut":"outil"}
+{"lot":2,"dit":"des formations courtes pour devenir électricien ?","veut":"outil"}
+{"lot":2,"dit":"je voudrais un emploi de chauffeur","veut":"outil"}
+{"lot":2,"dit":"envoie moi des offres de serveuse","veut":"outil"}
+{"lot":2,"dit":"est-ce qu'il y a un poste de magasinier en ce moment ?","veut":"outil"}
+{"lot":2,"dit":"universités publiques Ghana","veut":"outil"}
+{"lot":2,"dit":"colocation Abidjan","veut":"outil"}
+{"lot":2,"dit":"aide moi à trouver un appart à Bordeaux","veut":"outil"}
+{"lot":2,"dit":"quels sont les masters en santé publique au Bénin ?","veut":"outil"}
+{"lot":2,"dit":"coût de la vie à Toronto","veut":"outil"}
+{"lot":2,"dit":"je veux me former en marketing","veut":"outil"}
+{"lot":2,"dit":"tu as des bourses de doctorat ?","veut":"outil"}
+{"lot":2,"dit":"offres d'emploi à Parakou","veut":"outil"}
+{"lot":2,"dit":"recherche alternance en comptabilité","veut":"outil"}
+{"lot":2,"dit":"une bourse pour étudier au Japon svp","veut":"outil"}
+{"lot":2,"dit":"je suis au chômage et je cherche n'importe quel travail","veut":"outil"}
+{"lot":2,"dit":"quelqu'un qui recrute des maçons ?","veut":"outil"}
+{"lot":2,"dit":"liste des écoles d'infirmiers à Cotonou","veut":"outil"}
+{"_": "Lot 3 : écrit après les corrections du lot 2, lu une fois. C'est le chiffre honnête."}
+{"lot":3,"dit":"mon cousin a eu une bourse sans connaître personne, c'est vraiment possible ?","veut":"reponse"}
+{"lot":3,"dit":"je signe un contrat de stage sans date de fin, ça craint ?","veut":"reponse"}
+{"lot":3,"dit":"la formation de six mois m'a déçue","veut":"reponse"}
+{"lot":3,"dit":"on me dit que l'informatique c'est bouché, toi tu en dis quoi ?","veut":"reponse"}
+{"lot":3,"dit":"quand on rate son master on perd son visa ?","veut":"reponse"}
+{"lot":3,"dit":"mes amis ont tous un emploi sauf moi","veut":"reponse"}
+{"lot":3,"dit":"un employeur a le droit de garder mon diplôme ?","veut":"reponse"}
+{"lot":3,"dit":"est-ce que les écoles regardent les notes de seconde ?","veut":"reponse"}
+{"lot":3,"dit":"j'ai refusé un poste et je le regrette","veut":"reponse"}
+{"lot":3,"dit":"c'est quoi le plus dur dans le métier de prof ?","veut":"reponse"}
+{"lot":3,"dit":"ma candidature est restée sans réponse, je relance ?","veut":"reponse"}
+{"lot":3,"dit":"ça change quoi d'avoir un visa long séjour ?","veut":"reponse"}
+{"lot":3,"dit":"mon enfant déteste l'école, je m'y prends comment ?","veut":"reponse"}
+{"lot":3,"dit":"le stage finit vendredi et personne ne me parle de la suite","veut":"reponse"}
+{"lot":3,"dit":"dois-je dire au recruteur que j'ai une autre offre ?","veut":"reponse"}
+{"lot":3,"dit":"vivre à Dakar avec 100 000 F par mois ça passe ?","veut":"reponse"}
+{"lot":3,"dit":"ils veulent un budget détaillé pour ma demande, je mets quoi dedans ?","veut":"reponse"}
+{"lot":3,"dit":"trouver un boulot après 45 ans c'est encore possible ?","veut":"reponse"}
+{"lot":3,"dit":"svp des bourses pour le Rwanda","veut":"outil"}
+{"lot":3,"dit":"je cherche une chambre à Abomey-Calavi","veut":"outil"}
+{"lot":3,"dit":"tu n'aurais pas un petit boulot pour moi ?","veut":"outil"}
+{"lot":3,"dit":"quelles écoles de cuisine à Lomé ?","veut":"outil"}
+{"lot":3,"dit":"trouve moi des stages pour étudiants en droit","veut":"outil"}
+{"lot":3,"dit":"emploi cuisinier Cotonou","veut":"outil"}
+{"lot":3,"dit":"je veux partir étudier en Allemagne","veut":"outil"}
+{"lot":3,"dit":"combien coûte la vie à Casablanca ?","veut":"outil"}
+{"lot":3,"dit":"formation de secrétaire en ligne","veut":"outil"}
+{"lot":3,"dit":"il reste des places de stage quelque part ?","veut":"outil"}
+{"lot":3,"dit":"j'aimerais trouver un job de nuit","veut":"outil"}
+{"lot":3,"dit":"montre les offres de caissière","veut":"outil"}
