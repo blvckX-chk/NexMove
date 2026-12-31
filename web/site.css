@@ -46,8 +46,6 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var
 .onglets a:hover{color:var(--txt)}
 .onglets a[aria-current]{color:var(--txt);background:var(--bg2)}
 .outils{display:flex;align-items:center;gap:.5rem}
-.ouvrir{display:inline-flex;align-items:center;min-height:44px;padding:0 1rem;border-radius:10px;background:#25D366;color:#06281a;font-weight:700;font-size:.95rem;text-decoration:none}
-.ouvrir:hover{background:#1fbf5b}
 .theme,.menu{width:44px;height:44px;flex:none;display:grid;place-items:center;padding:0;background:transparent;border:1.5px solid var(--bord2);border-radius:10px;color:var(--txt);cursor:pointer}
 .theme:hover,.menu:hover{border-color:var(--bleu);color:var(--bleu2)}
 .theme svg{width:18px;height:18px}

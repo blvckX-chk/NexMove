@@ -24,7 +24,7 @@ BONJOUR = "Bonjour NexMove 👋 "
 PHRASES = {
     "src_site_wa": "Je viens du site.",
     "src_tous_webherowa": "Je découvre NexMove sur le site.",
-    "src_tous_webmenu": "Je viens du site NexMove.",
+    "src_tous_webmenu": "Je viens du site NexMove.",          # bouton retiré de l'en-tête le 31/12/2026 ; des pages gardées en mémoire l'ont encore
     "src_tous_webpiedwa": "J'ai visité le site NexMove.",
     "src_tous_webfinwa": "J'ai lu la page d'accueil du site.",
     "src_tous_webbandeau": "J'ai vu l'annonce en haut du site.",
