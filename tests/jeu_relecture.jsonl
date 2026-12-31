@@ -69,3 +69,6 @@
 {"lot":1,"q":"redis-moi où j'écris ?","lu":"","r":"Écris à l'adresse de l'annonce, avec ton CV.","voit":[]}
 {"lot":1,"q":"tu peux corriger ma lettre ?","lu":"","r":"Colle-moi ta lettre et je m'en occupe tout de suite.","voit":["vide"]}
 {"lot":1,"q":"tu peux corriger ma lettre ?","lu":"","r":"Oui. Colle-la ici et je m'en occupe tout de suite.","voit":[]}
+{"_": "Lot 4 : trouvé en écrivant le banc de conversations. La relecture refusait un total juste à trois termes."}
+{"lot":4,"q":"donc combien pour un an en tout ?","lu":"Toi: L'école A demande 350 000 F par an, plus 25 000 F d'inscription.\nToi: Compte autour de 20 000 F par mois.","r":"615 000 F : l'année, l'inscription et douze mois de logement.","voit":[]}
+{"lot":4,"q":"donc combien pour un an en tout ?","lu":"Toi: L'école A demande 350 000 F par an, plus 25 000 F d'inscription.\nToi: Compte autour de 20 000 F par mois.","r":"Ça fait 580 000 F en tout.","voit":["montant"]}

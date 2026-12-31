@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v5.5** · 31 décembre 2026
+> **Statut : À JOUR** · version applicative **v5.6** · 31 décembre 2026
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **5809**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **5822**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 118, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -100,6 +100,8 @@ API      api-nexmove.blvckunlimited.space
 | Surveiller | Rien à lancer (v4.82) : le bot vérifie toutes les 10 min ses tâches planifiées, la sauvegarde, la base, le disque, le site et la livraison Telegram, et prévient l'administrateur une fois par souci. La vigie (`vigie/vigie.mjs`, v4.92) regarde l'API depuis Cloudflare toutes les 5 min et prévient sur Telegram, une fois ses deux secrets posés (`docs/RUNBOOK.md`). Une seconde (`.github/workflows/vigie.yml`) ouvre un ticket depuis GitHub, quelques fois par jour. Message au démarrage si un secret manque · `/ia` en admin et `/api/admin/llm` : qui répond, latence, bascules |
 | Mesurer la compréhension | `/misses` (taux + messages sans route) · `/misses jeu` (au format du jeu d'évaluation) · `/misses reset` (fenêtre propre) |
 | Vérifier le serveur | `./scripts/verifier-serveur.sh` : tâches planifiées, sauvegardes, réglages, conteneur. Il lit seulement |
+| Comparer les modèles sur de vraies conversations | `docker exec -i -u nexmove forge-nex-api python - --payants --voir < scripts/banc-conversations.py` (40 F CFA au plus, `--budget` ; sans `--payants`, les gratuits seuls). Les conversations sont inventées, la base des utilisateurs n'est pas touchée |
+| Savoir si un meilleur modèle vaut son prix pour les comptes gratuits | `/ia` : la ligne « Questions difficiles », sur sept jours, avec le coût. Ouvrir : `OUVERT_A` dans `api/depense.py` ET la page de confidentialité, dans le même commit, avec l'accord du Propriétaire |
 | Comparer les modèles d'IA | `docker exec -i -u nexmove forge-nex-api python - --payants < scripts/banc-essai.py` (30 F CFA au plus, `--budget`) |
 | Suivre le terrain | `/rapport` → fichier `.md` de **la semaine** envoyé sur Telegram (`/rapport 30` un mois, `/rapport jour` pour vérifier un correctif). **Hebdomadaire uniquement** : automatique le dimanche via `scripts/nex-cron.sh rapport` (crontab, voir l'en-tête du script). Plus de rapport du soir : au volume actuel, une journée ne dit rien. |
 | Chaîne WhatsApp et page `/offres` | Les nouvelles offres arrivent chaque matin sur Telegram, prêtes à coller · `/chaine` ou `/chaine 3` les redemande · `/refuser <n>` retire une annonce de recruteur du site |

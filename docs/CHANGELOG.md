@@ -2,6 +2,23 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.6 — Mesurer avec de vrais modèles, et préparer le meilleur pour les questions difficiles
+
+La suite du même plan. Rien ici ne change ce que reçoit un compte gratuit.
+
+**Un banc de conversations** (`scripts/banc-conversations.py`), à lancer sur le serveur, où sont les clés. Vingt-quatre conversations inventées passent par la vraie consigne du
+conseiller. Pour chaque modèle, le code compte les réponses qui tiennent compte de ce qui a été dit, les outils ouverts à tort, les défauts que la relecture trouve et ceux qui restent,
+le délai et le coût. `--voir` montre les réponses. La base des utilisateurs n'est pas touchée, sa dépense entre dans le plafond du jour.
+
+**Les questions difficiles** (`intentions.difficile`) : un choix à peser, un récit, un long message, une peine. Le chemin vers un meilleur modèle est prêt pour les comptes gratuits, et
+**fermé** : `depense.OUVERT_A` ne les nomme pas, et un test l'empêche tant que la page de confidentialité ne le dit pas. `/ia` compte ces questions sur sept jours et donne le prix que
+coûterait Claude Haiku. La décision revient au Propriétaire, avec ces deux chiffres.
+
+**Trouvé en écrivant le banc.**
+- Sans IA, « ma mère est décédée », « je suis à bout » ou « on m'a viré hier » recevaient « dis-moi ce que tu cherches (offres, école, logement…) ». Treize phrases de peine sur seize
+  n'étaient pas reconnues. Elles le sont.
+- La relecture refusait un total juste quand il additionnait trois montants.
+
 ## v5.5 — Comprendre avant d'écrire, puis relire
 
 Suite du plan accepté par le Propriétaire le 31/12/2026 : « Ensuite le 5.5 et la suite ».

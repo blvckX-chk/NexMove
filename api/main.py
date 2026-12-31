@@ -15,7 +15,7 @@ import pathlib
 import html as _htmlmod
 from html.parser import HTMLParser
 from datetime import datetime, timezone, timedelta, date, time as dtime
-from typing import Optional
+from typing import NamedTuple, Optional
 from collections import Counter, defaultdict, deque
 from contextlib import asynccontextmanager
 
@@ -54,7 +54,7 @@ from annonces import (SEUIL_RECOUPEMENT, _DELAI_LECTURE_PAGE, _PLACEHOLDER_RE, _
                       _type_label, fusionner_doublons, signaux_arnaque_offre)
 from coordonnees import CONSIGNE as COORDONNEES_CONSIGNE, Masque
 from dates import (_MOIS_FR, _annee_courante, _annee_scolaire, _date_ecrite, _date_fr_courte, _deadline_is_past, _echeance_de_loffre, _echeance_du_corps)
-from intentions import _URL_RE, _free_text_to_command, attend_une_reponse, commande_probable
+from intentions import _URL_RE, _free_text_to_command, attend_une_reponse, commande_probable, difficile
 from lecture_cv import _cv_brief, _looks_like_diploma, _looks_like_opportunity, _sort_formations
 import recherche as rc
 from recherche import (_METIERS_ET_DOMAINES, _REMOTE_KW, _TIER_CONC, _TIER_QUERIES, _TYPES_PAR_BESOIN, _ZONE_CAD,
@@ -82,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.5"
+VERSION = "5.6"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -4806,9 +4806,8 @@ async def _relire_avant_denvoyer(session: dict, t: str, reponse: str, lu: str, m
         for code in {d.code for d in graves}:
             _compter_relecture(code)
         try:
-            refaite = str(await call_groq(CONSEILLER_PERSONA + relecture.REECRIRE,
-                                          f"CE QUE TU AVAIS SOUS LES YEUX :\n{lu[-9000:]}\n\nSON MESSAGE : {t}\n\nTON MESSAGE :\n{reponse}\n\nDÉFAUTS :\n"
-                                          f"{relecture.consigne(vus)}", temperature=0.3, max_tokens=600, json_mode=False) or "").strip()
+            refaite = str(await call_groq(CONSEILLER_PERSONA + relecture.REECRIRE, relecture.demander_de_reecrire(lu, t, reponse, vus),
+                                          temperature=0.3, max_tokens=600, json_mode=False, tier="difficile") or "").strip()
         except Exception as e:
             logger.warning(f"[relecture] {type(e).__name__}")
             refaite = ""
@@ -4841,7 +4840,11 @@ def _bilan_relecture() -> str:
     if not total["lues"]:
         return ""
     trouves = " · ".join(f"{_DEFAUTS_DITS[c]} {n}" for c, n in total.most_common() if c in _DEFAUTS_DITS)
-    return (f"\n\n🔎 Réponses du conseiller relues sur 7 jours : *{total['lues']}*, réécrites : *{total['refaites']}*" + (f"\n_{trouves}_" if trouves else ""))
+    ligne = f"\n\n🔎 Réponses du conseiller relues sur 7 jours : *{total['lues']}*, réécrites : *{total['refaites']}*" + (f"\n_{trouves}_" if trouves else "")
+    if n := total["difficiles"]:         # de quoi décider, avec un chiffre mesuré, d'ouvrir ou non un modèle payant aux comptes gratuits
+        prix = n * depense.cout("anthropic/claude-haiku-5-5", 4500, 600)
+        ligne += f"\n🧩 Questions difficiles des comptes gratuits : *{n}* sur {total['gratuites']}. Avec Claude Haiku, environ {depense._f(prix)} F CFA pour ces 7 jours."
+    return ligne
 
 
 def _recent_user_text(session: dict, n: int = 6) -> str:
@@ -7494,8 +7497,16 @@ _SECOURS_QUI_PESE = ("💛 *Je t'ai lu, et je ne veux pas te répondre à côté
                      "et qu'est-ce qui t'aiderait le plus maintenant ?")
 
 
-async def _ap_conseiller(session: dict, t: str, low: str, now: str, valeur):
-    """Dernier recours : le modèle décide d'une action, ou répond lui-même."""
+class _Demande(NamedTuple):
+    system: str
+    lu: str            # ce que la relecture tient pour su : le contexte et le fil
+    masque: Masque
+    question: bool
+    pese: bool
+
+
+def _consigne_conseiller(session: dict, t: str, low: str) -> _Demande:
+    """Ce qu'on envoie au modèle. À part, pour que `scripts/banc-conversations.py` essaie chaque modèle sur la vraie consigne."""
     _followup_liste = _refers_to_prior_list(low, session)
     contexte = _conversation_context(session)
     masque = Masque()
@@ -7531,8 +7542,22 @@ REGLES du "message": français, TUTOIE (jamais « vous » ni « Bonjour »). INT
 MULTI-ÉTAPES : si la demande contient DEUX besoins enchaînés (ex. « cherche X ET dis-moi mes chances », « trouve une bourse PUIS prépare mon dossier »), renseigne aussi "then" avec la 2e action (sinon laisse "then" vide). Max 2 actions.
 RETOUR SUR LE PRODUIT : si le message dit que QUELQUE CHOSE NE VA PAS chez NexMove (panne, lenteur, réponse à côté, information fausse, question reposée, attente sans réponse) mets "retour":"négatif" ; s'il dit que ça lui a servi ou qu'il est content, "retour":"positif" ; sinon "retour":"". Une difficulté de SA VIE (visa refusé, marché de l'emploi, école fermée, famille) n'est PAS un retour sur le produit : "". Ce champ ne change pas ta réponse : réponds normalement.
 JSON: {{{relecture.FORME_LU},"action":"<commande ou vide>","argument":"<texte ou vide>","then":{{"action":"","argument":""}},"message":"<réponse si pas d'action>","retour":"<négatif|positif ou vide>"}}"""
+    return _Demande(system, f"{contexte}\n\n{dialogue}", masque, _question, bool(_pese))
+
+
+CONSEIL_JETONS = 950           # ce qu'il pose d'abord, puis sa réponse : le JSON ne se coupe pas
+
+
+async def _ap_conseiller(session: dict, t: str, low: str, now: str, valeur):
+    """Dernier recours : le modèle décide d'une action, ou répond lui-même."""
+    demande = _consigne_conseiller(session, t, low)
+    masque, dur = demande.masque, difficile(t)
+    if not depense._RANG.get(_llm._COMPTE.get(), 0):
+        _compter_relecture("gratuites")
+        if dur:
+            _compter_relecture("difficiles")
     try:
-        r = await call_groq(system, t, temperature=0.3, max_tokens=950)   # ce qu'il pose d'abord, puis sa réponse : le JSON ne se coupe pas
+        r = await call_groq(demande.system, t, temperature=0.3, max_tokens=CONSEIL_JETONS, tier="difficile" if dur else "smart")
     except Exception as e:
         logger.error(f"Erreur LLM: {e}")
         r = {}
@@ -7567,10 +7592,10 @@ JSON: {{{relecture.FORME_LU},"action":"<commande ou vide>","argument":"<texte ou
             logger.warning(f"[retour-llm] {e}")
     _raw_msg = _trim_to_sentence(str(r.get("message") or "").strip())
     if _raw_msg and not _est_politesse(t):
-        _raw_msg = await _relire_avant_denvoyer(session, t, _raw_msg, f"{contexte}\n\n{dialogue}", masque) or _SECOURS_QUESTION
+        _raw_msg = await _relire_avant_denvoyer(session, t, _raw_msg, demande.lu, masque) or _SECOURS_QUESTION
     _raw_msg = masque.rendre(_raw_msg)
     message = _trim_to_sentence(_raw_msg) \
-        or (_SECOURS_QUI_PESE if _pese else _SECOURS_QUESTION if _question else
+        or (_SECOURS_QUI_PESE if demande.pese else _SECOURS_QUESTION if demande.question else
             "Je suis là pour t'aider · dis-moi ce que tu cherches (offres, école, logement, entretien, dossier…).")
     # Garde-fou déterministe : si le CV est DÉJÀ analysé, on ne laisse jamais le conseiller le redemander.
     if session.get("cv_parsed") and _ASK_CV_RE.search(message):

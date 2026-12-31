@@ -454,6 +454,12 @@ def attend_une_reponse(t: str, cmd: str) -> bool:
     return base != "/budget" and bool(_EN_PHRASE.search(p)) and ("?" in p or bool(_INTERROGE.search(p)))
 
 
+def difficile(t: str) -> bool:
+    """Une question où un meilleur modèle change la réponse : un choix à peser, un récit, un long message. « C'est quoi un BTS ? » n'en est pas une."""
+    p = re.sub(r"\s+", " ", rt._plie(langage.au_propre(t))).strip()
+    return rt.pese(t) or bool(_AVIS.search(p) or _RECIT.search(p)) or len(p.split()) >= 30
+
+
 # Quelqu'un qui exerce, pas un domaine : « comptable », « infirmière », « maçon », et non « santé » ou « banque ».
 _QUELQU_UN = re.compile(r"(?!sante|restaurant)(?:\w*(?:ier|iere|eur|euse|trice|iste|ien|ienne|table|ant|ante|taire|logue)|medecin|macon|agronome|architecte|"
                         r"avocate?|sage[- ]femme|graphe|chef de \w+)s?(?:\s+(?:de\s+|d'|en\s+)?\w+)?")

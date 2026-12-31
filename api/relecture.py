@@ -9,6 +9,7 @@ sous les yeux. Un défaut qui touche au fond lui est rendu une fois, nommé, pou
 LA RÈGLE. Ne signaler que ce qui se vérifie : un montant, un pourcentage, une date, un nom d'établissement absents de ce qu'il a lu, une
 action qu'aucun code ne fera, une question sans réponse. Le reste (le ton, la justesse d'un conseil) ne se juge pas ici.
 """
+import itertools
 import re
 import unicodedata
 from datetime import date
@@ -76,6 +77,10 @@ def _dates(plie: str) -> list:
 
 def _se_calcule(n: int, lus: set) -> bool:
     """Une somme, une différence, une année de salaire : le modèle a le droit de compter avec ce qu'on lui a dit."""
+    grands = sorted((x for x in lus if x >= 1000), reverse=True)[:5]
+    # « 350 000 par an, plus 25 000 d'inscription, plus 20 000 par mois : 615 000 F. » Chaque somme compte une fois, ou douze.
+    if n in {sum(a * k for a, k in zip(grands, ks, strict=True)) for ks in itertools.product((0, 1, 12), repeat=len(grands))} - {0}:
+        return True
     grands = [x for x in lus if x >= 100]
     petits = {x for x in lus if 1 < x < 100} | set(range(2, 13)) | {24, 36}
     return (any(n == a * p or (n * p == a) for a in grands for p in petits)
@@ -219,6 +224,10 @@ FORME_LU = '"lu":{"demande":"","sait":"","ressent":"","manque":""}'
 REECRIRE = (
     " Voici le message que tu allais envoyer, et ce qu'une relecture y a trouvé. Réécris-le en entier : corrige chaque défaut, garde ce qui était juste, "
     "ne rallonge pas, n'ajoute ni chiffre, ni date, ni nom que tu n'as pas sous les yeux. Rends seulement le message, sans commenter la correction.")
+
+
+def demander_de_reecrire(lu: str, question: str, reponse: str, vus: list) -> str:
+    return (f"CE QUE TU AVAIS SOUS LES YEUX :\n{lu[-9000:]}\n\nSON MESSAGE : {question}\n\nTON MESSAGE :\n{reponse}\n\nDÉFAUTS :\n{consigne(vus)}")
 
 
 def reparer(reponse: str, vus: list) -> str:
