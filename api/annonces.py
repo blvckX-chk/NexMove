@@ -771,7 +771,9 @@ def _type_label(typ):
         return "🔬 FELLOWSHIP"
     if any(k in tp for k in ("formation", "étude", "etude", "master", "licence", "programme", "doctorat", "phd", "universit")):
         return "📚 FORMATION"
-    if any(k in tp for k in ("emploi", "job", "poste", "stage", "cdi", "cdd")):
+    if "stage" in tp:                    # « EMPLOI » sur l'annonce d'un stage faisait douter la personne qui en cherchait un (31/12/2026)
+        return "🎒 STAGE"
+    if any(k in tp for k in ("emploi", "job", "poste", "cdi", "cdd")):
         return "💼 EMPLOI"
     if "benevol" in tp:
         return "🤝 BÉNÉVOLAT"

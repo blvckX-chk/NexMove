@@ -2751,7 +2751,7 @@ def test_opp_quality_ok():
 
 def test_run_osint_multirequete_integration(monkeypatch, tmp_path):
     calls = {"queries": []}
-    async def fake_tavily(q, n=8):
+    async def fake_tavily(q, n=8, **_k):
         calls["queries"].append(q)
         # 2 résultats par requête, URLs distinctes
         i = len(calls["queries"])
@@ -2868,7 +2868,7 @@ def test_offer_link_masque_selon_canal():
     assert main._offer_link("", "telegram") == ""
 
 def test_run_osint_filtre_type_emploi(monkeypatch):
-    async def fake_tavily(q, n=8):
+    async def fake_tavily(q, n=8, **_k):
         return [{"title": "Emploi dev", "url": "https://e.co/offre/1", "content": "dev"},
                 {"title": "Bourse master", "url": "https://b.co/bourse/2", "content": "bourse"}]
     async def fake_sem(txt, items, fn): return [0.9, 0.8][:len(items)]
@@ -3241,7 +3241,7 @@ def test_pays_from_phone_sous_region():
 
 def test_run_osint_local_depuis_numero(monkeypatch):
     cap = {"q": []}
-    async def fake_tavily(q, n=8):
+    async def fake_tavily(q, n=8, **_k):
         cap["q"].append(q)
         return [{"title": "Emploi Abidjan", "url": "https://emploi.ci/offre/1", "content": "dev"}]
     async def fake_sem(t, items, fn): return [0.9] * len(items)

@@ -16,7 +16,7 @@ import html as _htmlmod
 from html.parser import HTMLParser
 from datetime import datetime, timezone, timedelta, date, time as dtime
 from typing import Optional
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from contextlib import asynccontextmanager
 
 try:
@@ -41,6 +41,7 @@ from documents import (
     Illisible, lire_pdf, mime_image, nature, OCR_MAX_PAGES, pdf_en_images, pdf_to_b64, purger_tampon, split_pdf,
     TAMPON_FICHIERS, verifier_fichier)
 import catalogue                # les sources, et la raison de chaque refus
+import ciblee                   # viser des sites précis, garder ce qu'on y trouve, préparer ce qu'on demande souvent (module pur)
 import collecte                 # lire une source ; ranger se décide ici
 import journal
 import memoire                  # ce qu'on retient d'une personne : le montrer, l'oublier
@@ -81,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.0"
+VERSION = "5.1"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -242,6 +243,8 @@ CREATOR_CITY        = os.getenv("CREATOR_CITY", "Cotonou, Bénin")
 CREATOR_NAME        = os.getenv("CREATOR_NAME", "")             # optionnel : nom du fondateur, affiché si renseigné
 CREATOR_EMAIL       = os.getenv("CREATOR_EMAIL", "contact@blvckunlimited.space")
 CONTACT_CALENDAR    = os.getenv("CONTACT_CALENDAR", "")     # lien Calendly / prise de RDV
+# Recherches préparées chaque matin pour les demandes les plus fréquentes (voir ciblee.py). Un crédit Tavily chacune : 6 par jour en font 180 par mois.
+RECHERCHES_DU_MATIN = int(os.getenv("RECHERCHES_DU_MATIN", "6"))
 # Sources d'emplois structurées (open data). arbeitnow = sans clé ; Adzuna = clés gratuites optionnelles.
 # Veille : par défaut, la collecte NE lance PAS un appel LLM (osint Tavily) par utilisateur · sinon les
 # quotas gratuits explosent (429) avec beaucoup de testeurs. Le digest s'appuie sur le pool de sources
@@ -10368,7 +10371,7 @@ async def _cmd_stats_sources(session: dict, t: str, low: str, now: str) -> Optio
         msg = _refus_admin(session)
         _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
         return msg, session
-    stats = session_manager.sources_stats()
+    stats, demandees = session_manager.sources_stats(), opp_store.demandes_frequentes()[:10]
     if not stats:
         msg = "📊 Aucune donnée de source pour l'instant."
     else:
@@ -10378,6 +10381,9 @@ async def _cmd_stats_sources(session: dict, t: str, low: str, now: str) -> Optio
             lignes.append(f"• `{r['source']}` · {r['total']} users · {r['onboarded']} onbo. ({tx}) · {r['paid']} payants")
         msg = ("📊 *Attribution par source* (liens `?start=src_...`)\n" + "\n".join(lignes) +
                "\n\n_`direct` : venu sans passer par un de nos liens. Les publications en clair : `/social bilan`._")
+    if demandees:
+        msg += ("\n\n🔎 *Les plus demandées depuis 30 jours*\n" + "\n".join(f"• {ciblee.dire(d)} · {n}" for d, n in demandees)
+                + f"\n_Une personne compte une fois par jour. {opp_store.trouvees_sur_le_web()} annonce(s) trouvée(s) sur le web sont gardées en base._")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -13446,21 +13452,21 @@ async def generate_documents(request: GenerateDocumentsRequest, _auth: bool = De
             "lettre_pdf_base64": pdf_to_b64(lm_buf), "lettre_filename": f"LM_{nom}.pdf",
             "generated_at": datetime.now(timezone.utc).isoformat()}
 
-async def tavily_search(query: str, max_results: int = 7) -> list:
+async def tavily_search(query: str, max_results: int = 7, pays: str = "", depuis: str = "", profondeur: str = "advanced") -> list:
+    """`site:` dans la phrase, `pays` (code) et `depuis` (month, year) resserrent la recherche. « advanced » coûte 2 crédits, « basic » 1."""
     if not TAVILY_API_KEY:
         return []
-    ck = "tav:" + hashlib.sha1(f"{query}|{max_results}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
+    demande = ciblee.pour_le_moteur(query, pays, depuis)
+    ck = "tav:" + hashlib.sha1(f"{json.dumps(demande, sort_keys=True)}|{max_results}|{profondeur}".encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()
     cached = cache.get(ck)
     if cached is not None:
         return cached
     try:
-        r = await http().post("https://api.tavily.com/search", json={
-            "api_key": TAVILY_API_KEY,
-            "query": query,
-            "search_depth": "advanced",
-            "max_results": max_results,
-            "include_answer": False,
-        }, timeout=25.0)
+        commun = {"api_key": TAVILY_API_KEY, "search_depth": profondeur, "max_results": max_results, "include_answer": False}
+        r = await http().post("https://api.tavily.com/search", json={**commun, **demande}, timeout=25.0)
+        if r.status_code == 400 and len(demande) > 1:       # un réglage qu'il n'accepte plus ne doit pas éteindre la recherche : la phrase seule
+            logger.error(f"[tavily] réglages refusés {sorted(demande)} : {r.text[:200]}")
+            r = await http().post("https://api.tavily.com/search", json={**commun, "query": demande["query"]}, timeout=25.0)
         pannes.noter("Tavily", r.status_code, "La recherche web est éteinte : seules les sources déjà "
                                               "collectées répondent.")
         if r.status_code != 200:
@@ -13532,6 +13538,15 @@ async def fetch_url_text(url: str, avec_html: bool = False) -> dict:
         return {"ok": False, "reason": "illisible"}
 
 
+async def _ranger_trouvaille(annonce: dict) -> None:
+    """Ce qu'une personne a trouvé sert à la suivante. Jamais bloquant : elle attend sa réponse, pas notre rangement."""
+    try:
+        if not await asyncio.to_thread(opp_store.connues, [annonce["url"]]):
+            await _range_au_pool([annonce])
+    except Exception as e:
+        logger.warning(f"[ciblee] annonce non rangée : {type(e).__name__}")
+
+
 async def _sans_les_clos(resultats: list, iso: str = "") -> list:
     """Retire les annonces closes et pose `_a_verifier` sur celles qu'on ne peut pas trancher.
 
@@ -13551,13 +13566,15 @@ async def _sans_les_clos(resultats: list, iso: str = "") -> list:
         if (connu := cache.get(cle)) is not None:
             return connu
         page = {}
-        if not emp.est_linkedin(url):          # LinkedIn interdit la lecture automatique
+        if ciblee.lecture_permise(url):        # LinkedIn, Indeed et d'autres interdisent la lecture automatique : on donne le lien, on n'ouvre pas
             try:
                 page = await asyncio.wait_for(fetch_url_text(url), _DELAI_LECTURE_PAGE)
             except asyncio.TimeoutError:
                 logger.info(f"[clos] trop lent : {_domain(url)}")
         etat = {"dit": _etat_de_lannonce(titre, str(r.get("content") or ""), page, jour),
                 "exige": sorted(so.pays_exiges(page.get("corps") or "", corps=True)[0])}
+        if not etat["dit"] and (annonce := ciblee.a_garder(titre, url, str(r.get("content") or ""), page, jour)):
+            await _ranger_trouvaille(annonce)
         if page.get("ok"):                     # un échec passager ne doit pas rester six heures
             cache.set(cle, etat, 21600)
         return etat
@@ -14280,10 +14297,11 @@ async def _resultats_web(dem: rc.Demande, tier: str, n_queries: int | None) -> l
         return []
     combien = n_queries if isinstance(n_queries, int) and n_queries > 0 else _TIER_QUERIES.get(tier, 2)
     de_front = asyncio.Semaphore(max(1, _TIER_CONC.get(tier, 2)))
+    ou = "" if dem.a_distance else dem.vises[0] if len(dem.vises) == 1 else dem.candidat["residence"] if dem.veut_local else ""
 
     async def _une(q: str) -> list:
         async with de_front:
-            return await tavily_search(q, 8)
+            return await tavily_search(q, 8, pays=ou, depuis="year")
     lots = await asyncio.gather(*[_une(q) for q in rc.requetes(dem, combien)], return_exceptions=True)
     trouves = {}
     for r in (r for lot in lots if isinstance(lot, list) for r in lot):
@@ -14313,7 +14331,81 @@ async def _sources_du_pool(dem: rc.Demande, vues: set) -> list:
         return await asyncio.to_thread(_par_genre)
     if not dem.familles:
         return await asyncio.to_thread(_chercher)
-    return rc.varier([o for famille in dem.familles for o in await asyncio.to_thread(_chercher, famille)], dem.familles)
+    # Un stage est aussi un poste : il répond aux deux familles, et ne paraît qu'une fois.
+    trouves = {}
+    for famille in dem.familles:
+        for o in await asyncio.to_thread(_chercher, famille):
+            trouves.setdefault(o["url"], o)
+    return rc.varier(list(trouves.values()), dem.familles)
+
+
+async def _autres_stages(dem: rc.Demande, vues: set) -> list:
+    """Les stages ouverts dans le pays demandé, quel qu'en soit le sujet, et présentés comme tels.
+
+    Le 31/12/2026, « trouve-moi un stage au Togo », d'une personne en sociologie, rendait quatre portails. Un stage à Lomé, ouvert à qui a une licence
+    et prépare un master, était en base : l'annonce ne nomme aucune filière, donc aucun métier ne la trouvait."""
+    ici, admis = dem.vises_large or {dem.candidat["residence"]}, rc.garde(dem, vues)
+    trouves = await asyncio.to_thread(_feed_candidates, [rc._SANS_SUJET], "emploi", None, types=("stage",), vises=ici, candidat=dem.candidat,
+                                      langues=dem.langues, garde=lambda o: o.get("pays") in ici and admis(o))
+    offres = [{**rc._offre(s, dem, _sans_note=True), "_hors_sujet": True} for s in trouves[:8]]
+    return fusionner_doublons(offres, journal=opp_store.add_recoupement)[:3]
+
+
+def _compter_la_demande(dem: rc.Demande, user_id: str) -> None:
+    """Une demande de plus pour « comptable · stage · Togo ». Une personne ne compte qu'une fois par jour ; rien ne dit laquelle."""
+    try:
+        if demande := ciblee.cle(dem):
+            qui = hashlib.sha256(f"{FORGE_NEX_API_KEY}|{user_id}|{datetime.now(timezone.utc).date()}|{demande}".encode()).hexdigest()[:24]
+            if cache.prendre(f"demande:{qui}", 86400):
+                opp_store.noter_demande(demande)
+    except Exception as e:                     # un compteur ne prive personne de sa recherche
+        logger.warning(f"[ciblee] demande non comptée : {type(e).__name__}")
+
+
+def _demandes_a_preparer(users: list, combien: int) -> list:
+    """Ce qu'on demande le plus, d'abord : les recherches du mois, plus ce que chaque profil actif attend le matin.
+
+    On saute ce que la base sert déjà bien, et ce qu'on a cherché depuis moins de trois jours : la dépense va là où il manque des annonces."""
+    compte = Counter(dict(opp_store.demandes_frequentes()))
+    for s in users:
+        try:
+            compte[ciblee.cle(rc.comprendre(s.get("profil") or {}, "", s.get("user_id") or "", s.get("channel") or "telegram"))] += 1
+        except Exception as e:                 # un profil abîmé ne prive pas les autres
+            logger.warning(f"[ciblee] profil illisible : {type(e).__name__}")
+    compte.pop(None, None)
+
+    def _deja_servie(demande: tuple) -> bool:
+        metier, genre, pays = demande
+        trouves = _feed_candidates([metier or rc._SANS_SUJET], genre, None, types=ciblee.GENRES[genre][2], vises={pays} if pays else set(),
+                                   garde=(lambda o: o.get("pays") == pays) if pays else None)
+        return len(trouves) >= 5
+    choisies = []
+    for demande, _ in sorted(compte.items(), key=lambda x: (-x[1], x[0])):
+        if len(choisies) >= combien:
+            break
+        if not _deja_servie(demande) and cache.prendre(f"preparee:{'|'.join(demande)}", 3 * 86400 - 3600):
+            choisies.append(demande)
+    return choisies
+
+
+async def preparer_les_demandes(users: list, budget: float = 90) -> int:
+    """Le matin, avant les envois : on cherche une fois ce que plusieurs demanderont, et on garde ce qui est daté. Rend le nombre d'annonces neuves."""
+    if not TAVILY_API_KEY or RECHERCHES_DU_MATIN <= 0:
+        return 0
+    demandes = await asyncio.to_thread(_demandes_a_preparer, users, RECHERCHES_DU_MATIN)
+    an, avant, fin = datetime.now(timezone.utc).year, await asyncio.to_thread(opp_store.trouvees_sur_le_web), time.monotonic() + budget
+    lots = await asyncio.gather(*[tavily_search(ciblee.requete(d, an), 10, pays=d[2], depuis="month", profondeur="basic") for d in demandes],
+                                return_exceptions=True)
+    trouves = {r["url"]: r for lot in lots if isinstance(lot, list) for r in lot if r.get("url")}
+    deja = await asyncio.to_thread(opp_store.connues, list(trouves)) if trouves else set()
+    a_lire = [r for u, r in trouves.items() if u not in deja]
+    for i in range(0, len(a_lire), 8):         # huit pages à la fois : ce sont souvent de petits sites
+        if time.monotonic() > fin:
+            break
+        await _sans_les_clos(a_lire[i:i + 8])
+    neuves = await asyncio.to_thread(opp_store.trouvees_sur_le_web) - avant
+    logger.info(f"[ciblee] {len(demandes)} demande(s) préparée(s), {len(a_lire)} page(s) nouvelles, {neuves} annonce(s) gardée(s)")
+    return neuves
 
 
 async def _ouvertes_et_proches(dem: rc.Demande, sources: list, taille: int) -> list:
@@ -14374,6 +14466,8 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         dits = dits if dits.get("tiers") else {}
     messages = " . ".join(str(h.get("content") or "") for h in (session or {}).get("historique") or [] if h.get("role") == "user")
     dem = rc.comprendre(profil, cible, user_id, channel, _pour_un_tiers(cible or "") or bool(dits), dits, messages)
+    if session is not None and not _is_admin(session):
+        await asyncio.to_thread(_compter_la_demande, dem, user_id)
     if session is not None and not dem.tiers:         # ce qu'un proche refuse ne regarde pas ce profil
         prefs = profil["preferences"] = profil.get("preferences") or {}
         rc.ecarter_pays(prefs, dem.exclus, set(prefs.get("pays_exclus") or []) - dem.exclus)
@@ -14399,7 +14493,9 @@ async def run_osint(profil: dict, cible: str = "", user_id: str = "", exclude_ur
         if avec_ia:
             offres, corrige = await _qc_review_offers(dem.profil, dem.sujet or dem.domaine, offres, dem.type_voulu, jour.isoformat())
             conseil = corrige or conseil
-    if not offres and (etat == "sans_ia" or not sources):
+    if not offres and dem.stage and not dem.sans_sujet and (dem.vises_large or dem.candidat["residence"]):
+        offres, etat = await _autres_stages(dem, vues), "voisins"      # rien dans son domaine : beaucoup de stages prennent plusieurs filières
+    if not offres and (etat in ("sans_ia", "voisins") or not sources):
         offres, etat = rc.portails_de_secours(dem), "portails"
     elif session is not None and _urgence_active(session):
         offres = _rank_urgent(offres)
@@ -15001,6 +15097,7 @@ async def collect(_auth: bool = Depends(verify_api_key)):
     try:
         purge = await asyncio.to_thread(opp_store.purge_perimees)
         purge["cartes"] = await asyncio.to_thread(opp_store.relire_cartes, collecte.lire_la_carte)
+        purge["types"] = await asyncio.to_thread(opp_store.relire_les_types, collecte.nature)
         if any(purge.values()):
             logger.info(f"[collect] nettoyage : {purge}")
     except Exception as e:
@@ -15017,6 +15114,10 @@ async def collect(_auth: bool = Depends(verify_api_key)):
     except OSError as e:
         logger.error(f"[collect] tampon : {e}")
     users = session_manager.list_active()
+    try:
+        await preparer_les_demandes(users)
+    except Exception as e:                     # la collecte vaut sans elles
+        logger.error(f"[collect] demandes fréquentes : {type(e).__name__} {e}")
     sem = asyncio.Semaphore(3)
     async def _one(s):
         async with sem:

@@ -97,7 +97,7 @@ FAMILLES = {
     "btp": ("BTP et architecture", "dans le BTP et l'architecture", "macon*;btp;architect*;topograph*;carreleur*"),
     "technique": ("Technique et maintenance", "en technique et maintenance", "electricien*;plombier*;soudeur*;menuisier*;mecanicien*;frigoriste*;electronicien*"),
     "artisanat": ("Artisanat", "dans l'artisanat", "couture;coiffure;artisan*"),
-    "agriculture": ("Agriculture et élevage", "dans l'agriculture et l'élevage", "agricult*;agronom*;elevage;veterinar*;peche*;agroalimentaire*;maraich*"),
+    "agriculture": ("Agriculture et élevage", "dans l'agriculture et l'élevage", "agricult*;agronom*;elevage;veterinaire*;peche*;agroalimentaire*;maraich*"),
     "logistique": ("Transport et logistique", "en transport et logistique",
                    "chauffeur*;livreur*;taxi moto*;manutentionnaire*;transitaire*;logisti*;achat*;magasinier*;transport*;maritime*;aeronautique*;import export"),
     "commerce": ("Commerce et marketing", "en commerce et marketing", "commercial*;commerce;marketing;caissier*;teleconseiller*;entrepreneur*"),
@@ -227,6 +227,8 @@ def reprise_permise(o: dict) -> bool:
 
 
 def affichable(o: dict) -> bool:
+    if o.get("origine") == "web":          # trouvée par la recherche : bonne pour le bot, qui dit ses réserves. En public, seulement chez qui l'on connaît
+        return reprise_permise(o)
     hote = _site(o.get("url"))
     return bool(hote) and not _du_site(hote, _RESEAUX) and hote != _site(SITE)      # les nôtres viennent de `des_recruteurs`, une fois suffit
 

@@ -119,6 +119,8 @@ ADZUNA_COUNTRY=fr,ca,be
 # --- Embeddings / veille (valeurs par défaut OK) ---
 EMBED_MODELS=gemini-embedding-001
 COLLECT_OSINT_PER_USER=0
+# Recherches préparées pour les demandes fréquentes, 1 crédit Tavily chacune ; 0 les arrête
+RECHERCHES_DU_MATIN=6
 ```
 > ⚠️ **TELEGRAM_TOKEN doit être le token ACTUEL** (après toute révocation), sinon l'envoi des PDF échoue.
 

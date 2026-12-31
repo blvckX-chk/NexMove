@@ -2,6 +2,33 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.1 — Viser les bons sites, garder ce qu'on trouve, préparer ce qu'on demande
+
+Demandé par le Propriétaire le 31/12/2026, capture d'une offre de stage à l'appui (PNUD Togo, limite 13 janvier) : « On peut y ajouter du Google dorking pour des
+recherches instantanée à ajouter à ce qui est en base puis après filtrer. On peut mettre en priorité les recherches les plus fréquentes pour les garder en base ?
+Quelqu'un qui correspond aux critères aurait trouvé l'offre en capture ? »
+
+**L'offre était en base, mal rangée.** En « Emploi » : la rubrique Stages du Togo était vide. Cinq conversations rejouées avec les vraies sources du Togo (263 annonces) :
+quatre la trouvaient, pas la personne en sociologie qui demandait « un stage au Togo ». Les cinq la trouvent maintenant.
+- Les annonces déjà en base sont reclassées à chaque collecte d'après leur titre (`db.relire_les_types`). Le bot écrit « 🎒 STAGE », distinct de « 💼 EMPLOI ».
+- Rien dans le domaine de la personne ? Les autres stages ouverts dans le pays, présentés comme tels, avant les portails. Pour un emploi, non : il demande un métier.
+- Qui demande un stage voit les stages avant les postes.
+
+**Viser** (`ciblee.pour_le_moteur`). Nos `site:` partaient dans la phrase, or la documentation du moteur attend une liste de sites à part : ils n'avaient pas l'effet voulu.
+Ils deviennent des réglages : sites, pays, ancienneté. La deuxième requête vise tous les sites du pays (`.bj`, `.tg`), même ceux qu'on ne connaît pas.
+Pas Google : son robots.txt ferme `/search`, et son API de recherche, fermée aux nouveaux clients, s'arrête le 1er janvier 2027.
+
+**Garder** (`ciblee.a_garder`). Une annonce trouvée pour une personne entre en base et sert aux suivantes, si sa page a été lue, qu'elle est datée ou parue depuis moins
+de 30 jours, et que son titre dit ce qu'elle est. Ni palmarès, ni article, ni rubrique, ni frais réclamés, ni site qui refuse les robots. Essayé sur de vraies pages :
+33 lues, 20 gardées. Elle reste dans le bot : le site et la chaîne ne montrent que les hôtes dont on connaît les conditions.
+
+**Préparer.** Chaque demande est comptée sous trois mots de listes fermées (« comptable · stage · Togo »), sans la phrase ni la personne, une fois par personne et par jour.
+Le matin, avant les envois, six recherches (`RECHERCHES_DU_MATIN`) partent sur les plus demandées que la base sert mal. Une même demande attend trois jours.
+Coût : un crédit chacune, environ 180 par mois, sur les 1 000 de la clé gratuite. `/srcstats` montre les dix plus demandées.
+
+**Pas vérifié** : l'effet des réglages avec la vraie clé, absente du poste de développement. Si le moteur en refuse un, la recherche repart avec la phrase seule et le journal
+le dit (`[tavily] réglages refusés`).
+
 ## v5.0 — Le Bénin, chez l'employeur d'abord
 
 Demandé par le Propriétaire le 31/12/2026 : « On commence par les offres au Bénin à enrichir. »

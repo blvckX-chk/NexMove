@@ -46,6 +46,7 @@ SORTIS = {                                     # module : les autres modules du 
     "catalogue": {"sources_officielles"},
     "langage": {"sources_officielles"},
     "intentions": {"genres", "langage", "orientation", "pertinence", "recherche", "routage", "sources_officielles"},
+    "ciblee": {"annonces", "collecte", "dates", "employeurs", "fiches", "pertinence", "sources_officielles"},
     "collecte": {"dates", "employeurs", "fiches", "http_client", "pannes", "routage", "sources_officielles"},
 }
 

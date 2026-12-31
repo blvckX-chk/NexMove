@@ -182,6 +182,8 @@ class OppStore:
                     "ALTER TABLE sources_offres ADD COLUMN lue_le TEXT DEFAULT ''",
                     # Ce que l'annonce dit, en bref, pour sa page publique : voir extraits.py. NULL = jamais ouverte, « [] » = rien à en tirer.
                     "ALTER TABLE sources_offres ADD COLUMN extrait TEXT",
+                    # 31/12/2026 : « web » = trouvée par la recherche ciblée, sur un site que nous n'avons pas choisi (voir ciblee.py).
+                    "ALTER TABLE sources_offres ADD COLUMN origine TEXT DEFAULT ''",
                     # Dernier jour où la source publiait encore cette annonce.
                     "ALTER TABLE sources_offres ADD COLUMN vu_le TEXT DEFAULT ''"):
             try:
@@ -256,18 +258,34 @@ class OppStore:
                         # Un titre mieux nettoyé corrige l'ancien. Plus court seulement : une source peut aussi en rendre un plus sale.
                         or (it.get("titre") and len(it["titre"]) < len(deja[3] or ""))):
                     titre = min((x for x in (it.get("titre"), deja[3]) if x), key=len, default="")
-                    con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, titre=?, resume=COALESCE(NULLIF(resume,''),?), "
+                    con.execute("UPDATE sources_offres SET vu_le=?, deadline_iso=?, titre=?, resume=COALESCE(NULLIF(resume,''),?), origine=?, "
                                 # La fiche d'une page lue la nuit ne s'efface pas quand le flux, lui, n'en donne pas.
                                 + ", ".join("conditions=COALESCE(NULLIF(?,''),conditions)" if k == "conditions" else f"{k}=?" for k in self._FAITS) + " WHERE id=?",
-                                (jour.isoformat(), fin or deja[1] or "", titre, it.get("resume") or "", *faits, oid))
+                                (jour.isoformat(), fin or deja[1] or "", titre, it.get("resume") or "", it.get("origine") or "", *faits, oid))
                     con.commit()
                 return False
-            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at,vu_le,"
-                        + ",".join(self._FAITS) + ") VALUES(" + ",".join("?" * (10 + len(self._FAITS))) + ")",
+            con.execute("INSERT INTO sources_offres(id,titre,url,resume,date,type,scope,deadline_iso,created_at,vu_le,origine,"
+                        + ",".join(self._FAITS) + ") VALUES(" + ",".join("?" * (11 + len(self._FAITS))) + ")",
                         (oid, it.get("titre", ""), it.get("url", ""), it.get("resume", ""), it.get("date", ""),
                          it.get("type", "bourse"), it.get("scope", "both"),
-                         self._echeance(it), datetime.now(timezone.utc).isoformat(), jour.isoformat(), *faits))
+                         self._echeance(it), datetime.now(timezone.utc).isoformat(), jour.isoformat(), it.get("origine") or "", *faits))
             con.commit(); return True
+        finally:
+            con.close()
+
+    def connues(self, urls) -> set:
+        """Celles de ces adresses que la base a déjà : inutile de rouvrir leur page, et ce qu'une source en dit vaut mieux que ce qu'on y lirait."""
+        cles = {self._cle(u): u for u in urls}
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return {cles[i] for (i,) in con.execute(f"SELECT id FROM sources_offres WHERE id IN ({','.join('?' * len(cles))})", list(cles))}
+        finally:
+            con.close()
+
+    def trouvees_sur_le_web(self) -> int:
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return con.execute("SELECT COUNT(*) FROM sources_offres WHERE origine='web'").fetchone()[0]
         finally:
             con.close()
 
@@ -324,6 +342,22 @@ class OppStore:
         finally:
             con.close()
 
+    def relire_les_types(self, lire) -> int:
+        """« Stagiaire en développement local », rangé en emploi avant la v5.0 : la rubrique Stages du Togo restait vide avec l'offre en base (31/12/2026).
+
+        `add_source` ne touche pas au type d'une annonce connue. `lire(titre, url)` : `collecte.nature`, la même règle qu'à l'entrée."""
+        con, n = sqlite3.connect(self._path, timeout=10), 0
+        try:
+            for table in ("sources_offres", "offres"):
+                a_changer = [(dit, oid) for oid, titre, url in con.execute(f"SELECT id,titre,url FROM {table} WHERE type='emploi'").fetchall()
+                             if (dit := lire(titre or "", url or ""))]
+                con.executemany(f"UPDATE {table} SET type=? WHERE id=?", a_changer)
+                n += len(a_changer)
+            con.commit()
+            return n
+        finally:
+            con.close()
+
     def _regrouper(self, con) -> int:
         """Les copies d'une même annonce Adzuna, écrites avant que `_cle` ne les reconnaisse : une seule reste, la plus récente."""
         vues, copies = set(), []
@@ -370,7 +404,7 @@ class OppStore:
         `garde` passe AVANT la coupe. Jusqu'à la v4.99.5, on prenait 12 000 lignes sans ordre, donc les plus vieilles : passé ce
         nombre, aucune annonce neuve n'atteignait la page publique (production, 29/12/2026 : rien après le 27 novembre)."""
         auj = datetime.now(timezone.utc).date()
-        colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles")
+        colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles", "origine")
         con = sqlite3.connect(self._path, timeout=10)
         try:
             lignes = (dict(zip(colonnes, r, strict=True)) for r in con.execute(
@@ -698,6 +732,29 @@ class OppStore:
         con.close()
         return {"total": int(n or 0), "proximite_min": mini, "proximite_moyenne": moy,
                 "proches_du_seuil": int(serres or 0)}
+
+    # ---- ce qu'on demande souvent (v5.1) ----
+    # Un métier du lexique, un genre, un pays, et un nombre par jour. Ni phrase, ni identifiant : voir ciblee.py. Une demande vieille de
+    # deux mois ne dit plus rien de ce qu'on cherche aujourd'hui, elle s'efface.
+    def noter_demande(self, demande: tuple) -> None:
+        jour = datetime.now(timezone.utc).date()
+        con = sqlite3.connect(self._path, timeout=10)
+        con.execute("CREATE TABLE IF NOT EXISTS demandes (jour TEXT, metier TEXT, genre TEXT, pays TEXT, n INTEGER NOT NULL, PRIMARY KEY(jour, metier, genre, pays))")
+        con.execute("INSERT INTO demandes VALUES(?,?,?,?,1) ON CONFLICT(jour,metier,genre,pays) DO UPDATE SET n=n+1", (jour.isoformat(), *demande))
+        con.execute("DELETE FROM demandes WHERE jour<?", ((jour - timedelta(days=60)).isoformat(),))
+        con.commit(); con.close()
+
+    def demandes_frequentes(self, jours: int = 30) -> list:
+        """[((métier, genre, pays), nombre)], la plus demandée d'abord."""
+        depuis = (datetime.now(timezone.utc).date() - timedelta(days=jours)).isoformat()
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            return [((m, g, p), n) for m, g, p, n in con.execute(
+                "SELECT metier,genre,pays,SUM(n) FROM demandes WHERE jour>=? GROUP BY metier,genre,pays ORDER BY 4 DESC, 1, 2, 3", (depuis,))]
+        except sqlite3.OperationalError:      # personne n'a encore cherché
+            return []
+        finally:
+            con.close()
 
     # ---- compteurs de routage ----
     # En mémoire, ces compteurs mentaient deux fois : uvicorn tourne avec 2 workers, donc
@@ -1964,6 +2021,7 @@ SANS_PERSONNE = {
     "sources_offres": "offres publiques collectées",
     "recoupements": "annonces en double",
     "compteurs": "totaux, sans qui",
+    "demandes": "métier du lexique, genre, pays et nombre de demandes par jour, sans qui",
     "bannieres": "affiches du site",
     "cache": "réponses de sites publics et états du service",
     "links": "liens courts et nombre de clics",

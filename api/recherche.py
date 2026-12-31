@@ -545,9 +545,11 @@ def _profil_search_terms(profil: dict, demande: str = "") -> dict:
 
 def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
                          local_pays: str, type_emploi: str, veut_local: bool, remote: bool = False,
-                         officiels: list | None = None) -> list:
+                         officiels: list | None = None, pays: tuple = (), stage: bool = False) -> list:
     """Construit une liste ORDONNÉE de requêtes complémentaires (angles différents).
-    Les comptes gratuits en prennent les 2 premières (les plus utiles), les premium plus."""
+    Les comptes gratuits en prennent les 2 premières (les plus utiles), les premium plus.
+
+    `site:` ne vaut que chez nous : `ciblee.pour_le_moteur` le traduit. Une requête qui en porte ne cherche QUE sur ces sites."""
     domaine = terms["domaine"]; kws = terms["keywords"]; year = datetime.now(timezone.utc).year
     z = zone or ""
     Q = []
@@ -568,16 +570,18 @@ def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
             if q and q.lower() not in seen:
                 seen.add(q.lower()); out.append(q)
         return out
-    Q.append(f"{type_mot} {domaine} {type_emploi} {z} {year} candidature")
+    Q.append(f"{'offre de stage' if stage else type_mot} {domaine} {type_emploi} {z} {year} candidature")
     _is_job = (type_mot == "emploi" or objectif in ("travailler", "tous", "tout", ""))
     if _is_job:
         # LinkedIn est mal indexé par les moteurs (anti-robots) : beaucoup d'offres n'y sont pas
         # récupérables. On combine LinkedIn avec des AGRÉGATEURS bien indexés qui re-listent les mêmes
         # annonces (Jooble, Indeed, Glassdoor, goafricaonline) → couverture nettement plus large.
         # Placée AVANT la requête locale pour que les comptes gratuits (2 requêtes) en bénéficient.
-        Q.append(f"{domaine} {z} {type_emploi} emploi recrutement "
+        # Avec elles, tous les sites du pays (`site:.bj`) : ministères, communes et entreprises publient chez eux.
+        Q.append(f"{domaine} {z} {type_emploi} {'stage' if stage else 'emploi'} recrutement "
                  f"site:linkedin.com/jobs OR site:fr.indeed.com OR site:fr.jooble.org "
-                 f"OR site:glassdoor.com OR site:goafricaonline.com")
+                 f"OR site:glassdoor.com OR site:goafricaonline.com"
+                 + "".join(f" OR site:.{'uk' if i == 'gb' else i}" for i in pays[:2]))
     if officiels:
         # Les portails d'État du pays demandé. Pour une bourse, tout de suite : c'est là qu'elle
         # se publie. Pour un emploi, après les agrégateurs, qui indexent bien mieux les postes.
@@ -585,10 +589,10 @@ def _build_osint_queries(terms: dict, objectif: str, type_mot: str, zone: str,
                " OR ".join(f"site:{d}" for d in officiels[:4])
         Q.insert(len(Q) if _is_job else 1, _off)
     if veut_local and local_pays:
-        locs = " OR ".join(p.split()[0] for p in _sites_locaux(local_pays)[:3])
-        Q.append(f"{type_mot} {domaine} {local_pays} {locs}")
+        locs = " OR ".join(f"site:{p.split()[0]}" for p in _sites_locaux(local_pays)[:12])
+        Q.append(f"{'stage' if stage else type_mot} {domaine} {local_pays} {locs}")
     if type_mot != "emploi" or objectif in ("tous", "tout", ""):
-        Q.append(f"bourse {domaine} {z} site:campusfrance.org OR DAAD OR Erasmus Mundus OR Chevening")
+        Q.append(f"bourse {domaine} {z} site:campusfrance.org OR site:daad.de OR site:erasmus-plus.ec.europa.eu OR site:chevening.org")
         # Portails d'opportunités panafricains (comble les bourses/opportunités LOCALES).
         _sites = " OR ".join(f"site:{s}" for s in _AFRICA_OPP_SITES[:7])
         Q.append(f"bourse OR opportunité OR fellowship {domaine} Afrique {year} {_sites}")
@@ -641,10 +645,15 @@ _TOUT_PAYE = re.compile(r"\b(?:enti[eè]rement|totalement|int[eé]gralement|comp
                         r"\bfully[ -]funded\b|\btous\s+frais\s+(?:pay[eé]s|pris\s+en\s+charge)", re.I)
 
 
+_STAGE = re.compile(r"\b(?:stages?|stagiaires?|internships?|interns?|alternances?|apprentissage)\b")
+_UN_POSTE = re.compile(r"\b(?:emplois?|travail|jobs?|postes?|boulots?|cdi|cdd|bourses?|formations?|financements?)\b")
+
+
 def _familles(cible: str, type_voulu: str, type_mot: str, dite: bool) -> tuple:
     """Les familles d'annonces à mêler, () quand la demande n'en veut qu'une."""
     p, nommes = so.plie(cible), _requested_type(cible, "")
-    if re.search(r"\bstages?\b|\binternships?\b|\balternances?\b|\bapprentissage\b", p) and nommes == "emploi" and not dite:
+    # « Un stage en comptabilité » cherchait tous les postes de comptable : les stages étaient en base, derrière (31/12/2026).
+    if _STAGE.search(p) and nommes == "emploi":
         return (("stage",), _POSTES)
     if type_mot in ("financement", "formation", "fellowship"):
         return ()
@@ -762,6 +771,12 @@ class Demande:
     @property
     def sans_sujet(self) -> bool:
         return self.domaine == _SANS_SUJET
+
+    @property
+    def stage(self) -> bool:
+        """Elle cherche un stage. La phrase d'abord ; quand elle ne dit que « trouve-moi quelque chose », ce qu'elle a enregistré."""
+        p = so.plie(self.cible)
+        return not self.genre and bool(_STAGE.search(p) or (not _UN_POSTE.search(p) and _STAGE.search(so.plie(f"{self.objectif} {self.type_emploi}"))))
 
     @property
     def sujet(self) -> str:
@@ -914,7 +929,8 @@ def requetes(dem: Demande, combien: int) -> list:
     officiels = [_domain(p["url"]) for i in dem.vises[:2] for p in so.portails(i, dem.besoin)]
     sujet = {"domaine": f"{dem.niveau} {'' if dem.domaine == _SANS_SUJET else dem.domaine}".strip(), "keywords": dem.mots + dem.atouts}
     return _build_osint_queries(sujet, dem.objectif, dem.type_mot, dem.zone, dem.local, dem.type_emploi, dem.veut_local,
-                                dem.a_distance, officiels=list(dict.fromkeys(officiels)))[:combien]
+                                dem.a_distance, officiels=list(dict.fromkeys(officiels)), stage=dem.stage,
+                                pays=tuple(dem.vises or ([dem.candidat["residence"]] if dem.veut_local and dem.candidat["residence"] else [])))[:combien]
 
 
 def _conditions(s: dict, dem: Demande) -> tuple:
@@ -1226,6 +1242,10 @@ def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "")
     elif etat == "revues":
         msg += ("🔁 _Rien de nouveau depuis ta dernière recherche. Ces annonces, que je t'ai déjà montrées, ne sont pas "
                 "closes à ma connaissance :_\n\n")
+    elif etat == "voisins":
+        ou = so.dans_pays(dem.vises[0] if dem.vises else dem.candidat["residence"])
+        msg += (f"Je n'ai pas trouvé de stage ouvert en « {sujet} » {ou} pour le moment. Voici les autres stages ouverts {ou} : certains prennent "
+                "plusieurs filières, lis les conditions avant de les écarter.\n\n")
     elif etat == "portails":
         msg += (f"Je n'ai pas trouvé d'annonce ouverte{f' pour « {sujet} »' if sujet else ''} pour le moment, et je ne t'en invente "
                 "pas. Voici où chercher à la source :\n\n")
@@ -1234,7 +1254,7 @@ def rediger(dem: Demande, offres: list, lien, conseil: str = "", etat: str = "")
     fiches = [_fiche(o, dem, lien) for o in offres]
     msg += "".join(f"{i}. {texte}\n\n" for i, (texte, _) in enumerate(fiches, 1))
     rien = bool(fiches) and etat != "portails" and not any(sur for _, sur in fiches)
-    if rien:                 # le dire d'emblée : une franchise qui attend d'être provoquée n'en est pas une
+    if rien and etat != "voisins":                 # le dire d'emblée : une franchise qui attend d'être provoquée n'en est pas une
         msg += ("ℹ️ *Je te le dis tout de suite : "
                 + (f"aucun de ces résultats ne porte vraiment sur « {sujet} »." if dem.dite and sujet
                    else "je n'ai trouvé que des pages de recherche, pas d'annonces précises.")

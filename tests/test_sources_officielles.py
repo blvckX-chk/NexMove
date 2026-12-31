@@ -200,7 +200,7 @@ def test_echeance_du_corps_une_seule_date_ou_rien():
 def _cherche(monkeypatch, profil, demande, pool=(), choix=(0,)):
     vu = {"q": [], "prompt": ""}
 
-    async def web(q, n=8):
+    async def web(q, n=8, **_k):
         vu["q"].append(q)
         return []
 

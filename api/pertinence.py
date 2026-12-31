@@ -62,7 +62,7 @@ coiffure;coiffeu*;hairdress*;esthetique;esthetic*;beauty|artisan*
 agricult*;agricole*;farm*;agripreneur*|rural;food security;securite alimentaire;agro*
 agronom*;agrono*;agroecolog*;agricult*|agricole*;rural;food security;environnement
 elevage;eleveu*;livestock;animal production;avicult*;poultry;poulet*;poulailler;volaille*;porcherie;zootechn*|agricult*;veterinar*;rural
-veterinar*|elevage;livestock;animal health;sante animale
+veterinaire*;veterinar*|elevage;livestock;animal health;sante animale
 peche*;pecheu*;pisciculture;aquacult*;fisher*|agricult*;maritime
 agroalimentaire*;transformation alimentaire;food processing;food technolog*|agricult*;food;qualite
 maraich*;horticult*;greenhouse*;jardin*|agricult*;farm*
