@@ -2,6 +2,30 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.9 — La chaîne WhatsApp : peu de messages, et de quoi décider
+
+Demande du Propriétaire (01/01/2027) : « trouver une cadence de publication pour ne pas spammer les gens et un format pour que les textes soient lisibles et faire apparaître l'intitulé du
+poste, le lieu et ce qu'il faut pour savoir s'il faut cliquer ». Chaque matin, toutes les nouvelles offres partaient d'un coup, quatorze par message, avec le titre brut du site d'origine.
+
+**La cadence** (`api/chaine.py`). Quatre offres par message. Deux messages par jour au plus, la rubrique du matin comprise. Lundi, mardi, jeudi et samedi : la rubrique à 7 h, des offres à 12 h.
+Mercredi : des emplois à 12 h, des bourses et des formations à 19 h. Vendredi : des emplois à 12 h, l'Afrique à 19 h. Dimanche, rien. Un test refuse un troisième message. Chaque texte arrive
+à l'administrateur à l'heure de le poster ; le message géant du matin n'existe plus.
+
+**La fiche.** Le poste d'abord : « SOBEBRA recrute un (01) Conducteur de véhicule de direction » devient « Conducteur de véhicule de direction », puis le lieu et l'employeur, ce qui est
+demandé (diplôme, expérience, contrat, langue), à qui c'est réservé, la date limite et le lien. Les exigences sont lues dans l'annonce. Ce qu'elle ne dit pas, la fiche ne le dit pas.
+« Orabank Bénin recrute », qui ne nomme aucun poste, reste sur le site et ne part pas sur la chaîne.
+
+**Le choix.** Le Bénin d'abord, puis ses voisins. Quatre métiers différents quand c'est possible. Ni ce qui ferme demain, ni ce qui dort depuis trois semaines sans date, ni un poste réservé aux
+habitants d'un autre pays, ni un site de candidature fermé. Une offre partie ne revient pas, même recopiée par un autre site ou redite par le même employeur. Ce qui n'est pas choisi reste candidat.
+
+**Trois défauts trouvés en chemin, et corrigés pour tous les canaux.**
+- Un site sénégalais écrit ses deux dates côte à côte : « 30 Déc. 2027-01-14 ». On lisait « 30 décembre 2027 » : douze annonces restaient ouvertes un an de trop.
+- Le même site met des accents dans ses adresses. Quinze de ses trente-sept offres n'étaient pas lues, et l'annonce d'avant prenait leur date limite.
+- « Recrute 02 agences pour la gestion des équipements » est un marché pour des entreprises. Trois annonces de ce genre quittent les offres.
+
+**Ce qui reste.** Pour les sites dont on ne reprend pas l'annonce (lien seulement), la fiche n'a que le titre, le lieu et la date. Les heures sont une proposition : WhatsApp montre à
+l'administrateur combien de personnes voient chaque message, c'est ce nombre qui les confirmera.
+
 ## v5.8 — Dire ce que le titre d'une offre dit déjà
 
 Suite de « on continue » (01/01/2027). Les 8 992 offres ouvertes ce jour-là ont été relues une par une, par leur titre.

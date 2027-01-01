@@ -3,7 +3,6 @@ import asyncio
 import json
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +17,7 @@ sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 from fastapi.testclient import TestClient
 
+import chaine
 import collecte
 import db
 import extraits
@@ -52,7 +52,7 @@ def test_un_site_qui_na_pas_dit_oui_na_quun_lien(url, officiel):
     carte = op.page([o], "", 1, JOUR)["offres"][0]
     assert o["direct"] and o["bref"] == "" and carte["direct"] and carte["url"] == o["url"]
     assert "appartient" not in str(op.fiche([o], o["id"], JOUR))
-    assert "sur " + o["source"] in op.pour_la_chaine([o], JOUR)[0]
+    assert f"Détails sur {o['source']} : " in chaine.fiche(o, JOUR)
 
 
 def test_un_site_qui_permet_la_reprise_a_sa_page(pool):
@@ -153,37 +153,6 @@ def test_une_fiche_mène_à_la_source_et_dit_lurgence(pool):
 def test_le_plan_ne_cite_que_des_pages_pleines(pool):
     for c in op.plan(pool):
         assert not op.page(pool, c, 1, JOUR)["maigre"], c
-
-
-# ── La chaîne WhatsApp ───────────────────────────────────────────────────────────────────────
-
-def test_toutes_les_nouvelles_offres_et_rien_que_les_nouvelles(pool):
-    depuis = "2026-12-28T05:03:00"
-    neuves = op.nouvelles(pool, depuis, JOUR)
-    assert {o["vue"][14:16] for o in neuves} == {"04", "05", "06"}
-    texte = "\n".join(op.pour_la_chaine(neuves, JOUR))
-    assert all(f"/o/{o['id']}" in texte for o in neuves) and "/wa/src_chaine_wa" in texte
-
-
-@pytest.mark.parametrize("paru,neuve", [("2026-12-20", True), ("Mon, 02 Nov 2026 10:00:00 +0000", False), ("", True), ("n'importe quoi", True)])
-def test_une_vieille_annonce_qui_arrive_nest_pas_une_nouvelle(paru, neuve):
-    assert bool(op.nouvelles(op.choisir([_o(1, "Comptable principal", date=paru)], JOUR), "2026-12-27", JOUR)) is neuve
-
-
-def test_les_messages_se_collent_dans_whatsapp():
-    assert op.pour_la_chaine([], JOUR) == []
-    pool = op.choisir([_o(n, f"Responsable administratif et financier du programme numéro {n} pour la région des collines et du plateau") for n in range(90)], JOUR)
-    messages = op.pour_la_chaine(pool, JOUR)
-    assert 1 < len(messages) <= op._TROP and all(len(m) <= 4000 for m in messages)
-    assert sum(m.count("/o/") for m in messages) == 90
-    assert "…" in messages[0] and all(m.startswith("📢 *90 nouvelles offres") for m in messages)
-
-
-def test_un_matin_sans_fin_dit_ce_quil_laisse():
-    pool = op.choisir([_o(n, f"Responsable administratif et financier du programme {n}") for n in range(900)], JOUR)
-    messages = op.pour_la_chaine(pool, JOUR)
-    reste = int(re.search(r"Et (\d+) autres", messages[-1])[1])
-    assert len(messages) == op._TROP and sum(m.count("/o/") for m in messages) + reste == 900
 
 
 @pytest.fixture
@@ -296,29 +265,19 @@ def _range(m, n=1, **k):
     return o
 
 
-def test_le_matin_nenvoie_quune_fois_et_garde_ce_que_telegram_refuse(m, monkeypatch):
-    _range(m)
-    monkeypatch.setattr(main, "_essai_telegram", False)
-    asyncio.run(main._nouvelles_du_matin())
-    assert main.cache.get("chaine_depuis") is None                              # refusé : on le retentera
-    monkeypatch.setattr(main, "_essai_telegram", True)
-    main.alertes_essai.clear()
-    asyncio.run(main._nouvelles_du_matin())
-    assert len(main.alertes_essai) == 2 and main.alertes_essai[1].startswith("```") and "Comptable principal" in main.alertes_essai[1]
-    main.alertes_essai.clear()
-    asyncio.run(main._nouvelles_du_matin())
-    assert main.alertes_essai == []
-
-
 def test_la_commande_chaine_est_réservée(m, monkeypatch):
     _range(m)
     monkeypatch.setattr(main, "_is_admin", lambda s: False)
     s = {"user_id": "u1", "historique": []}
     msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine", "/chaine", "x"))
-    assert main.alertes_essai == [] and f"{op.SITE}/chaine" in msg, "tout le monde peut avoir l'adresse, pas le message du matin"
+    assert main.alertes_essai == [] and f"{op.SITE}/chaine" in msg, "tout le monde peut avoir l'adresse, pas les messages à publier"
     monkeypatch.setattr(main, "_is_admin", lambda s: True)
-    msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine 3", "/chaine 3", "x"))
-    assert "1 nouvelle" in msg and "3 jours" in msg and len(main.alertes_essai) == 2
+    msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine", "/chaine", "x"))
+    assert "1 offre, les emplois au Bénin" in msg and len(main.alertes_essai) == 2 and "*Comptable principal*" in main.alertes_essai[1]
+    msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine", "/chaine", "x"))
+    assert "Plus rien de neuf" in msg and len(main.alertes_essai) == 2, "ce qui est parti ne se reposte pas"
+    msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine programme", "/chaine programme", "x"))
+    assert "*Dimanche* : repos" in msg and len(main.alertes_essai) == 2
     msg, _ = asyncio.run(main._cmd_chaine(s, "le lien de la chaîne", "/chaine lien", "x"))
     assert f"{op.SITE}/chaine" in msg and len(main.alertes_essai) == 2
 

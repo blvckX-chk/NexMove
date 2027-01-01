@@ -41,8 +41,11 @@ _ORDINAL = re.compile(r"(?<=\d)\s?(?:st|nd|rd|th|ers?|ère|e|è?me|eme)\b", re.I
 _ISO = re.compile(r"(?<!\d)(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)")
 _CHIFFRES = re.compile(_JOUR + r"\s?[-/.]\s?(\d{1,2})\s?[-/.]\s?(20\d{2})(?!\d)")
 _CHIFFRES_COURT = re.compile(_JOUR + r"([/.])(\d{1,2})\2(\d{2})(?![\d/.]\d|\d)")
-_JOUR_MOIS_AN = re.compile(rf"(?:{_JOUR}{_ENTRE})?{_MOIS}[\s.,/-]*(20\d{{2}})(?!\d)")
-_MOIS_JOUR_AN = re.compile(rf"{_MOIS}\.?\s*(\d{{1,2}})(?:\s*,\s*|\s+)(20\d{{2}})(?!\d)")
+# Une liste écrit ses deux dates côte à côte : « 30 Déc. 2027-01-14 » est un 30 décembre, puis le 14 janvier 2027. Lu d'un trait, il donnait une
+# clôture au 30 décembre 2027, et douze annonces sénégalaises restaient affichées un an de trop (01/01/2027).
+_ANNEE = r"(20\d{2})(?!\d|[-/]\d{1,2}[-/]\d)"
+_JOUR_MOIS_AN = re.compile(rf"(?:{_JOUR}{_ENTRE})?{_MOIS}[\s.,/-]*{_ANNEE}")
+_MOIS_JOUR_AN = re.compile(rf"{_MOIS}\.?\s*(\d{{1,2}})(?:\s*,\s*|\s+){_ANNEE}")
 _JOUR_MOIS = re.compile(rf"{_JOUR}{_ENTRE}{_MOIS}(?![\s.,/-]*20\d{{2}})")
 _MOIS_JOUR = re.compile(rf"{_MOIS}\.?\s*(\d{{1,2}})(?![\d:h]|\s*,?\s*20\d{{2}})")
 

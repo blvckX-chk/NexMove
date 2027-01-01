@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
@@ -116,7 +116,6 @@ FAMILLES = {
 _FAMILLE_DE = {ligne: f for f, (_, _, lignes) in FAMILLES.items() for ligne in lignes.split(";")}
 _AFRIQUE = frozenset(i for i, p in so.PAYS.items() if p["continent"] == "AF")
 _SERVIS = _AFRIQUE | {"fr"}           # les pays qui ont leur page. La France depuis la v5.3 : ses services publics publient des centaines de stages et de postes
-_VOISINS = so.proches({"bj"})
 AILLEURS = "international"
 
 
@@ -569,68 +568,6 @@ def plan(offres: list) -> list:
         yield from ("", p, r, f"{p}/{r}", *fam, *(f"{p}/{f}" for f in fam), *(f"{r}/{f}" for f in fam))
     n = Counter(a for o in offres for a in set(adresses(o)))
     return sorted(a for a, k in n.items() if k >= MAIGRE)
-
-
-# ── La chaîne WhatsApp ───────────────────────────────────────────────────────────────────────
-
-_PARTIE = 3300             # Telegram coupe à 4 096 caractères, et le message voyage dans un bloc à copier
-_AGE_MAX = 21              # jours : une annonce ancienne qu'on vient de trouver n'est pas une nouvelle
-
-
-def _groupe(o: dict) -> str:
-    if o["type"] not in _POSTES:
-        return {"Bourse": "🎓 BOURSES", "Formation": "📚 FORMATIONS", "Financement": "💶 FINANCEMENTS"}[o["genre"]]
-    p = o["pays"]
-    return ("🇧🇯 BÉNIN" if p == "bj" else "🌍 AFRIQUE DE L'OUEST" if p in _VOISINS else "🌍 AILLEURS EN AFRIQUE" if p in _AFRIQUE else "🌐 INTERNATIONAL")
-
-
-_ORDRE = ("🇧🇯 BÉNIN", "🌍 AFRIQUE DE L'OUEST", "🎓 BOURSES", "💶 FINANCEMENTS", "📚 FORMATIONS", "🌍 AILLEURS EN AFRIQUE", "🌐 INTERNATIONAL")
-
-
-def nouvelles(offres: list, depuis: str, jour: date) -> list:
-    """Entrées dans le pool après `depuis`. Quand on ajoute une source, ses vieilles annonces arrivent d'un coup : elles vont sur la page, pas ici."""
-    trop_vieux = (jour - timedelta(days=_AGE_MAX)).isoformat()
-    return [o for o in offres if o["vue"] > depuis[:19] and (not o["paru"] or o["paru"] >= trop_vieux)]
-
-
-_TROP = 12              # un matin ordinaire en fait trois ou quatre. Soixante-dix, c'est une collecte qui reprend après une panne : personne ne les collera
-
-
-def pour_la_chaine(offres: list, jour: date) -> list:
-    """Toutes ces offres, en messages prêts à coller dans WhatsApp (`*gras*`). Chacun se suffit : il a son titre et son lien vers le site.
-    Au-delà de `_TROP` messages, le dernier dit combien d'offres restent à lire sur le site.
-
-    Les postes de France tiennent en une ligne : l'État en publie des dizaines par jour, et la chaîne est lue d'abord au Bénin."""
-    en_france = sum(o["pays"] == "fr" and o["type"] in _POSTES for o in offres)
-    offres = [o for o in offres if o["pays"] != "fr" or o["type"] not in _POSTES]
-    if not offres:
-        return []
-    groupes = {}
-    for o in sorted(offres, key=lambda x: _rang(x) == 5):         # ce qui est réservé à d'autres pays ferme chaque groupe
-        groupes.setdefault(_groupe(o), []).append(o)
-    blocs = []                                    # (titre du groupe, ligne) : le titre se répète en tête d'un message coupé
-    for g in _ORDRE:
-        for o in groupes.get(g, []):
-            fin = f"avant le {_date_ecrite(date.fromisoformat(o['fin']))}" if o["fin"] else ""
-            details = [d for d in (_court(o["organisme"], 50), o["lieu"] if o["pays"] != "bj" else "", _reserve(o) if g != _ORDRE[0] else "", fin,
-                                   f"sur {o['source']}" if o["direct"] else "", o.get("guichet") and f"⚠️ {o['guichet']}") if d]
-            blocs.append((f"*{g} ({len(groupes[g])})*", f"▪️ {_court(o['titre'], 90)}" + (f"\n{' · '.join(details)}" if details else "") + f"\n{SITE}/o/{o['id']}"))
-    s = "s" if len(offres) > 1 else ""
-    france = f"\n\n🇫🇷 Et {en_france} autre{'s' if en_france > 1 else ''} offre{'s' if en_france > 1 else ''} en France (stages, alternances, emplois) : {SITE}/offres/{_CHEMIN_DU_PAYS['fr']}" if en_france else ""
-    pied = f"{france}\n\nToutes les offres ouvertes : {SITE}/offres\nPour postuler, NexMove t'aide sur WhatsApp : {SITE}/wa/src_chaine_wa"
-    parties, corps, groupe = [], "", ""
-    for i, (titre, ligne) in enumerate(blocs):
-        ajout = ("" if titre == groupe else f"\n\n{titre}") + f"\n\n{ligne}"
-        if corps and len(corps) + len(ajout) > _PARTIE - 400:
-            if len(parties) == _TROP - 1:
-                corps += f"\n\n➕ Et {len(blocs) - i} autres sur le site."
-                break
-            parties.append(corps)
-            corps, ajout = "", f"\n\n{titre}\n\n{ligne}"
-        corps, groupe = corps + ajout, titre
-    parties.append(corps)
-    k = len(parties)
-    return [f"📢 *{len(offres)} nouvelle{s} offre{s}, {_date_ecrite(jour)}*" + (f" ({i}/{k})" if k > 1 else "") + c + pied for i, c in enumerate(parties, 1)]
 
 
 # ── Du site au bot ───────────────────────────────────────────────────────────────────────────

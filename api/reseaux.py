@@ -4,7 +4,7 @@ Module PUR (aucun réseau, aucune base) : `main.py` lit le pool, envoie le résu
 C'est une personne qui publie : Meta n'ouvre aux programmes ni les chaînes WhatsApp ni les statuts.
 
 UN JOUR, UN SUJET, pour que l'abonné sache à quoi s'attendre et que l'administrateur n'ait rien à inventer. Les offres neuves partent sur la
-chaîne tous les matins (`offres_publiques.pour_la_chaine`) ; ici, ce qui s'y ajoute. Dimanche, on se repose.
+chaîne à midi, et certains soirs (`chaine.py`) ; ici, ce qui s'y ajoute. Dimanche, on se repose.
 
 TROIS RÈGLES :
 - aucun texte ne promet, ne compte ni ne presse sans fait : « ferme cette semaine » se dit d'une annonce dont la date est dans les sept jours ;
@@ -40,6 +40,7 @@ OU = {"lundi": ("story", "chaine", "fb", "li"), "mardi": ("story", "chaine", "fb
 # À quelle heure chaque canal se publie, heure du Bénin : celles du kit de campagne, pour que les deux rappels tombent ensemble. Demande du
 # Propriétaire (30/12/2026) : recevoir chaque texte au moment de le poster, pas tout à l'aube.
 MOMENTS = {7: ("story", "chaine"), 9: ("li",), 18: ("fb",)}
+MOMENT_CHAINE = next(h for h, canaux in MOMENTS.items() if "chaine" in canaux)
 _RETARD = 2                # heures : après un redémarrage, on envoie encore. Au-delà, un texte arrivé trop tard dérange plus qu'il n'aide.
 SIGNES = {"Conseil": "💡", "Astuce": "✏️", "Petit lexique": "📖", "Attention": "⚠️", "Idée reçue": "🤔", "Question": "💬", "Exercice": "📝",
           "Métier à découvrir": "🛠️", "Coup de pouce": "🤝", "Orientation": "🧭", "Avec NexMove": "📱"}
@@ -102,6 +103,12 @@ def _offres_du_sujet(offres: list, jour: date, sujet: str) -> list:
     choix.sort(key=lambda o: (_place(o, sujet), not o["fin"]))
     bourses = _sans_double([o for o in choix if o["genre"] == "Bourse"], 5, 2)
     return (bourses[:3] + _sans_double([o for o in choix if o["genre"] != "Bourse"], 2, 1, bourses) + bourses[3:])[:5]
+
+
+def montrees_sur_la_chaine(offres: list, jour: date) -> list:
+    """Les offres que la rubrique du matin met sur la chaîne ce jour-là : le message de midi en choisit d'autres."""
+    nom = NOMS[jour.weekday()]
+    return _offres_du_sujet(offres, jour, nom) if nom in _TITRES and "chaine" in OU[nom] and not du_kit(jour, MOMENT_CHAINE) else []
 
 
 def _details(o: dict, sans_annee: bool = False) -> str:

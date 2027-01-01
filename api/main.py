@@ -82,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.8"
+VERSION = "5.9"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -469,7 +469,8 @@ import garde                  # textes piégés et réponses d'IA relues
 import reseaux                # quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn (module pur)
 import story                  # l'image du jour pour le statut WhatsApp (module pur)
 import suivi                  # garder une offre, et prévenir avant sa date limite (module pur)
-import offres_publiques       # la page /offres du site et le message du matin pour la chaîne WhatsApp (module pur)
+import chaine                 # la chaîne WhatsApp : quelles offres, à quelle heure, et leur présentation (module pur)
+import offres_publiques       # la page /offres du site (module pur)
 import fond                   # tâches de fond gardées et attendues à l'arrêt
 import guichets               # le site où l'on postule est-il ouvert ?
 import pannes                 # un service extérieur refuse l'accès : prévenir
@@ -10149,19 +10150,23 @@ async def _cmd_banniere(session: dict, t: str, low: str, now: str) -> Optional[t
 
 
 async def _cmd_chaine(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
-    """Pour tout le monde, l'adresse de la chaîne. Pour l'administrateur, les nouvelles offres des dernières 24 heures, prêtes à coller
-    (`/chaine 3` : trois jours) ; « c'est quoi le lien de la chaîne ? » lui donne aussi l'adresse."""
+    """Pour tout le monde, l'adresse de la chaîne. Pour l'administrateur, le prochain message, prêt à coller : `/chaine` les emplois au Bénin,
+    `/chaine bourses`, `/chaine ailleurs`, `/chaine débuter`, et `/chaine programme` pour la semaine. « C'est quoi le lien de la chaîne ? »
+    lui donne aussi l'adresse."""
     if low.endswith(" lien") or not _is_admin(session):
         msg = (f"📢 La chaîne WhatsApp de NexMove : {offres_publiques.SITE}/chaine\n\n"
                "Tu y trouves les nouvelles offres : emplois, stages, bourses et formations.\n\n"
                "Pour celles qui te correspondent, reste ici : dis-moi ce que tu cherches, je les choisis avec toi.")
     else:
-        jours = min(30, max(1, int(re.sub(r"\D", "", low.split(maxsplit=1)[1] if " " in low else "") or 1)))
-        n = await _envoyer_les_nouvelles((datetime.now(timezone.utc) - timedelta(days=jours)).isoformat())
-        depuis = "depuis hier" if jours == 1 else f"depuis {jours} jours"
-        msg = (f"📢 {n} nouvelle(s) offre(s) {depuis}, envoyée(s) sur ton compte administrateur Telegram." if n > 0
-               else f"📭 Aucune nouvelle offre {depuis} parmi celles qu'on peut montrer publiquement." if n == 0
-               else "⚠️ Telegram a refusé l'envoi. Réessaie dans un instant.")
+        ici, voulu = datetime.now(voeux.COTONOU), t.split(maxsplit=1)[1] if " " in t.strip() else ""
+        if so.plie(voulu).startswith(("programme", "semaine")):
+            msg = chaine.semaine()
+        else:
+            theme = chaine.theme_demande(voulu)
+            n = await _envoyer_a_la_chaine(theme, ici)
+            msg = (f"📢 {n} offre{'s' if n > 1 else ''}, {chaine.NOMS[theme]} : le message est sur ton compte administrateur Telegram." if n > 0
+                   else f"📭 Plus rien de neuf à publier pour {chaine.NOMS[theme]}. Essaie `/chaine ailleurs` ou `/chaine bourses`." if n == 0
+                   else "⚠️ Telegram a refusé l'envoi. Réessaie dans un instant.")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
 
@@ -10511,7 +10516,7 @@ async def _cmd_admin(session: dict, t: str, low: str, now: str) -> Optional[tupl
                "📸 *Une affiche vue dans un groupe ?* Envoie-la-moi en photo : je la lis, tu vérifies, un appui la publie.\n\n"
                "*Réseaux sociaux et site*\n"
                "`/social` quoi publier aujourd'hui : image et textes · `/social demain` · `/social semaine` · `/social bilan`\n"
-               "`/chaine` les nouvelles offres d'hier, prêtes à coller · `/chaine 3` sur trois jours\n"
+               "`/chaine` le prochain message d'offres, prêt à coller · `/chaine bourses` · `/chaine programme` la semaine\n"
                "`/temoignages` les avis que leurs auteurs acceptent de voir publiés\n\n"
                "*Technique*\n"
                "`/version` · `/id` ton chat_id et ton statut · `/setwebhook` recâbler Telegram\n\n"
@@ -15093,12 +15098,12 @@ def _trier_les_offres_publiques(jour: date) -> list:
     return offres_publiques.des_recruteurs(deposees) + offres_publiques.choisir(guichets.marquer(opp_store.offres_ouvertes(offres_publiques.montrable)), jour)
 
 
-async def _offres_publiques(neuves: bool = False) -> list:
+async def _offres_publiques() -> list:
     jour = datetime.now(timezone.utc).date()
 
     def _a_trier():
         # L'autre worker vient peut-être de publier une annonce : sa page doit s'ouvrir partout, tout de suite.
-        return neuves or "offres" not in _OFFRES_PUBLIQUES or cache.get(_DEPOSEES) != _OFFRES_PUBLIQUES.get("deposees")
+        return "offres" not in _OFFRES_PUBLIQUES or cache.get(_DEPOSEES) != _OFFRES_PUBLIQUES.get("deposees")
     if _a_trier():
         async with _TRI_PUBLIC:                   # dix visiteurs à la même seconde ne lancent qu'un tri
             if _a_trier():
@@ -15211,21 +15216,42 @@ async def api_apercu(quoi: str):
     return Response(image, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
-async def _envoyer_les_nouvelles(depuis: str) -> int:
-    """À l'administrateur : toutes les offres entrées depuis, dans des blocs qu'un appui copie. C'est lui qui publie sur la chaîne : Meta
-    n'ouvre pas les chaînes WhatsApp aux programmes. Rend le nombre d'offres envoyées, -1 si Telegram a refusé."""
-    jour = datetime.now(timezone.utc).date()
-    neuves = offres_publiques.nouvelles(await _offres_publiques(neuves=True), depuis, jour)
-    messages = offres_publiques.pour_la_chaine(neuves, jour)
-    if not messages:
+async def _lire_lannonce(o: dict) -> list:
+    """Comme `_extrait`, en plus patient : ici personne n'attend devant une page, et une exigence lue vaut mieux qu'une fiche vide."""
+    for _ in range(4):
+        if (lu := await _extrait(o)) or o["id"] not in _EXTRAITS_EN_COURS:
+            return lu
+    return []
+
+
+async def _envoyer_a_la_chaine(theme: str, ici: datetime) -> int:
+    """À l'administrateur : le prochain message de la chaîne, dans un bloc qu'un appui copie. C'est lui qui publie : Meta n'ouvre pas les
+    chaînes WhatsApp aux programmes. Rend le nombre d'offres envoyées, -1 si Telegram a refusé. Ce qui est parti ne revient pas."""
+    offres, jour, deja = await _offres_publiques(), ici.date(), cache.get("_chaine_deja")
+    candidates = await asyncio.to_thread(lambda: chaine.choisir(offres, theme, jour, deja, chaine.CANDIDATES, reseaux.montrees_sur_la_chaine(offres, jour)))
+    lus = dict(zip((o["id"] for o in candidates), await asyncio.gather(*(_lire_lannonce(o) for o in candidates)), strict=True))
+    choix = chaine.retenir(candidates, lus)
+    if not choix:
         return 0
-    if not await _alert_admin(f"📢 *Pour ta chaîne WhatsApp* : {len(neuves)} nouvelle(s) offre(s), en {len(messages)} message(s). "
-                              "Appuie sur chaque bloc pour le copier, puis colle-le dans la chaîne."):
+    if not await _alert_admin(f"⏰ *À publier maintenant sur la chaîne WhatsApp* : {chaine.NOMS[theme]}. Appuie sur le bloc pour le copier.") \
+            or not await _alert_admin(f"```\n{chaine.message(choix, theme, jour, lus).replace('`', chr(39))}\n```"):
         return -1
-    for m in messages:
-        if not await _alert_admin(f"```\n{m.replace('`', chr(39))}\n```"):
-            return -1
-    return len(neuves)
+    cache.set("_chaine_deja", chaine.noter(deja, choix), ttl=90 * 86400)
+    return len(choix)
+
+
+async def _chaine_a_lheure(ici: datetime) -> bool:
+    """C'est l'heure des offres sur la chaîne ? Le message part à l'administrateur, une seule fois. Vrai si quelque chose est parti."""
+    moment = chaine.creneau(ici)
+    if not moment or ici.date() in reseaux.JOURS_DU_KIT:
+        return False
+    heure, theme = moment
+    cle = f"_chaine:{ici.date().isoformat()}:{heure}"
+    if not cache.prendre(cle, ttl=2 * 86400):
+        return False
+    if (n := await _envoyer_a_la_chaine(theme, ici)) < 0:  # Telegram a refusé : on réessaie au prochain passage
+        cache.set(cle, 0, ttl=0)
+    return n > 0
 
 
 async def _envoyer_le_programme(jour, autre: int = 0, canaux: tuple = ()) -> str:
@@ -15271,18 +15297,12 @@ async def _publier_a_lheure(ici: datetime) -> bool:
 async def _veiller_reseaux() -> None:
     """Comme pour les vœux : elle tourne avec le worker, il n'y a pas de ligne à ajouter dans le crontab."""
     while True:
-        try:
-            await _publier_a_lheure(datetime.now(voeux.COTONOU))
-        except Exception as e:
-            logger.warning(f"[reseaux] {type(e).__name__} {e}")
+        for publier in (_publier_a_lheure, _chaine_a_lheure):
+            try:
+                await publier(datetime.now(voeux.COTONOU))
+            except Exception as e:
+                logger.warning(f"[reseaux] {type(e).__name__} {e}")
         await asyncio.sleep(300)
-
-
-async def _nouvelles_du_matin() -> None:
-    """Une fois par passage de `notify`, et seulement ce qui n'a pas déjà été envoyé."""
-    ici = datetime.now(timezone.utc)
-    if await _envoyer_les_nouvelles(cache.get("chaine_depuis") or (ici - timedelta(days=1)).isoformat()) >= 0:
-        cache.set("chaine_depuis", ici.isoformat(), ttl=60 * 86400)
 
 
 @app.post("/api/banniere/refresh")
@@ -15477,7 +15497,6 @@ async def notify(_auth: bool = Depends(verify_api_key)):
         await _alert_admin(f"⚠️ L'API de Meta utilisée par WhatsApp et Messenger s'arrête le {GRAPH_FIN:%d/%m/%Y}. "
                            "Change la version dans `api/channels.py`.")
     try:
-        await _nouvelles_du_matin()
         if jour.weekday() == 6 and cache.prendre(f"_reseaux:{jour.isoformat()}", ttl=2 * 86400):
             await _alert_admin(_bilan_social())            # les autres jours, chaque texte part à son heure (`_veiller_reseaux`)
     except Exception as e:                                # la chaîne ne doit rien coûter aux envois du matin

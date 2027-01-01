@@ -342,6 +342,12 @@ def _cloture_de_la_carte(carte: str, jour: date) -> str:
     return _echeance_de_loffre("", carte)
 
 
+def _est_du_motif(motif: str, lien: str) -> bool:
+    """Le lien, ou le même sans ses accents. « contrôleur-qualité_e_165653.html » échappait à `[a-z0-9-]+` : quinze offres sénégalaises sur
+    trente-sept n'étaient pas lues, et la carte d'avant prenait leur date limite (01/01/2027)."""
+    return bool(re.search(motif, lien) or not lien.isascii() and re.search(motif, re.sub(r"[^a-z0-9_./:-]", "-", so.plie(lien))))
+
+
 async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_requete: bool = False,
                              titre_adresse: str = "", ailleurs: str = "") -> list:
     """Lit une page de LISTE et en extrait les offres, pour les sites sans flux RSS.
@@ -364,7 +370,7 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
             return []
         vus, out = set(), []
         _href = r'<a[^>]+href="([^"#?]+)' + (r'([?#][^"]*)?' if requete or garde_requete else "()") + r'"[^>]*>(.*?)</a>'
-        liens = [m for m in re.finditer(_href, r.text, re.S | re.I) if re.search(motif, m.group(1))]
+        liens = [m for m in re.finditer(_href, r.text, re.S | re.I) if _est_du_motif(motif, m.group(1))]
         jour = datetime.now(timezone.utc).date()
         for i, m in enumerate(liens):
             lien, texte = m.group(1), m.group(3)
@@ -375,6 +381,8 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
             cloture = _cloture_de_la_carte(autour, jour)
             # `urljoin` et non `base + lien` : « emploi-societe-34626… », sans barre au début,
             # donnait « mediacongo.netemploi-societe… ».
+            if not re.search(motif, lien):
+                lien = quote(lien, safe="/:%")
             lien = urljoin(url, lien) + (_htmlmod.unescape(m.group(2) or "") if garde_requete else "")
             # Certains sites glissent leur feuille de style DANS le lien (hôtellerie, 23/12) : le titre
             # devenait « .res-1cmogz{box-sizing… ».

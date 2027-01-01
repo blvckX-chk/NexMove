@@ -15,6 +15,7 @@ RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import catalogue
+import chaine
 import collecte
 import dates
 import db
@@ -125,12 +126,12 @@ def test_une_remontee_par_mois_et_par_site_et_une_remontee_coupee_se_refait(base
     assert (o["type"], o["deadline_iso"]) == ("stage", "2027-01-31")
 
 
-def test_un_vieil_appel_va_sur_le_site_pas_dans_les_nouvelles_de_la_chaine(base):
+def test_un_vieil_appel_va_sur_le_site_et_passe_apres_les_nouvelles_sur_la_chaine(base):
     """Trois cent cinquante appels arrivent le premier matin. Parus en septembre, ce ne sont pas des nouvelles."""
     for n, paru in ((101, "2026-09-21"), (102, "2026-12-26")):
         base.add_source({**_lus(_article(titre=f"Bourse d'agronomie au Ghana, promotion {n}", paru=paru, rubriques=("masters",), n=f"bourse-agronomie-ghana-{n}"))[0], "scope": "both"})
     offres = main._trier_les_offres_publiques(JOUR)
-    assert len(offres) == 2 and [o["titre"][-3:] for o in op.nouvelles(offres, "2026-12-27T00:00:00", JOUR)] == ["102"]
+    assert len(offres) == 2 and [o["titre"][-3:] for o in chaine.choisir(offres, "etudes", JOUR)][:1] == ["102"]
 
 
 def test_les_six_sites_sont_au_catalogue_et_pas_celui_qui_refuse():
@@ -246,7 +247,7 @@ def test_la_fermeture_se_dit_sur_le_site_dans_la_conversation_et_sur_la_chaine(f
     (o,) = op.page(offres, "", 1, JOUR)["offres"]
     assert o["guichet"].startswith("Site de candidature fermé jusqu'au lundi 4 janvier")
     assert op.pour_le_bot(offres, {}, JOUR, "bj")["offres"][0]["guichet"] == o["guichet"] == op.fiche(offres, o["id"], JOUR)["guichet"]
-    assert f"⚠️ {o['guichet']}" in op.pour_la_chaine(offres, JOUR)[0]
+    assert chaine.choisir(offres, "pres", JOUR) == [], "on n'envoie pas des centaines d'abonnés vers un guichet fermé"
     (trouvee,) = main._feed_candidates(["comptable"], "emploi", None)
     assert "Prépare ton dossier" in trouvee["_a_verifier"]
 

@@ -446,6 +446,8 @@ def _plis(titre: str, resume: str) -> tuple:
 _PAS_UNE_OFFRE = re.compile(r"^how to (?:craft|improve|boost|write|make|prepare|win|apply|get|find|choose|become)\b(?!.*\b(?:courses?|training|workshops?|webinars?|class)\b)|"
                             # Un marché déjà attribué, une annonce retirée par son auteur, le récapitulatif du jour : rien à quoi postuler (01/01/2027).
                             r"^attribution (?:de marche|du contrat)|\bdo not apply\b|\brecapitulatif du \d|"
+                            # Un marché à prendre s'adresse à des entreprises : « recrute 02 agences pour la gestion des équipements ».
+                            r"\blance (?:un |des )?(?:appels? d'offres?|consultations?)\b|\brecrute(?:nt)? (?:une?|des|\d+|deux|trois|quatre|cinq)\s*(?:\(\d+\) )?(?:prestataires?|fournisseurs?|agences?|bureaux?|cabinets?|entreprises?|firmes?|societes?) (?:pour|en vue|charge\w*|de )|"
                             r"\b(?:list of successful candidates|successful candidates for|candidatures spontanees|"
                             r"liste des (?:admis|candidats retenus)|tips (?:for|to)|"
                             r"epreuves? (?:de|d'|et)[^|]*\b(?:reponses|corriges?)|(?:anciens )?sujets (?:et|avec) corriges?|annales)\b")
