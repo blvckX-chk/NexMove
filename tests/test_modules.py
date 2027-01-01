@@ -19,7 +19,7 @@ SORTIS = {                                     # module : les autres modules du 
     "extraits": {"sources_officielles"},
     "chercher": {"conditions", "fiches", "genres", "offres_publiques", "pertinence", "recherche", "sources_officielles"},
     "chaine": {"dates", "offres_publiques", "pertinence", "reseaux", "sources_officielles"},
-    "offres_publiques": {"annonces", "dates", "fiches", "pertinence", "sources_officielles", "suivi"},
+    "offres_publiques": {"annonces", "dates", "fiches", "genres", "pertinence", "sources_officielles", "suivi"},
     "temoignages": set(),
     "suivi": {"dates", "sources_officielles"},
     "reseaux": {"arrivees", "dates", "offres_publiques", "rubriques", "sources_officielles"},

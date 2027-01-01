@@ -42,6 +42,20 @@ test("les filtres se plient, disent ce qui est posé et se retirent ; une API d'
   assert.doesNotMatch(await (await lire("/offres/benin", api(liste()))).text(), /class="retirer"/);
 });
 
+test("la rubrique choisie se retire sur sa pastille, et n'est pas redite à côté des menus", async () => {
+  const filtres = { rubriques: [{ chemin: "benin/bourses", nom: "Bourses", n: 3, ici: true }, { chemin: "benin/concours", nom: "Concours", n: 2 }], pays: [], villes: [], metiers: [] };
+  const t = await (await lire("/offres/benin/bourses", api(liste({ chemin: "benin/bourses", filtres, retirer: [{ nom: "Bénin", chemin: "bourses" }, { nom: "Bourses", chemin: "benin" }] })))).text();
+  assert.match(t, /<a class="ici" href="\/offres\/benin" aria-label="Bourses, retirer ce filtre">/);
+  assert.match(t, /href="\/offres\/benin\/concours">Concours <small>2<\/small>/);
+  assert.equal(t.match(/class="retirer"/g).length, 1);                                   // le Bénin seulement
+});
+
+test("une ancienne adresse de rubrique mène à la nouvelle", async () => {
+  const r = await lire("/offres/financements", api(liste({ chemin: "subventions" })));
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("Location"), "/offres/subventions");
+});
+
 test("une page presque vide ne va pas sur Google", async () => {
   assert.match(await (await lire("/offres/benin", api(liste({ maigre: true })))).text(), /noindex/);
 });

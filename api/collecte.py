@@ -848,7 +848,7 @@ def nature(titre: str, url: str) -> str:
 _BOURSE_DITE = re.compile(r"\b(?:scholarships?|scholars?|bourses?|bursar(?:y|ies)|fellowships?|fellows?|studentships?|grants?|awards?|prizes?|exchange|"
                           r"summer schools?|competitions?|challenge|mentorship|volunteer\w*|ambassadors?)\b")
 _ETUDES_DITES = re.compile(r"\b(?:ph\.? ?d|d\.? ?phil|(?:pre)?doctora\w*|doctorant\w*|dokto\w*|esr\b|early[- ]stage|msca|marie curie|masters?|msc|mba|students?|"
-                           r"thes[ie]s|theses|tuition|degrees?|courses?|training|certificat\w*)\b")
+                           r"thes[ie]s?|theses|tuition|degrees?|courses?|training|certificat\w*)\b")
 _EMBAUCHE = re.compile(r"\b(?:(?:management|graduate|technical|sales|engineer(?:ing)?|associate) (?:\w+ ){0,2}train(?:ee|eeship)s?|train(?:ee|eeship)s? (?:program|scheme|recruit)\w*|"
                        r"graduate (?:recruit|scheme|development program|analyst)\w*|early careers? program\w*|research analyst program\w*|young (?:\w+ )?professionals? program\w*|junior professional officers?|"
                        r"(?:global|management) (?:graduate|management|development) program\w*|entry[- ]level (?:job|graduate)\w*)")
@@ -857,6 +857,8 @@ _PAIE_DITE = re.compile(r"\bjobs?\b|\bcareers?\b|\brecruit\w*|\bearn\b|\bsalary\
 _POSTE_DIT = re.compile(r"\b(?:professors?|professeure?s?|lecturers?|lectureships?|technicians?|research (?:assistants?|associates?|engineers?|scientists?|managers?)|"
                         r"(?:project|program\w*|communications?|laboratory|finance|hr|data|operations|policy|country|regional) (?:managers?|officers?|coordinators?|analysts?|specialists?|assistants?)|"
                         r"\w+ jobs? (?:20\d\d|opportunit\w*|in\b)|jobs 20\d\d|summer jobs program|is (?:now )?(?:recruiting|hiring)|recruitment 20\d\d|vacanc(?:y|ies)|work contract|international staff|consultants?)\b")
+# « Chargé de mission, programme de bourses H/F », « Bourse de l'emploi : 221 postes à pourvoir » : on y est embauché.
+_ON_Y_EMBAUCHE = re.compile(r"\b(?:h ?/ ?f|f ?/ ?h|(?:bourse|foire|salon) de l'emploi|job fair)\b")
 _PAS_UNE_EMBAUCHE = re.compile(r"\bsap young\b|\bstudy program|\buniversit(?:y|ies)\b.{0,30}\bgraduate program|\bfully funded\b")
 
 
@@ -866,6 +868,8 @@ def nature_dite(titre: str) -> str:
     Le NOM du programme tranche, avant les deux points : « Gilman Scholarship 2027: Study or Intern Abroad » reste une bourse."""
     t = so.plie(titre).replace("’", "'")
     nom = re.split(r"\s*[:|]\s| [–-] ", t, maxsplit=1)[0]
+    if _ON_Y_EMBAUCHE.search(t) and not _ETUDES_DITES.search(t):
+        return "stage" if _POUR_STAGIAIRES.search(nom) and not _ENCADRE_DES_STAGIAIRES.search(t) else "emploi"
     if _BOURSE_DITE.search(nom):
         return ""
     if _POUR_STAGIAIRES.search(nom) and not _ENCADRE_DES_STAGIAIRES.search(t):

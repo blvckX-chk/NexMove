@@ -450,6 +450,9 @@ def _plis(titre: str, resume: str) -> tuple:
 # Ce que des sites publient au milieu de leurs offres. « Banque, microfinance, assurance » est arrivé à une personne
 # comme une offre du jour : c'était un onglet du menu (26/12/2026).
 _PAS_UNE_OFFRE = re.compile(r"^how to (?:craft|improve|boost|write|make|prepare|win|apply|get|find|choose|become)\b(?!.*\b(?:courses?|training|workshops?|webinars?|class)\b)|"
+                            # Un portrait d'ancien lauréat, un article de conseils : « Why Am I Getting Rejected… », « Will AI Take All Our Jobs by 2050? » (01/01/2027).
+                            r"\byoung person of the month\b|^(?!.*\b(?:courses?|training|workshops?|webinars?|class)\b)[^:|]{5,40} on (?:applying|winning|getting)\b|"
+                            r"^(?:why|will|what)\b(?!.*\b(?:courses?|training|workshops?|webinars?|class|scholarship|fellowship)\b)|"
                             # Un marché déjà attribué, une annonce retirée par son auteur, le récapitulatif du jour : rien à quoi postuler (01/01/2027).
                             r"^attribution (?:de marche|du contrat)|\bdo not apply\b|\brecapitulatif du \d|"
                             # Un marché à prendre s'adresse à des entreprises : « recrute 02 agences pour la gestion des équipements ».

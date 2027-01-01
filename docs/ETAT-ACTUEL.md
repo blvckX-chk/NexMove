@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v5.14** · 1er janvier 2027
+> **Statut : À JOUR** · version applicative **v5.15** · 1er janvier 2027
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **6374**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **6435**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 118, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -109,6 +109,7 @@ API      api-nexmove.blvckunlimited.space
 | Chaîne WhatsApp et page `/offres` | Une offre par message, sept messages par jour (7, 9, 11, 13, 16, 18 et 20 h), rubriques comprises : chaque texte arrive sur Telegram à l'heure de le poster. Le calendrier est dans `chaine.PROGRAMME`, `/chaine programme` le montre. Le message dit ce qui est requis avec les mots de l'annonce (`chaine.exigences`), traduits si elle est en anglais. `extraits.LECTURE` augmente quand la lecture des pages s'améliore : les annonces déjà lues se relisent · `/chaine`, `/chaine bourses`, `/chaine ailleurs` ou `/chaine débuter` donnent le message suivant tout de suite · `/refuser <n>` retire une annonce de recruteur du site |
 | Publier une affiche | L'envoyer en photo au bot depuis le compte administrateur : une carte par poste, puis Publier, Corriger ou Jeter. `/annonces` montre celles qui attendent |
 | Publier l'annonce d'un recruteur | Il envoie sa photo, son PDF ou son texte ; vous recevez une carte avec ce qu'elle coûte et à combien de personnes elle va. **Publier** l'envoie aux personnes du métier, la met sur le site, dans les offres du matin et en tête de celles de la chaîne. `/refuser <n> <raison>` : il reçoit la raison. Il écrit « poste pourvu » : elle est retirée partout |
+| Rubriques de `/offres` | Emplois, Sans diplôme, Stages, Bourses, Formations, Programmes, Subventions, Concours, Alternances, Recherche. Un programme se range d'après son titre : `genres.rayon`, la seule règle, lue par le site, la barre de recherche, la chaîne et les posts |
 | Rappel de la cloche sur la chaîne | WhatsApp coupe les notifications d'une chaîne au départ. Le texte part le 1er du mois à 11 h, à la place d'une offre ; `/chaine cloche` le donne quand vous voulez. Épingler un message n'existe pas encore sur les chaînes |
 | Annonces douteuses | `/verifier`, ou « cette annonce est vraie ? » avec un texte, un lien ou une photo. Les signes sont dans `api/doute.py`. L'âge du site vient du registre public des noms de domaine (rdap.org), qui reçoit le nom du site et rien d'autre ; les `.bj` n'y sont pas. `/stats` en donne le nombre |
 | Publier sur les réseaux | Chaque texte arrive sur Telegram à son heure : 7 h statut et chaîne, 9 h LinkedIn, 18 h Facebook (`reseaux.MOMENTS`). `/social` donne tout, tout de suite |

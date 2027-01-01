@@ -28,17 +28,20 @@ _ASSEZ = 6                 # en dessous, on montre aussi ce qui est à côté
 _A_COTE = 10
 _RESSEMBLE = 0.45          # la note à partir de laquelle une annonce est du métier demandé (`pertinence.Terme.force`)
 
-# mots : (types du pool, nom de ce qu'on cherche). Le premier qui correspond décide, du plus précis au plus large.
+# mots : (rayons du site, nom de ce qu'on cherche). Le premier qui correspond décide, du plus précis au plus large.
 _SORTES = tuple((re.compile(rf"\b(?:{motif})\b"), types, nom) for motif, types, nom in (
     (r"stages?|stagiaires?|internships?|interns?", ("stage",), "Stages"),
-    (r"bourses?|scholarships?|etudier|etudes|universites?|masters?|licences?|bachelors?|doctorats?|phd|fellowships?", ("bourse", "fellowship"), "Bourses"),
+    (r"doctorats?|doctorale?s?|phd|theses?|post-?doc\w*|chercheu\w+|recherche scientifique", ("recherche", "bourse"), "Doctorats et recherche"),
+    (r"bourses?|scholarships?|etudier|etudes|universites?|masters?|licences?|bachelors?", ("bourse",), "Bourses"),
+    (r"fellowships?|programmes? internationa\w+", ("programme", "recherche"), "Programmes et échanges"),
     (r"formations?|cours|mooc|certifications?|se former|me former|apprendre", ("formation",), "Formations"),
-    (r"financements?|financer|subventions?|fonds|appels? a projets?|incubateurs?|grants?", ("financement",), "Financements"),
+    (r"financements?|financer|subventions?|fonds|appels? a projets?|incubateurs?|grants?", ("subvention",), "Subventions"),
+    (r"prix", ("concours",), "Prix et concours"),
     (r"emplois?|travail|jobs?|boulots?|postes?|cdi|cdd|recrutements?|recrute\w*|embauche\w*|interim", ("emploi", "ong"), "Emplois")))
 _SANS_DIPLOME = re.compile(r"\b(?:sans|pas de|aucun|ni)\s+(?:diplomes?|qualifications?)\b")
 # Ces mots cadrent la demande et ne se lisent dans aucun titre d'annonce.
-_CADRE = re.compile(r"\b(?:20\d\d|disponibles?|actuels?|recents?|recentes?|ville|zone|region|environs|embauche\w*|etudier|etudes|universites?|se former|cours|appels? a projets?|"
-                    r"teletravail|remote|a distance|en ligne|online)\b")
+_CADRE = re.compile(r"\b(?:20\d\d|disponibles?|actuels?|recents?|recentes?|ville|zone|region|environs|embauche\w*|etudier|etudes|universites?|se former|cours|appels? a projets?|prix|fellowships?|subventions?|grants?|"
+                    r"financer(?: (?:mon|ma|mes|un|une)(?: (?:projets?|entreprise|activite|commerce|business|association))?)?|teletravail|remote|a distance|en ligne|online)\b")
 # Ceux-là comptent pour la personne, et l'annonce les dit trop rarement pour trier dessus. On ne fait pas semblant : la page le lui écrit.
 _NE_TRIE_PAS = re.compile(r"\b(?:cdi|cdd|interim|temps (?:partiel|plein)|mi-temps|gratuit\w*|urgents?|etudiante?s?|debutante?s?|sans experience|bac ?\+ ?\d|bac|bts|dut|bien paye\w*|salaire \w+|(?:sans |avec )?(?:ielts|toefl))(?!\w)")
 _CONCOURS = re.compile(r"\bconcours\b")
@@ -76,7 +79,7 @@ class Demande:
             return False                               # « bourse de doctorat » n'attend pas un master ; un titre qui ne dit rien reste, derrière
         if self.genre:
             return genres.est(self.genre, o["titre"], o["type"])
-        return not self.types or o["type"] in self.types
+        return not self.types or o["rayon"] in self.types
 
     def note(self, o: dict) -> tuple:
         """(à quel point l'annonce parle du sujet, de 0 à 1 ; son rang : 0 quand elle répond à tous les mots). Le nom de l'employeur vaut un métier :
@@ -111,14 +114,17 @@ def lire(texte: str, ici: str = op.CHEZ) -> Demande:
     else:
         d.nom = d.genre.nom[:1].upper() + d.genre.nom[1:]
     plie = so.plie(texte)
-    d.niveaux = tuple(fiches.niveaux(texte)) if "bourse" in d.types or "formation" in d.types else ()
+    d.niveaux = tuple(fiches.niveaux(texte)) if {"bourse", "formation"} & set(d.types) else ()
     d.sans_tri = tuple(dict.fromkeys(m[0] for m in _NE_TRIE_PAS.finditer(_SANS_DIPLOME.sub(" ", plie)))) if not conditions.sans_test(texte) else ("sans test d'anglais",)
     reste = so.plie(genres.sujet(texte, d.genre)) if d.genre else plie
     for motif in (_SANS_DIPLOME, _NE_TRIE_PAS, _CADRE):
         reste = motif.sub(" ", reste)
     d.sujet, mots = recherche._sujet_de_la_demande(reste)
-    if not d.genre and _CONCOURS.search(p):              # « concours police » : le mot trie, l'annonce l'écrit dans son titre
-        d.sujet, mots = d.sujet or "concours", [*mots, "concours"]
+    if not d.genre and _CONCOURS.search(p):
+        if mots or d.types:                              # « concours police » : le mot trie, l'annonce l'écrit dans son titre
+            d.sujet, mots = d.sujet or "concours", [*mots, "concours"]
+        else:                                            # « concours », seul : les prix à gagner, et la page dit où sont ceux de l'État
+            d.types, d.nom = ("concours",), "Prix et concours"
     d.mots = pertinence.termes(mots)
     d.bruts = [b for m in mots for b in re.findall(r"[a-z0-9]{2,}", so.plie(m))]
     return d
@@ -176,7 +182,7 @@ def _tel_quel(sujet: str, texte: str) -> str:
 def trouver(offres: list, texte: str, numero: int, jour: date, ici: str = op.CHEZ) -> dict:
     """Une page de résultats, sous la même forme que `offres_publiques.page`."""
     d = lire(texte, ici)
-    dit = {"recherche": True, "vide": False, "corrige": "", "sans_tri": list(d.sans_tri), "sujet": "", "groupes": [], "demande": "", "dabord": ""}
+    dit = {"recherche": True, "vide": False, "note": next((op.note(r) for r, (rayons, _) in op.RUBRIQUES.items() if d.types and rayons == d.types), ""), "corrige": "", "sans_tri": list(d.sans_tri), "sujet": "", "groupes": [], "demande": "", "dabord": ""}
     if d.vide():
         return {**dit, "vide": True, "offres": [], "total": 0, "page": 1, "pages": 1, "titre": "Cherche une offre"}
     la, ailleurs, domaine = _chercher(offres, d, ici)

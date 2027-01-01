@@ -92,7 +92,7 @@ def _offres_du_sujet(offres: list, jour: date, sujet: str) -> list:
         bout = (jour + timedelta(days=7)).isoformat()
         choix = sorted((o for o in ici if o["fin"] and o["fin"] <= bout and op._rang(o) < 4), key=lambda o: (_place(o, sujet), o["fin"]))
         return _sans_double(op._chacun_son_tour(choix), 5)
-    voulus = [o for o in ici if (o["type"] not in op._POSTES) == (sujet == "mercredi")]
+    voulus = [o for o in ici if (o["type"] not in op._POSTES) == (sujet == "mercredi") and o["rayon"] != "recherche"]
     semaine = (jour - timedelta(days=7)).isoformat()
     neuves, autres = [o for o in voulus if o["vue"] > semaine], [o for o in voulus if o["vue"] <= semaine]
     k = jour.toordinal() // 7 * 5 % len(autres) if autres else 0          # une semaine sans rien de neuf ne remontre pas les mêmes

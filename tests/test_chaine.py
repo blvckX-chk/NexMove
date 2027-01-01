@@ -447,10 +447,12 @@ def test_un_lien_accentue_est_une_offre_et_ne_prete_pas_sa_date(monkeypatch):
 
 def test_une_bourse_ouverte_aux_africains_passe_devant_un_prix_mondial():
     """Le premier lot de « bourses » montrait un prix de recherche suisse et un programme d'IA ; les bourses pour étudiants africains attendaient derrière."""
-    etudes = [_o(1, "Exemple Research Prize 2027", type="bourse", pays=""), _o(2, "Exemple Research Fund 2027 for African Researchers", type="bourse", pays=""),
+    etudes = [_o(1, "Exemple Research Prize 2027", type="bourse", pays=""), _o(2, "Exemple Leadership Programme 2027 for African Youth", type="bourse", pays=""),
               _o(3, "Exemple University Scholarship for African Students in Belgium 2027", type="bourse", pays="be"), _o(4, "Exemple Scholarship 2027 for South African Students", type="bourse", pays="")]
     choix = chaine.choisir(op.choisir(etudes, JOUR), "etudes", JOUR)
-    assert [o["titre"].split(" ")[1] for o in choix[:2]] == ["University", "Research"] and "Researchers" in choix[1]["titre"]
+    assert [o["titre"].split(" ")[1] for o in choix[:2]] == ["University", "Leadership"]
+    chercheurs = [_o(1, "PhD Position in Exemple Physics 2027", type="bourse", pays=""), _o(2, "Postdoctoral Fellowship 2027 for African Researchers", type="bourse", pays="")]
+    assert not chaine.choisir(op.choisir(chercheurs, JOUR), "etudes", JOUR), "un poste de chercheur ne parle pas aux abonnés de la chaîne"
 
 
 def test_le_1er_du_mois_la_cloche_remplace_une_offre(m, monkeypatch):

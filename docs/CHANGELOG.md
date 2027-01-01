@@ -2,6 +2,25 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.15 — Bourses, concours, subventions : chacun sa page
+
+Quatrième proposition acceptée le 01/01/2027. La page « Bourses » annonçait 1 913 offres. Une fois les titres lus : 302 bourses, 501 programmes (échanges, écoles d'été, conférences),
+101 subventions, 86 prix et concours, et 919 thèses ou postes de chercheur, dont 830 d'un seul site européen. Un bachelier qui cherchait une bourse lisait des postdoctorats.
+
+**Le nom du programme décide.** « Policy Fellowships 2027: Apply for £220,000 Funding » est un programme : la suite vante, elle ne range pas. « PTDF Scholarship » vient d'un fonds et reste une
+bourse. La règle est dans `genres.rayon`, une seule fois : le site, la barre de recherche, la chaîne et les posts la lisent. La chaîne et les posts laissent les postes de chercheur de côté.
+
+**« Concours » veut dire deux choses.** Au Bénin, on pense à la police ou aux douanes. La page parle de prix à gagner, et dit où sont les concours de l'État. « Concours police », tapé dans la
+barre, ne montre pas un concours photo.
+
+**Sur téléphone**, les rubriques tiennent sur deux rangées, la choisie en tête. Sa pastille porte la croix qui la retire : elle n'est plus écrite deux fois. L'ordre est celui de la page, plus
+celui du nombre : les postes de chercheur passaient deuxièmes. `/offres/financements` renvoie à `/offres/subventions`.
+
+**Trouvé en rangeant.** Six articles de conseils passaient pour des offres (« Will AI Take All Our Jobs by 2050? »). Douze emplois étaient rangés en bourses, dont « Chargé de mission programmes de
+bourse H/F ». « UNESCO-Equatorial Guinea » s'affichait « Guinée » : un tiret devant un pays cachait son nom entier, pour le Soudan du Sud et la RD Congo aussi.
+
+**Ce qui reste.** Le tri lit le titre, rien d'autre : un titre qui ne dit rien va dans « Programmes ». Aucune annonce béninoise du stock ne porte le mot « concours » ce jour-là.
+
 ## v5.14 — « Cette annonce, c'est vrai ? », et la cloche de la chaîne
 
 Deux propositions acceptées le 01/01/2027.

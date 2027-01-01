@@ -172,18 +172,12 @@ _PAIRE = re.compile(r"(\d{1,2})\+? years? with (?:an? )?(secondary|high school|b
 _ORDRE_PAIRE = {"secondary": (0, "Bac"), "high school": (0, "Bac"), "bachelor": (1, "Licence"), "master": (2, "Master")}
 _CONTRATS = (("CDI", r"\bcdi\b|\bcontrat a duree indeterminee"), ("CDD", r"\bcdd\b|\bcontrat a duree determinee|\bfixed[- ]term"), ("Consultance", r"\bconsultan(?:cy|ce)\b"),
              ("Temps partiel", r"\btemps partiel|\bpart[- ]time"))
-_CONCOURS = re.compile(r"\b(?:prix|prizes?|awards?|concours|competition|challenge|hackathon|contest)\b")
 _TOUT_PAYE = re.compile(r"\b(?:fully[- ]funded|entierement finance\w*|financement (?:complet|integral))\b")
 _DU_PAYS = re.compile(r"\b(?:open to|ouvert aux?|reserve aux?|for)\s+(?:nationals|ressortissants)(?P<res>\s+(?:and|et)\s+(?:legal )?(?:permanent )?residents?)?\b(?! of all)")
 
 
 def _lignes(rubriques: list, noms: tuple = ()) -> list:
     return [so.plie(x) for r in rubriques or [] if not noms or r.get("nom") in noms for x in (r.get("lignes") or [r.get("texte")]) if x]
-
-
-def genre(o: dict) -> str:
-    """Bourse, formation, concours… Un prix se gagne, une bourse se demande : les deux se rangeaient sous « Bourse »."""
-    return "Concours" if o["type"] not in op._POSTES and _CONCOURS.search(so.plie(o["titre"])) else o["genre"]
 
 
 def _langue(o: dict, rubriques: list | None) -> str:
@@ -363,7 +357,7 @@ _RECRUTE_EN_FRANCAIS = frozenset("bj tg ci sn bf ne ml gn cm ga cg cd td cf km d
 def _du_theme(o: dict, theme: str) -> bool:
     postes = o["type"] in op._POSTES
     if theme == "etudes":
-        return not postes
+        return not postes and o["rayon"] != "recherche"     # un postdoctorat à Porto ne parle qu'à un abonné sur mille
     if not postes or o["pays"] == "fr":                    # les postes de France ont leur page ; la chaîne est lue d'abord au Bénin
         return False
     if o["pays"] not in _RECRUTE_EN_FRANCAIS and not op._du_site(o["source"], _INSTITUTIONS):
@@ -403,7 +397,7 @@ def _varier(offres: list, combien: int, passees: list = ()) -> list:
     choix, sortes, par_site = [], [], max(2, combien // 6)
     for fois, du_site in ((1, par_site), (2, par_site), (combien, combien)):      # un métier chacun ; faute de mieux, deux ; et enfin ce qu'il y a
         for o in offres:
-            sorte = o["familles"][0] if o["familles"] else "" if o["type"] in op._POSTES else genre(o)
+            sorte = o["familles"][0] if o["familles"] else "" if o["type"] in op._POSTES else o["genre"]
             if len(choix) < combien and o not in choix and not (sorte and sortes.count(sorte) >= fois) and sum(c["source"] == o["source"] for c in choix) < du_site \
                     and not any(_meme_annonce(o, x) for x in (*passees, *choix)):
                 choix.append(o)
@@ -480,7 +474,7 @@ def pour_accueillir(offres: list, jour: date, ici: str) -> list:
     un = [o for o in un if ordinaire(o)]
     if ici not in op._SERVIS or not un and not deux:       # ailleurs, nous n'avons que des postes internationaux : « Directeur, D-2 » n'accueille personne
         return []
-    bourse = premier(lambda o: genre(o) == "Bourse" and bool(o["fin"]) and not o["familles"] and _pour_nous(o, ici),
+    bourse = premier(lambda o: o["genre"] == "Bourse" and bool(o["fin"]) and not o["familles"] and _pour_nous(o, ici),
                      lambda o: ici in o["pour"], lambda o: bool(pertinence._FINANCE.search(so.plie(o["titre"]))))
     return [*un, *deux, *bourse]
 
@@ -534,7 +528,7 @@ def _fin_ecrite(fin: date, jour: date) -> str:
     return _date_ecrite(fin) if (fin - jour).days > 120 else _date_ecrite(fin).rsplit(" ", 1)[0]
 
 
-_SIGNES = {"Concours": "🏆", "Formation": "📚", "Bourse": "🎓", "Stage": "🌱"}
+_SIGNES = {"Concours": "🏆", "Subvention": "💰", "Programme": "🌍", "Recherche": "🔬", "Formation": "📚", "Bourse": "🎓", "Stage": "🌱"}
 _DEJA_DIT = re.compile(r"\s*[|(–—-]+\s*(?:fully[- ]funded|entièrement financé).*$|\s*\([^)]*…$", re.I)
 
 
@@ -544,7 +538,7 @@ def message(o: dict, jour: date, rubriques: list | None = None) -> str:
     lieu = f"{op.VILLES[o['villes'][0]][1]}, {o['lieu']}" if len(o["villes"]) == 1 else o["lieu"]
     fin = date.fromisoformat(o["fin"]) if o["fin"] else None
     cadre = " · ".join(x for x in (f.get("contrat", ""), "financement complet annoncé" if f.get("finance") else "", "annonce en anglais" if _langue(o, rubriques) == "en" else "") if x)
-    tete = (f"{_SIGNES.get(genre(o), '💼')} *{op._court(_DEJA_DIT.sub('', quoi), 110)}*", f"📍 {lieu}" if lieu else "", f"🏢 {op._court(qui, 60)}" if qui else "", f"📄 {cadre[:1].upper()}{cadre[1:]}" if cadre else "")
+    tete = (f"{_SIGNES.get(o['genre'], '💼')} *{op._court(_DEJA_DIT.sub('', quoi), 110)}*", f"📍 {lieu}" if lieu else "", f"🏢 {op._court(qui, 60)}" if qui else "", f"📄 {cadre[:1].upper()}{cadre[1:]}" if cadre else "")
     requis = ("*Ce qui est requis*" if o["type"] in op._POSTES else "*Pour qui*", *(f"• {x}" for x in demande)) if demande else ("Les conditions sont dans l'annonce.",)
     suite = (f"🔒 {r}" if (r := reserve(o, rubriques)) else "", f"⏳ Jusqu'au {_fin_ecrite(fin, jour)}" if fin else "", f"👉 Voir l'offre{' sur ' + o['source'] if o['direct'] else ' et postuler'} : {op.SITE}/o/{o['id']}")
     pied = (f"Il y en a d'autres, au Bénin et ailleurs : {op.SITE}/offres", f"Un coup de main pour ton CV ou ta lettre : {op.SITE}/wa/src_chaine_wa")

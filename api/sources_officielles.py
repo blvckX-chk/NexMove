@@ -328,6 +328,10 @@ _BENIN_CITY = re.compile(r"\bbenin(?:\s+city\b|\s*,\s*(?:edo|nigeria)\b)")
 _SANS_APOSTROPHE = {re.sub(r"[^a-z]+", " ", k.replace("'", a)).strip(): v for k, v in _VERS_ISO.items() if len(k) > 3 for a in (" ", "")}
 _RE_PAYS, _RE_LIEUX = _regex_de(_VERS_ISO), _regex_de(_LIEUX)
 
+# « UNESCO-Equatorial Guinea » : le tiret cachait le nom entier, et il restait « Guinea ». Vaut pour tout nom qui en contient un autre (Sud-Soudan, RD Congo…).
+_COLLE_A_UN_PAYS = re.compile(r"(?<=[a-z0-9])-(?=(?:" + "|".join(
+    re.escape(n) for n, iso in _LEXIQUE if " " in n and any(_VERS_ISO.get(bout, iso) != iso for bout in (n.split(" ", 1)[1], n.rsplit(" ", 1)[0]))) + r")(?![a-z0-9]))")
+
 
 # « Musique Afrique » : le continent dit où chercher, il n'est pas dans le métier.
 RE_ZONE = re.compile(r"\b(?:europe|afrique(?:\s+(?:de\s+l'ouest|centrale|de\s+l'est|du\s+nord|australe))?|asie|amerique(?:\s+(?:du\s+nord|latine))?|cedeao|uemoa)\b")
@@ -402,7 +406,7 @@ def pays_dans(texte: str, phrase: bool = True) -> list:
     """Codes ISO des pays nommés dans `texte`, dans l'ordre où ils apparaissent."""
     vus = []
     # Benin City est au Nigeria. Un poste d'Ekpoma (« Benin, Nigeria ») arrivait à Cotonou comme une offre du pays.
-    for m in (_RE_PAYS if phrase else _RE_LIEUX).finditer(_BENIN_CITY.sub("nigeria", plie(texte))):
+    for m in (_RE_PAYS if phrase else _RE_LIEUX).finditer(_COLLE_A_UN_PAYS.sub(" ", _BENIN_CITY.sub("nigeria", plie(texte)))):
         if phrase and m.group(1) in _AMBIGUS_DANS_UNE_PHRASE:
             continue
         iso = _LIEUX[m.group(1)]

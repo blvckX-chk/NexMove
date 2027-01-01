@@ -7,6 +7,7 @@ h1{font-size:clamp(2.1rem,5vw,3rem);margin:.2rem 0 .6rem}
 .choix a small{color:var(--gris);font-weight:500}
 .choix a.ici{background:var(--bleu);border-color:var(--bleu);color:#fff}
 .choix a.ici small{color:#fff}
+.choix a.ici span{font-size:1.2rem;line-height:1}
 .menus{position:relative;display:flex;flex-wrap:wrap;gap:8px}
 .menu-choix summary{list-style:none;border-radius:12px;user-select:none}
 .menu-choix summary::-webkit-details-marker{display:none}
@@ -31,5 +32,6 @@ h1{font-size:clamp(2.1rem,5vw,3rem);margin:.2rem 0 .6rem}
 .faits.grands{font-size:1rem;margin:0 0 20px}
 .aussi{display:flex;flex-wrap:wrap;gap:0 24px;margin:-8px 0 20px;font-size:.95rem}
 .aussi a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
-/* Sur téléphone, les rubriques défilent de côté : la première offre doit se voir sans faire défiler la page. */
-@media (max-width:560px){.choix.rang{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:3px 16px;scrollbar-width:none}.choix.rang a{flex:none}}
+/* Sur téléphone, les rubriques tiennent sur deux rangées qui défilent de côté, la choisie en tête : sur une seule, « Concours » était trois écrans plus
+   loin. La première offre doit toujours se voir sans faire défiler la page. */
+@media (max-width:560px){.choix.rang .ici{order:-1}.choix.rang{display:grid;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:max-content;overflow-x:auto;margin:0 -16px;padding:3px 16px;scrollbar-width:none}}

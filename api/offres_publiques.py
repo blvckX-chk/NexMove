@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 import annonces
 import fiches
+import genres
 import pertinence
 import sources_officielles as so
 import suivi
@@ -76,18 +77,23 @@ REFUSES = {
 }
 
 _POSTES = {"emploi": "Emploi", "stage": "Stage", "alternance": "Alternance", "ong": "Emploi", "benevolat": "Bénévolat"}
-_GENRES = {**_POSTES, "bourse": "Bourse", "fellowship": "Bourse", "formation": "Formation", "financement": "Financement"}
-# chemin : (types du pool, nom)
+_PROGRAMMES = ("bourse", "fellowship", "formation", "financement")       # les autres types du pool. Le titre dit lequel de ces rayons (`genres.rayon`) :
+_GENRES = {**_POSTES, "bourse": "Bourse", "programme": "Programme", "formation": "Formation", "subvention": "Subvention", "concours": "Concours", "recherche": "Recherche"}
+# chemin : (rayons, nom), dans l'ordre où la page les montre. Rangés par nombre d'annonces, les postes de chercheur passaient avant les bourses.
 RUBRIQUES = {
     "emplois": (("emploi", "ong"), "Emplois"),
-    "stages": (("stage", "benevolat"), "Stages et bénévolat"),
-    "alternances": (("alternance",), "Alternances"),
-    "bourses": (("bourse", "fellowship"), "Bourses"),
-    "formations": (("formation",), "Formations"),
-    "financements": (("financement",), "Financements"),
     "sans-diplome": ((), "Métiers accessibles sans diplôme"),        # se juge annonce par annonce, voir `sans_diplome`
+    "stages": (("stage", "benevolat"), "Stages et bénévolat"),
+    "bourses": (("bourse",), "Bourses"),
+    "formations": (("formation",), "Formations"),
+    "programmes": (("programme",), "Programmes et échanges"),
+    "subventions": (("subvention",), "Subventions"),
+    "concours": (("concours",), "Prix et concours"),
+    "alternances": (("alternance",), "Alternances"),
+    "recherche": (("recherche",), "Thèses et recherche"),
 }
-_NOM_COURT = {"sans-diplome": "Sans diplôme"}
+_ANCIENS = {"financements": "subventions"}                            # des moteurs et des messages portent encore ce chemin : la page y renvoie
+_NOM_COURT = {"sans-diplome": "Sans diplôme", "stages": "Stages", "programmes": "Programmes", "concours": "Concours", "recherche": "Recherche"}
 # chemin : (nom, complément de phrase, premiers noms des lignes du lexique de `pertinence`). Un test vérifie que chaque ligne y est, une fois.
 FAMILLES = {
     "sante": ("Santé", "dans la santé", "infirmier*;sage-femme*;medecin*;aide-soignant*;pharmac*;laborantin*;nutrition*;sante;psycholog*;kinesitherapeute*;dentiste*"),
@@ -303,13 +309,13 @@ def _une(o: dict) -> dict:
     orga = re.sub(r"\s*\(via [^)]*\)$", "", str(o.get("organisme") or "")).strip()
     titre, pays = titre_propre(o["titre"], orga), o.get("pays") or ""
     pour = [i for i in str(o.get("eligibles") or "").split(",") if i]
-    direct = bool(o["url"]) and not reprise_permise(o)
+    direct, rayon = bool(o["url"]) and not reprise_permise(o), genres.rayon(titre, o["type"], _site(o["url"]))
     return {
         "direct": direct, "bref": "" if direct else _bref(o, titre), "niveau": _niveau_colle(o["titre"]),
-        "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "genre": _GENRES[o["type"]],
+        "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "rayon": rayon, "genre": _GENRES[rayon],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
         "pour": pour, "nationaux": bool(o.get("_nationaux")), "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
-        "familles": sorted({_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(titre)}) if o["type"] != "financement" else [],
+        "familles": sorted({_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(titre)}) if rayon != "subvention" else [],
     }
 
 
@@ -343,7 +349,7 @@ _JUGEES: dict = {}          # empreinte de l'annonce telle qu'elle est en base, 
 def _juger(o: dict, jour: date) -> dict | None:
     """Ce que la page montre de cette annonce, None si elle n'y a pas sa place."""
     titre, url = str(o.get("titre") or ""), str(o.get("url") or "")
-    if (o.get("type") not in _GENRES or not montrable(o) or not annonces._opp_quality_ok(o)
+    if (o.get("type") not in (*_POSTES, *_PROGRAMMES) or not montrable(o) or not annonces._opp_quality_ok(o)
             or pertinence.pas_une_offre(titre, url) or annonces._est_page_de_liste(titre, url) or fiches.est_une_liste(titre, o["type"] in _POSTES)
             or _CONTACT.search(titre) or annonces.signaux_arnaque_offre(o)):
         return None
@@ -368,7 +374,7 @@ def choisir(pool: list, jour: date) -> list:
     for o in sorted(sorted(pool, key=lambda x: str(x.get("created_at") or ""), reverse=True), key=lambda x: not reprise_permise(x)):
         ligne = hash((jour, *map(str, o.items())))      # l'empreinte, pas le texte : le serveur a 2 Go
         jugees[ligne] = une = _JUGEES[ligne] if ligne in _JUGEES else _juger(o, jour)
-        if une and (cle := (so.plie(une["titre"]), une["pays"], _GENRES[une["type"]])) not in vus:
+        if une and (cle := (so.plie(une["titre"]), une["pays"], une["genre"])) not in vus:
             vus.add(cle)
             out.append(une)
     _JUGEES = jugees                                    # celles qui ont quitté la base ne restent pas en mémoire
@@ -380,7 +386,7 @@ def choisir(pool: list, jour: date) -> list:
 def lire_chemin(chemin: str) -> dict | None:
     """« benin/informatique » → {pays, ville, famille, rubrique}, chacun une fois au plus. None pour une adresse qui n'existe pas."""
     lu = {}
-    for m in [x for x in str(chemin or "").lower().split("/") if x]:
+    for m in [_ANCIENS.get(x, x) for x in str(chemin or "").lower().split("/") if x]:
         quoi = ("rubrique" if m in RUBRIQUES else "famille" if m in FAMILLES else "pays" if m in PAYS or m == AILLEURS else "ville" if m in VILLES else "")
         if not quoi or quoi in lu:
             return None
@@ -402,7 +408,7 @@ def ecrire_chemin(lu: dict) -> str:
 
 
 def _rubriques(o: dict) -> list:
-    return [r for r, (types, _) in RUBRIQUES.items() if o["type"] in types] + (["sans-diplome"] if o["sans_diplome"] else [])
+    return [r for r, (rayons, _) in RUBRIQUES.items() if o["rayon"] in rayons] + (["sans-diplome"] if o["sans_diplome"] else [])
 
 
 def _repond(o: dict, lu: dict) -> bool:
@@ -461,8 +467,9 @@ def _filtres(offres: list, lu: dict, ici: str = CHEZ) -> dict:
         if _filtres_poses({**reste, cle: ""}) > 2:                        # trois filtres à la fois : la page serait vide ou presque, et il y en aurait des milliers
             return []
         n = Counter(v for o in offres if _repond(o, reste) for v in valeurs(o))
+        place = {"pays": lambda v: _proximite(v, ici), "rubrique": list(RUBRIQUES).index}.get(cle, lambda v: 0)
         return [{"chemin": ecrire_chemin({**reste, cle: v}), "nom": _nom(cle, v), "n": k, "ici": lu.get(cle) == v}
-                for v, k in sorted(n.items(), key=lambda x: (_proximite(x[0], ici) if cle == "pays" else 0, -x[1]))]
+                for v, k in sorted(n.items(), key=lambda x: (place(x[0]), -x[1]))]
 
     return {"rubriques": compte("rubrique", _rubriques),
             "villes": compte("ville", lambda o: o["villes"]) if lu.get("pays") else [],
@@ -477,6 +484,13 @@ def _a_retirer(lu: dict) -> list:
 
 _NOTE_SANS_DIPLOME = ("L'annonce dit qu'elle n'en demande pas, ou le métier s'apprend souvent sur place. Elle peut quand même demander une expérience ou un permis : "
                       "lis-la avant de postuler.")
+_NOTES = {
+    "sans-diplome": _NOTE_SANS_DIPLOME,
+    "programmes": "Échanges, écoles d'été, conférences, mentorats et séjours professionnels. Regarde ce que chacun prend en charge : le voyage et le logement ne sont pas toujours payés.",
+    "subventions": "De l'argent pour un projet, une entreprise ou une association. Pour payer tes études, regarde les bourses.",
+    "concours": "Des prix à gagner avec un texte, une photo ou un projet. Un concours de recrutement de l'État se trouve dans les emplois.",
+    "recherche": "Des thèses payées et des postes de chercheur, surtout en Europe. Une thèse demande en général un master, un postdoctorat demande un doctorat.",
+}
 _MONTRE = ("id", "titre", "organisme", "genre", "lieu", "fin", "source", "direct")
 
 
@@ -515,8 +529,9 @@ def _retenues(offres: list, lu: dict, ici: str) -> list:
     return trouvees if lu.get("pays") else sorted(trouvees, key=lambda o: _rang(o, ici))      # tri stable : le plus récent reste devant, à rang égal
 
 
-def _note(lu: dict) -> str:
-    return _NOTE_SANS_DIPLOME if lu.get("rubrique") == "sans-diplome" else ""
+def note(rubrique: str) -> str:
+    """Ce qu'il faut savoir avant d'ouvrir ces annonces, "" quand le nom de la rubrique suffit."""
+    return _NOTES.get(rubrique, "")
 
 
 def pour_la_conversation(offres: list, jour: date) -> list:
@@ -528,7 +543,7 @@ def pour_le_bot(offres: list, lu: dict, jour: date, ici: str, metier: str = "", 
     """Le début de la même page, pour une conversation : d'abord les offres du métier de la personne."""
     siennes = {_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(str(metier or ""))}
     trouvees = sorted(_retenues(offres, lu, ici), key=lambda o: not siennes & set(o["familles"]))
-    return {"titre": _titre(lu), "total": len(trouvees), "adresse": f"{SITE}/offres/{ecrire_chemin(lu)}".rstrip("/"), "note": _note(lu),
+    return {"titre": _titre(lu), "total": len(trouvees), "adresse": f"{SITE}/offres/{ecrire_chemin(lu)}".rstrip("/"), "note": note(lu.get("rubrique", "")),
             "offres": pour_la_conversation(trouvees[:n], jour)}
 
 
@@ -544,7 +559,7 @@ def page(offres: list, chemin: str, numero: int, jour: date, ici: str = CHEZ) ->
             "description": f"{titre} : {len(trouvees)} annonce{'s' if len(trouvees) > 1 else ''} encore ouverte{'s' if len(trouvees) > 1 else ''}, avec le lien vers la source"
                            " et la date limite quand elle est connue.",
             "offres": [_a_montrer(o, jour) for o in trouvees[(numero - 1) * PAR_PAGE:numero * PAR_PAGE]], "filtres": _filtres(offres, lu, ici), "retirer": _a_retirer(lu),
-            "note": _note(lu),
+            "note": note(lu.get("rubrique", "")),
             # Dit au lecteur ce qui est passé devant, seulement si ce pays a au moins une offre ici.
             "dabord": so.dans_pays(ici) if not lu.get("pays") and any(o["pays"] == ici for o in trouvees) else ""}
 
@@ -555,7 +570,7 @@ def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -
     if o is None:
         return {"inconnu": True}
     lu = {"pays": _CHEMIN_DU_PAYS.get(o["pays"], AILLEURS)} if o["type"] in _POSTES else {
-        "rubrique": next(r for r, (t, _) in RUBRIQUES.items() if o["type"] in t)}
+        "rubrique": _rubriques(o)[0]}
     voisins = [lu] + ([{**lu, "ville": v} for v in o["villes"][:2]] if o["type"] in _POSTES else []) + [{**lu, "famille": f} for f in o["familles"][:2]]
     return {**_a_montrer(o, jour), "url": o["url"], "agenda": suivi.agenda(o["titre"], o["fin"], f"{SITE}/o/{o['id']}", jour), "affiche": bool(o.get("affiche")), "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
             "voisins": [{"chemin": ecrire_chemin(v), "nom": _titre(v)} for v in voisins]}
@@ -578,7 +593,7 @@ def plan(offres: list) -> list:
     """Les pages à donner aux moteurs : celles qui ont de quoi être lues, seules ou croisées."""
     def adresses(o):
         p, fam = _CHEMIN_DU_PAYS.get(o["pays"], AILLEURS), o["familles"]
-        r = next(r for r, (t, _) in RUBRIQUES.items() if o["type"] in t)
+        r = _rubriques(o)[0]
         yield from (x for v in o["villes"] for x in (f"{p}/{v}", f"{p}/{v}/{r}"))
         if o["sans_diplome"]:
             yield from ("sans-diplome", f"{p}/sans-diplome")

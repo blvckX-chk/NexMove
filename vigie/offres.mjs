@@ -151,10 +151,14 @@ function menu(nom, choix) {
 /** Les filtres sur deux lignes : empilés, ils cachaient les offres sous un écran entier. `retirer` : chaque filtre posé, et la page sans lui. */
 function filtres(d) {
   const f = d.filtres ?? {};
+  // La rubrique choisie se retire là où on l'a choisie : la pastille pleine porte la croix, et n'est pas redite à côté des menus.
+  const choisie = f.rubriques?.find((c) => c.ici), posee = choisie && d.retirer?.find((r) => r.nom === choisie.nom);
+  const pastille = (c) => (c === choisie && posee
+    ? `<a class="ici" href="${e(adresse(posee.chemin))}" aria-label="${e(c.nom)}, retirer ce filtre">${e(c.nom)} <small>${nombre(c.n)}</small> <span aria-hidden="true">×</span></a>` : lien(c));
   return `<nav class="filtres" aria-label="Trier les offres">
-${f.rubriques?.length ? `<div class="choix rang">${f.rubriques.map(lien).join("")}</div>` : ""}
+${f.rubriques?.length ? `<div class="choix rang">${f.rubriques.map(pastille).join("")}</div>` : ""}
 <div class="menus">${menu("Pays", f.pays)}${menu("Ville", f.villes)}${menu("Métier", f.metiers)}${
-    (d.retirer ?? []).map((r) => `<a class="retirer" href="${e(adresse(r.chemin))}" aria-label="Retirer le filtre ${e(r.nom)}">${e(r.nom)} <span aria-hidden="true">×</span></a>`).join("")}</div>
+    (d.retirer ?? []).filter((r) => r !== posee).map((r) => `<a class="retirer" href="${e(adresse(r.chemin))}" aria-label="Retirer le filtre ${e(r.nom)}">${e(r.nom)} <span aria-hidden="true">×</span></a>`).join("")}</div>
 </nav>`;
 }
 
@@ -175,7 +179,7 @@ function pageRecherche(d, q, ici) {
     : d.total ? `${ouvertes(d.total)}${dabord(d)}.${d.dabord ? " Ajoute un pays ou une ville pour chercher ailleurs." : ""}`
     : rien ? "Aucune annonce ouverte ne correspond aujourd'hui. Essaie avec le métier seul, ou sans la ville."
     : "Aucune annonce ouverte aujourd'hui ne réunit tout ce que tu demandes. Voici ce qui s'en approche le plus.";
-  const notes = [d.corrige && `J'ai lu «\u00a0${e(d.corrige)}\u00a0».`, d.sans_tri.length && `Les annonces précisent rarement «\u00a0${d.sans_tri.map(e).join("\u00a0», «\u00a0")}\u00a0»\u00a0: vérifie ce point en les ouvrant.`].filter(Boolean);
+  const notes = [d.note && e(d.note), d.corrige && `J'ai lu «\u00a0${e(d.corrige)}\u00a0».`, d.sans_tri.length && `Les annonces précisent rarement «\u00a0${d.sans_tri.map(e).join("\u00a0», «\u00a0")}\u00a0»\u00a0: vérifie ce point en les ouvrant.`].filter(Boolean);
   const bloc = (offres) => `<ul class="offres">${offres.map(carte).join("\n")}</ul>`;
   return habiller({
     titre: "Chercher une offre", description: "Emplois, stages, bourses et formations encore ouverts : dis ce que tu cherches avec tes mots.",
