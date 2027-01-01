@@ -304,3 +304,11 @@ def test_un_lien_accentue_est_une_offre_et_ne_prete_pas_sa_date(monkeypatch):
     assert [(o["titre"], o["deadline_iso"]) for o in lues] == [("Huit (08) Cartographes", "2027-01-04"), ("Contrôleur qualité industriel", "2027-01-17"),
                                                                ("Chargé(e) de l’administration des ventes", "2027-01-29")]
     assert all(o["url"].isascii() for o in lues)
+
+
+def test_une_bourse_ouverte_aux_africains_passe_devant_un_prix_mondial():
+    """Le premier lot de « bourses » montrait un prix de recherche suisse et un programme d'IA ; les bourses pour étudiants africains attendaient derrière."""
+    etudes = [_o(1, "Exemple Research Prize 2027", type="bourse", pays=""), _o(2, "Exemple Research Fund 2027 for African Researchers", type="bourse", pays=""),
+              _o(3, "Exemple University Scholarship for African Students in Belgium 2027", type="bourse", pays="be"), _o(4, "Exemple Scholarship 2027 for South African Students", type="bourse", pays="")]
+    choix = chaine.choisir(op.choisir(etudes, JOUR), "etudes", JOUR)
+    assert [o["titre"].split(" ")[1] for o in choix[:2]] == ["University", "Research"] and "Researchers" in choix[1]["titre"]

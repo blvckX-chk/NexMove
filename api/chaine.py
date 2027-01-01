@@ -261,6 +261,22 @@ def _varier(offres: list, combien: int, passees: list = ()) -> list:
     return choix
 
 
+_POUR_LES_AFRICAINS = re.compile(r"\b(?:for|pour|aux?)\b.{0,40}(?<!south )(?<!north )(?<!sud.)(?<!nord.)\b(?:africans?|africain(?:e?s?))\b(?! (?:countries|studies|union|development|history))|(?<!south )(?<!north )(?<!sud.)(?<!nord.)\bafrican (?:students?|youths?|graduates?|applicants?|women)\b")
+_ETUDIER = re.compile(r"\b(?:scholarships?|bourses?)\b")
+
+
+def _pour_nous(o: dict, ici: str) -> bool:
+    """« Scholarships for study in South Africa » dit où l'on étudie, pas qui y a droit : la bourse doit nommer les Africains, ou ce pays."""
+    return ici in o["pour"] or ici in op._AFRIQUE and bool(_POUR_LES_AFRICAINS.search(so.plie(o["titre"])))
+
+
+def _rang_detudes(o: dict) -> int:
+    """Une bourse d'études « for African students », puis le reste de ce qui nous est ouvert, puis le monde : un prix de recherche mondial se gagne rarement d'ici."""
+    if _pour_nous(o, op.CHEZ):
+        return 0 if _ETUDIER.search(so.plie(o["titre"])) else 1
+    return 2 + reseaux._place(o, "mercredi")
+
+
 def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, combien: int = PAR_MESSAGE, aussi: list = ()) -> list:
     """Les prochaines à publier. `deja` : ce qui est parti (voir `noter`), pour ne remontrer ni une offre ni sa copie ailleurs.
     `aussi` : ce que la rubrique du matin montre déjà aujourd'hui."""
@@ -270,13 +286,12 @@ def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, comb
     libres.sort(key=lambda o: o["vue"], reverse=True)
     libres.sort(key=lambda o: -_points(o, jour))
     libres = op._chacun_son_tour(libres)                   # un tour par employeur ne fait pas passer Nairobi devant Cotonou : le lieu se range après
-    libres.sort(key=lambda o: reseaux._place(o, "mercredi" if theme == "etudes" else ""))
+    libres.sort(key=_rang_detudes if theme == "etudes" else lambda o: reseaux._place(o, ""))
     return _varier(libres, combien, passees)
 
 
 # Les organismes internationaux demandent presque toujours des années d'expérience. Sans rien savoir de la personne, on ne commence pas par là.
 _INSTITUTIONS = ("unvacancies.org", "careers.un.org", "careers.unesco.org", "oraclecloud.com", "reliefweb.int")
-_POUR_LES_AFRICAINS = re.compile(r"\b(?:for|pour|aux?)\b.{0,40}(?<!south )(?<!north )(?<!sud.)(?<!nord.)\b(?:africans?|africain(?:e?s?))\b(?! (?:countries|studies|union|development|history))|(?<!south )(?<!north )(?<!sud.)(?<!nord.)\bafrican (?:students?|youths?|graduates?|applicants?|women)\b")
 
 
 def pour_accueillir(offres: list, jour: date, ici: str) -> list:
@@ -303,8 +318,7 @@ def pour_accueillir(offres: list, jour: date, ici: str) -> list:
     un = [o for o in un if ordinaire(o)]
     if ici not in op._SERVIS or not un and not deux:       # ailleurs, nous n'avons que des postes internationaux : « Directeur, D-2 » n'accueille personne
         return []
-    # « Scholarships for study in South Africa » dit où l'on étudie, pas qui y a droit : la bourse doit nommer les Africains, ou ce pays.
-    bourse = premier(lambda o: genre(o) == "Bourse" and bool(o["fin"]) and not o["familles"] and (ici in o["pour"] or ici in op._AFRIQUE and _POUR_LES_AFRICAINS.search(so.plie(o["titre"]))),
+    bourse = premier(lambda o: genre(o) == "Bourse" and bool(o["fin"]) and not o["familles"] and _pour_nous(o, ici),
                      lambda o: ici in o["pour"], lambda o: bool(pertinence._FINANCE.search(so.plie(o["titre"]))))
     return [*un, *deux, *bourse]
 

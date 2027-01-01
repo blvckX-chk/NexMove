@@ -27,6 +27,9 @@ dans nos offres, et n'en met jamais dans l'aperçu : un lien piégé ne fait pas
 **Une fiche de la chaîne n'affirme plus ce qu'elle déduit.** « Accessible sans diplôme » venait du métier, pas de l'annonce. C'est maintenant « métier souvent ouvert sans diplôme », sauf si
 l'annonce l'écrit.
 
+**Bourses de la chaîne.** Les bourses d'études ouvertes aux Africains passent d'abord. Le premier lot montrait un prix de recherche mondial et un programme d'IA ; KU Leuven pour étudiants
+africains attendait derrière.
+
 **Ordre de mise en ligne.** Le site paraît dès la fusion, l'API plus tard. La barre ne s'affiche que lorsque l'API répond qu'elle sait chercher.
 
 **Ce qui reste.** 86 offres au Bénin sur 7 694 ce jour-là : « comptable Parakou » ne trouve rien à Parakou, et le dit. Le pays vu par le site est celui de la connexion, pas la ville.
