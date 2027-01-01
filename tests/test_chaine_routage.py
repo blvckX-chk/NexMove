@@ -89,12 +89,12 @@ def test_chaque_etape_a_son_gestionnaire():
 
 
 def test_detresse_et_arnaque_passent_avant_tout():
-    assert rt.NOMS[:2] == ("detresse", "arnaque")
+    assert rt.NOMS[:3] == ("detresse", "doute", "arnaque")
 
 
 def test_l_annonce_collee_passe_avant_le_lien():
     """v4.25 : une annonce collée contient souvent l'URL d'un agrégateur."""
-    assert _pos("offre_collee") < _pos("lien")
+    assert _pos("doute") < _pos("lien")
 
 
 @pytest.mark.parametrize("attente", [

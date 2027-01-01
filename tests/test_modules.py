@@ -15,6 +15,7 @@ API = pathlib.Path(__file__).resolve().parent.parent / "api"
 SORTIS = {                                     # module : les autres modules du bot qu'il peut importer
     "affiches": {"coordonnees", "dates", "employeurs", "sources_officielles"},
     "documents": {"dates", "texte"},
+    "doute": {"annonces", "dates", "employeurs"},
     "extraits": {"sources_officielles"},
     "chercher": {"conditions", "fiches", "genres", "offres_publiques", "pertinence", "recherche", "sources_officielles"},
     "chaine": {"dates", "offres_publiques", "pertinence", "reseaux", "sources_officielles"},

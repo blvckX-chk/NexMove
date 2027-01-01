@@ -41,6 +41,7 @@ from documents import (
     Illisible, lire_pdf, mime_image, nature, OCR_MAX_PAGES, pdf_en_images, pdf_to_b64, purger_tampon, split_pdf,
     TAMPON_FICHIERS, verifier_fichier)
 import catalogue                # les sources, et la raison de chaque refus
+import doute                    # « cette annonce, c'est vrai ? » (module pur)
 import ciblee                   # viser des sites précis, garder ce qu'on y trouve, préparer ce qu'on demande souvent (module pur)
 import collecte                 # lire une source ; ranger se décide ici
 import journal
@@ -51,7 +52,7 @@ import lecture_cv
 from annonces import (SEUIL_RECOUPEMENT, _DELAI_LECTURE_PAGE, _PLACEHOLDER_RE, _date_de_la_page, _domain, _est_page_de_liste, _etat_de_lannonce, _geo_terms_in,
                       _ouvertes_a, _parse_pays_prefs, _rank_urgent,
                       _restriction_de_nationalite, _result_pays_exclu, _sans_sites_morts,
-                      _type_label, fusionner_doublons, signaux_arnaque_offre)
+                      _type_label, fusionner_doublons)
 from coordonnees import CONSIGNE as COORDONNEES_CONSIGNE, Masque
 from dates import (_MOIS_FR, _annee_courante, _annee_scolaire, _date_ecrite, _date_fr_courte, _deadline_is_past, _echeance_de_loffre, _echeance_du_corps)
 from intentions import _URL_RE, _free_text_to_command, attend_une_reponse, commande_probable, difficile
@@ -82,7 +83,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.13"
+VERSION = "5.14"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -3631,6 +3632,7 @@ AIDE_TXT = ("🧭 *NexMove · que veux-tu faire ?*\n\n"
             "/formations <domaine> (te distinguer)\n"
             "🎤 /simulation [offre/poste] (entretien blanc noté /10 + version améliorée)\n"
             "🎯 /chances <cible> (tes chances d'admission/visa/bourse + comment les augmenter)\n"
+            "🛡️ /verifier (une annonce te paraît louche : je te dis ce qui cloche)\n"
             "🧩 /compatibilite <poste> (score par compétence) · 🗂️ /mescandidatures (suivi)\n\n"
             "🧰 *Outils PDF & docs* → tape /outils pour tout voir\n"
             "/compresser <Ko> · /fusionner · /enpdf (images→PDF) · /decouper <pages> · /traduire <texte>\n\n"
@@ -4195,14 +4197,18 @@ def _recruit_suivante(data: dict, step: int) -> int:
 _AFFICHE_FRAICHE_MIN = 30
 
 
+def _depuis_minutes(iso) -> float:
+    """Les minutes écoulées depuis cette heure, l'infini si elle n'est pas lisible."""
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(str(iso))).total_seconds() / 60
+    except (TypeError, ValueError):
+        return float("inf")
+
+
 def _affiche_recente(session: dict) -> str:
     """Le texte de l'affiche envoyée juste avant. « C'est mon annonce, publie-la » : elle ne se redemande pas."""
     vue = session.pop("affiche_lue", None) or {}
-    try:
-        age = datetime.now(timezone.utc) - datetime.fromisoformat(str(vue.get("le")))
-    except ValueError:
-        return ""
-    return str(vue.get("texte") or "") if age < timedelta(minutes=_AFFICHE_FRAICHE_MIN) else ""
+    return str(vue.get("texte") or "") if _depuis_minutes(vue.get("le")) < _AFFICHE_FRAICHE_MIN else ""
 
 
 async def _recruit_start(session: dict, dit: str = "") -> tuple[str, dict]:
@@ -5517,16 +5523,100 @@ async def _ai_arnaque(session: dict, t: str, low: str, now: str, valeur):
     session["derniere_activite"] = now
     return msg, session
 
-async def _ai_offre_collee(session: dict, t: str, low: str, now: str, valeur):
-    _constats = valeur
-    msg = ori.message_offre(_constats)
+_DOUTE_ATTEND_MIN = 30          # après « envoie-moi l'annonce », le message suivant est l'annonce
+
+
+def _doute_attendu(session: dict) -> bool:
+    return _depuis_minutes(session.get("doute_attendu")) < _DOUTE_ATTEND_MIN
+
+
+def _derniere_annonce(session: dict, messages: int) -> str:
+    """L'annonce dont elle vient de parler : l'affiche envoyée à l'instant, sinon le dernier texte ou lien collé. "" si rien."""
+    vue = session.get("affiche_lue") or {}
+    if _depuis_minutes(vue.get("le")) < _AFFICHE_FRAICHE_MIN:
+        return str(vue.get("texte") or "")
+    for h in reversed((session.get("historique") or [])[-messages:]):
+        dit = str(h.get("content") or "")
+        if h.get("role") == "user" and (doute.est_une_annonce(dit) or _URL_RE.search(dit)):
+            return dit
+    return ""
+
+
+def _annonce_a_verifier(session: dict, t: str) -> Optional[str]:
+    """Le texte ou le lien à examiner, "?" s'il faut d'abord le demander, None si personne ne doute de rien."""
+    if ori.arnaque_subie(t):                             # elle a déjà payé : ce qu'il faut faire maintenant passe avant ce qu'il fallait regarder
+        return None
+    dit, porte = doute.demande(t), doute.est_une_annonce(t) or bool(_URL_RE.search(t))
+    if (dit or _doute_attendu(session)) and porte or _doute_attendu(session) and doute.transmis(t):
+        # Un programme nommé, et rien qui cloche : sa page officielle répond mieux que nous.
+        nomme = not _URL_RE.search(t) and conditions.demande(t) and not doute.lire(t, datetime.now(timezone.utc).date())["graves"]
+        return None if nomme else t
+    if dit and not conditions.demande(t) and not ori.detecte_arnaque(t):
+        return _derniere_annonce(session, 10 if dit == "cette" else 4) or ("?" if dit == "cette" else None)
+    return t if len(t) >= 80 and doute.previent(t, doute.lire(t, datetime.now(timezone.utc).date())) else None
+
+
+async def _site_depose_le(site: str) -> str:
+    """Quand ce nom de domaine a été déposé, "" si le registre ne le dit pas. Seul le nom du site part, jamais l'annonce ni la personne."""
+    adresse = doute.registre(site)
+    if not adresse:
+        return ""
+    cle = f"_depose:{site}"
+    if (su := cache.get(cle)) is not None:
+        return su
     try:
-        opp_store.bump_counter("alerte_offre")
+        r = await http().get(adresse, timeout=6, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; client)", "Accept": "application/rdap+json"})
+        depose = doute.depose_le(r.json()) if r.status_code == 200 else ""
+        sur = r.status_code in (200, 404)
     except Exception as e:
-        logger.warning(f"[compteur] alerte_offre : {e}")
+        logger.info(f"[doute] registre muet : {type(e).__name__}")
+        depose, sur = "", False
+    cache.set(cle, depose, ttl=30 * 86400 if sur else 3600)
+    return depose
+
+
+async def _au_meme_titre(texte: str) -> Optional[dict]:
+    """Une offre de notre page au même titre, chez le même employeur : {site, url}. Une fausse annonce recopie souvent une vraie, en changeant le contact."""
+    dit = f" {' '.join(re.findall(r'[a-z0-9]+', so.plie(texte)))} "
+    for o in await _offres_publiques():
+        titre, orga = (" ".join(re.findall(r"[a-z0-9]+", so.plie(x))) for x in (o["titre"], o["organisme"]))
+        if len(titre) >= 12 and len(orga) >= 3 and f" {titre} " in dit and f" {orga} " in dit:
+            return {"site": o["source"] or "notre page", "url": f"{offres_publiques.SITE}/o/{o['id']}"}
+    return None
+
+
+async def _avis_sur_lannonce(session: dict, t: str) -> str:
+    """Ce qui cloche, ce qui rassure, comment vérifier. Un texte, ou un lien seul que l'on ouvre."""
+    session.pop("doute_attendu", None)
+    jour, lien, texte, lisible = datetime.now(timezone.utc).date(), "", t, True
+    if (m := _URL_RE.search(t)) and not doute.est_une_annonce(t):
+        lien = m.group(0).rstrip(".,;:!?)»")
+        page = {}
+        if not emp.est_social(lien):                     # Facebook et LinkedIn interdisent la lecture automatique de leurs pages
+            await deliver_text(session, "🔎 J'ouvre la page, un instant…")
+            page = await fetch_url_text(lien)
+        lisible = bool(page.get("ok"))
+        texte = f"{page.get('title', '')}\n{page.get('text', '')}" if lisible else _URL_RE.sub("", t)
+    lu = doute.lire(texte, jour, lien)
+    depose, pareille = await asyncio.gather(_site_depose_le(lu["site"]), _au_meme_titre(texte))
+    if not lisible:
+        session["doute_attendu"] = datetime.now(timezone.utc).isoformat()
+    try:
+        opp_store.bump_counter("alerte_offre" if lu["graves"] else "annonce_verifiee")
+    except Exception as e:
+        logger.warning(f"[compteur] annonce vérifiée : {e}")
+    return doute.reponse(lu, jour, depose, pareille, lisible)
+
+
+async def _ai_doute(session: dict, t: str, low: str, now: str, valeur):
+    if valeur == "?":
+        session["doute_attendu"], msg = now, doute.DEMANDER
+    else:
+        msg = await _avis_sur_lannonce(session, valeur)
     _push(session, "user", t); _push(session, "assistant", msg)
     session["derniere_activite"] = now
     return msg, session
+
 
 async def _ai_lien(session: dict, t: str, low: str, now: str, valeur):
     _url = valeur
@@ -5878,7 +5968,7 @@ _AIGUILLAGES = {
     "detresse": _ai_detresse,
     "arnaque": _ai_arnaque,
     "affiche": lambda *a: _ai_affiche(*a),                         # définie plus bas
-    "offre_collee": _ai_offre_collee,
+    "doute": _ai_doute,
     "lien": _ai_lien,
     "simulation": _ai_simulation,
     "test_orientation": _ai_test_orientation,
@@ -5930,14 +6020,11 @@ def _sonde_routage(session: dict, t: str, low: str):
         m = _URL_RE.search(t)
         return m.group(0) if m and _should_audit_link(m.group(0)) else ""
 
-    def _offre():
-        return ori.analyse_offre(t) if ori.ressemble_a_une_offre(t) else []
-
     calculs = {
         "detresse": lambda: ori.detecte_detresse(t),
         "arnaque": lambda: "subie" if ori.arnaque_subie(t) else ori.detecte_arnaque(t),
         "affiche": lambda: affiches.corrections(t),
-        "offre": _offre,
+        "doute": lambda: _annonce_a_verifier(session, t),
         "lien": _lien,
         "forme": lambda: forme.seulement(t),
         "rappel_offre": lambda: suivi.demande(t),
@@ -10154,16 +10241,19 @@ async def _cmd_banniere(session: dict, t: str, low: str, now: str) -> Optional[t
 
 async def _cmd_chaine(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
     """Pour tout le monde, l'adresse de la chaîne. Pour l'administrateur, le prochain message, prêt à coller : `/chaine` les emplois au Bénin,
-    `/chaine bourses`, `/chaine ailleurs`, `/chaine débuter`, et `/chaine programme` pour la semaine. « C'est quoi le lien de la chaîne ? »
+    `/chaine bourses`, `/chaine ailleurs`, `/chaine débuter`, `/chaine cloche`, et `/chaine programme` pour la semaine. « C'est quoi le lien de la chaîne ? »
     lui donne aussi l'adresse."""
     if low.endswith(" lien") or not _is_admin(session):
         msg = (f"📢 La chaîne WhatsApp de NexMove : {offres_publiques.SITE}/chaine\n\n"
-               "Tu y trouves les nouvelles offres : emplois, stages, bourses et formations.\n\n"
+               "Tu y trouves les nouvelles offres : emplois, stages, bourses et formations. En arrivant, touche la cloche barrée en haut : "
+               "WhatsApp coupe les notifications d'une chaîne au départ.\n\n"
                "Pour celles qui te correspondent, reste ici : dis-moi ce que tu cherches, je les choisis avec toi.")
     else:
         ici, voulu = datetime.now(voeux.COTONOU), t.split(maxsplit=1)[1] if " " in t.strip() else ""
         if so.plie(voulu).startswith(("programme", "semaine")):
             msg = chaine.semaine()
+        elif so.plie(voulu).startswith(("cloche", "notif")):
+            msg = f"🔔 Le message de la cloche, à coller sur la chaîne :\n\n```\n{chaine.CLOCHE}\n```"
         else:
             theme = chaine.theme_demande(voulu)
             n = await _envoyer_a_la_chaine(theme, ici)
@@ -10567,6 +10657,9 @@ async def _cmd_stats(session: dict, t: str, low: str, now: str) -> Optional[tupl
                       + " · ".join(f"{k} {v}" for k, v in d["top_domaines"].items()))
     if d.get("reconversions"):
         lignes.append(f"🧭 Reconversions en cours : *{d['reconversions']}*")
+    comptes = opp_store.get_counters()
+    if vues := comptes.get("annonce_verifiee", 0) + comptes.get("alerte_offre", 0):
+        lignes.append(f"🛡️ Annonces vérifiées : *{vues}*, dont *{comptes.get('alerte_offre', 0)}* avec un signe grave")
     if d.get("misses_recents"):
         lignes.append(f"🔎 Messages non compris (récents) : *{d['misses_recents']}* → /misses pour les voir")
     lignes += [f"💎 Codes Premium · libres : {pc.get('unused',0)} · utilisés : {pc.get('used',0)}",
@@ -10811,6 +10904,11 @@ async def _cmd_postuler(session: dict, t: str, low: str, now: str) -> Optional[t
             msg = "😕 La génération des documents a échoué, réessaie."
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
+
+
+async def _cmd_doute(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
+    dit = t.split(maxsplit=1)[1].strip() if len(t.split(maxsplit=1)) > 1 else ""
+    return await _ai_doute(session, t, low, now, dit or _derniere_annonce(session, 10) or "?")
 
 
 async def _cmd_lien(session: dict, t: str, low: str, now: str) -> Optional[tuple]:
@@ -11409,6 +11507,7 @@ _COMMANDES = {
     "entretien": _cmd_entretien,
     "compatibilite": _cmd_compatibilite,
     "chances": _cmd_chances,
+    "doute": _cmd_doute,
     "canada": _cmd_canada,
     "compresser": _cmd_compresser,
     "fusionner": _cmd_fusionner,
@@ -12498,8 +12597,9 @@ async def _lire_affiche(lu: str) -> list:
 def _alertes_annonce(a: dict, oid: int = 0, lu: str = "", en_ligne: list = ()) -> list:
     """Ce qu'une personne doit regarder avant de publier : des signes d'arnaque, une annonce déjà reçue."""
     alertes = []
-    if signes := signaux_arnaque_offre({"titre": a["titre"], "description": lu or f"{a.get('description')} {a.get('profil_recherche')} {a.get('remuneration')}"}):
-        alertes.append("⚠️ *Méfiance* : " + ", ".join(signes) + ".")
+    dit = lu or "\n".join(str(a.get(c) or "") for c in ("description", "profil_recherche", "remuneration", "postuler"))
+    if signes := doute.lire(f"{a['titre']}\n{'Recrutement : ' + str(a['entreprise']) if a.get('entreprise') else ''}\n{dit}", datetime.now(timezone.utc).date())["graves"]:
+        alertes.append("⚠️ *Méfiance.* " + " ".join(signes))
     deja = [o for o in recruiter_offer_store.list_by_status(None, 200) if o["status"] in ("en_attente", "validee") and o["id"] != oid]
     if double := affiches.pareille(a, deja) or affiches.pareille(a, en_ligne):
         alertes.append(f"♻️ Elle ressemble à l'annonce #{double['id']}." if "id" in double else
@@ -12790,7 +12890,7 @@ _MOTS_DOFFRE = ("offre", "annonce", "postuler", "candidat", "recrut", "emploi", 
 async def _pas_un_cv(session: dict, profil: dict, octets: bytes, nom: str, quoi: str, texte: str, legende: str) -> bool:
     """Annonce, diplôme ou autre chose. Vrai si la personne a reçu une analyse."""
     # Une question (« je peux postuler ? ») attend une réponse, pas une annonce à publier.
-    if _is_admin(session) and "?" not in (legende or "") and (cartes := await _proposer_affiche(session, *await _texte_de_laffiche(octets, nom, quoi, texte))):
+    if _is_admin(session) and "?" not in (legende or "") and not doute.demande(legende or "") and (cartes := await _proposer_affiche(session, *await _texte_de_laffiche(octets, nom, quoi, texte))):
         session_manager.set(session.get("user_id"), session)
         for msg, boutons in cartes:
             await deliver_text(session, msg, options=boutons)
@@ -12809,9 +12909,13 @@ async def _pas_un_cv(session: dict, profil: dict, octets: bytes, nom: str, quoi:
             lu = f"{lu}\n{await extract_text_vision(octets, mime_image(octets, nom)) or ''}".strip()
         except Exception as e:
             logger.warning(f"[multimodal] vision : {type(e).__name__}")
-    rep = ""
-    if lu and (_looks_like_opportunity(lu) or parle_dune_offre):
+    rep, douteuse = "", bool(doute.demande(legende or "")) or _doute_attendu(session)
+    if lu and (_looks_like_opportunity(lu) or parle_dune_offre or douteuse):
         session["affiche_lue"] = {"texte": lu[:4000], "le": datetime.now(timezone.utc).isoformat()}      # s'il dit ensuite « c'est mon annonce »
+        # Une affiche qui réclame de l'argent ne reçoit pas « tu sembles éligible » : ce qui cloche passe avant tes chances.
+        if douteuse or doute.previent(lu, doute.lire(lu, datetime.now(timezone.utc).date())):
+            rep = await _avis_sur_lannonce(session, lu)
+    if lu and not rep and (_looks_like_opportunity(lu) or parle_dune_offre):
         rep = await _analyze_opportunity_text(session, lu, source="ta photo" if quoi == "image" else "ton document")
         # Un programme dont on a l'adresse : la page de l'organisme passe avant ce qu'une affiche en dit. Et sans IA, on lit au moins l'affiche.
         su = conditions.connu(lu)
@@ -14053,13 +14157,13 @@ async def _analyze_opportunity_text(session: dict, text: str, source: str = "cet
         return None
     titre = _clean_opp_title(r.get("titre") or "Opportunité")
     msg = f"📸 *{titre}* _(lu sur {source})_"
-    piege = garde.avis(text)
-    msg += piege
+    piege, cloche = garde.avis(text), doute.lire(text, datetime.now(timezone.utc).date())
+    msg += piege + doute.encart(cloche)
     sous = " · ".join(x for x in (_type_label(r.get("type", "")), _md_clean(str(r.get("organisation") or "")),
                                   _md_clean(str(r.get("lieu") or ""))) if x)
     if sous:
         msg += f"\n{sous}"
-    if profil and not piege:
+    if profil and not piege and not cloche["graves"]:
         msg += f"\n🧭 *Compatibilité : {_score_badge(r.get('score_composite'))}*"
         adm = {"oui": "✅ Tu sembles *éligible*", "plutot_oui": "👍 *Plutôt éligible*",
                "incertain": "🤔 *Éligibilité incertaine*", "plutot_non": "⚠️ *Difficilement éligible*",
@@ -14193,29 +14297,16 @@ async def audit_opportunity_link(session: dict, url: str) -> tuple[str, dict]:
         _push(session, "user", url); _push(session, "assistant", msg); session["derniere_activite"] = datetime.now(timezone.utc).isoformat()
         return msg, session
     titre = _clean_opp_title(r.get("titre") or page.get("title") or "Opportunité")
-    # C'EST ICI que ça compte le plus. Les arnaques n'arrivent pas par nos sources, qui sont
-    # curées : elles arrivent par un lien qu'on a reçu d'un « contact », d'un groupe, d'une
-    # story. Quelqu'un qui colle ce lien nous demande justement si c'est sérieux. On lit la
-    # PAGE ELLE-MÊME, pas seulement le résumé du modèle — une annonce peut cacher ses frais
-    # dans un paragraphe que le résumé ne reprend pas.
-    _sig_lien = signaux_arnaque_offre({
-        "titre": titre, "resume": str(r.get("resume") or ""),
-        "description": str(_page_blob or "")[:4000]})
-    msg = f"🔗 *{titre}*{piege}"
-    if _sig_lien:
-        msg += ("\n\n⚠️ *Attention avant d'aller plus loin.*\n"
-                "Cette annonce présente : " + ", ".join(_sig_lien) + ".\n"
-                "_Un vrai employeur, une vraie école, une vraie ambassade ne te demandent "
-                "jamais d'argent pour étudier ton dossier. Les seuls frais légitimes se "
-                "paient à un guichet officiel, avec un reçu à ton nom. Si on te presse, si "
-                "on te répond sur un numéro personnel, si on te garantit un résultat : "
-                "arrête-toi._")
+    # Les arnaques n'arrivent pas par nos sources : elles arrivent par un lien reçu d'un « contact », d'un groupe, d'une story. On lit la PAGE
+    # ELLE-MÊME, pas le résumé du modèle : une annonce peut cacher ses frais dans un paragraphe qu'il ne reprend pas.
+    cloche = doute.lire(f"{titre}\n{_page_blob}", datetime.now(timezone.utc).date(), url)
+    msg = f"🔗 *{titre}*{piege}{doute.encart(cloche)}"
     orga = _md_clean(str(r.get("organisation") or ""))
     lieu = _md_clean(str(r.get("lieu") or ""))
     sous = " · ".join(x for x in (_type_label(r.get("type", "")), orga, lieu) if x)
     if sous:
         msg += f"\n{sous}"
-    if profil and not piege:
+    if profil and not piege and not cloche["graves"]:
         msg += f"\n🧭 *Compatibilité : {_score_badge(r.get('score_composite'))}*"
         adm = {"oui": "✅ Tu sembles *éligible*", "plutot_oui": "👍 *Plutôt éligible*",
                "incertain": "🤔 *Éligibilité incertaine*", "plutot_non": "⚠️ *Difficilement éligible*",
@@ -15019,7 +15110,7 @@ def _banniere_hote_refuse(url: str) -> str:
     m = re.match(r"https?://([^/\s]+)", str(url or "").strip(), re.I)
     if not m:
         return ""
-    hote = ori._sans_www(m.group(1).lower().split(":")[0])
+    hote = emp._hote(m.group(0))
     for refuse in _BANNIERE_HOTES_REFUSES:
         if hote == refuse or hote.endswith("." + refuse):
             return hote
@@ -15419,6 +15510,11 @@ async def _exigences_en_francais(o: dict, rubriques: list) -> list:
     return chaine.en_francais(rubriques, chaine.traduites(anglaises, dit))
 
 
+async def _a_copier_pour_la_chaine(quoi: str, texte: str) -> bool:
+    return bool(await _alert_admin(f"⏰ *À publier maintenant sur la chaîne WhatsApp* : {quoi}. Appuie sur le bloc pour le copier.")
+                and await _alert_admin(f"```\n{texte.replace('`', chr(39))}\n```"))
+
+
 async def _envoyer_a_la_chaine(theme: str, ici: datetime) -> int:
     """À l'administrateur : la prochaine offre de la chaîne, dans un bloc qu'un appui copie. C'est lui qui publie : Meta n'ouvre pas les chaînes
     WhatsApp aux programmes. Rend 1 si elle est partie, 0 s'il n'y a rien de bon, -1 si Telegram a refusé. Ce qui est parti ne revient pas."""
@@ -15435,8 +15531,7 @@ async def _envoyer_a_la_chaine(theme: str, ici: datetime) -> int:
         return 0
     _, o, essai, rubriques = min(trouvees, key=lambda x: x[0])
     rubriques = await _exigences_en_francais(o, rubriques)
-    if not await _alert_admin(f"⏰ *À publier maintenant sur la chaîne WhatsApp* : {chaine.NOMS[essai]}. Appuie sur le bloc pour le copier.") \
-            or not await _alert_admin(f"```\n{chaine.message(o, jour, rubriques).replace('`', chr(39))}\n```"):
+    if not await _a_copier_pour_la_chaine(chaine.NOMS[essai], chaine.message(o, jour, rubriques)):
         return -1
     cache.set("_chaine_deja", chaine.noter(deja, o, bool(chaine.exigences(o, rubriques))), ttl=90 * 86400)
     return 1
@@ -15451,7 +15546,11 @@ async def _chaine_a_lheure(ici: datetime) -> bool:
     cle = f"_chaine:{ici.date().isoformat()}:{heure}"
     if not cache.prendre(cle, ttl=2 * 86400):
         return False
-    if (n := await _envoyer_a_la_chaine(theme, ici)) < 0:  # Telegram a refusé : on réessaie au prochain passage
+    if chaine.cest_la_cloche(ici, heure):
+        n = 1 if await _a_copier_pour_la_chaine("active la cloche", chaine.CLOCHE) else -1
+    else:
+        n = await _envoyer_a_la_chaine(theme, ici)
+    if n < 0:                                             # Telegram a refusé : on réessaie au prochain passage
         cache.set(cle, 0, ttl=0)
     return n > 0
 

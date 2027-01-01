@@ -451,3 +451,25 @@ def test_une_bourse_ouverte_aux_africains_passe_devant_un_prix_mondial():
               _o(3, "Exemple University Scholarship for African Students in Belgium 2027", type="bourse", pays="be"), _o(4, "Exemple Scholarship 2027 for South African Students", type="bourse", pays="")]
     choix = chaine.choisir(op.choisir(etudes, JOUR), "etudes", JOUR)
     assert [o["titre"].split(" ")[1] for o in choix[:2]] == ["University", "Research"] and "Researchers" in choix[1]["titre"]
+
+
+def test_le_1er_du_mois_la_cloche_remplace_une_offre(m, monkeypatch):
+    """WhatsApp coupe les notifications d'une chaîne dès qu'on la suit. Sans ce rappel, sept offres par jour arrivent chez des gens que rien ne prévient."""
+    partis = []
+
+    async def _alerte(texte, options=None):
+        partis.append(texte)
+        return True
+
+    async def _offre(theme, ici):
+        partis.append("offre")
+        return 1
+    monkeypatch.setattr(main, "_alert_admin", _alerte)
+    monkeypatch.setattr(main, "_envoyer_a_la_chaine", _offre)
+    for heure, attendu in ((9, ["offre"]), (11, None), (13, ["offre"])):
+        partis.clear()
+        assert _a(heure, jour=date(2027, 2, 1))
+        assert partis == attendu if attendu else "active la cloche" in partis[1] and len(partis) == 2
+    partis.clear()
+    assert _a(11, jour=date(2027, 2, 2)) and partis == ["offre"]
+    assert "—" not in chaine.CLOCHE and "gratuit" not in chaine.CLOCHE

@@ -2,6 +2,32 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.14 — « Cette annonce, c'est vrai ? », et la cloche de la chaîne
+
+Deux propositions acceptées le 01/01/2027.
+
+**Une annonce douteuse.** On envoie le texte, le lien ou la photo, et le bot dit ce qui cloche avec les mots de l'annonce : « Une caution de 10 000 FCFA est demandée pour la tenue ». Il relève
+l'argent demandé, le paiement par Mobile Money, le code secret, le visa garanti, les petites tâches payées, l'investissement déguisé, l'adresse Gmail d'une annonce « de l'UNICEF », le site qui
+porte le nom d'un autre. Puis il donne trois gestes pour vérifier. Aucune IA : la même annonce reçoit toujours la même réponse.
+
+« C'est vrai ? » tout court parle de l'annonce vue à l'instant. Sans annonce, le bot la demande, et lit le message suivant. « C'est une arnaque ? » au premier message reste une question sur
+NexMove.
+
+**Sans attendre qu'on demande.** Un signe grave se dit même si la personne veut seulement savoir si elle peut postuler. Avant, une affiche qui réclamait une caution recevait « tu sembles
+éligible » : le texte collé et le lien avaient chacun leur contrôle, la photo n'en avait aucun. Les trois passent par la même lecture, et l'annonce d'un recruteur aussi.
+
+**L'âge du site.** Le registre public des noms de domaine dit quand un site a été déposé. « Récent » n'est pas une accusation, c'est un fait à peser. Le registre ne reçoit que le nom du site.
+Les `.bj` n'y figurent pas : on n'en dit rien.
+
+**Réglé sur de vraies annonces.** 1 384 textes longs, lus dans 46 flux : aucun arrêté à tort. La première version en arrêtait trois, dont deux bourses qui paient les frais d'inscription. Le même
+défaut sortait des résultats une vraie bourse de la Direction des Bourses du Bénin (« la bourse couvre les frais de participation ») : corrigé dans la recherche aussi.
+
+**La cloche.** WhatsApp coupe les notifications d'une chaîne dès qu'on la suit. Le rappel part le 1er du mois à 11 h, à la place d'une offre, et `/chaine cloche` le donne à tout moment. Il était
+proposé comme message épinglé : WhatsApp y travaille, mais ne l'a pas encore ouvert aux chaînes.
+
+**Ce qui reste.** Rien d'anormal ne veut pas dire vrai, et la réponse le dit. Une fausse annonce bien écrite, sans argent demandé, passe. Les pages Facebook et LinkedIn ne s'ouvrent pas : il faut
+coller le texte ou envoyer une capture.
+
 ## v5.13 — Une affiche suffit : le recruteur l'envoie, le Propriétaire appuie, l'offre paraît partout
 
 Proposition acceptée le 01/01/2027. Beaucoup d'offres du Bénin ne sont sur aucun site. 41 des 74 annonces ouvertes ce jour-là viennent de sites qui refusent la reprise : on ne peut pas dire ce

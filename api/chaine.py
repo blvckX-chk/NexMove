@@ -45,6 +45,19 @@ def creneau(ici: datetime) -> tuple | None:
     return next(((h, t) for h, t in jour.items() if h <= ici.hour < h + _RETARD), None)
 
 
+# WhatsApp coupe les notifications d'une chaîne dès qu'on la suit (faq.whatsapp.com/549900560675125, lu le 01/01/2027). Une chaîne ne sait pas encore épingler un message :
+# celui-ci revient donc le 1er de chaque mois, à la place d'une offre, pour ceux qui viennent d'arriver.
+CLOCHE = ("🔔 *Une seule chose à faire ici : active la cloche*\n\n"
+          "Quand tu suis une chaîne, WhatsApp coupe ses notifications. Les offres arrivent, et ton téléphone ne te dit rien.\n\n"
+          "Ouvre la chaîne et touche la cloche barrée, en haut. Quand elle n'est plus barrée, c'est bon.\n\n"
+          "Sept offres par jour, c'est trop pour toi ? Laisse-la barrée et passe le soir. Elles t'attendent ici.")
+_HEURE_DE_LA_CLOCHE = 11
+
+
+def cest_la_cloche(ici: datetime, heure: int) -> bool:
+    return ici.day == 1 and heure == _HEURE_DE_LA_CLOCHE
+
+
 def semaine() -> str:
     """Le calendrier de la chaîne, pour l'administrateur : rubriques et offres, dans l'ordre où elles sortent."""
     lignes = []
@@ -53,7 +66,7 @@ def semaine() -> str:
         if "chaine" in reseaux.OU.get(nom, ()):
             prevus.insert(0, (reseaux.MOMENT_CHAINE, reseaux.SUJETS[nom]))
         lignes.append(f"• *{nom.capitalize()}* : " + (" · ".join(f"{h} h, {quoi}" for h, quoi in prevus)))
-    return "📢 *La chaîne WhatsApp, sept messages par jour*\n\n" + "\n".join(lignes) + "\n\nChaque texte t'arrive sur Telegram à l'heure de le poster."
+    return "📢 *La chaîne WhatsApp, sept messages par jour*\n\n" + "\n".join(lignes) + "\n\nChaque texte t'arrive sur Telegram à l'heure de le poster. Le 1er du mois, celui de 11 h rappelle la cloche (`/chaine cloche`)."
 
 
 def theme_demande(texte: str) -> str:

@@ -153,15 +153,14 @@ CHAINE: tuple[Etape, ...] = (
     # v4.05 : une personne qui va mal ne doit pas recevoir « réponds 1, 2, 3 ou 4 ». Avant tout
     # questionnaire, et jamais confié au modèle.
     Etape("detresse", _libre, "detresse"),
+    # v5.14 : « cette annonce, c'est vrai ? », et l'annonce transmise qui réclame de l'argent. Avant « arnaque » : elle parle d'un récit (« on me
+    # demande 25 000 F »), et donnait sa réponse générale à qui collait l'annonce. Pas pendant le dépôt d'une offre : c'est l'administrateur qui relit.
+    Etape("doute", lambda e: _libre(e) and not e.recruit, "doute"),
     # L'arnaque à l'avance de frais : le seul moment où se taire coûte cher. Prioritaire sur tous
     # les flux guidés, simulation comprise.
     Etape("arnaque", _libre, "arnaque"),
-    # v4.25 (02/12/2026) : une annonce « entièrement financée » avec frais de candidature a reçu
-    # « ça a l'air d'une belle opportunité ». Elle passe au crible avant d'être commentée,
-    # et AVANT le lien : une annonce collée contient souvent l'URL d'un agrégateur.
     # v4.99.18 : « contact : 01 97 … » ou « lien : https://… » corrige l'affiche qu'on vient de lire. Avant l'annonce et le lien, qui la prendraient.
     Etape("affiche", lambda e: e.affiche and e.admin and _libre(e) and not e.guide_exclusif, "affiche"),
-    Etape("offre_collee", _libre, "offre"),
     # v4.28 (07-08/12/2026) : un lien collé après « quel pays ? » a été avalé comme réponse et
     # jamais ouvert. Un lien n'est la réponse à aucune question, il passe donc avant TOUS les
     # états en attente. Seuls les trois parcours guidés gardent la main.
