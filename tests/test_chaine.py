@@ -125,9 +125,10 @@ def test_les_exigences_se_lisent_dans_lannonce(lignes, attendu):
 
 def test_sans_lannonce_rien_nest_devine():
     assert chaine.besoins(_une("Comptable principal")) == []
-    assert chaine.besoins(_une("Chauffeur poids lourd")) == ["accessible sans diplôme"]
+    assert chaine.besoins(_une("Chauffeur poids lourd")) == ["métier souvent ouvert sans diplôme"]
+    assert chaine.besoins(_une("Chauffeur, sans diplôme")) == ["sans diplôme"]
     assert chaine.besoins(_une("Chauffeur poids lourd"), _profil("Être titulaire du BEPC et du permis C")) == ["BEPC"]
-    assert chaine.besoins(_une("NONVI Voyage recrute des conducteurs expérimentés d’autocars")) == ["accessible sans diplôme", "expérience demandée"]
+    assert chaine.besoins(_une("NONVI Voyage recrute des conducteurs expérimentés d’autocars")) == ["métier souvent ouvert sans diplôme", "expérience demandée"]
     assert chaine.besoins(_une("Stagiaire comptable", type="stage")) == ["stage"]
 
 

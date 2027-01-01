@@ -181,7 +181,9 @@ def besoins(o: dict, rubriques: list | None = None) -> list:
         out += ["financement complet annoncé"] if _TOUT_PAYE.search(titre) else []
     else:
         if not niveau and o["sans_diplome"]:
-            out.append("accessible sans diplôme")
+            # Écrit dans l'annonce, on le dit. Déduit du métier, on ne l'affirme pas : l'annonce peut demander un CAP.
+            ecrit = any(op._SANS_DIPLOME.search(x) for x in (titre, *_lignes(rubriques)))
+            out.append("sans diplôme" if ecrit else "métier souvent ouvert sans diplôme")
         # Le plus long des délais demandés : « 7 ans, dont 3 à un poste identique » ne se résume pas à trois.
         annees = [_CHIFFRES.get(m[1]) or int(m[1]) for x in exige if _EXPERIENCE.search(x) for m in [_ANS.search(x)] if m]
         paires = sorted((_ORDRE_PAIRE.index(m[2]), int(m[1])) for x in exige for m in _PAIRE.finditer(x))

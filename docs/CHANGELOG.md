@@ -24,6 +24,9 @@ différent. Ce qu'une annonce précise rarement (CDI, temps partiel) est signal�
 **Ce qu'une personne tape.** Ni gardé en base, ni écrit dans les journaux de l'API : le site l'envoie dans le corps de la requête. La page ne recopie un mot dans son titre que s'il figure
 dans nos offres, et n'en met jamais dans l'aperçu : un lien piégé ne fait pas dire n'importe quoi à NexMove. Une recherche à la fois par processus ; au-delà de quatre secondes d'attente, on le dit.
 
+**Une fiche de la chaîne n'affirme plus ce qu'elle déduit.** « Accessible sans diplôme » venait du métier, pas de l'annonce. C'est maintenant « métier souvent ouvert sans diplôme », sauf si
+l'annonce l'écrit.
+
 **Ordre de mise en ligne.** Le site paraît dès la fusion, l'API plus tard. La barre ne s'affiche que lorsque l'API répond qu'elle sait chercher.
 
 **Ce qui reste.** 86 offres au Bénin sur 7 694 ce jour-là : « comptable Parakou » ne trouve rien à Parakou, et le dit. Le pays vu par le site est celui de la connexion, pas la ville.
