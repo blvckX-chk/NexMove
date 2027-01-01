@@ -507,12 +507,17 @@ def _note(lu: dict) -> str:
     return _NOTE_SANS_DIPLOME if lu.get("rubrique") == "sans-diplome" else ""
 
 
+def pour_la_conversation(offres: list, jour: date) -> list:
+    """Ces offres, avec le lien qu'une conversation donne : notre page, ou le site d'origine quand on ne reprend pas l'annonce."""
+    return [{**_a_montrer(o, jour), "type": o["type"], "url": o["url"] if o["direct"] else f"{SITE}/o/{o['id']}"} for o in offres]
+
+
 def pour_le_bot(offres: list, lu: dict, jour: date, ici: str, metier: str = "", n: int = 5) -> dict:
     """Le début de la même page, pour une conversation : d'abord les offres du métier de la personne."""
     siennes = {_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(str(metier or ""))}
     trouvees = sorted(_retenues(offres, lu, ici), key=lambda o: not siennes & set(o["familles"]))
     return {"titre": _titre(lu), "total": len(trouvees), "adresse": f"{SITE}/offres/{ecrire_chemin(lu)}".rstrip("/"), "note": _note(lu),
-            "offres": [{**_a_montrer(o, jour), "type": o["type"], "url": o["url"] if o["direct"] else f"{SITE}/o/{o['id']}"} for o in trouvees[:n]]}
+            "offres": pour_la_conversation(trouvees[:n], jour)}
 
 
 def page(offres: list, chemin: str, numero: int, jour: date, ici: str = CHEZ) -> dict:

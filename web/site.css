@@ -63,6 +63,16 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var
 @media(max-width:560px){.large,.barre{padding:0 16px}}
 @media(max-width:350px){.theme{display:none}}
 
+/* La barre de recherche, sur l'accueil et les pages d'offres (vigie/offres.mjs) */
+.cherche{margin:20px 0 24px;max-width:640px}
+.cherche label{display:block;font-weight:700;margin-bottom:8px}
+.cherche div{display:flex;gap:8px}
+.cherche input{flex:1;min-width:0;min-height:48px;padding:0 16px;border:1.5px solid var(--bord2);border-radius:12px;background:var(--carte);color:var(--txt);font:inherit;font-size:1rem}
+.cherche input::placeholder{color:var(--gris);opacity:1}
+.cherche input:focus-visible{outline:3px solid var(--or);outline-offset:2px;border-color:var(--bleu)}
+.cherche button{flex:none;border:0;cursor:pointer;font:inherit;font-weight:700}
+.cherche p{margin:8px 0 0;color:var(--gris);font-size:.9rem;text-wrap:pretty}
+
 /* Le pied */
 .pied{padding:36px 0 32px;color:var(--gris);font-size:.9rem;background:var(--bg)}
 .pied a{color:var(--gris);font-weight:600;text-decoration:none;overflow-wrap:anywhere}

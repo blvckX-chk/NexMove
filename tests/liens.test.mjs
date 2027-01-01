@@ -69,3 +69,19 @@ test("l'image vient de l'API ; si elle manque, celle du site prend sa place", as
   }
   for (const c of ["/apercu/o/a.b.jpg", "/apercu/offres/a/b/c/d.jpg", "/apercu/offres/A%2F.jpg", "/apercu/x.jpg"]) assert.equal(await servirOffres(demande(c), jamais), null, c);
 });
+
+test("vers Telegram, le lien dit le pays ; un lien qui annonce déjà sa raison reste tel quel", async () => {
+  const depuis = async (pays, c) => (await servirLien(Object.assign(demande(c), { cf: { country: pays } }), jamais)).headers.get("Location").split("start=")[1];
+  for (const c of ["/tg", "/tg/src_site_tg"]) assert.equal(await depuis("BJ", c), "src_site_tg-bj");
+  assert.equal(await depuis("TG", "/tg/src_tous_webhero"), "src_tous_webhero-tg");
+  for (const c of ["src_recr_webrecruteurs", "src_tous_webtesteurs", "src_tous_weborientationtg", "src_offre_a1b2c3", "src_dec_fb_3012", "PAB2CD3", "src_offres-bj-emploi_comptable"])
+    assert.equal(await depuis("TG", `/tg/${c}`), c);
+  for (const faux of [undefined, "T1", "<b>"]) assert.equal(await depuis(faux, "/tg"), "src_site_tg");
+});
+
+test("vers WhatsApp, la recherche suit la phrase d'arrivée", async () => {
+  const dit = async (c) => new URL((await servirLien(demande(c), jamais)).headers.get("Location")).searchParams.get("text");
+  assert.equal(await dit("/wa/src_offres?d=emploi%20comptable%20parakou"), "Bonjour NexMove 👋 J'ai regardé la page des offres. Je cherche\u00a0: emploi comptable parakou");
+  assert.equal(await dit("/wa/src_offres?d=%0A%20"), "Bonjour NexMove 👋 J'ai regardé la page des offres.");
+  assert.ok((await dit(`/wa/src_offres?d=a%0Ab${"x".repeat(900)}`)).endsWith(`Je cherche\u00a0: a b${"x".repeat(117)}`));
+});

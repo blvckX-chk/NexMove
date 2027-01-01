@@ -222,8 +222,8 @@ def _du_theme(o: dict, theme: str) -> bool:
     return theme == "pres" or o["type"] == "stage" or o["sans_diplome"]
 
 
-def _ouverte(o: dict, jour: date) -> bool:
-    if o["guichet"] or op._rang(o) == 5:                   # site de candidature fermé, ou réservé à d'autres pays
+def _ouverte(o: dict, jour: date, ici: str = op.CHEZ) -> bool:
+    if o["guichet"] or op._rang(o, ici) == 5:                   # site de candidature fermé, ou réservé à d'autres pays
         return False
     if o["fin"]:
         return o["fin"] >= (jour + timedelta(days=_DELAI)).isoformat()
@@ -270,6 +270,41 @@ def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, comb
     libres = op._chacun_son_tour(libres)                   # un tour par employeur ne fait pas passer Nairobi devant Cotonou : le lieu se range après
     libres.sort(key=lambda o: reseaux._place(o, "mercredi" if theme == "etudes" else ""))
     return _varier(libres, combien, passees)
+
+
+# Les organismes internationaux demandent presque toujours des années d'expérience. Sans rien savoir de la personne, on ne commence pas par là.
+_INSTITUTIONS = ("unvacancies.org", "careers.un.org", "careers.unesco.org", "oraclecloud.com", "reliefweb.int")
+_POUR_LES_AFRICAINS = re.compile(r"\b(?:for|pour|aux?)\b.{0,40}(?<!south )(?<!north )(?<!sud.)(?<!nord.)\b(?:africans?|africain(?:e?s?))\b(?! (?:countries|studies|union|development|history))|(?<!south )(?<!north )(?<!sud.)(?<!nord.)\bafrican (?:students?|youths?|graduates?|applicants?|women)\b")
+
+
+def pour_accueillir(offres: list, jour: date, ici: str) -> list:
+    """Ce qu'on montre à quelqu'un dont on ne sait que le pays : un poste qualifié et un poste accessible (stage, métier sans diplôme) de chez lui,
+    puis une bourse ouverte à tous les domaines. Trois portes, pour qu'il dise laquelle est la sienne.
+
+    [] quand son pays n'a aucun poste ouvert : trois annonces d'ailleurs diraient qu'on n'a pas regardé où il est."""
+    def premier(garder, *dabord) -> list:
+        libres = [o for o in offres if garder(o) and _ouverte(o, jour, ici) and poste(o)[0]]
+        libres.sort(key=lambda o: o["vue"], reverse=True)
+        return sorted(libres, key=lambda o: tuple(not d(o) for d in dabord))[:1]
+
+    def francais(o):
+        return pertinence.langue_du_titre(o["titre"]) != "en"
+
+    def accessible(o):
+        return o["type"] == "stage" or o["sans_diplome"]
+
+    def ordinaire(o):
+        return not op._du_site(o["source"], _INSTITUTIONS)
+    ici_meme = [o for o in offres if o["type"] in op._POSTES and o["pays"] == ici]
+    un = premier(lambda o: o in ici_meme and not accessible(o), ordinaire, francais, lambda o: bool(o["fin"]))
+    deux = premier(lambda o: o in ici_meme and accessible(o), ordinaire, francais, lambda o: bool(o["fin"]))
+    un = [o for o in un if ordinaire(o)]
+    if ici not in op._SERVIS or not un and not deux:       # ailleurs, nous n'avons que des postes internationaux : « Directeur, D-2 » n'accueille personne
+        return []
+    # « Scholarships for study in South Africa » dit où l'on étudie, pas qui y a droit : la bourse doit nommer les Africains, ou ce pays.
+    bourse = premier(lambda o: genre(o) == "Bourse" and bool(o["fin"]) and not o["familles"] and (ici in o["pour"] or ici in op._AFRIQUE and _POUR_LES_AFRICAINS.search(so.plie(o["titre"]))),
+                     lambda o: ici in o["pour"], lambda o: bool(pertinence._FINANCE.search(so.plie(o["titre"]))))
+    return [*un, *deux, *bourse]
 
 
 def retenir(candidates: list, rubriques: dict, combien: int = PAR_MESSAGE) -> list:

@@ -2,6 +2,32 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.10 — Proposer selon le lieu, et chercher avec ses mots
+
+Demande du Propriétaire (01/01/2027) : « quand quelqu'un visite le bot ou le site, ça détecte sa localisation et lui propose déjà en fonction de ça, et après s'il veut des propositions
+particulières il peut le dire dans le chat ou dans la barre de recherche ».
+
+**L'accueil du bot montre des offres.** Un poste qualifié, un poste accessible (stage, métier sans diplôme) et une bourse à laquelle la personne a droit, ouverts là où elle est, avec lieu,
+date limite et lien. Un numéro suffit pour en ouvrir une. Le choix (`chaine.pour_accueillir`) laisse de côté les organismes internationaux quand un employeur ordinaire recrute : ils
+demandent presque toujours des années d'expérience. Aucun poste courant dans ce pays : l'accueil d'avant, plutôt que trois annonces d'ailleurs.
+
+**D'où vient le pays.** WhatsApp : l'indicatif du numéro. Site : Cloudflare le donne à chaque visite, sans rien demander au navigateur. Telegram ne dit rien : le bouton du site ajoute le pays
+au code de départ (`src_site_tg-bj`). Sans lieu connu, le bot demande dans quel pays la personne vit. Ce pays reste une supposition, écrite comme telle : un voyage ou un réseau d'entreprise le
+fausse. Il n'entre dans le profil qu'après un « oui ». `/srcstats` compte toujours une seule source par bouton.
+
+**La barre de recherche** (`api/chercher.py`, sans IA). Sur l'accueil et les pages d'offres : « comptable à Parakou », « bourse master Canada », « chauffeur sans diplôme ». Le métier, le lieu, le
+type, le niveau et les fautes de frappe sont lus. Le pays du visiteur passe devant, sauf s'il en nomme un autre. Ce qui ne répond pas exactement vient après, sous un titre qui dit en quoi c'est
+différent. Ce qu'une annonce précise rarement (CDI, temps partiel) est signalé au lieu d'être ignoré en silence. Mesuré sur 75 recherches et les 8 992 offres du jour : de 0,05 à 0,27 seconde.
+
+**La conversation reprend où la recherche s'arrête.** Les boutons WhatsApp et Telegram de la page de résultats emportent la demande : le bot ne la redemande pas.
+
+**Ce qu'une personne tape.** Ni gardé en base, ni écrit dans les journaux de l'API : le site l'envoie dans le corps de la requête. La page ne recopie un mot dans son titre que s'il figure
+dans nos offres, et n'en met jamais dans l'aperçu : un lien piégé ne fait pas dire n'importe quoi à NexMove. Une recherche à la fois par processus ; au-delà de quatre secondes d'attente, on le dit.
+
+**Ordre de mise en ligne.** Le site paraît dès la fusion, l'API plus tard. La barre ne s'affiche que lorsque l'API répond qu'elle sait chercher.
+
+**Ce qui reste.** 86 offres au Bénin sur 7 694 ce jour-là : « comptable Parakou » ne trouve rien à Parakou, et le dit. Le pays vu par le site est celui de la connexion, pas la ville.
+
 ## v5.9 — La chaîne WhatsApp : peu de messages, et de quoi décider
 
 Demande du Propriétaire (01/01/2027) : « trouver une cadence de publication pour ne pas spammer les gens et un format pour que les textes soient lisibles et faire apparaître l'intitulé du

@@ -82,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.9"
+VERSION = "5.10"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -469,6 +469,7 @@ import garde                  # textes piégés et réponses d'IA relues
 import reseaux                # quoi publier aujourd'hui : statut, chaîne, Facebook, LinkedIn (module pur)
 import story                  # l'image du jour pour le statut WhatsApp (module pur)
 import suivi                  # garder une offre, et prévenir avant sa date limite (module pur)
+import chercher               # la barre de recherche du site (module pur)
 import chaine                 # la chaîne WhatsApp : quelles offres, à quelle heure, et leur présentation (module pur)
 import offres_publiques       # la page /offres du site (module pur)
 import fond                   # tâches de fond gardées et attendues à l'arrêt
@@ -5589,7 +5590,7 @@ async def _reexpliquer(session: dict, t: str) -> str:
 async def _ai_retour_spontane(session: dict, t: str, low: str, now: str, valeur):
     _ton = valeur
     faits = _criteres_des_offres(session) if session.get("onboarding_complete") else {}
-    bref = _md_clean(accueil.en_bref(faits, _accueil_pays_connu(session))) if faits else ""
+    bref = _md_clean(accueil.en_bref(faits, _accueil_ici(session))) if faits else ""
     if _ton.startswith("découragé"):         # ce n'est pas du bot qu'elle parle : rien à enregistrer
         msg = accueil.reponse_au_decouragement(bref, _ton.split()[1])
         if bref:
@@ -5794,6 +5795,21 @@ async def _ai_rappel_offre(session: dict, t: str, low: str, now: str, valeur):
     return msg, session
 
 
+def _lignes_doffres(offres: list, canal: str) -> list:
+    """Les offres du site, telles qu'une conversation les montre : numéro, titre, lieu, date limite, lien."""
+    lignes = []
+    for n, o in enumerate(offres, 1):
+        sous = " · ".join(x for x in ("" if o["direct"] else _md_clean(o["organisme"]), o["lieu"], f"jusqu'au {o['fin_dite']}" if o["fin_dite"] else "") if x)
+        lien = _offer_link(_short(o["url"]) if o["direct"] else o["url"], canal, f"Lire sur {o['source']}" if o["direct"] else "Voir l'offre")
+        lignes.append("\n".join(x for x in (f"{n}. *{_md_clean(o['titre'])}*", sous, o["guichet"] and f"⚠️ {o['guichet']}", lien) if x))
+    return lignes
+
+
+def _a_retenir(offres: list) -> list:
+    """Les mêmes, pour que « la 2 » ou un 👎 les retrouve."""
+    return [{**o, "organisation": "" if o["direct"] else o["organisme"], "deadline_iso": o["fin"]} for o in offres]
+
+
 async def _ai_offres_locales(session: dict, t: str, low: str, now: str, valeur):
     """« un travail sans diplôme », « des offres à Parakou » : les pages du site, dans la conversation."""
     offres = await _offres_publiques()
@@ -5810,17 +5826,13 @@ async def _ai_offres_locales(session: dict, t: str, low: str, now: str, valeur):
         ailleurs = f"📭 Rien d'ouvert à {offres_publiques.VILLES[lu['ville']][1]} en ce moment. J'ai élargi au pays.\n\n"
         p = offres_publiques.pour_le_bot(offres, {**lu, "ville": ""}, jour, chez, metier)
     if p["offres"]:
-        lignes = []
-        for n, o in enumerate(p["offres"], 1):
-            sous = " · ".join(x for x in ("" if o["direct"] else _md_clean(o["organisme"]), o["lieu"], f"jusqu'au {o['fin_dite']}" if o["fin_dite"] else "") if x)
-            lien = _offer_link(_short(o["url"]) if o["direct"] else o["url"], canal, f"Lire sur {o['source']}" if o["direct"] else "Voir l'offre")
-            lignes.append("\n".join(x for x in (f"{n}. *{_md_clean(o['titre'])}*", sous, o["guichet"] and f"⚠️ {o['guichet']}", lien) if x))
+        lignes = _lignes_doffres(p["offres"], canal)
         s = "s" if p["total"] > 1 else ""
         msg = "\n\n".join(x for x in (f"{ailleurs}🔎 *{p['titre']}* : {p['total']} offre{s} ouverte{s}.", *lignes, p["note"] and f"_{p['note']}_",
                                       p["total"] > len(lignes) and f"Toutes les voir : {p['adresse']}",
                                       "L'une d'elles t'intéresse ? Donne-moi son *numéro*." if inscrit else
                                       "Donne-moi le *numéro* de celle qui t'intéresse, ou dis-moi ce que tu sais faire : je chercherai plus juste.") if x)
-        _attach_feedback(session, [{**o, "organisation": "" if o["direct"] else o["organisme"], "deadline_iso": o["fin"]} for o in p["offres"]])
+        _attach_feedback(session, _a_retenir(p["offres"]))
     else:
         msg = f"📭 *{p['titre']}* : je n'ai rien d'ouvert en ce moment.\n\nDis-moi ce que tu sais faire (vendre, conduire, coudre, cuisiner…), et je cherche plus large."
     if not inscrit:
@@ -6386,6 +6398,13 @@ def _accueil_pays_connu(session: dict) -> str:
     iso = _residence(session.get("profil") or {}, str(session.get("user_id") or ""), session.get("channel", ""))
     return so.nom_pays(iso) if iso else ""
 
+
+def _accueil_ici(session: dict) -> str:
+    """Où chercher d'abord : ce que dit son numéro, sinon le pays que le site a vu quand elle a cliqué. Une hypothèse, écrite dans chaque
+    résumé (« emploi · comptable · Bénin ») : elle n'entre dans le profil que sur un « oui »."""
+    return _accueil_pays_connu(session) or so.nom_pays(_accueil(session).get("indice", ""))
+
+
 # Le but tel que l'accueil le lit → tel que le profil l'écrit.
 _OBJECTIF_DU_PROFIL = {"emploi": "travailler", "stage": "stage", "alternance": "alternance", "bourse": "bourse", "étudier": "étudier"}
 
@@ -6400,6 +6419,9 @@ def _accueil_prefs(faits: dict) -> dict:
            "niveau": "étudiant" if f.get("situation") == "etudiant" else ""}
     return {k: v for k, v in out.items() if v}
 
+_ICI_MEME = re.compile(r"^\W*(?:la|ici|sur place|(?:la )?ou je (?:suis|vis)|chez moi|dans mon pays)\b")
+
+
 def _accueil_retenir(session: dict, t: str) -> dict:
     """Lit le message, garde ce qui est dit, l'écrit dans le profil. Rend les faits nouveaux.
 
@@ -6408,6 +6430,8 @@ def _accueil_retenir(session: dict, t: str) -> dict:
     """
     a = _accueil(session)
     neuf = accueil.lire(t, a.get("attend", ""), _METIERS_ET_DOMAINES)
+    if a.get("attend") == "pays" and a.get("indice") and not (neuf.get("pays") or neuf.get("vit")) and (_is_clear_affirmation(t) or _ICI_MEME.search(so.plie(t))):
+        neuf = {**neuf, "vit": a["indice"], "pays": [a["indice"]]}          # « Tu vis bien au Bénin ? — Oui » : maintenant, elle l'a dit
     if _pour_un_tiers(t) and not a["dits"].get("tiers"):
         a["dits"] = {"tiers": True}          # on parle d'une autre personne : on repart de ses faits à elle
         neuf["tiers"] = True
@@ -6434,10 +6458,10 @@ def _accueil_retenir(session: dict, t: str) -> dict:
     return neuf
 
 def _accueil_bref(session: dict) -> str:
-    return accueil.en_bref(_accueil(session)["dits"], _accueil_pays_connu(session))
+    return accueil.en_bref(_accueil(session)["dits"], _accueil_ici(session))
 
 def _accueil_commande(session: dict) -> str:
-    return accueil.commande(_accueil(session)["dits"], _accueil_pays_connu(session))
+    return accueil.commande(_accueil(session)["dits"], _accueil_ici(session))
 
 def _accueil_par_defaut(session: dict) -> str:
     """Un métier dit, un but jamais dit : des offres de ce métier. C'est ce que veut quelqu'un qui
@@ -6446,12 +6470,12 @@ def _accueil_par_defaut(session: dict) -> str:
     if not dits.get("domaine") or dits.get("objectif") or dits.get("tiers") \
             or dits.get("situation") in ("college", "lycee", "bachelier", "etudiant", "projet"):
         return ""
-    return accueil.commande({**dits, "objectif": "emploi"}, _accueil_pays_connu(session))
+    return accueil.commande({**dits, "objectif": "emploi"}, _accueil_ici(session))
 
 def _accueil_question(session: dict) -> str:
     """La question suivante pour CETTE personne, notée comme posée. "" s'il n'y en a plus."""
     a = _accueil(session)
-    cle, q = accueil.prochaine_question(a["dits"], a["poses"], bool(_accueil_pays_connu(session)))
+    cle, q = accueil.prochaine_question(a["dits"], a["poses"], bool(_accueil_pays_connu(session)), a.get("indice", ""))
     a["attend"] = cle
     if cle:
         a["poses"] = [*a["poses"], cle]
@@ -6471,7 +6495,34 @@ def _accueil_bienvenue(session: dict, source: str = "", parraine: bool = False) 
     a = _accueil(session)
     a["attend"] = "situation"
     a["poses"] = [*a["poses"], "situation"]
-    return accueil.bienvenue(source, _accueil_pays_connu(session), parraine)
+    pays = _accueil_pays_connu(session)
+    ou = so.iso_du_nom(pays) if pays else a.get("indice", "")
+    offres = [] if accueil.vient_pour(source) else _vitrine(ou)
+    if offres:
+        _attach_feedback(session, _a_retenir(offres))
+        session.pop("_feedback_kb", None)            # pas de boutons à l'accueil, et personne n'a encore rien à noter
+    return accueil.bienvenue(source, so.nom_pays(ou) if ou else "", parraine, _ecrire_la_vitrine(offres, session.get("channel", "telegram")), bool(ou and not pays))
+
+
+def _vitrine(ou: str) -> list:
+    """Deux ou trois offres ouvertes dans ce pays, prêtes à montrer. [] quand la liste n'est pas encore triée : l'accueil n'attend pas."""
+    g = _OFFRES_PUBLIQUES
+    if not ou or not g.get("offres"):
+        return []
+    jour = datetime.now(timezone.utc).date()
+    if g.get("vitrines", ("",))[0] != (id(g["offres"]), jour):
+        g["vitrines"] = ((id(g["offres"]), jour), {})
+    gardees = g["vitrines"][1]
+    if ou not in gardees:
+        gardees[ou] = offres_publiques.pour_la_conversation(chaine.pour_accueillir(g["offres"], jour, ou), jour)
+    return gardees[ou]
+
+
+def _ecrire_la_vitrine(offres: list, canal: str) -> str:
+    if not offres:
+        return ""
+    combien = {1: "une offre ouverte", 2: "deux offres ouvertes", 3: "trois offres ouvertes"}[len(offres)]
+    return f"{combien} en ce moment\u00a0:\n\n" + "\n\n".join(_lignes_doffres(offres, canal)) + "\n\nL'une d'elles t'intéresse\u00a0? Donne-moi son *numéro*."
 
 def _accueil_queue(session: dict, base: str) -> str:
     """Ce qui suit une réponse utile : UNE chose, choisie pour cette personne. Jamais deux."""
@@ -6583,6 +6634,10 @@ def _suite_du_profil(session: dict) -> str:
 
 async def _accueil_garder(session: dict, now: str) -> tuple:
     """« Oui, préviens-moi » : inscription terminée, sans CV et sans questionnaire de plus."""
+    a = _accueil(session)
+    if a.get("indice") and not a["dits"].get("vit") and not a["dits"].get("pays") and so.nom_pays(a["indice"]) in _accueil_bref(session):
+        ident = session.setdefault("profil", {}).setdefault("identite", {})
+        ident["localisation"] = ident.get("localisation") or so.nom_pays(a["indice"])       # le pays était dans la phrase à laquelle elle vient de dire oui
     await _activer_profil(session)
     # Un « /stop » d'avant ne doit pas faire taire ce qu'on vient d'accepter.
     session["relances_off"] = False
@@ -6619,7 +6674,7 @@ def _noter_recherche(session: dict, cible: str, msg: str) -> None:
     _ouvrir_reprise(session, faits, msg)
     if not session.get("onboarding_complete"):
         # « je suis en licence », dit après la liste, ne la relance pas : même recherche, une de moins pour la journée.
-        _accueil(session)["derniere"] = accueil.commande(faits, _accueil_pays_connu(session))
+        _accueil(session)["derniere"] = accueil.commande(faits, _accueil_ici(session))
 
 
 def _recherche_en_cours(session: dict) -> dict:
@@ -6686,7 +6741,7 @@ def _vise_en_bref(session: dict, neuf: Optional[dict] = None) -> str:
     profil = session.get("profil") or {}
     prefs = {**(profil.get("preferences") or {}), **(neuf or {})}
     faits = _faits_du_profil({**session, "profil": {**profil, "preferences": prefs}})
-    bouts = [accueil.en_bref(faits, _accueil_pays_connu(session)), "à distance" if _is_remote_profil(prefs, "") else "",
+    bouts = [accueil.en_bref(faits, _accueil_ici(session)), "à distance" if _is_remote_profil(prefs, "") else "",
              "débutant" if (neuf or {}).get("niveau") == "débutant" else ""]
     return _md_clean(" · ".join(b for b in bouts if b))
 
@@ -7065,7 +7120,7 @@ def _deja_dit(session: dict) -> bool:
 
 def _demander_quoi_changer(session: dict, raison: str) -> str:
     faits = _criteres_des_offres(session)
-    msg = accueil.que_changer(raison, _md_clean(accueil.en_bref(faits, _accueil_pays_connu(session))), _deja_dit(session))
+    msg = accueil.que_changer(raison, _md_clean(accueil.en_bref(faits, _accueil_ici(session))), _deja_dit(session))
     _ouvrir_reprise(session, faits, msg, "plainte")
     return msg
 
@@ -7098,7 +7153,7 @@ async def _ai_offres_refusees(session: dict, t: str, low: str, now: str, valeur)
 
 
 async def _ap_reprise_recherche(session: dict, t: str, low: str, now: str, valeur):
-    cmd = accueil.phrase_de_recherche(valeur, _accueil_pays_connu(session))
+    cmd = accueil.phrase_de_recherche(valeur, _accueil_ici(session))
     if not cmd:
         return None
     # « Et au Canada ? », en réponse aux offres du matin, explore ; « non, au Canada » les corrige.
@@ -7331,7 +7386,7 @@ async def _ap_pre_onboarding(session: dict, t: str, low: str, now: str, valeur):
             # « j'ai arrêté en 3e », dit après une liste, ne change pas ce qu'on cherche : relancer la
             # même recherche brûlait une des trois du jour. Le conseiller répond, avec ce fait en main.
             # La ville où l'on vit non plus : « je suis à Cotonou », après des offres du Bénin, n'apprend rien de neuf.
-            sans_ville = accueil.commande({**a["dits"], "villes": []}, _accueil_pays_connu(session)) if "vit" in neuf and "pays" not in neuf else cmd
+            sans_ville = accueil.commande({**a["dits"], "villes": []}, _accueil_ici(session)) if "vit" in neuf and "pays" not in neuf else cmd
             if cmd and a.get("derniere") in (cmd, sans_ville):
                 msg = await _preonboarding_reply(session, t)
                 _push(session, "assistant", msg); session["derniere_activite"] = now
@@ -7820,12 +7875,18 @@ async def _cmd_start(session: dict, t: str, low: str, now: str) -> Optional[tupl
     # Un lien de campagne ou de test ne remet personne à zéro. /start vide le profil et
     # l'historique, et chaque post en porte un : un testeur qui recliquait un lien perdait
     # sa conversation (relevé le 22/12/2026). Seul /start tapé seul repart de zéro.
+    arg, _vu_de, _demande = arrivees.separer(arg)      # le site y a joint le pays du visiteur et, depuis la recherche, ce qu'il a tapé
     _revient = arg.lower().startswith(("src_", "ori_")) and _session_entamee(session)
     if not _revient:
         session["etape"] = "ATTENTE_CV"; session["profil"] = {}; session["historique"] = []
         session["cv_parsed"] = False; session["cv_file_id"] = None
         session["onboarding_complete"] = False; session["pref_current"] = None
         session.pop("accueil", None); session.pop("offre_en_vue", None)
+    if _vu_de and so.nom_pays(_vu_de):
+        _accueil(session)["indice"] = _vu_de
+    if _demande:
+        _noter_source(session, arg)
+        return await process_text_message(session, f"Je cherche : {_demande}")
     if arg.lower().startswith("ori_"):
         # Lien venu de la page /orientation.html : la personne a déjà fait le test, on ne le refait pas.
         code = _orient_code_depuis_lien(arg[4:])
@@ -15184,7 +15245,31 @@ async def api_offres(response: Response, chemin: str = "", page: int = 1, chez: 
 
     `chez` : le pays du visiteur, que Cloudflare donne au site. Il range la page, et on ne le garde pas."""
     response.headers["Cache-Control"] = "public, max-age=900"
-    return offres_publiques.page(await _offres_publiques(), chemin[:120], page, datetime.now(timezone.utc).date(), offres_publiques.chez(chez))
+    d = offres_publiques.page(await _offres_publiques(), chemin[:120], page, datetime.now(timezone.utc).date(), offres_publiques.chez(chez))
+    return d if d.get("inconnu") else {**d, "recherche": True}        # le site se met en ligne avant l'API : il ne montre la barre que si elle sait chercher
+
+
+_CHERCHER_PLACES = asyncio.Semaphore(1)        # une recherche lit toute la liste : deux dixièmes de seconde de processeur, et le bot passe d'abord
+
+
+class RechercheRequest(BaseModel):
+    q: str = Field(default="", max_length=400)
+    page: int = 1
+    chez: str = Field(default="", max_length=8)
+
+
+@app.post("/api/offres/chercher")
+async def api_offres_chercher(req: RechercheRequest):
+    """La barre de recherche du site. Publique. En POST : ce qu'une personne tape n'entre ni dans une adresse, ni dans un journal. On ne le garde pas."""
+    offres = await _offres_publiques()
+    try:
+        await asyncio.wait_for(_CHERCHER_PLACES.acquire(), 4)       # le site abandonne à huit secondes : au-delà, on chercherait pour personne
+    except TimeoutError:
+        raise HTTPException(503, "Trop de recherches en même temps, réessaie dans un instant.") from None
+    try:
+        return await asyncio.to_thread(chercher.trouver, offres, req.q, req.page, datetime.now(timezone.utc).date(), offres_publiques.chez(req.chez))
+    finally:
+        _CHERCHER_PLACES.release()
 
 
 @app.get("/api/offres/plan")

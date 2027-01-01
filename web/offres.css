@@ -24,6 +24,7 @@
 .dehors{color:var(--bleu);font-weight:600}
 .details ul{margin:6px 0 0;padding-left:1.1rem}
 .details li{margin:0 0 6px}
+.apres{font-size:1.15rem;font-weight:700;margin:32px 0 12px}
 .pages{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:24px 0;color:var(--gris);font-size:.95rem}
 .pages a{font-weight:700;text-decoration:none;padding:10px 0}
 .btn.plein{background:var(--bleu);color:#fff}

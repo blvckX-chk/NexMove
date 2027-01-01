@@ -16,6 +16,7 @@ SORTIS = {                                     # module : les autres modules du 
     "affiches": {"coordonnees", "dates", "employeurs", "sources_officielles"},
     "documents": {"dates", "texte"},
     "extraits": {"sources_officielles"},
+    "chercher": {"conditions", "fiches", "genres", "offres_publiques", "pertinence", "recherche", "sources_officielles"},
     "chaine": {"dates", "offres_publiques", "pertinence", "reseaux", "sources_officielles"},
     "offres_publiques": {"annonces", "dates", "fiches", "pertinence", "sources_officielles", "suivi"},
     "temoignages": set(),

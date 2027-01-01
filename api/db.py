@@ -10,6 +10,7 @@ from itertools import islice
 from typing import Optional
 from urllib.parse import urlparse
 
+import arrivees
 import fiches
 import pertinence
 
@@ -95,7 +96,7 @@ class SessionManager:
                 s = json.loads(d)
             except ValueError:
                 continue
-            src = s.get("source") or "(direct)"
+            src = arrivees.separer(s.get("source") or "(direct)")[0]      # « src_site_tg-bj » : même bouton, le pays n'en fait pas une autre source
             a = agg.setdefault(src, {"total": 0, "onboarded": 0, "paid": 0})
             a["total"] += 1
             if s.get("onboarding_complete"):

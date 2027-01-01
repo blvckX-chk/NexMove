@@ -8,7 +8,7 @@
 // on ne pourrait plus changer de numéro ni de bot.
 
 import { versWhatsapp } from "./arrivees.mjs";
-import { demander, enBref, habiller, imageDe, prepareUnApercu, rendre } from "./offres.mjs";
+import { chezLui, demander, enBref, habiller, imageDe, prepareUnApercu, rendre } from "./offres.mjs";
 
 const TELEGRAM = "https://t.me/nex_move_bot?start=";
 const CHAINE = "https://whatsapp.com/channel/0029VbFAMP2ISTkKaaeNo73w";       // ouverte par le Propriétaire le 29/12/2026, écrite ici seulement
@@ -20,6 +20,10 @@ export const CARTES = {
   chaine: ["La chaîne WhatsApp de NexMove", "Les nouvelles offres, et des conseils pour candidater."],
   invitation: ["Un ami t'invite sur NexMove", "Emploi, études, bourses, orientation : dis ta situation avec tes mots, il cherche et prépare avec toi."],
 };
+
+/** Un numéro WhatsApp dit son pays, un compte Telegram non : le lien le lui apprend, pour que l'accueil propose d'abord ce qui est ouvert là-bas. Le bot le
+    présente comme une supposition et ne le retient que si la personne dit oui. Pas sur un lien qui annonce déjà la raison de la visite. */
+const avecLePays = (code, pays) => (/^src_(?:site_tg|offres|tous_[a-z0-9]+)$/.test(code) && !/_web(?:recruteurs|testeurs|retour|orientation)/.test(code) && pays ? `${code}-${pays}` : code);
 
 const vers = (adresse) => new Response(null, { status: 302, headers: { Location: adresse, "Cache-Control": "no-store" } });
 
@@ -39,5 +43,5 @@ export async function servirLien(requete, appeler = fetch) {
   const [, sorte, brut = ""] = m, code = /^[\w-]{1,64}$/.test(brut) ? brut : "";
   if (prepareUnApercu(requete))
     return carte(/^P[A-Z0-9]{6,8}$/.test(code) ? "invitation" : { wa: "whatsapp", tg: "telegram", chaine: "chaine" }[sorte], code, `/${sorte}${code && "/" + code}`, appeler);
-  return sorte === "wa" ? versWhatsapp(requete.url) : vers(sorte === "tg" ? TELEGRAM + (code || "src_site_tg") : CHAINE);
+  return sorte === "wa" ? versWhatsapp(requete.url) : vers(sorte === "tg" ? TELEGRAM + avecLePays(code || "src_site_tg", chezLui(requete)) : CHAINE);
 }

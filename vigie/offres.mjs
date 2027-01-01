@@ -17,7 +17,7 @@ const PREPARE_UN_APERCU = /^WhatsApp\/|facebookexternalhit|facebookcatalog|Teleg
 export const prepareUnApercu = (requete) => PREPARE_UN_APERCU.test(requete.headers.get("User-Agent") ?? "");
 
 /** Le pays du visiteur, tel que Cloudflare le donne à chaque requête. Deux lettres, pour ranger la page : on ne l'écrit nulle part. */
-const chezLui = (requete) => (/^[A-Z]{2}$/.test(requete.cf?.country ?? "") ? requete.cf.country.toLowerCase() : "");
+export const chezLui = (requete) => (/^[A-Z]{2}$/.test(requete.cf?.country ?? "") ? requete.cf.country.toLowerCase() : "");
 
 // `_headers` ne s'applique qu'aux fichiers : une page fabriquée ici doit porter les mêmes protections.
 const ENTETES = {
@@ -36,6 +36,28 @@ const adresse = (chemin, page = 1) => `/offres${chemin ? "/" + chemin : ""}${pag
 /** L'image que WhatsApp ou Facebook montre sous le lien. L'API la dessine, `servirOffres` la relaie. */
 export const imageDe = (chemin) => `/apercu${chemin}.jpg`;
 const nombre = (n) => Number(n).toLocaleString("fr-FR");
+
+const LONGUEUR = 120;
+/** Ce que la personne a tapé, sur une ligne. */
+const tape = (t) => String(t ?? "").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, LONGUEUR);
+
+/** La barre de recherche. Montrée seulement quand l'API dit qu'elle sait chercher : le site se met en ligne avant elle. */
+const barre = (q = "") => `<form class="cherche" action="/offres" method="get" role="search">
+  <label for="q">Cherche avec tes mots</label>
+  <div><input id="q" type="search" name="q" value="${e(q)}" maxlength="${LONGUEUR}" placeholder="Métier, ville, bourse…" autocomplete="off" enterkeyhint="search" required><button class="btn plein" type="submit">Chercher</button></div>
+  <p>Par exemple : comptable à Parakou, bourse au Canada, stage à Lomé.</p>
+</form>`;
+
+/** Les résultats, ou null si l'API ne peut pas répondre. En POST : ce qu'une personne tape n'entre ni dans une adresse de l'API, ni dans ses journaux. */
+async function chercher(q, page, chez, appeler) {
+  try {
+    const r = await appeler(`${API}/chercher`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ q, page, chez }), signal: AbortSignal.timeout(8000) });
+    return r.status === 200 ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Le JSON de l'API, ou null si elle ne peut pas répondre maintenant. */
 export async function demander(suite, appeler) {
@@ -96,11 +118,17 @@ export const enBref = (o) => [o.direct ? `À lire sur ${o.source}` : o.organisme
 export const rendre = (html, statut = 200, entetes = {}) =>
   new Response(html, { status: statut, headers: { ...ENTETES, "Cache-Control": `public, max-age=${GARDER_S}`, ...entetes } });
 
-const appel = (ref, titre, texte) => `<div class="cta">
+/** `suite` : la demande et le pays, pour que la conversation reprenne où la recherche s'arrête. Un lien Telegram ne porte que 64 lettres, chiffres et tirets. */
+function appel(ref, titre, texte, suite = {}) {
+  const mots = tape(suite.demande), tete64 = `${ref}-${suite.ici || "xx"}-`;
+  const court = mots.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const tient = court.length <= 64 - tete64.length ? court : court.slice(0, 64 - tete64.length + 1).replace(/_[^_]*$/, "").slice(0, 64 - tete64.length);
+  return `<div class="cta">
   <h2>${titre}</h2>
   <p>${texte}</p>
-  <p class="boutons"><a class="btn" href="/wa/${ref}">Ouvrir WhatsApp</a><a class="btn second" href="/tg/${ref}">Telegram</a></p>
+  <p class="boutons"><a class="btn" href="/wa/${ref}${mots ? `?d=${e(encodeURIComponent(mots))}` : ""}">Ouvrir WhatsApp</a><a class="btn second" href="/tg/${tient.length > 1 ? tete64 + tient : ref}">Telegram</a></p>
 </div>`;
+}
 
 const faits = (o, entiere) => [
   o.genre && `<span class="puce">${e(o.genre)}</span>`, o.lieu && `<span>${e(o.lieu)}</span>`,
@@ -126,26 +154,58 @@ function filtre(nom, choix, montres = 8) {
     plies.length ? `<details><summary>${plies.length} de plus</summary><div class="choix">${plies.map(lien).join("")}</div></details>` : ""}</div>`;
 }
 
+const pages = (d, ou) => (d.pages > 1 ? `<nav class="pages" aria-label="Pages">
+  ${d.page > 1 ? `<a rel="prev" href="${e(ou(d.page - 1))}">← Précédentes</a>` : "<span></span>"}
+  <span>Page ${d.page} sur ${d.pages}</span>
+  ${d.page < d.pages ? `<a rel="next" href="${e(ou(d.page + 1))}">Suivantes →</a>` : "<span></span>"}
+</nav>` : "");
+const ouvertes = (n) => `${nombre(n)} annonce${n > 1 ? "s" : ""} encore ouverte${n > 1 ? "s" : ""}`;
+const dabord = (d) => (d.dabord ? `, en commençant par celles qui sont <strong>${e(d.dabord)}</strong>` : "");
+const PRUDENCE = `<p class="note">NexMove ne reçoit pas les candidatures de ces annonces : tu postules auprès de l'organisme. Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>`;
+
+/** « comptable parakou » : ce qui répond, puis ce qui s'en approche, sous un titre qui dit en quoi c'est différent.
+    Le titre et l'aperçu de la page ne reprennent pas ce qui est tapé : un lien piégé ne fait pas dire n'importe quoi à NexMove. */
+function pageRecherche(d, q, ici) {
+  const rien = !d.total && !d.groupes.length;
+  const dit = d.vide ? "Écris un métier, un diplôme, une ville ou un pays."
+    : d.total ? `${ouvertes(d.total)}${dabord(d)}.${d.dabord ? " Ajoute un pays ou une ville pour chercher ailleurs." : ""}`
+    : rien ? "Aucune annonce ouverte ne correspond aujourd'hui. Essaie avec le métier seul, ou sans la ville."
+    : "Aucune annonce ouverte aujourd'hui ne réunit tout ce que tu demandes. Voici ce qui s'en approche le plus.";
+  const notes = [d.corrige && `J'ai lu «\u00a0${e(d.corrige)}\u00a0».`, d.sans_tri.length && `Les annonces précisent rarement «\u00a0${d.sans_tri.map(e).join("\u00a0», «\u00a0")}\u00a0»\u00a0: vérifie ce point en les ouvrant.`].filter(Boolean);
+  const bloc = (offres) => `<ul class="offres">${offres.map(carte).join("\n")}</ul>`;
+  return habiller({
+    titre: "Chercher une offre", description: "Emplois, stages, bourses et formations encore ouverts : dis ce que tu cherches avec tes mots.",
+    canonique: "/offres", indexer: false, image: imageDe("/offres"),
+    corps: `<nav class="crumb"><a href="/">Accueil</a> › <a href="/offres">Offres</a> › Recherche</nav>
+<h1>${d.vide || rien ? "Ta recherche" : e(d.titre + (d.sujet ? `\u00a0: ${d.sujet}` : ""))}</h1>
+${barre(q)}
+<p class="lead">${dit}</p>
+${notes.length ? `<p class="note">${notes.join(" ")}</p>` : ""}
+${d.offres.length ? bloc(d.offres) : ""}
+${pages(d, (n) => `/offres?${new URLSearchParams({ q, page: n })}`)}
+${d.page === d.pages ? d.groupes.map((g) => `<h2 class="apres">${e(g.nom)}</h2>\n${bloc(g.offres)}`).join("\n") : ""}
+${appel("src_offres", rien ? "NexMove peut chercher plus loin" : "Continue dans la conversation",
+    "Ta demande part avec toi : NexMove cherche, vérifie les conditions et t'aide à candidater.", { demande: d.demande, ici })}
+${PRUDENCE}`,
+  });
+}
+
 function pageListe(d) {
   const accueil = !d.chemin && d.page === 1;
-  const suite = d.pages > 1 ? `<nav class="pages" aria-label="Pages">
-  ${d.page > 1 ? `<a rel="prev" href="${e(adresse(d.chemin, d.page - 1))}">← Précédentes</a>` : "<span></span>"}
-  <span>Page ${d.page} sur ${d.pages}</span>
-  ${d.page < d.pages ? `<a rel="next" href="${e(adresse(d.chemin, d.page + 1))}">Suivantes →</a>` : "<span></span>"}
-</nav>` : "";
   return habiller({
     titre: d.titre + (d.page > 1 ? `, page ${d.page}` : ""), description: d.description,
     canonique: adresse(d.chemin, d.page), indexer: !d.maigre, image: imageDe(adresse(d.chemin)),
     corps: `<nav class="crumb"><a href="/">Accueil</a> › ${accueil ? "Offres" : `<a href="/offres">Offres</a> › ${e(d.titre)}`}</nav>
 <h1>${e(d.titre)}</h1>
-<p class="lead">${nombre(d.total)} annonce${d.total > 1 ? "s" : ""} encore ouverte${d.total > 1 ? "s" : ""}${d.dabord ? `, en commençant par celles qui sont <strong>${e(d.dabord)}</strong>` : ""}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
+${d.recherche ? barre() : ""}
+<p class="lead">${ouvertes(d.total)}${dabord(d)}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
 ${d.note ? `<p class="note">${e(d.note)}</p>` : ""}
 <div class="filtres">${filtre("Que cherches-tu ?", d.filtres?.rubriques)}${filtre("Où ?", d.filtres?.pays, 10)}${filtre("Quelle ville ?", d.filtres?.villes, 10)}${filtre("Quel métier ?", d.filtres?.metiers)}</div>
 <ul class="offres">${d.offres.map(carte).join("\n")}</ul>
-${suite}
+${pages(d, (n) => adresse(d.chemin, n))}
 ${appel("src_offres", "Celles qui te vont, seulement", "Dis à NexMove ton métier ou ton diplôme, et où tu vis. Il cherche pour toi, vérifie les conditions et t'aide à candidater.")}
 <p class="note">Les nouvelles offres passent aussi sur <a href="/chaine">la chaîne WhatsApp de NexMove</a>.</p>
-<p class="note">NexMove ne reçoit pas les candidatures de ces annonces : tu postules auprès de l'organisme. Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>`,
+${PRUDENCE}`,
   });
 }
 
@@ -231,6 +291,12 @@ export async function servirOffres(requete, appeler = fetch) {
       { headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": `public, max-age=${GARDER_S}` } });
   }
   const page = Math.max(1, Math.min(999, parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
+  if (!liste[1] && url.searchParams.has("q")) {
+    const q = tape(url.searchParams.get("q"));
+    if (!q) return new Response(null, { status: 302, headers: { Location: "/offres", "Cache-Control": "no-store" } });
+    const d = await chercher(q, page, ici, appeler);
+    return d?.recherche ? rendre(pageRecherche(d, q, ici), 200, { "Cache-Control": "private, max-age=300" }) : indisponible();
+  }
   let demande;
   try { demande = decodeURIComponent(liste[1] ?? "").toLowerCase(); } catch { return "introuvable"; }
   const d = await demander(`?${new URLSearchParams({ chemin: demande, page, chez: ici })}`, appeler);

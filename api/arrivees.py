@@ -107,6 +107,16 @@ _RESULTAT = re.compile(r"j['’]ai fait le test d['’]orientation\s*:\s*([^.\n]
 _ANCIENNE = re.compile(r"\(\s*r[ée]f\.?\s*:?\s*((?:src|ori)_[A-Za-z0-9_-]{1,64})\s*\)", re.I)
 
 
+CHERCHE = " Je cherche\u00a0: "           # ce qui suit la phrase d'arrivée quand la personne vient de la barre de recherche
+
+
+def separer(code: str) -> tuple:
+    """Un lien Telegram ne porte qu'un code : le site y ajoute le pays du visiteur et, depuis la barre de recherche, sa demande.
+    « src_offres-bj-comptable_parakou » → ("src_offres", "bj", "comptable parakou"). Sur WhatsApp, le numéro et la phrase les disent déjà."""
+    m = re.fullmatch(r"(src_[a-z0-9_]+)-([a-z]{2})(?:-([a-z0-9_]{2,60}))?", str(code or "").strip().lower())
+    return (m[1], "" if m[2] == "xx" else m[2], (m[3] or "").replace("_", " ").strip()) if m else (str(code or ""), "", "")
+
+
 def nom(code: str) -> str:
     """« Facebook, 12 janvier » : une publication, dite à celui qui l'a faite. "" si ce code n'est pas celui d'une publication."""
     m = re.fullmatch(r"src_([a-z]+)_([a-z]+)(?:_(\d\d)(\d\d))?", str(code or ""))

@@ -138,6 +138,11 @@
     <p class="sur">Relevées chaque jour</p>
     <h2>Les offres ouvertes en ce moment</h2>
     <p class="intro">Emplois, métiers manuels compris, stages, bourses et formations professionnelles. Plus de 170 sources lues chaque jour, et le portail officiel de l'emploi ou des études pour plus de 130 pays.</p>
+    <form class="cherche" id="cherche" action="/offres" method="get" role="search" hidden>
+      <label for="q">Cherche avec tes mots</label>
+      <div><input id="q" type="search" name="q" maxlength="120" placeholder="Métier, ville, bourse…" autocomplete="off" enterkeyhint="search" required><button class="btn" type="submit">Chercher</button></div>
+      <p id="ici">Par exemple&nbsp;: comptable à Parakou, bourse au Canada, stage à Lomé.</p>
+    </form>
     <div class="tri" id="tri" role="group" aria-label="Choisir les offres" hidden></div>
     <ul class="jour" id="jour" aria-live="polite">
       <li class="vide">Écris à NexMove ton métier ou ton diplôme, et où tu vis&nbsp;: il te répond avec les offres ouvertes, leur lien et leur date limite.</li>
@@ -576,6 +581,8 @@
       tri.append(b);
     });
     tri.hidden = false;
+    document.getElementById('cherche').hidden = !d.recherche;          // le site se met en ligne avant l'API : pas de barre tant qu'elle ne sait pas chercher
+    if(d.dabord) document.getElementById('ici').textContent = 'Ici, celles qui sont ' + d.dabord + ' d\'abord. Tu vises un autre pays ou un métier précis\u00a0? Écris-le.';
     montrer(d);
   }, function(){ jour.innerHTML = repli; toutes.hidden = true; });
 
