@@ -189,7 +189,8 @@ def trouver(offres: list, texte: str, numero: int, jour: date, ici: str = op.CHE
     ou = _ou(d)
     if len(la) < _ASSEZ:
         autour = [o for o in ailleurs if o["pays"] in d.pays] if d.ville else []
-        loin = [o for o in ailleurs if o not in autour] if d.bruts else []        # « emploi à Dubaï » sans métier : un poste à Cotonou n'est pas une réponse
+        # « emploi à Dubaï » sans métier : un poste à Cotonou n'est pas une réponse. « Stage au Bénin », les jours où il n'y en a pas : un stage à Lomé en est une.
+        loin = [o for o in ailleurs if o not in autour] if d.bruts or (d.types and "emploi" not in d.types) else []
         for nom, offres_ in ((f"{so.dans_pays(next(iter(d.pays)))[:1].upper()}{so.dans_pays(next(iter(d.pays)))[1:]}, ville non précisée ou différente" if autour else "", autour),
                              (f"Dans le même domaine{', ' + ou if ou else ''}", domaine), ("La même recherche, pas à distance" if d.a_distance else "La même recherche, ailleurs", loin)):
             if offres_:

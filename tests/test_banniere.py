@@ -220,7 +220,7 @@ def test_la_rotation_est_accessible():
     assert 'aria-live="off"' in html, "la rotation automatique ne doit pas être annoncée"
     assert "mouseenter" in html and "focusin" in html, "pause au survol et au focus"
     assert "prefers-reduced-motion: reduce" in html, "pas de rotation automatique si demandé"
-    assert ".annonce-suivant{" in html and "height:44px" in html.split(".annonce-suivant{", 1)[1][:400]
+    assert "width:44px;height:44px" in html.split(".annonce button{", 1)[1][:120]
 
 
 def test_le_texte_de_l_api_n_entre_jamais_en_html():

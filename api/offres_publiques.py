@@ -470,6 +470,11 @@ def _filtres(offres: list, lu: dict, ici: str = CHEZ) -> dict:
             "metiers": compte("famille", lambda o: o["familles"])}
 
 
+def _a_retirer(lu: dict) -> list:
+    """Chaque filtre posé, et la page qui reste sans lui. La ville part avec son pays."""
+    return [{"nom": _nom(k, v), "chemin": ecrire_chemin({x: y for x, y in lu.items() if x != k and (k, x) != ("pays", "ville")})} for k, v in lu.items() if v]
+
+
 _NOTE_SANS_DIPLOME = ("L'annonce dit qu'elle n'en demande pas, ou le métier s'apprend souvent sur place. Elle peut quand même demander une expérience ou un permis : "
                       "lis-la avant de postuler.")
 _MONTRE = ("id", "titre", "organisme", "genre", "lieu", "fin", "source", "direct")
@@ -538,7 +543,7 @@ def page(offres: list, chemin: str, numero: int, jour: date, ici: str = CHEZ) ->
     return {"chemin": ecrire_chemin(lu), "titre": titre, "total": len(trouvees), "page": numero, "pages": pages, "maigre": len(trouvees) < MAIGRE,
             "description": f"{titre} : {len(trouvees)} annonce{'s' if len(trouvees) > 1 else ''} encore ouverte{'s' if len(trouvees) > 1 else ''}, avec le lien vers la source"
                            " et la date limite quand elle est connue.",
-            "offres": [_a_montrer(o, jour) for o in trouvees[(numero - 1) * PAR_PAGE:numero * PAR_PAGE]], "filtres": _filtres(offres, lu, ici),
+            "offres": [_a_montrer(o, jour) for o in trouvees[(numero - 1) * PAR_PAGE:numero * PAR_PAGE]], "filtres": _filtres(offres, lu, ici), "retirer": _a_retirer(lu),
             "note": _note(lu),
             # Dit au lecteur ce qui est passé devant, seulement si ce pays a au moins une offre ici.
             "dabord": so.dans_pays(ici) if not lu.get("pays") and any(o["pays"] == ici for o in trouvees) else ""}

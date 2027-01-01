@@ -6,7 +6,7 @@
 // Le site se met en ligne dès la fusion, l'API plus tard : tant qu'elle ne connaît pas ces adresses, ou si elle ne répond pas, la page
 // le dit (503, « revenez plus tard » pour les moteurs) et garde ouvert le chemin vers WhatsApp.
 
-import { entete, pied, tete } from "./cadre.mjs";
+import { LONGUEUR_RECHERCHE, barre, entete, pied, tete } from "./cadre.mjs";
 
 const API_BASE = "https://api-nexmove.blvckunlimited.space/api", API = `${API_BASE}/offres`;
 const SITE = "https://nexmove.blvckunlimited.space";
@@ -37,16 +37,8 @@ const adresse = (chemin, page = 1) => `/offres${chemin ? "/" + chemin : ""}${pag
 export const imageDe = (chemin) => `/apercu${chemin}.jpg`;
 const nombre = (n) => Number(n).toLocaleString("fr-FR");
 
-const LONGUEUR = 120;
 /** Ce que la personne a tapé, sur une ligne. */
-const tape = (t) => String(t ?? "").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, LONGUEUR);
-
-/** La barre de recherche. Montrée seulement quand l'API dit qu'elle sait chercher : le site se met en ligne avant elle. */
-const barre = (q = "") => `<form class="cherche" action="/offres" method="get" role="search">
-  <label for="q">Cherche avec tes mots</label>
-  <div><input id="q" type="search" name="q" value="${e(q)}" maxlength="${LONGUEUR}" placeholder="Métier, ville, bourse…" autocomplete="off" enterkeyhint="search" required><button class="btn plein" type="submit">Chercher</button></div>
-  <p>Par exemple : comptable à Parakou, bourse au Canada, stage à Lomé.</p>
-</form>`;
+const tape = (t) => String(t ?? "").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, LONGUEUR_RECHERCHE);
 
 /** Les résultats, ou null si l'API ne peut pas répondre. En POST : ce qu'une personne tape n'entre ni dans une adresse de l'API, ni dans ses journaux. */
 async function chercher(q, page, chez, appeler) {
@@ -126,13 +118,15 @@ function appel(ref, titre, texte, suite = {}) {
   return `<div class="cta">
   <h2>${titre}</h2>
   <p>${texte}</p>
-  <p class="boutons"><a class="btn" href="/wa/${ref}${mots ? `?d=${e(encodeURIComponent(mots))}` : ""}">Ouvrir WhatsApp</a><a class="btn second" href="/tg/${tient.length > 1 ? tete64 + tient : ref}">Telegram</a></p>
+  <p class="boutons"><a class="btn wa" href="/wa/${ref}${mots ? `?d=${e(encodeURIComponent(mots))}` : ""}">Ouvrir WhatsApp</a><a class="btn bord" href="/tg/${tient.length > 1 ? tete64 + tient : ref}">Telegram</a></p>
 </div>`;
 }
 
+/** Une ligne : quoi, où, jusqu'à quand, et chez qui lire. La même sur les cartes de l'accueil (web/index.html). */
 const faits = (o, entiere) => [
-  o.genre && `<span class="puce">${e(o.genre)}</span>`, o.lieu && `<span>${e(o.lieu)}</span>`,
-  o.fin_dite ? `<span class="${o.bientot ? "fin bientot" : "fin"}">Jusqu'au ${e(o.fin_dite)}</span>` : entiere && `<span>Date limite à vérifier sur l'annonce</span>`,
+  o.genre && `<b>${e(o.genre)}</b>`, o.lieu && `<span>${e(o.lieu)}</span>`,
+  o.fin_dite ? `<span${o.bientot ? ' class="bientot"' : ""}>Jusqu'au ${e(o.fin_dite)}</span>` : entiere && `<span>Date limite à vérifier sur l'annonce</span>`,
+  o.direct && !entiere && `<span><span class="cache">Lire sur </span>${e(o.source)} ↗</span>`,
   o.reserve && `<span class="reserve">${e(o.reserve)}</span>`, o.guichet && `<span class="reserve">${e(o.guichet)}</span>`,
 ].filter(Boolean).join("");
 
@@ -142,16 +136,25 @@ const web = (u) => (/^https?:\/\//.test(u ?? "") ? u : "");
 const carte = (o) => `<li><a class="offre" href="${o.direct && web(o.url) ? `${e(o.url)}" rel="noopener` : `/o/${e(o.id)}`}">
   <strong>${e(o.titre)}</strong>
   ${o.organisme && !o.direct ? `<span class="chez">${e(o.organisme)}</span>` : ""}
-  <span class="faits">${faits(o)}${o.direct ? `<span class="dehors">Lire sur ${e(o.source)} ↗</span>` : ""}</span>
+  <span class="faits">${faits(o)}</span>
 </a></li>`;
 
-/** Un groupe de liens. Les plus fournis d'abord ; le reste se déplie, sans script. */
-function filtre(nom, choix, montres = 8) {
+const lien = (c) => `<a href="${e(adresse(c.chemin))}"${c.ici ? ' class="ici" aria-current="page"' : ""}>${e(c.nom)} <small>${nombre(c.n)}</small></a>`;
+
+/** Un choix qui se déplie, sans script : ouvert, il tient sur la liste au lieu de la pousser plus bas. Tous les liens sont dans la page, Google les suit. */
+function menu(nom, choix) {
   if (!choix?.length) return "";
-  const lien = (c) => `<a href="${e(adresse(c.chemin))}"${c.ici ? ' class="ici" aria-current="page"' : ""}>${e(c.nom)} <small>${nombre(c.n)}</small></a>`;
-  const [vus, plies] = [choix.slice(0, montres), choix.slice(montres)];
-  return `<div class="filtre"><h2>${nom}</h2><div class="choix">${vus.map(lien).join("")}</div>${
-    plies.length ? `<details><summary>${plies.length} de plus</summary><div class="choix">${plies.map(lien).join("")}</div></details>` : ""}</div>`;
+  return `<details class="menu-choix" name="filtre"><summary>${nom}</summary><div class="choix">${choix.map(lien).join("")}</div></details>`;
+}
+
+/** Les filtres sur deux lignes : empilés, ils cachaient les offres sous un écran entier. `retirer` : chaque filtre posé, et la page sans lui. */
+function filtres(d) {
+  const f = d.filtres ?? {};
+  return `<nav class="filtres" aria-label="Trier les offres">
+${f.rubriques?.length ? `<div class="choix rang">${f.rubriques.map(lien).join("")}</div>` : ""}
+<div class="menus">${menu("Pays", f.pays)}${menu("Ville", f.villes)}${menu("Métier", f.metiers)}${
+    (d.retirer ?? []).map((r) => `<a class="retirer" href="${e(adresse(r.chemin))}" aria-label="Retirer le filtre ${e(r.nom)}">${e(r.nom)} <span aria-hidden="true">×</span></a>`).join("")}</div>
+</nav>`;
 }
 
 const pages = (d, ou) => (d.pages > 1 ? `<nav class="pages" aria-label="Pages">
@@ -178,7 +181,7 @@ function pageRecherche(d, q, ici) {
     canonique: "/offres", indexer: false, image: imageDe("/offres"),
     corps: `<nav class="crumb"><a href="/">Accueil</a> › <a href="/offres">Offres</a> › Recherche</nav>
 <h1>${d.vide || rien ? "Ta recherche" : e(d.titre + (d.sujet ? `\u00a0: ${d.sujet}` : ""))}</h1>
-${barre(q)}
+${barre(e(q))}
 <p class="lead">${dit}</p>
 ${notes.length ? `<p class="note">${notes.join(" ")}</p>` : ""}
 ${d.offres.length ? bloc(d.offres) : ""}
@@ -191,16 +194,15 @@ ${PRUDENCE}`,
 }
 
 function pageListe(d) {
-  const accueil = !d.chemin && d.page === 1;
   return habiller({
     titre: d.titre + (d.page > 1 ? `, page ${d.page}` : ""), description: d.description,
     canonique: adresse(d.chemin, d.page), indexer: !d.maigre, image: imageDe(adresse(d.chemin)),
-    corps: `<nav class="crumb"><a href="/">Accueil</a> › ${accueil ? "Offres" : `<a href="/offres">Offres</a> › ${e(d.titre)}`}</nav>
+    corps: `<nav class="crumb"><a href="/">Accueil</a> › ${d.chemin || d.page > 1 ? '<a href="/offres">Offres</a>' : "Offres"}</nav>
 <h1>${e(d.titre)}</h1>
 ${d.recherche ? barre() : ""}
-<p class="lead">${ouvertes(d.total)}${dabord(d)}. La flèche ↗ indique celles qui se lisent sur le site qui les publie. Pour les autres, NexMove t'aide à préparer ton dossier.</p>
+${filtres(d)}
+<p class="combien">${ouvertes(d.total)}${dabord(d)}. La flèche ↗ mène au site qui publie l'annonce.</p>
 ${d.note ? `<p class="note">${e(d.note)}</p>` : ""}
-<div class="filtres">${filtre("Que cherches-tu ?", d.filtres?.rubriques)}${filtre("Où ?", d.filtres?.pays, 10)}${filtre("Quelle ville ?", d.filtres?.villes, 10)}${filtre("Quel métier ?", d.filtres?.metiers)}</div>
 <ul class="offres">${d.offres.map(carte).join("\n")}</ul>
 ${pages(d, (n) => adresse(d.chemin, n))}
 ${appel("src_offres", "Celles qui te vont, seulement", "Dis à NexMove ton métier ou ton diplôme, et où tu vis. Il cherche pour toi, vérifie les conditions et t'aide à candidater.")}
@@ -220,12 +222,12 @@ function pageOffre(brute) {
 ${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
 <p class="faits grands">${faits(o, true)}</p>
 <p class="boutons">
-  <a class="btn plein" href="/wa/${e(ref)}">${o.url ? "Préparer mon dossier sur WhatsApp" : "Répondre sur WhatsApp"}</a>
-  <a class="btn bord" href="/tg/${e(ref)}">Ou sur Telegram</a>
+  <a class="btn wa" href="/wa/${e(ref)}">${o.url ? "Préparer mon dossier sur WhatsApp" : "Répondre sur WhatsApp"}</a>
+  ${o.url ? `<a class="btn bord" href="${e(o.url)}" rel="noopener">Lire l'annonce d'origine ↗</a>` : ""}
 </p>
-${web(o.agenda) ? `<p class="note">📅 Pas le temps maintenant ? <a href="${e(web(o.agenda))}" rel="noopener">Mets la date limite dans Google Agenda</a> : ton téléphone te préviendra avant la fin.</p>` : ""}
+<p class="aussi"><a href="/tg/${e(ref)}">${o.url ? "Préparer" : "Répondre"} sur Telegram</a>${web(o.agenda) ? `<a href="${e(web(o.agenda))}" rel="noopener">Noter la date limite dans Google Agenda</a>` : ""}</p>
 ${o.details?.length ? `<dl class="details">${o.details.map((d) => `<dt>${e(d.nom)}</dt><dd>${d.lignes?.length ? `<ul>${d.lignes.map((l) => `<li>${e(l)}</li>`).join("")}</ul>` : e(d.texte)}</dd>`).join("")}</dl>` : ""}
-<p class="note">${o.url ? `NexMove vérifie avec toi que tu remplis les conditions, puis prépare ton CV et ta lettre pour cette annonce. Tu envoies ta candidature à l'organisme. Relevé automatiquement sur <a href="${e(o.url)}" rel="noopener">l'annonce d'origine, publiée par ${e(o.source)}</a> : c'est elle qui fait foi.`
+<p class="note">${o.url ? `NexMove vérifie avec toi que tu remplis les conditions, puis prépare ton CV et ta lettre pour cette annonce. Tu envoies ta candidature à l'organisme. Annonce relevée automatiquement sur ${e(o.source)}\u00a0: c'est l'originale qui fait foi.`
     : `Annonce ${o.affiche ? "relevée sur l'affiche du recruteur" : "déposée par un recruteur"} et relue par NexMove. Son contact t'est donné par le bot.`} Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>
 ${o.voisins?.length ? `<div class="related"><h2>D'autres offres ouvertes</h2>${o.voisins.map((v) => `<a href="${e(adresse(v.chemin))}"><span>◆</span>${e(v.nom)}</a>`).join("")}</div>` : ""}`,
   });

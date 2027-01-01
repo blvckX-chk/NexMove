@@ -1,20 +1,20 @@
 /* Le socle de toutes les pages : couleurs, texte, menu, pied. Une couleur se change ici et nulle part ailleurs.
    Le balisage du menu et du pied vient de vigie/cadre.mjs. */
 :root{
-  --bleu:#1B52B0; --bleu2:#123E86; --or:#E0A020; --ambre:#E0A020; --terre:#C2410C; --vert:#0E7A4F; --ok:#16b57a;
+  --bleu:#1B52B0; --bleu2:#123E86; --sur-bleu2:#fff; --or:#E0A020; --ambre:#E0A020; --terre:#C2410C; --vert:#0E7A4F; --ok:#16b57a;
   --bg:#f7f9fc; --bg2:#eef2f9; --carte:#ffffff; --carte2:#eef2fb;
   --txt:#121a33; --gris:#59637d; --bord:#e4e9f2; --bord2:#d4dcea; --rayon:16px;
   --ombre:0 12px 34px rgba(18,34,74,.10); --ombre-sm:0 6px 18px rgba(18,34,74,.08);
 }
 :root[data-theme="dark"]{
-  --bleu:#3f6fd6; --bleu2:#8aa0ff; --terre:#ffab7a; --vert:#30d98c; --ok:#30d98c;
+  --bleu:#3f6fd6; --bleu2:#8aa0ff; --sur-bleu2:#0f1629; --terre:#ffab7a; --vert:#30d98c; --ok:#30d98c;
   --bg:#0f1629; --bg2:#141d33; --carte:#1a2440; --carte2:#223058;
   --txt:#eef2fb; --gris:#aab4cf; --bord:#283654; --bord2:#324169;
   --ombre:0 14px 34px rgba(0,0,0,.35); --ombre-sm:0 6px 18px rgba(0,0,0,.28);
 }
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
-    --bleu:#3f6fd6; --bleu2:#8aa0ff; --terre:#ffab7a; --vert:#30d98c; --ok:#30d98c;
+    --bleu:#3f6fd6; --bleu2:#8aa0ff; --sur-bleu2:#0f1629; --terre:#ffab7a; --vert:#30d98c; --ok:#30d98c;
     --bg:#0f1629; --bg2:#141d33; --carte:#1a2440; --carte2:#223058;
     --txt:#eef2fb; --gris:#aab4cf; --bord:#283654; --bord2:#324169;
     --ombre:0 14px 34px rgba(0,0,0,.35); --ombre-sm:0 6px 18px rgba(0,0,0,.28);
@@ -34,6 +34,8 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var
 .kente{height:6px;width:100%;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='8'%3E%3Cpath d='M0 8 8 0 16 8Z' fill='%231B52B0'/%3E%3Cpath d='M16 8 24 0 32 8Z' fill='%23E0A020'/%3E%3Cpath d='M32 8 40 0 48 8Z' fill='%23C2410C'/%3E%3C/svg%3E") repeat-x;background-size:48px 6px}
 .passer{position:absolute;left:-999px;top:8px;z-index:100;background:var(--bleu);color:#fff;padding:10px 14px;border-radius:8px;font-weight:700}
 .passer:focus{left:12px}
+
+.cache{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* Le menu */
 .tete{position:sticky;top:0;z-index:40;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--bord)}
@@ -63,15 +65,46 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var
 @media(max-width:560px){.large,.barre{padding:0 16px}}
 @media(max-width:350px){.theme{display:none}}
 
-/* La barre de recherche, sur l'accueil et les pages d'offres (vigie/offres.mjs) */
-.cherche{margin:20px 0 24px;max-width:640px}
+/* Un bouton : bleu pour l'action de la page, vert quand il ouvre WhatsApp, bordé pour l'autre choix. */
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.6rem 1.3rem;border-radius:12px;border:1.5px solid transparent;background:var(--bleu);color:#fff;
+  font:inherit;font-weight:700;font-size:1rem;line-height:1.4;text-align:center;text-decoration:none;cursor:pointer;transition:transform .3s cubic-bezier(.22,1,.36,1),background .3s,border-color .3s}
+.btn:hover{transform:translateY(-2px)}
+.btn:active{transform:translateY(1px)}
+.btn.wa{background:#25D366;color:#06281a}
+.btn.bord{background:var(--carte);color:var(--txt);border-color:var(--bord2)}
+.btn.bord:hover{border-color:var(--bleu)}
+@media(max-width:560px){.boutons .btn{flex:1 1 100%}}
+.sur{color:var(--bleu2);font-weight:700;font-size:.92rem;margin:0}
+.sur::before{content:"\25C6";color:var(--or);margin-right:.45rem;font-size:.82em}
+
+/* La barre de recherche, la même sur l'accueil et les pages d'offres (vigie/cadre.mjs) */
+.cherche{margin:20px 0 0;max-width:720px}
 .cherche label{display:block;font-weight:700;margin-bottom:8px}
-.cherche div{display:flex;gap:8px}
-.cherche input{flex:1;min-width:0;min-height:48px;padding:0 16px;border:1.5px solid var(--bord2);border-radius:12px;background:var(--carte);color:var(--txt);font:inherit;font-size:1rem}
-.cherche input::placeholder{color:var(--gris);opacity:1}
-.cherche input:focus-visible{outline:3px solid var(--or);outline-offset:2px;border-color:var(--bleu)}
-.cherche button{flex:none;border:0;cursor:pointer;font:inherit;font-weight:700}
-.cherche p{margin:8px 0 0;color:var(--gris);font-size:.9rem;text-wrap:pretty}
+.champ{display:flex;align-items:center;gap:10px;padding:6px 6px 6px 16px;background:var(--carte);border:1.5px solid var(--bord2);border-radius:16px;box-shadow:var(--ombre-sm);transition:border-color .3s,box-shadow .3s}
+.champ:hover{border-color:var(--bleu)}
+.champ:focus-within{border-color:var(--bleu);box-shadow:0 0 0 4px color-mix(in srgb,var(--bleu) 24%,transparent)}
+.champ svg{flex:none;width:20px;height:20px;color:var(--bleu2)}
+.champ input{flex:1;min-width:0;height:48px;padding:0;border:0;outline:0;background:transparent;color:var(--txt);font:inherit;font-size:1.06rem;text-overflow:ellipsis}
+.champ input::placeholder{color:var(--gris);opacity:1}
+.champ .btn{flex:none;border-radius:10px}
+.champ .btn:hover,.champ .btn:active{transform:none;background:var(--bleu2);color:var(--sur-bleu2)}
+.cherche[aria-busy=true] .btn{opacity:.75;pointer-events:none}
+.essais{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin:6px 0 0;color:var(--gris);font-size:.92rem}
+.essais a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-underline-offset:3px}
+
+/* Une offre, sur l'accueil et les pages d'offres : le titre, qui recrute, puis une seule ligne. */
+.offre{display:grid;align-content:start;gap:4px;height:100%;padding:16px 18px;background:var(--carte);border:1px solid var(--bord);border-radius:14px;color:var(--txt);text-decoration:none;transition:border-color .3s}
+.offre:hover{border-color:var(--bleu)}
+.offre:hover strong{text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px}
+.offre strong{font-size:1.05rem;line-height:1.4;overflow-wrap:anywhere}
+.chez{color:var(--gris);font-size:.95rem}
+/* Le point de séparation déborde à gauche de chaque fait : en début de ligne, il sort du cadre et ne se voit pas. */
+.faits{display:flex;flex-wrap:wrap;column-gap:1.1em;overflow:hidden;color:var(--gris);font-size:.9rem;line-height:1.6;overflow-wrap:anywhere}
+.faits > *{position:relative}
+.faits > *::before{content:"·";position:absolute;left:-.64em;color:var(--gris);font-weight:400}
+.faits b{color:var(--txt);font-weight:600}
+.faits .bientot{color:var(--terre);font-weight:700}
+.faits .reserve{flex-basis:100%}
 
 /* Le pied */
 .pied{padding:36px 0 32px;color:var(--gris);font-size:.9rem;background:var(--bg)}

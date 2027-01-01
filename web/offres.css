@@ -1,38 +1,35 @@
 /* Pages d'offres (vigie/offres.mjs). S'ajoute à blog.css, dont viennent les couleurs, l'en-tête et le pied. */
-.filtres{display:grid;gap:18px;margin:0 0 28px}
-.filtre{min-width:0}
-.filtre h2{font-size:.95rem;font-weight:700;margin:0 0 8px}
+h1{font-size:clamp(2.1rem,5vw,3rem);margin:.2rem 0 .6rem}
+.filtres{display:grid;gap:10px;margin:14px 0 0}
 .choix{display:flex;flex-wrap:wrap;gap:8px}
-.choix a{display:inline-flex;align-items:center;gap:.4rem;min-height:40px;padding:4px 14px;border:1px solid var(--bord2);border-radius:999px;background:var(--carte);color:var(--txt);text-decoration:none;font-size:.95rem;font-weight:600}
-.choix a:hover{border-color:var(--bleu)}
+.choix a,.menu-choix summary,.retirer{display:inline-flex;align-items:center;gap:.4rem;min-height:44px;padding:4px 16px;border:1px solid var(--bord2);border-radius:999px;background:var(--carte);color:var(--txt);text-decoration:none;font-size:.95rem;font-weight:600;cursor:pointer;transition:border-color .3s}
+.choix a:hover,.menu-choix summary:hover,.retirer:hover{border-color:var(--bleu)}
 .choix a small{color:var(--gris);font-weight:500}
 .choix a.ici{background:var(--bleu);border-color:var(--bleu);color:#fff}
 .choix a.ici small{color:#fff}
-.filtre details{margin-top:8px}
-.filtre summary{cursor:pointer;color:var(--gris);font-size:.9rem;font-weight:600;padding:8px 0;width:max-content}
-.filtre details .choix{margin-top:4px}
+.menus{position:relative;display:flex;flex-wrap:wrap;gap:8px}
+.menu-choix summary{list-style:none;border-radius:12px;user-select:none}
+.menu-choix summary::-webkit-details-marker{display:none}
+.menu-choix summary::after{content:"";width:7px;height:7px;margin:-4px 0 0 4px;border:solid var(--bleu2);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.menu-choix[open] summary{border-color:var(--bleu);box-shadow:0 0 0 3px color-mix(in srgb,var(--bleu) 20%,transparent)}
+.menu-choix[open] summary::after{margin-top:4px;transform:rotate(225deg)}
+.menu-choix .choix{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 8px);max-height:min(420px,60vh);overflow:auto;overscroll-behavior:contain;padding:16px;background:var(--carte);border:1px solid var(--bord2);border-radius:16px;box-shadow:var(--ombre)}
+.retirer{border-style:dashed;background:transparent}
+.retirer span{font-size:1.2rem;line-height:1;color:var(--gris)}
+.combien{margin:18px 0 14px;color:var(--gris);font-size:.95rem;text-wrap:pretty}
+.combien strong{color:var(--txt)}
 .offres{list-style:none;margin:0;padding:0;display:grid;gap:12px}
-.offre{display:grid;gap:4px;padding:16px 18px;background:var(--carte);border:1px solid var(--bord);border-radius:14px;color:var(--txt);text-decoration:none;transition:border-color .2s}
-.offre:hover{border-color:var(--bleu)}
-.offre strong{font-size:1.05rem;line-height:1.4;overflow-wrap:anywhere}
-.chez{color:var(--gris);font-size:.95rem}
-.faits{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;color:var(--gris);font-size:.88rem;margin-top:4px}
-.faits.grands{font-size:1rem;margin:0 0 24px}
-.puce{padding:1px 10px;border-radius:999px;background:var(--bg2);color:var(--txt);font-weight:600}
-.bientot{color:var(--terre);font-weight:700}
-.reserve{flex-basis:100%}
-.dehors{color:var(--bleu);font-weight:600}
 .details ul{margin:6px 0 0;padding-left:1.1rem}
 .details li{margin:0 0 6px}
 .apres{font-size:1.15rem;font-weight:700;margin:32px 0 12px}
 .pages{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:24px 0;color:var(--gris);font-size:.95rem}
 .pages a{font-weight:700;text-decoration:none;padding:10px 0}
-.btn.plein{background:var(--bleu);color:#fff}
-.btn.bord{background:transparent;color:var(--txt);box-shadow:inset 0 0 0 1.5px var(--bord2)}
 .titre-offre{font-family:'Instrument Sans',system-ui,sans-serif;font-size:clamp(1.6rem,5vw,2.2rem);line-height:1.2;font-weight:700;overflow-wrap:anywhere}
 .details{margin:0 0 24px}
 .details dt{font-weight:700;margin-top:14px}
 .details dd{margin:2px 0 0;white-space:pre-line;overflow-wrap:anywhere}
-/* Sur téléphone, les filtres défilent de côté : empilés, ils cachaient les offres sous un écran et demi. */
-@media (max-width:560px){.filtres{gap:12px}.choix{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:3px 16px;scrollbar-width:none}.choix a{flex:none}.filtre summary{padding:4px 0}
-}
+.faits.grands{font-size:1rem;margin:0 0 20px}
+.aussi{display:flex;flex-wrap:wrap;gap:0 24px;margin:-8px 0 20px;font-size:.95rem}
+.aussi a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+/* Sur téléphone, les rubriques défilent de côté : la première offre doit se voir sans faire défiler la page. */
+@media (max-width:560px){.choix.rang{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:3px 16px;scrollbar-width:none}.choix.rang a{flex:none}}

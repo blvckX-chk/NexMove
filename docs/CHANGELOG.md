@@ -2,6 +2,27 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.12 — Le site allégé : les motifs d'avant, une vraie barre de recherche, les offres dès le premier écran
+
+Demande du Propriétaire (01/01/2027) : « Revois le site avec les règles senior UI. La barre de recherche déjà, les motifs qu'on a appliqués me paraissent chargés. Remets l'ancienne version
+sauvegardée. »
+
+**Les motifs.** L'identité à l'essai (bande tissée entre les sections, carreau devant chaque offre, losanges numérotés) quitte l'accueil : il reste le fond en losanges et la frise, comme avant le
+29 décembre. `web/motifs.css` est gardé ; une ligne dans `index.html` la remet. Sur les pages qui se lisent (offres, guides), le fond est deux fois plus discret.
+
+**La recherche.** Une seule barre, avec sa loupe et son bouton dedans, un contour net quand on y écrit, et trois exemples qui se touchent au lieu de se recopier. Le bouton dit « Je cherche… »
+pendant l'attente et n'envoie pas deux fois. Elle est écrite une fois, dans `vigie/cadre.mjs`, pour l'accueil et les pages d'offres.
+
+**La page des offres.** Sur un téléphone, la première offre était au deuxième écran : trois blocs de filtres la précédaient. Elle est maintenant au premier. Les rubriques tiennent sur une ligne ;
+pays, ville et métier se déplient par-dessus la liste ; chaque filtre posé se retire d'un geste (`retirer`, dans la réponse de l'API). Une offre tient en un titre et une ligne : quoi, où, jusqu'à
+quand, chez qui. Sur la page d'une offre, « Lire l'annonce d'origine » est un bouton, plus un lien perdu dans une note.
+
+**Une seule façon de dessiner.** Trois feuilles décrivaient trois boutons. Boutons, petits titres, cartes d'offres et recherche sont dans `site.css` ; un test refuse qu'une autre feuille les
+redessine. Ce qui mène à WhatsApp est vert partout. Une police de moins à télécharger. Le bandeau des programmes prend 75 pixels sur un téléphone, au lieu de 180.
+
+**Trouvé en route, et corrigé.** « Stage au Bénin », un jour sans stage au Bénin, répondait « aucune annonce » : la recherche montre maintenant les stages ailleurs, les plus proches d'abord. Le test
+d'orientation s'arrêtait sur une erreur en affichant son résultat. La FAQ parlait d'un bouton « Payer sur WhatsApp » qui n'existe pas.
+
 ## v5.11 — La chaîne WhatsApp : sept messages par jour, et ce que chaque poste demande
 
 Demande du Propriétaire (01/01/2027) : « plutôt 7 messages par jour, partager à différentes heures. Ne dis pas métier souvent demandé sans diplôme, dis ce qui est requis pour le poste. Trie les

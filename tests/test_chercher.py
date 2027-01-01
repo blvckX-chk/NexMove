@@ -69,6 +69,12 @@ def test_rien_dexact_le_reste_vient_sous_un_titre_qui_le_dit():
     assert d["total"] == 0 and [g["nom"] for g in d["groupes"]] == ["La même recherche, ailleurs"]
 
 
+def test_un_stage_la_ou_il_ny_en_a_pas_ouvre_sur_ceux_dailleurs():
+    """« stage au Bénin », un jour sans stage au Bénin, répondait « aucune annonce » alors que le Togo et la Côte d'Ivoire en avaient."""
+    d = chercher.trouver(op.choisir([_o(1, "Stagiaire comptable", type="stage", pays="tg"), _o(2, "Comptable")], JOUR), "stage au Bénin", 1, JOUR, "bj")
+    assert d["total"] == 0 and [(g["nom"], [o["titre"] for o in g["offres"]]) for g in d["groupes"]] == [("La même recherche, ailleurs", ["Stagiaire comptable"])]
+
+
 def test_un_pays_sans_metier_ne_propose_pas_ailleurs():
     """« emploi dubai » montrait des postes à Cotonou."""
     d = _cherche("emploi dubai")

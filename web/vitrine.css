@@ -6,33 +6,23 @@ h1{font-size:clamp(2.7rem,7vw,4.5rem);line-height:.96;letter-spacing:-.01em;marg
 h1 span{color:var(--bleu2)}
 h2{font-size:clamp(2.1rem,4.8vw,3rem);line-height:1;margin:.5rem 0 .7rem}
 h3{font-size:1.12rem;line-height:1.35;margin:0 0 .4rem}
-.sur{color:var(--bleu2);font-weight:700;font-size:.92rem;margin:0}
-.sur::before{content:"\25C6";color:var(--or);margin-right:.45rem;font-size:.82em}
 .intro{color:var(--gris);max-width:640px;font-size:1.06rem;margin:0;text-wrap:pretty}
 .petit{color:var(--gris);font-size:.92rem;max-width:760px;margin:20px 0 0;text-wrap:pretty}
 
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.6rem 1.3rem;border-radius:12px;border:1.5px solid transparent;background:var(--bleu);color:#fff;
-  font-weight:700;font-size:1rem;text-align:center;text-decoration:none;transition:transform .3s cubic-bezier(.22,1,.36,1),background .3s,border-color .3s}
-.btn:hover{transform:translateY(-2px)}
-.btn:active{transform:translateY(1px)}
-.btn.wa{background:#25D366;color:#06281a}
-.btn.bord{background:transparent;color:var(--txt);border-color:var(--bord2)}
-.btn.bord:hover{border-color:var(--bleu)}
 .boutons{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0 0}
 .gages + .suite{margin-top:12px}
-.suite{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+.suite{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-wrap:balance}
 
 /* La promesse */
 .heros{padding:52px 0 60px}
 .deux{display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center}
-.gages{display:flex;flex-wrap:wrap;gap:4px 20px;list-style:none;margin:16px 0 0;padding:0;color:var(--gris);font-size:.92rem;font-weight:600}
+.gages{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;margin:16px 0 0;padding:0;color:var(--gris);font-size:.9rem;font-weight:600}
 .gages li::before{content:"✓";color:var(--vert);margin-right:.4rem;font-weight:700}
 .fil{margin:0;background:var(--carte);border:1px solid var(--bord2);border-radius:20px;box-shadow:var(--ombre);padding:16px;display:grid;gap:10px}
 .fil figcaption{color:var(--gris);font-size:.86rem;font-weight:600}
 .fil p{margin:0;max-width:88%;padding:10px 14px;border-radius:12px;font-size:.95rem;line-height:1.5}
 .fil .moi{justify-self:end;background:var(--bleu);color:#fff;border-bottom-right-radius:4px}
 .fil .lui{justify-self:start;background:var(--carte2);border-bottom-left-radius:4px}
-.cache{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* Les offres du jour */
 .tri{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0 16px}
@@ -40,12 +30,8 @@ h3{font-size:1.12rem;line-height:1.35;margin:0 0 .4rem}
 .tri button:hover{border-color:var(--bleu)}
 .tri button[aria-pressed="true"]{background:var(--bleu);border-color:var(--bleu);color:#fff}
 .jour{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:24px 0 0;list-style:none;padding:0}
-.tri:not([hidden]) + .jour{margin-top:0}
-.jour a{display:grid;align-content:start;gap:4px;height:100%;padding:16px 18px;background:var(--carte);border:1px solid var(--bord);border-radius:14px;color:var(--txt);text-decoration:none;transition:border-color .3s}
-.jour a:hover{border-color:var(--bleu)}
-.jour strong{line-height:1.4;overflow-wrap:anywhere}
-.jour span{color:var(--gris);font-size:.9rem;overflow-wrap:anywhere}
-.jour .presse{color:var(--terre);font-weight:700}
+.tri:not([hidden]) ~ .jour{margin-top:0}
+.ici{margin:0 0 12px;color:var(--gris);font-size:.92rem}
 .jour .vide{grid-column:1/-1;padding:20px;background:var(--carte);border:1px solid var(--bord);border-radius:14px;color:var(--gris)}
 .jour .attend{height:104px;border-radius:14px;background:var(--bg2);border:1px solid var(--bord)}
 .jour.charge{opacity:.55}
@@ -85,14 +71,13 @@ details p{margin:0 0 16px;color:var(--gris);text-wrap:pretty}
 .bandeau{background:#123E86;color:#fff;border-radius:24px;padding:48px 28px;text-align:center}
 .bandeau p{font-family:'Big Shoulders',sans-serif;font-weight:800;font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.12;max-width:760px;margin:0 auto;text-wrap:balance}
 .bandeau .boutons{justify-content:center}
-.bandeau .btn.bord{color:#fff;border-color:rgba(255,255,255,.7)}
+.bandeau .btn.bord{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
 
 @media(max-width:900px){.deux{grid-template-columns:1fr;gap:32px}.trois{grid-template-columns:1fr;gap:16px}}
 @media(max-width:560px){
   section{padding:52px 0}
   .heros{padding:28px 0 44px}
   h1{margin-top:.5rem}
-  .boutons .btn{flex:1 1 100%}
   .jour{grid-template-columns:1fr}
   .tri{flex-wrap:nowrap;overflow-x:auto;margin:20px -16px 12px;padding:3px 16px;scrollbar-width:none}
   .fiche{padding:20px}

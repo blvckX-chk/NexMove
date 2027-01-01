@@ -131,6 +131,8 @@ def test_une_page_compte_trie_et_ne_propose_aucun_lien_vide(pool):
         for lien in groupe:
             assert op.page(pool, lien["chemin"], 1, JOUR)["total"] == lien["n"] > 0
     assert [x["nom"] for x in p["filtres"]["pays"]][:1] == ["Bénin"]
+    assert op.page(pool, "", 1, JOUR)["retirer"] == [] and op.page(pool, "benin/finance", 1, JOUR)["retirer"][0] == {"nom": "Bénin", "chemin": "finance"}
+    assert [r["chemin"] for r in op.page(pool, "cotonou/emplois", 1, JOUR)["retirer"]][:3].count("emplois") == 1, "la ville part avec son pays"
     deux = op.page(pool, "benin/finance", 1, JOUR)                              # deux filtres : on en change un, on n'en ajoute pas un troisième
     assert deux["filtres"]["rubriques"] == [] and deux["filtres"]["pays"] and deux["maigre"] and not p["maigre"]
 

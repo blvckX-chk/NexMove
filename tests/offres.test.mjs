@@ -32,6 +32,16 @@ test("une liste s'affiche, se référence et pagine", async () => {
   assert.match(r.headers.get("Content-Security-Policy"), /frame-ancestors 'none'/);
 });
 
+test("les filtres se plient, disent ce qui est posé et se retirent ; une API d'avant n'en casse aucun", async () => {
+  const filtres = { rubriques: [{ chemin: "benin/emplois", nom: "Emplois", n: 3 }], pays: [{ chemin: "togo/finance", nom: "Togo", n: 2 }], villes: [], metiers: [{ chemin: "benin/commerce", nom: MECHANT, n: 1 }] };
+  const t = await (await lire("/offres/benin/finance", api(liste({ chemin: "benin/finance", filtres, retirer: [{ nom: "Bénin", chemin: "finance" }, { nom: MECHANT, chemin: "benin" }] })))).text();
+  assert.equal(t.match(/<details class="menu-choix" name="filtre">/g).length, 2);       // une ville à proposer, ou pas de menu « Ville »
+  assert.match(t, /<a class="retirer" href="\/offres\/finance" aria-label="Retirer le filtre Bénin">/);
+  assert.match(t, /href="\/offres\/togo\/finance">Togo <small>2<\/small>/);               // plié, mais dans la page : Google le suit
+  assert.ok(!t.includes("<script>alert(1)"));
+  assert.doesNotMatch(await (await lire("/offres/benin", api(liste()))).text(), /class="retirer"/);
+});
+
 test("une page presque vide ne va pas sur Google", async () => {
   assert.match(await (await lire("/offres/benin", api(liste({ maigre: true })))).text(), /noindex/);
 });
@@ -61,7 +71,8 @@ test("une offre mène à sa source et au bot, sans aller sur Google", async () =
   const r = await lire("/o/a1b2c3d4e5f6", api({ ...offre, url: "https://essai.org/1", voisins: [{ chemin: "benin", nom: "Offres au Bénin" }] })), t = await r.text();
   assert.match(t, /href="\/wa\/src_offre_a1b2c3d4e5f6"/);
   assert.match(t, /Préparer mon dossier/);
-  assert.match(t, /href="https:\/\/essai\.org\/1" rel="noopener">l'annonce d'origine, publiée par essai\.org/);
+  assert.match(t, /href="https:\/\/essai\.org\/1" rel="noopener">Lire l'annonce d'origine/);
+  assert.match(t, /relevée automatiquement sur essai\.org/);
   assert.match(t, /noindex/);
   assert.equal((await lire("/o/a1b2c3d4e5f6", api({ inconnu: true }))).status, 410);
 });
@@ -70,7 +81,7 @@ test("un site qui ne permet pas la reprise n'a qu'un titre et un lien chez lui",
   const directe = { ...offre, direct: true, url: "https://essai.org/1?a=1&b=2" };
   const t = await (await lire("/offres/benin", api(liste({ offres: [directe] })))).text();
   assert.match(t, /href="https:\/\/essai\.org\/1\?a=1&#38;b=2" rel="noopener"/);
-  assert.match(t, /Lire sur essai\.org ↗/);
+  assert.match(t, /Lire sur <\/span>essai\.org ↗/);
   assert.ok(!t.includes("/o/a1b2c3d4e5f6") && !t.includes("Structure Essai"));
   const r = await lire("/o/a1b2c3d4e5f6", api(directe));
   assert.deepEqual([r.status, r.headers.get("Location")], [302, "https://essai.org/1?a=1&b=2"]);
@@ -136,8 +147,9 @@ test("la barre ne paraît que si l'API sait chercher, et l'accueil a la même", 
   const t = await (await lire("/offres", api(liste({ chemin: "", recherche: true })))).text(), champ = /<input id="q"[^>]*>/;
   const accueil = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
   assert.match(t, /<form class="cherche" action="\/offres" method="get" role="search">/);
-  assert.equal(champ.exec(accueil)[0].replace(" required", ""), champ.exec(t)[0].replace(' value=""', "").replace(" required", ""));
-  assert.match(accueil, /id="cherche" action="\/offres" method="get" role="search" hidden/);
+  assert.equal(champ.exec(accueil)[0], champ.exec(t)[0]);
+  assert.match(accueil, /action="\/offres" method="get" role="search" id="cherche" hidden/);
+  assert.match(t, /<a href="\/offres\?q=commercial" rel="nofollow">/);          // un exemple se touche, il ne se recopie pas
 });
 
 test("ce qu'on tape part dans le corps de la requête, jamais dans une adresse de l'API", async () => {
