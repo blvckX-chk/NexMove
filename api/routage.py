@@ -234,6 +234,8 @@ CHAINE: tuple[Etape, ...] = (
     # La sonde rend 'regex' (sûr), 'llm' (le gestionnaire demandera au routeur d'intention, et
     # déclinera si ce n'est pas un recruteur) ou ''. Placée bas pour ne payer cet appel au
     # modèle qu'en dernier recours.
+    # « Le poste est pourvu » : avant le recruteur, qui y lirait une annonce de plus. Décline pour qui n'a rien déposé.
+    Etape("pourvu", lambda e: _libre(e) and not e.guide_exclusif, "pourvu"),
     Etape("recruteur", lambda e: _libre(e) and not e.guide_exclusif, "recruteur"),
     Etape("suite_lien", lambda e: _libre(e) and not e.sim and not e.recruit and e.cible_lien,
           "suite_lien"),

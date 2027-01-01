@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v5.12** · 1er janvier 2027
+> **Statut : À JOUR** · version applicative **v5.13** · 1er janvier 2027
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **6285**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **6304**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 118, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -108,6 +108,7 @@ API      api-nexmove.blvckunlimited.space
 | Suivre le terrain | `/rapport` → fichier `.md` de **la semaine** envoyé sur Telegram (`/rapport 30` un mois, `/rapport jour` pour vérifier un correctif). **Hebdomadaire uniquement** : automatique le dimanche via `scripts/nex-cron.sh rapport` (crontab, voir l'en-tête du script). Plus de rapport du soir : au volume actuel, une journée ne dit rien. |
 | Chaîne WhatsApp et page `/offres` | Une offre par message, sept messages par jour (7, 9, 11, 13, 16, 18 et 20 h), rubriques comprises : chaque texte arrive sur Telegram à l'heure de le poster. Le calendrier est dans `chaine.PROGRAMME`, `/chaine programme` le montre. Le message dit ce qui est requis avec les mots de l'annonce (`chaine.exigences`), traduits si elle est en anglais. `extraits.LECTURE` augmente quand la lecture des pages s'améliore : les annonces déjà lues se relisent · `/chaine`, `/chaine bourses`, `/chaine ailleurs` ou `/chaine débuter` donnent le message suivant tout de suite · `/refuser <n>` retire une annonce de recruteur du site |
 | Publier une affiche | L'envoyer en photo au bot depuis le compte administrateur : une carte par poste, puis Publier, Corriger ou Jeter. `/annonces` montre celles qui attendent |
+| Publier l'annonce d'un recruteur | Il envoie sa photo, son PDF ou son texte ; vous recevez une carte avec ce qu'elle coûte et à combien de personnes elle va. **Publier** l'envoie aux personnes du métier, la met sur le site, dans les offres du matin et en tête de celles de la chaîne. `/refuser <n> <raison>` : il reçoit la raison. Il écrit « poste pourvu » : elle est retirée partout |
 | Publier sur les réseaux | Chaque texte arrive sur Telegram à son heure : 7 h statut et chaîne, 9 h LinkedIn, 18 h Facebook (`reseaux.MOMENTS`). `/social` donne tout, tout de suite |
 | Aperçu des liens | `vigie/liens.mjs` pour `/wa`, `/tg` et `/chaine`, l'API pour une offre. Une page change de titre : `python3 scripts/gen-apercus.py` redessine son image |
 | Avis à publier | `/temoignages` (à relire, en ligne) · `/temoignages publier <n>` · `/temoignages retirer <n>`. Le texte ne se corrige pas : l'accord porte sur ces mots-là |

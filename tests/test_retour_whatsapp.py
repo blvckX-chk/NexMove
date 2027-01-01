@@ -264,10 +264,10 @@ def _offre(monkeypatch, tmp_path, **plus):
 
 def test_refuser_dit_si_le_deposant_est_prevenu(m, monkeypatch, tmp_path):
     m.compte(RECRUTEUR)
-    _, oid = _offre(monkeypatch, tmp_path)
-    assert "dès qu'il réécrira" in _admin(f"/refuser {oid}", main._cmd_refuser) and not m.recus
+    magasin, oid = _offre(monkeypatch, tmp_path)
+    assert "dès qu'il réécrira" in _admin(f"/refuser {oid} demande 5 000 F aux candidats", main._cmd_refuser) and not m.recus
     _ecrit(RECRUTEUR)
-    assert "n'a pas pu être diffusée" in m.a(RECRUTEUR)[1]
+    assert magasin.get(oid)["status"] == "refusee" and "La raison : demande 5 000 F aux candidats" in m.a(RECRUTEUR)[1]
 
 
 def test_le_parrain_whatsapp_apprend_sa_recompense_au_retour(m, monkeypatch):
@@ -283,10 +283,13 @@ def test_le_parrain_whatsapp_apprend_sa_recompense_au_retour(m, monkeypatch):
 # ── /valider : le recruteur paie ce qui part ─────────────────────────────────────────────────
 def _public(m, joignables=2, absents=3):
     m.compte(RECRUTEUR, silence_h=1, credits=50, profil={})
+    comptable = {"profil": {"preferences": {"objectif": "emploi", "mots_cles": "comptabilité", "pays_cibles": "Bénin"}}}
     for i in range(joignables):
-        m.compte(f"22921{i}", silence_h=1)
+        m.compte(f"22921{i}", silence_h=1, **comptable)
     for i in range(absents):
-        m.compte(f"22922{i}", silence_h=80)
+        m.compte(f"22922{i}", silence_h=80, **comptable)
+    # Jusqu'à la v5.12, ceux-là recevaient aussi le poste de comptable.
+    m.compte("229230", silence_h=1, profil={"preferences": {"objectif": "emploi", "mots_cles": "plomberie", "pays_cibles": "Bénin"}})
 
 
 def test_valider_facture_les_joignables_et_garde_pour_les_autres(m, monkeypatch, tmp_path):
@@ -294,12 +297,12 @@ def test_valider_facture_les_joignables_et_garde_pour_les_autres(m, monkeypatch,
     _public(m)
     magasin, oid = _offre(monkeypatch, tmp_path)
     apercu = _admin(f"/valider {oid}", main._cmd_valider)
-    assert "Destinataires : *2*" in apercu and "sur WhatsApp : 3" in apercu and "Coût : *3*" in apercu and not m.recus
+    assert "ce métier : *2*, et 3 autres" in apercu and "Coût : *3*" in apercu and "solde du recruteur : *50*" in apercu and not m.recus
     dit = _admin(f"/valider {oid} envoyer", main._cmd_valider)
-    assert "Envoyés : *2*" in dit and "Gardée pour 3" in dit and "*3* (solde : 47)" in dit
+    assert "Envoyés : *2*" in dit and "Gardée pour 3" in dit and "*3* (solde : 47)" in dit and not m.a("229230")
     assert m.lu(RECRUTEUR)["credits"] == 47 and magasin.get(oid)["status"] == "validee"
     (au_recruteur,) = m.a(RECRUTEUR)
-    assert "à 2 candidat(s)" in au_recruteur and "3 autre(s)" in au_recruteur and "solde : 47" in au_recruteur
+    assert "à 2 candidat(s)" in au_recruteur and "3 autre(s)" in au_recruteur and "solde : 47" in au_recruteur and "poste pourvu" in au_recruteur
     _ecrit("229220")
     assert "Comptable" in m.a("229220")[1] and "rh@exemple.org" in m.a("229220")[1]
 

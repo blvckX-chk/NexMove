@@ -106,7 +106,7 @@ def test_la_page_des_recruteurs_dit_ce_que_le_bot_demande():
     champs = {"titre": "poste", "entreprise": "structure", "lieu": "lieu", "contrat": "contrat", "description": "missions", "profil_recherche": "profil recherché",
               "remuneration": "rémunération", "postuler": "postuler", "deadline": "date limite"}
     assert set(champs) == {c for c, _ in main.RECRUIT_STEPS}, "une question a changé : la page des recruteurs aussi"
-    demande = page.split("Ce que l'on vous demande")[1].split("</ul>")[0].lower()
+    demande = page.split("Ce que l'annonce doit dire")[1].split("</ul>")[0].lower()
     assert all(mot in demande for mot in champs.values())
     assert "/api/prix" in page and "FCFA" not in re.sub(r"<script.*?</script>", "", page, flags=re.S), "le prix vient du bot"
 

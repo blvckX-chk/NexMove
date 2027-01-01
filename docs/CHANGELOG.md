@@ -2,6 +2,31 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.13 — Une affiche suffit : le recruteur l'envoie, le Propriétaire appuie, l'offre paraît partout
+
+Proposition acceptée le 01/01/2027. Beaucoup d'offres du Bénin ne sont sur aucun site. 41 des 74 annonces ouvertes ce jour-là viennent de sites qui refusent la reprise : on ne peut pas dire ce
+qu'elles demandent. Une annonce déposée chez nous n'a pas ce défaut.
+
+**Le recruteur.** Il envoie la photo avec « je recrute », un PDF, ou colle le texte : l'annonce se remplit, il vérifie, il confirme. L'affiche envoyée d'abord et « publie mon annonce » écrit
+ensuite marchent aussi, pendant une demi-heure. Un texte entier collé à la place de l'intitulé devenait le nom du poste : il remplit maintenant toutes les cases. Une fois l'annonce en ligne, il
+reçoit son lien à partager. « Le poste est pourvu », et elle disparaît du site, des offres du matin et de la chaîne.
+
+**Le Propriétaire.** L'annonce arrive avec trois boutons : Publier, Corriger, Refuser. La carte dit ce qu'elle coûte, à combien de personnes elle va, si elle ressemble à une autre, et les signes
+d'arnaque. Quand les crédits manquent, « L'offrir » remplace « Publier ». `/refuser 12 le contact ne répond pas` envoie la raison au recruteur ; les chiffres de la raison se collaient au numéro
+de l'annonce.
+
+**À qui elle part.** Le site promet « aux candidats dont le profil correspond ». Jusqu'ici, toute personne qui cherchait un emploi recevait chaque annonce, quel que soit son métier. C'est
+maintenant la règle des offres du matin : le métier, et un pays visé. Qui n'a dit aucun métier reçoit ce qui s'ouvre sans diplôme. Personne ne la reçoit deux fois. `/valider 12 tous envoyer`
+reste là pour un envoi large.
+
+**Partout.** Sur la chaîne, une annonce déposée passe devant, et ce qu'elle demande se lit : ses cases n'y arrivaient pas.
+
+**Trouvé en mesurant.** « Comptables », dont le texte dit « comptabilité », valait moitié moins que la même annonce sans texte : la première lecture trouvée l'emportait sur la meilleure. Qui
+cherchait « comptabilité » ne la recevait pas le matin. Corrigé pour toutes les recherches ; sur 6 260 vraies offres et quinze métiers, une seule ligne change. « Conduite », « logistique »,
+« banque » et « BTP » trouvent aussi leurs postes (chauffeur, magasinier, chargé de clientèle, conducteur de travaux).
+
+**Ce qui reste.** Une annonce payante dont personne n'a le métier attend que le Propriétaire l'offre ou élargisse l'envoi. Aucune vraie affiche de recruteur n'est encore passée par là.
+
 ## v5.12 — Le site allégé : les motifs d'avant, une vraie barre de recherche, les offres dès le premier écran
 
 Demande du Propriétaire (01/01/2027) : « Revois le site avec les règles senior UI. La barre de recherche déjà, les motifs qu'on a appliqués me paraissent chargés. Remets l'ancienne version

@@ -369,8 +369,9 @@ def _ouverte(o: dict, jour: date, ici: str = op.CHEZ) -> bool:
 
 
 def _points(o: dict, jour: date) -> int:
-    """À lieu égal : une annonce qu'on a le droit de lire (elle dira ce qui est requis), une date limite connue, une annonce fraîche."""
-    return 3 * bool(o["fin"] and (o["type"] not in op._POSTES or o["fin"] <= (jour + timedelta(days=120)).isoformat())) + 4 * (not o["direct"]) + 2 * ((o["paru"] or o["vue"][:10]) >= (jour - timedelta(days=7)).isoformat()) + bool(o["familles"])
+    """À lieu égal : une annonce déposée chez nous, qu'aucun autre site n'a ; une annonce qu'on a le droit de lire (elle dira ce qui est requis) ; une
+    date limite connue ; une annonce fraîche."""
+    return 6 * (o["id"][0] == "r") + 3 * bool(o["fin"] and (o["type"] not in op._POSTES or o["fin"] <= (jour + timedelta(days=120)).isoformat())) + 4 * (not o["direct"]) + 2 * ((o["paru"] or o["vue"][:10]) >= (jour - timedelta(days=7)).isoformat()) + bool(o["familles"])
 
 
 def _meme_annonce(o: dict, x: dict) -> bool:

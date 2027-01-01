@@ -204,3 +204,15 @@ def test_chaque_pays_dafrique_a_des_voisins():
     seuls = [i for i, x in so.PAYS.items() if x["continent"] == "AF" and not so.proches({i})]
     assert set(seuls) <= {"eg", "er", "sd"}, seuls
     assert "bj" not in so.proches({"bj"}) and {"tg", "ne", "bf", "ng"} <= so.proches({"bj"}) and so.proches({"fr"}) == set()
+
+
+def test_dire_le_metier_dans_le_texte_ne_fait_pas_perdre_de_points():
+    """« Comptables », dont le texte dit « comptabilité », valait moitié moins que la même annonce sans texte : la première lecture trouvée l'emportait
+    sur la meilleure. Qui cherchait « comptabilité » ne la recevait pas le matin (01/01/2027)."""
+    [terme] = p.termes(["comptabilité"])
+    assert terme.force("comptables", "bac+3 en comptabilite") == terme.force("comptables", "") > terme.force("caissiere", "notions de comptabilite") > 0
+
+
+def test_un_domaine_dit_dun_mot_trouve_ses_postes():
+    for domaine, poste in (("logistique", "Magasinier"), ("conduite", "Chauffeur"), ("btp", "Conducteur de travaux"), ("banque", "Chargé de clientèle"), ("santé", "Infirmier"), ("vente", "Vendeuse")):
+        assert p.classe([{"titre": poste, "type": "emploi", "pays": "bj", "url": "", "resume": ""}], [domaine], vises={"bj"}, voisins=False), domaine

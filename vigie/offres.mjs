@@ -119,7 +119,8 @@ function appel(ref, titre, texte, suite = {}) {
   <h2>${titre}</h2>
   <p>${texte}</p>
   <p class="boutons"><a class="btn wa" href="/wa/${ref}${mots ? `?d=${e(encodeURIComponent(mots))}` : ""}">Ouvrir WhatsApp</a><a class="btn bord" href="/tg/${tient.length > 1 ? tete64 + tient : ref}">Telegram</a></p>
-</div>`;
+</div>
+<p class="aussi">Vous recrutez&nbsp;? <a href="/recruteurs">Envoyez votre affiche</a>, la première annonce est gratuite.</p>`;
 }
 
 /** Une ligne : quoi, où, jusqu'à quand, et chez qui lire. La même sur les cartes de l'accueil (web/index.html). */

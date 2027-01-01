@@ -1911,6 +1911,16 @@ class RecruiterOfferStore:
             con.close()
         return [self._row_to_dict(r) for r in rows]
 
+    def en_cours(self, recruiter_id: str) -> list:
+        """Les annonces d'un recruteur qui sont en ligne ou qui attendent d'être relues."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            rows = con.execute("SELECT * FROM recruiter_offers WHERE recruiter_id=? AND recruiter_id<>'' AND status IN ('validee', 'en_attente') ORDER BY id DESC",
+                               (str(recruiter_id),)).fetchall()
+        finally:
+            con.close()
+        return [self._row_to_dict(r) for r in rows]
+
     def list_by_status(self, status: Optional[str] = None, limit: int = 30) -> list:
         con = sqlite3.connect(self._path, timeout=10)
         try:
