@@ -258,6 +258,7 @@ def _court(t: str, n: int) -> str:
 
 # Emplois Bénin colle ses étiquettes au titre : « EXCLUSIF Niveau BAC+5 UNOPS recrute… ».
 _ETIQUETTES = re.compile(r"^(?:(?:EXCLUSIF|International|Multiple|Non Précisé|Niveau (?:BAC(?:\s?\+\s?\d)?|BEPC|CEP|CAP))\s+)+(?=\S.*\brecrute)")
+_NIVEAU_COLLE = re.compile(r"Niveau (BAC|BEPC|CEP|CAP)(?:\s?(\+)\s?(\d))?")
 
 
 def titre_propre(titre: str, organisme: str = "") -> str:
@@ -270,6 +271,12 @@ def titre_propre(titre: str, organisme: str = "") -> str:
     if " " in t and len(t) > 12 and sum(c.isupper() for c in lettres) > 0.8 * len(lettres):
         t = t.capitalize().replace("(h/f)", "(H/F)")          # un titre tout en capitales se lit mal, et crie
     return _court(t, 130)
+
+
+def _niveau_colle(titre: str) -> str:
+    """« EXCLUSIF Niveau BAC+5 UNOPS recrute… » : l'étiquette sort du titre, pas ce qu'elle apprend."""
+    m = _NIVEAU_COLLE.search(e[0]) if (e := _ETIQUETTES.match(re.sub(r"\s+", " ", str(titre or "")).strip())) else None
+    return "" if not m else ("Bac" if m[1] == "BAC" else m[1]) + (f"+{m[3]}" if m[2] else "")
 
 
 def _paru(brut) -> str:
@@ -298,7 +305,7 @@ def _une(o: dict) -> dict:
     pour = [i for i in str(o.get("eligibles") or "").split(",") if i]
     direct = bool(o["url"]) and not reprise_permise(o)
     return {
-        "direct": direct, "bref": "" if direct else _bref(o, titre),
+        "direct": direct, "bref": "" if direct else _bref(o, titre), "niveau": _niveau_colle(o["titre"]),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "genre": _GENRES[o["type"]],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
         "pour": pour, "nationaux": bool(o.get("_nationaux")), "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",

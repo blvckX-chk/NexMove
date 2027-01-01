@@ -82,7 +82,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.10"
+VERSION = "5.11"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -10225,8 +10225,8 @@ async def _cmd_chaine(session: dict, t: str, low: str, now: str) -> Optional[tup
         else:
             theme = chaine.theme_demande(voulu)
             n = await _envoyer_a_la_chaine(theme, ici)
-            msg = (f"📢 {n} offre{'s' if n > 1 else ''}, {chaine.NOMS[theme]} : le message est sur ton compte administrateur Telegram." if n > 0
-                   else f"📭 Plus rien de neuf à publier pour {chaine.NOMS[theme]}. Essaie `/chaine ailleurs` ou `/chaine bourses`." if n == 0
+            msg = (f"📢 Pour la chaîne, {chaine.NOMS[theme]} : le message est sur ton compte administrateur Telegram." if n > 0
+                   else f"📭 Plus rien de neuf à publier ({chaine.NOMS[theme]}). Essaie `/chaine ailleurs` ou `/chaine bourses`." if n == 0
                    else "⚠️ Telegram a refusé l'envoi. Réessaie dans un instant.")
     _push(session, "user", t); _push(session, "assistant", msg); session["derniere_activite"] = now
     return msg, session
@@ -15213,7 +15213,7 @@ async def _ouvrir_lannonce(o: dict) -> list:
             _EXTRAITS_RATES[o["id"]] = time.monotonic()
             return []
         rubriques = await asyncio.to_thread(extraits.tirer, page["html"]) if page.get("ok") else []
-        await asyncio.to_thread(opp_store.ranger_extrait, o["id"], rubriques)
+        await asyncio.to_thread(opp_store.ranger_extrait, o["id"], rubriques, extraits.LECTURE)
         return rubriques
 
 
@@ -15224,7 +15224,7 @@ async def _extrait(o: dict) -> list:
     Jamais celle d'un site qui n'a pas permis la reprise. Trop lente, la lecture continue et servira au suivant."""
     if o["direct"] or not o["url"]:
         return []
-    if (lu := await asyncio.to_thread(opp_store.extrait, o["id"])) is not None:
+    if (lu := await asyncio.to_thread(opp_store.extrait, o["id"], extraits.LECTURE)) is not None:
         return lu
     if time.monotonic() - _EXTRAITS_RATES.get(o["id"], -3600) < 3600:
         return []
@@ -15309,20 +15309,41 @@ async def _lire_lannonce(o: dict) -> list:
     return []
 
 
+async def _exigences_en_francais(o: dict, rubriques: list) -> list:
+    """Une annonce en anglais dit ce qu'elle exige en anglais : on traduit ces lignes-là. Le code relit la traduction ; au moindre doute, la fiche
+    garde les faits qu'il a lus lui-même (diplôme, années, langues)."""
+    anglaises = chaine.a_traduire(o, rubriques)
+    if not anglaises:
+        return rubriques
+    try:
+        dit = await call_groq(chaine.TRADUIRE, "\n".join(anglaises), temperature=0.0, max_tokens=500, json_mode=False, tier="smart", fidele=True)
+    except Exception as e:
+        logger.warning(f"[chaine] traduction : {type(e).__name__}")
+        return rubriques
+    return chaine.en_francais(rubriques, chaine.traduites(anglaises, dit))
+
+
 async def _envoyer_a_la_chaine(theme: str, ici: datetime) -> int:
-    """À l'administrateur : le prochain message de la chaîne, dans un bloc qu'un appui copie. C'est lui qui publie : Meta n'ouvre pas les
-    chaînes WhatsApp aux programmes. Rend le nombre d'offres envoyées, -1 si Telegram a refusé. Ce qui est parti ne revient pas."""
+    """À l'administrateur : la prochaine offre de la chaîne, dans un bloc qu'un appui copie. C'est lui qui publie : Meta n'ouvre pas les chaînes
+    WhatsApp aux programmes. Rend 1 si elle est partie, 0 s'il n'y a rien de bon, -1 si Telegram a refusé. Ce qui est parti ne revient pas."""
     offres, jour, deja = await _offres_publiques(), ici.date(), cache.get("_chaine_deja")
-    candidates = await asyncio.to_thread(lambda: chaine.choisir(offres, theme, jour, deja, chaine.CANDIDATES, reseaux.montrees_sur_la_chaine(offres, jour)))
-    lus = dict(zip((o["id"] for o in candidates), await asyncio.gather(*(_lire_lannonce(o) for o in candidates)), strict=True))
-    choix = chaine.retenir(candidates, lus)
-    if not choix:
+    vues, trouvees = reseaux.montrees_sur_la_chaine(offres, jour), []
+    for essai in (theme, *chaine.SECOURS[theme]):
+        candidates = await asyncio.to_thread(lambda t=essai: chaine.choisir(offres, t, jour, deja, aussi=vues))
+        lus = dict(zip((o["id"] for o in candidates), await asyncio.gather(*(_lire_lannonce(o) for o in candidates)), strict=True))
+        if choix := chaine.retenir(candidates, lus, essai, deja):
+            trouvees.append((*choix, essai, lus[choix[1]["id"]]))
+            if choix[0] < chaine.LOIN:
+                break
+    if not trouvees:
         return 0
-    if not await _alert_admin(f"⏰ *À publier maintenant sur la chaîne WhatsApp* : {chaine.NOMS[theme]}. Appuie sur le bloc pour le copier.") \
-            or not await _alert_admin(f"```\n{chaine.message(choix, theme, jour, lus).replace('`', chr(39))}\n```"):
+    _, o, essai, rubriques = min(trouvees, key=lambda x: x[0])
+    rubriques = await _exigences_en_francais(o, rubriques)
+    if not await _alert_admin(f"⏰ *À publier maintenant sur la chaîne WhatsApp* : {chaine.NOMS[essai]}. Appuie sur le bloc pour le copier.") \
+            or not await _alert_admin(f"```\n{chaine.message(o, jour, rubriques).replace('`', chr(39))}\n```"):
         return -1
-    cache.set("_chaine_deja", chaine.noter(deja, choix), ttl=90 * 86400)
-    return len(choix)
+    cache.set("_chaine_deja", chaine.noter(deja, o, bool(chaine.exigences(o, rubriques))), ttl=90 * 86400)
+    return 1
 
 
 async def _chaine_a_lheure(ici: datetime) -> bool:

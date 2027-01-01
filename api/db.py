@@ -454,16 +454,17 @@ class OppStore:
         con.commit(); con.close()
 
     # Le site ne connaît que les douze premiers signes d'un identifiant. GLOB, et non substr() : il se sert de l'index.
-    def extrait(self, debut: str) -> Optional[list]:
-        """Les rubriques lues sur la page de l'annonce. None : personne ne l'a encore ouverte."""
+    def extrait(self, debut: str, version: int) -> Optional[list]:
+        """Les rubriques lues sur la page de l'annonce. None : personne ne l'a encore ouverte, ou elle l'a été par une lecture moins bonne."""
         con = sqlite3.connect(self._path, timeout=10)
         r = con.execute("SELECT extrait FROM sources_offres WHERE id GLOB ? LIMIT 1", (debut + "*",)).fetchone()
         con.close()
-        return json.loads(r[0]) if r and r[0] else None
+        lu = json.loads(r[0]) if r and r[0] else None
+        return lu["rubriques"] if isinstance(lu, dict) and lu.get("version") == version else None
 
-    def ranger_extrait(self, debut: str, rubriques: list) -> None:
+    def ranger_extrait(self, debut: str, rubriques: list, version: int) -> None:
         con = sqlite3.connect(self._path, timeout=10)
-        con.execute("UPDATE sources_offres SET extrait=? WHERE id GLOB ?", (json.dumps(rubriques, ensure_ascii=False), debut + "*"))
+        con.execute("UPDATE sources_offres SET extrait=? WHERE id GLOB ?", (json.dumps({"version": version, "rubriques": rubriques}, ensure_ascii=False), debut + "*"))
         con.commit(); con.close()
 
     # ---- candidatures (dossiers suivis) ----

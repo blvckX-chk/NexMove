@@ -140,7 +140,7 @@ def test_le_site_et_la_chaine_disent_le_poste_national():
     dit = {o["titre"]: op._reserve(o) for o in offres}
     assert dit == {"National Project Coordinator": "Poste national : en principe réservé aux ressortissants (Sénégal)",
                    "National Project Officer": "Poste national : en principe réservé aux ressortissants (Bénin)", "Programme Officer": ""}
-    assert all("🔒 Poste national" in chaine.fiche(o, JOUR) for o in offres if o["nationaux"])
+    assert all("🔒 Poste national" in chaine.message(o, JOUR) for o in offres if o["nationaux"])
     assert "National Project Coordinator" not in [o["titre"] for o in chaine.choisir(offres, "ailleurs", JOUR)], "la chaîne ne propose pas à Cotonou ce qui se réserve à Dakar"
     cartes = {c["titre"]: c.get("reserve") for c in op.page(offres, "", 1, JOUR)["offres"]}
     assert cartes["National Project Coordinator"] == dit["National Project Coordinator"]

@@ -2,6 +2,30 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.11 — La chaîne WhatsApp : sept messages par jour, et ce que chaque poste demande
+
+Demande du Propriétaire (01/01/2027) : « plutôt 7 messages par jour, partager à différentes heures. Ne dis pas métier souvent demandé sans diplôme, dis ce qui est requis pour le poste. Trie les
+meilleures offres, on ne peut pas tout y mettre. À la fin on dit qu'il y a d'autres offres sur la page du site. »
+
+**Une offre par message, sept messages par jour** : 7, 9, 11, 13, 16, 18 et 20 h, dimanche compris. La rubrique du matin compte pour un. Dans la journée, le Bénin revient quatre fois, et les
+débutants, le reste de l'Afrique et les études une fois chacun. Rien de bon à une heure donnée : un autre thème prend la place, et s'il n'a rien non plus, la chaîne se tait.
+
+**Ce qui est requis, et rien d'autre.** « Métier souvent ouvert sans diplôme » était déduit du métier : supprimé. Le message reprend jusqu'à trois lignes du profil avec les mots de l'annonce, puis
+les faits qu'elles ne couvrent pas : diplôme, années, langues, permis, logiciels, âge. Une annonce en anglais est traduite par l'IA et relue par le code : même nombre de lignes, mêmes chiffres, en
+français. Au moindre doute, la traduction est jetée et les faits restent. Pour une bourse, le titre est « Pour qui ».
+
+**Le tri.** Vingt-quatre annonces sont lues pour en garder une. Passe devant celle qui dit ce qu'elle demande, qui recrute et jusqu'à quand, et à laquelle beaucoup peuvent répondre. Ne partent
+pas : un poste réservé aux habitants d'un autre pays ou à qui peut déjà y travailler, un emploi en anglais à Lagos ou à Nairobi (on y recrute sur place ; une organisation internationale reste
+possible). Le même employeur attend sept messages. Chaque message se termine par la page `/offres`.
+
+**Une meilleure lecture des pages** (`api/extraits.py`), qui profite aussi au site. « Vous possédez », « Exigences », « La bonne personne si… » sont reconnus comme des profils. Le diplôme, les
+années, les langues et le permis passent avant l'esprit d'équipe. Les annonces lues avant se relisent (`LECTURE`). Erreurs trouvées sur de vraies annonces et corrigées : « 1 to 3 years » donnait
+trois ans, deux ans d'études donnaient deux ans d'expérience, « you master spreadsheets » donnait un master, « 17 ans avec le bac » cachait « 7 ans avec une licence ».
+
+**Ce qui reste.** Le 1er janvier, 41 des 74 offres ouvertes au Bénin viennent de sites qui refusent la reprise de leurs annonces : on ne peut pas dire ce qu'elles demandent. Une seule part par
+jour environ, quand l'employeur et la date sont connus, avec « Les conditions sont dans l'annonce ». Les sept heures sont à ajuster d'après les vues que WhatsApp montre à l'administrateur. Le même
+poste annoncé en français par un site et en anglais par l'employeur n'est pas reconnu comme un doublon.
+
 ## v5.10 — Proposer selon le lieu, et chercher avec ses mots
 
 Demande du Propriétaire (01/01/2027) : « quand quelqu'un visite le bot ou le site, ça détecte sa localisation et lui propose déjà en fonction de ça, et après s'il veut des propositions

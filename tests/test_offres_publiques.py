@@ -52,7 +52,7 @@ def test_un_site_qui_na_pas_dit_oui_na_quun_lien(url, officiel):
     carte = op.page([o], "", 1, JOUR)["offres"][0]
     assert o["direct"] and o["bref"] == "" and carte["direct"] and carte["url"] == o["url"]
     assert "appartient" not in str(op.fiche([o], o["id"], JOUR))
-    assert f"Détails sur {o['source']} : " in chaine.fiche(o, JOUR)
+    assert f"Voir l'offre sur {o['source']} : " in chaine.message(o, JOUR)
 
 
 def test_un_site_qui_permet_la_reprise_a_sa_page(pool):
@@ -191,6 +191,40 @@ def test_la_description_donnée_aux_moteurs_évite_le_menu():
     assert [r["nom"] for r in lu] == ["Missions", "Profil demandé"] and len(lu[0]["lignes"]) == extraits.LIGNES and "2030" not in str(lu)
 
 
+def _li(*lignes):
+    return "<ul>" + "".join(f"<li>{x}</li>" for x in lignes) + "</ul>"
+
+
+@pytest.mark.parametrize("titre", ["<h3>Vous possédez :</h3>", "<p><b>You might be a strong candidate if you have</b></p>", "<h2>Vous êtes peut-être la bonne personne si…</h2>", "<h3>Exigences</h3>", "<p>Profil du candidat</p>",
+                                   "<h3>Profil recherché</h3>", "<h3>Must have</h3>"])
+def test_le_profil_se_reconnait_sous_ses_noms(titre):
+    lu = extraits.tirer("<h1>Comptable</h1><h3>Missions</h3>" + _li("Tenir la comptabilité générale") + titre + _li("Licence en comptabilité et gestion", "Trois ans d'expérience au moins"))
+    assert [(r["nom"], len(r["lignes"])) for r in lu] == [("Missions", 1), ("Profil demandé", 2)]
+
+
+@pytest.mark.parametrize("titre", ["Expérience client", "Mon profil candidat : se connecter", "Des profils qui structurent : définition du modèle de reporting et des normes"])
+def test_ce_qui_ressemble_a_un_profil_nen_est_pas_un(titre):
+    assert "Profil demandé" not in [r["nom"] for r in extraits.tirer(f"<h1>Comptable</h1><h3>Missions</h3><p>Tenir la comptabilité générale</p><h3>{titre}</h3><p>Nous soignons chaque visite de nos boutiques</p>")]
+
+
+def test_le_diplome_passe_avant_lesprit_dequipe():
+    qualites = [f"Avoir le sens de l'organisation et du service, qualité {n}" for n in range(6)]
+    lignes = extraits.tirer("<h1>Comptable</h1><h3>Profil recherché</h3>" + _li(*qualites, "Licence en comptabilité", "Permis de conduire valide"))[0]["lignes"]
+    assert lignes[:2] == ["Licence en comptabilité", "Permis de conduire valide"] and len(lignes) == extraits.LIGNES
+
+
+def test_un_intertitre_entre_deux_listes_nest_pas_une_exigence():
+    lu = extraits.tirer("<h1>Comptable</h1><h3>Profil recherché</h3>" + _li("Licence en comptabilité") + "<p>Qualités personnelles</p>" + _li("Rigueur et discrétion professionnelle"))
+    assert lu[0]["lignes"] == ["Licence en comptabilité", "Rigueur et discrétion professionnelle"]
+
+
+def test_une_lecture_dancienne_version_se_refait(m):
+    _range(m)
+    ident = main.opp_store.offres_ouvertes()[0]["id"][:12]
+    main.opp_store.ranger_extrait(ident, [{"nom": "Missions", "lignes": ["x"]}], extraits.LECTURE)
+    assert main.opp_store.extrait(ident, extraits.LECTURE) and main.opp_store.extrait(ident, extraits.LECTURE + 1) is None
+
+
 @pytest.fixture
 def ouvreur(m, monkeypatch):
     ouvertes = []
@@ -273,11 +307,11 @@ def test_la_commande_chaine_est_réservée(m, monkeypatch):
     assert main.alertes_essai == [] and f"{op.SITE}/chaine" in msg, "tout le monde peut avoir l'adresse, pas les messages à publier"
     monkeypatch.setattr(main, "_is_admin", lambda s: True)
     msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine", "/chaine", "x"))
-    assert "1 offre, les emplois au Bénin" in msg and len(main.alertes_essai) == 2 and "*Comptable principal*" in main.alertes_essai[1]
+    assert "un emploi au Bénin : le message est sur" in msg and len(main.alertes_essai) == 2 and "*Comptable principal*" in main.alertes_essai[1]
     msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine", "/chaine", "x"))
     assert "Plus rien de neuf" in msg and len(main.alertes_essai) == 2, "ce qui est parti ne se reposte pas"
     msg, _ = asyncio.run(main._cmd_chaine(s, "/chaine programme", "/chaine programme", "x"))
-    assert "*Dimanche* : repos" in msg and len(main.alertes_essai) == 2
+    assert "sept messages par jour" in msg and "*Dimanche* : 7 h" in msg and len(main.alertes_essai) == 2
     msg, _ = asyncio.run(main._cmd_chaine(s, "le lien de la chaîne", "/chaine lien", "x"))
     assert f"{op.SITE}/chaine" in msg and len(main.alertes_essai) == 2
 

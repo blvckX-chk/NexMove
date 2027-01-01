@@ -1,15 +1,16 @@
-"""La chaîne WhatsApp : quelles offres, à quelle heure, et comment les présenter (v5.9).
+"""La chaîne WhatsApp : quelle offre, à quelle heure, et comment la présenter (v5.11).
 
 Module PUR (aucun réseau, aucune base) : `main.py` lit les offres, prévient l'administrateur et note ce qui est parti.
 
-POURQUOI (01/01/2027, demande du Propriétaire : « trouver une cadence pour ne pas spammer les gens et un format pour que les textes soient
-lisibles »). Chaque matin, toutes les nouvelles offres partaient d'un coup : trois ou quatre messages de quatorze lignes de titres bruts, où
-« SOBEBRA recrute un (01) Conducteur de véhicule de direction » ne disait ni le poste d'abord, ni ce qu'on demande. Ici :
-  · quatre offres par message, et deux messages par jour au plus sur la chaîne, rubriques comprises (`PROGRAMME`) ;
-  · une offre tient en une fiche : le poste, le lieu, ce qui est demandé, la date limite, le lien ;
+POURQUOI (demandes du Propriétaire, 01/01/2027). Chaque matin, toutes les nouvelles offres partaient d'un coup, en titres bruts. Puis il a
+demandé « 7 messages par jour, partager à différentes heures », « dis ce qui est requis pour le poste » et « tri les meilleures offres, on peut
+pas tout y mettre ». Ici :
+  · une offre par message, sept messages par jour sur la chaîne, rubriques comprises (`PROGRAMME`) ;
+  · une fiche dit le poste, le lieu, ce qui est requis, la date limite et le lien ;
+  · une offre dont on ne sait pas ce qu'elle demande ne passe pas devant une offre qui le dit (`retenir`) ;
   · une offre déjà passée ne revient pas, même reprise par un autre site ;
   · ce que l'annonce ne dit pas, la fiche ne le dit pas : rien n'est deviné.
-Le reste est sur la page `/offres`, qui les a toutes.
+Le reste est sur la page `/offres`, qui les a toutes, et chaque message y renvoie.
 """
 from __future__ import annotations
 
@@ -22,19 +23,19 @@ import reseaux
 import sources_officielles as so
 from dates import _date_ecrite
 
-PAR_MESSAGE = 4
-CANDIDATES = 12            # annonces lues pour en garder quatre
+CANDIDATES = 24            # annonces lues pour en garder une
+_MUETTES = 5               # dont celles que nous n'avons pas le droit de lire et dont le titre ne dit rien d'autre que le poste
 _AGE_MAX = 21              # jours : sans date limite, une annonce plus ancienne est plus probablement pourvue qu'ouverte
 _DELAI = 2                 # jours : fermer demain, c'est trop court pour préparer un dossier
 _RETARD = 2                # heures : après un redémarrage, on envoie encore
 
-# Les thèmes, par jour de semaine et par heure du Bénin. Les jours où une rubrique part sur la chaîne à 7 h (`reseaux.OU`), une seule liste
-# d'offres ; les autres jours, deux. Dimanche, repos. Un test refuse un troisième message le même jour.
-PROGRAMME = {
-    "lundi": {12: "pres"}, "mardi": {12: "pres"}, "mercredi": {12: "pres", 19: "etudes"},
-    "jeudi": {12: "pres"}, "vendredi": {12: "pres", 19: "ailleurs"}, "samedi": {12: "debuter"},
-}
-NOMS = {"pres": "les emplois au Bénin", "etudes": "les bourses et les formations", "ailleurs": "les emplois ailleurs en Afrique", "debuter": "stages et métiers sans diplôme"}
+# Les thèmes, par jour de semaine et par heure du Bénin. Quand une rubrique part sur la chaîne à 7 h (`reseaux.OU`), elle compte pour un des sept.
+_JOURNEE = {7: "pres", 9: "pres", 11: "debuter", 13: "pres", 16: "ailleurs", 18: "etudes", 20: "pres"}
+_CE_JOUR_LA = {"mercredi": {13: "etudes"}, "samedi": {9: "debuter"}, "dimanche": {7: "etudes", 13: "etudes"}}
+PROGRAMME = {nom: {h: t for h, t in {**_JOURNEE, **_CE_JOUR_LA.get(nom, {})}.items() if h != reseaux.MOMENT_CHAINE or "chaine" not in reseaux.OU.get(nom, ())}
+             for nom in reseaux.NOMS}
+SECOURS = {"pres": ("ailleurs",), "debuter": ("pres", "ailleurs"), "ailleurs": ("pres",), "etudes": ("pres",)}       # rien de bon à cette heure : le thème suivant
+NOMS = {"pres": "un emploi au Bénin", "etudes": "une bourse ou une formation", "ailleurs": "un emploi ailleurs en Afrique", "debuter": "un stage ou un premier emploi"}
 _DEMANDES = (("etudes", r"bourse|formation|etude|financement"), ("ailleurs", r"ailleurs|afrique|togo|ivoire|international|etranger"), ("debuter", r"stage|diplome|debut"))
 
 
@@ -51,8 +52,8 @@ def semaine() -> str:
         prevus = [(h, NOMS[t]) for h, t in PROGRAMME.get(nom, {}).items()]
         if "chaine" in reseaux.OU.get(nom, ()):
             prevus.insert(0, (reseaux.MOMENT_CHAINE, reseaux.SUJETS[nom]))
-        lignes.append(f"• *{nom.capitalize()}* : " + (" · ".join(f"{h} h, {quoi}" for h, quoi in prevus) or "repos"))
-    return "📢 *La chaîne WhatsApp, semaine type*\n\n" + "\n".join(lignes) + "\n\nChaque texte t'arrive sur Telegram à l'heure de le poster."
+        lignes.append(f"• *{nom.capitalize()}* : " + (" · ".join(f"{h} h, {quoi}" for h, quoi in prevus)))
+    return "📢 *La chaîne WhatsApp, sept messages par jour*\n\n" + "\n".join(lignes) + "\n\nChaque texte t'arrive sur Telegram à l'heure de le poster."
 
 
 def theme_demande(texte: str) -> str:
@@ -74,6 +75,7 @@ _SANS_METIER = re.compile(r"\([^)]*\)?|\b(?:\d+|plusieurs|divers\w*|nombreux|pos
                           r"togo|benin|base[es]*)\b|[^a-z]")
 _POSTES_ENTRE_PARENTHESES = re.compile(r"^\d+\s+postes?\s*\((?P<postes>[^)]{8,})(?:\)|$)", re.I)
 _LE = re.compile(r"^(?:(?:le|la|les)\s+|l['’])", re.I)           # « Une pharmacie » garde son article : l'employeur ne se nomme pas, et cela se voit
+_DESSINS = re.compile("[\U0001F1E6-\U0001F1FF\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]+")            # « Operations Expert 🇨🇮 »
 _REFERENCE = re.compile(r"\s*[-–]\s*\d{4,}\s?-\s?\w+\b")
 _RESTE_DE_LIEU = re.compile(r"\b(?:republi(?:c|que)|base[e]?|du|de|la|le|en|au|a|et|region|ville|centre|nord|sud)\b|[^a-z]")
 _FIN_DE_LIEU = re.compile(r"(?:\s*[–—|,]\s*|\s+-\s*|\s*-\s+|\s*\()(?P<lieu>[^–—|,()]{2,40})\)?\s*$")
@@ -104,12 +106,12 @@ def _vague(quoi: str) -> bool:
 
 def poste(o: dict) -> tuple:
     """(intitulé du poste, employeur). L'intitulé est vide quand le titre n'en nomme aucun : « Orabank Bénin recrute »."""
-    quoi, qui = str(o["titre"]).strip(), str(o.get("organisme") or "").strip()
+    quoi, qui = _DESSINS.sub("", str(o["titre"])).strip(), str(o.get("organisme") or "").strip()
     emploi = o["type"] in op._POSTES
     if emploi:
         if (m := re.match(r"([^:]{3,30}) : (?=\S)", quoi)) and _que_le_lieu(m[1], []):
             quoi = quoi[m.end():]                              # « Congo : la société X recrute une caissière »
-        if so.plie(qui) in ("", "myjobmag") and (m := re.match(r"(.{4,}?)\s+at\s+([A-Z].+)$", quoi)) and not _RECRUTE.match(quoi):
+        if so.plie(qui) in ("", "myjobmag") and (m := re.match(r"(.{4,}?)\s+at\s+(?:the\s+)?([A-Z].+)$", quoi)) and not _RECRUTE.match(quoi):
             quoi, qui = m[1], m[2]                             # « Accountant at Hydropet Oil Services Limited »
         if m := _RECRUTE.match(quoi):
             quoi, qui = m["quoi"].strip(), qui or _LE.sub("", m["qui"].strip())
@@ -135,7 +137,11 @@ def poste(o: dict) -> tuple:
 
 _CHIFFRES = {"un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
              "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
-_ANS = re.compile(rf"\b(\d{{1,2}}|{'|'.join(_CHIFFRES)})\b\)?\s*\+?\s*(?:\(\d+\)\s*)?(?:ans|annees?|years?|yrs)\b")
+_ANS = re.compile(rf"\b(\d{{1,2}}|{'|'.join(_CHIFFRES)})\b\)?\s*\+?\s*(?:\(\d+\)\s*)?(?:or more\s+|ou plus\s+)?(?:ans|annees?|years?|yrs)\b")
+# « 1 to 3 years » : un an suffit. « (studies completed within two years) » : des études, pas un métier.
+_FOURCHETTE = re.compile(r"\b(\d{1,2})\s*(?:-|–|to|a|ou|or)\s*\d{1,2}(?=\s*\+?\s*(?:ans|annees?|years?|yrs)\b)")
+_ANNEES_DETUDES = re.compile(r"\bundergraduate|\brecent[- ]graduate|\byears? of (?:\w+ )?stud|\bstudies completed|\bans d.etudes?\b")
+_AU_PLUS = re.compile(r"\bmaxim\w+ (?:of |de )?\w+ (?:years?|ans)|\bans (?:au )?maxim|\bat most \w+ years?|\bau plus \w+ ans")
 _EXPERIENCE = re.compile(r"\bexperien|\byears? with\b")
 _DEBUTANT = re.compile(r"\bdebutante?s?(?:\(e\)s?)? (?:accept|bienvenu)|\b(?:sans|aucune) experience (?:n.est )?(?:requise|exigee|demandee|necessaire)?|\bno (?:prior )?experience (?:is )?(?:required|needed|necessary)")
 _UN_PLUS = re.compile(r"\b(?:un plus|un atout|atouts?|souhaite|souhaitable|apprecie|serait|preferred|preferably|advantage|an asset(?! manag)|desirable)\b")
@@ -143,10 +149,14 @@ _UN_PLUS = re.compile(r"\b(?:un plus|un atout|atouts?|souhaite|souhaitable|appre
 _NIVEAUX = (("CEP", r"\bcep\b"), ("BEPC", r"\bbepc\b|\bbrevet d.etudes du premier cycle"), ("CAP", r"\bcap\b(?= |,|$|/)(?! de| sur)|\bbep\b"),
             ("Bac", r"\bbac(?:calaureat)?\b(?! ?\+)|\bhigh school\b|\bsecondary (?:education|school)"), ("Bac+2", r"\bbac ?\+ ?2|\bbts\b|\bdut\b|\bdeug\b"),
             ("Licence", r"\bbac ?\+ ?3|(?<!driving )(?<!driver.s )(?<!drivers )(?<!valid )(?<!current )(?<!practising )(?<!practicing )\blicences?\b(?! (?:logicie|to |plate|agreement))|\bbachelor|\bfirst (?:level )?(?:university )?degree"), ("Bac+4", r"\bbac ?\+ ?4|\bmaitrise (?:en|de) (?:droit|gestion|sciences)"),
-            ("Master", r"\bbac ?\+ ?5|\bmaster(?:s|.s)?\b(?! (?:trainers?|data|the|key|plan|class|of ceremon))|\badvanced (?:university )?degree|\bdiplome d.ingenieur|\bdess\b|\bdea\b"), ("Doctorat", r"\bdoctorat|\bph\.?d\b"))
+            ("Master", r"\bbac ?\+ ?5|(?<!you )(?<!to )\bmaster(?:s|.s)?\b(?! (?:trainers?|data|the|key|plan|class|of ceremon))|\badvanced (?:university )?degree|\bdiplome d.ingenieur|\bdess\b|\bdea\b"), ("Doctorat", r"\bdoctorat|\bph\.?d\b"),
+            (_UNIVERSITAIRE := "universitaire", r"\bdegree\b(?! of)|\bhigher diploma|\b(?:formation|diplome) (?:universitaire|superieure?)"))
+# « Bachelor's degree or Higher Diploma », « licence ou diplôme équivalent » : la licence n'est pas le seul chemin.
+_OU_EQUIVALENT = re.compile(r"\bdiploma\b.{0,12}\bor\b.{0,25}(?:bachelor|degree)|(?:bachelor|degree|licence)\S*.{0,25}\b(?:or|ou)\b.{0,20}(?:diploma|equivalent)")
 # « 2 years with a bachelor's or 3 years with secondary school » : l'expérience va avec le diplôme, on garde la paire du diplôme le plus bas.
+# Dix-sept ans d'expérience à la place de la licence : ce chemin-là n'aide personne, on dit l'autre.
 _PAIRE = re.compile(r"(\d{1,2})\+? years? with (?:an? )?(secondary|high school|bachelor|master)")
-_ORDRE_PAIRE = ("secondary", "high school", "bachelor", "master")
+_ORDRE_PAIRE = {"secondary": (0, "Bac"), "high school": (0, "Bac"), "bachelor": (1, "Licence"), "master": (2, "Master")}
 _CONTRATS = (("CDI", r"\bcdi\b|\bcontrat a duree indeterminee"), ("CDD", r"\bcdd\b|\bcontrat a duree determinee|\bfixed[- ]term"), ("Consultance", r"\bconsultan(?:cy|ce)\b"),
              ("Temps partiel", r"\btemps partiel|\bpart[- ]time"))
 _CONCOURS = re.compile(r"\b(?:prix|prizes?|awards?|concours|competition|challenge|hackathon|contest)\b")
@@ -164,60 +174,172 @@ def genre(o: dict) -> str:
 
 
 def _langue(o: dict, rubriques: list | None) -> str:
-    """Le texte de l'annonce l'emporte sur son titre : « Programme Associate » est souvent rédigé en français."""
-    return pertinence.langue_du_titre(" ".join(_lignes(rubriques))) or pertinence.langue_du_titre(o["titre"])
+    """Le texte de l'annonce l'emporte sur son titre : « Programme Associate » est souvent rédigé en français. Notre traduction ne compte pas."""
+    return pertinence.langue_du_titre(" ".join(_lignes([r for r in rubriques or [] if not r.get("traduit")]))) or pertinence.langue_du_titre(o["titre"])
 
 
-def besoins(o: dict, rubriques: list | None = None) -> list:
-    """Ce que l'annonce demande, en deux à quatre mots chacun : diplôme, expérience, contrat, langue."""
+_OU_LE_PROFIL = ("Profil demandé", "Profil recherché", "En bref")          # le second nom vient des annonces déposées chez nous
+_PERMIS = re.compile(r"\bpermis (?:de conduire|[a-e]\b|moto|poids)|\bdriv(?:ing|er.?s?) licen[cs]e")
+_AGE = re.compile(r"\b(?:aged?|ages?|between|entre)\s*:?\s*(1[5-9]|[2-5]\d)\s*(?:-|–|and|to|et|a)\s*([2-6]\d)\b(?!\s*%)")
+_LANGUES = (("français", r"\bfrench\b|\bfrancais"), ("anglais", r"\benglish\b|\banglais"), ("portugais", r"\bportuguese\b|\bportugais"), ("espagnol", r"\bspanish\b|\bespagnol"), ("arabe", r"\barabic\b|\barabe\b"),
+            ("une langue locale", r"\blocal (?:national )?languages?\b|\blangues? locales?\b"))
+_OUTILS = (("Excel", r"\bexcel\b"), ("Word", r"\bms word\b|\bword\b"), ("PowerPoint", r"\bpower ?point\b"), ("Power BI", r"\bpower ?bi\b"), ("SAP", r"\bsap\b"), ("Sage", r"\bsage (?:saari|100|compta)|\blogiciel sage\b"),
+           ("Python", r"\bpython\b"), ("SQL", r"\bsql\b"), ("AutoCAD", r"\bautocad\b"), ("Photoshop", r"\bphotoshop\b"), ("QuickBooks", r"\bquickbooks\b"))
+_EN_FRANCAIS_ICI = re.compile(r"[éèêàâçùôî]|\b(?:ans|avoir|etre|bonnes?|dans|pour|avec|une?|des|du|et)\b", re.I)
+_QUALITE = re.compile(r"\b(?:esprit|rigueur|rigoureu\w+|dynami\w+|motiv\w+|passion\w*|sens (?:de|du|des)|autonom\w+|ponctu\w+|integr\w+|capacite a|aisance|leader\w*|organise\w*|disponib\w+|flexib\w+|team player)\b")
+
+
+def _exige(o: dict, rubriques: list | None) -> tuple:
+    """(ce que le profil demande, ce que l'annonce dit). Un « atout » n'est pas une exigence."""
+    profil = _lignes(rubriques, _OU_LE_PROFIL)
+    return [x for x in profil if not _UN_PLUS.search(x)], profil
+
+
+def faits(o: dict, rubriques: list | None = None) -> dict:
+    """Ce que l'annonce demande, en données : niveau, ans, debutant, sans_diplome, contrat, langues, permis, outils, age. Rien de déduit du métier."""
     titre, emploi = so.plie(o["titre"]), o["type"] in op._POSTES
-    profil = _lignes(rubriques, ("Profil demandé", "En bref")) if emploi else []
-    exige = [x for x in profil if not _UN_PLUS.search(x)]
-    niveau = next((nom for nom, motif in _NIVEAUX if any(re.search(motif, x) for x in (*exige, titre))), "")
-    out = [] if emploi else [genre(o)]
-    if niveau:
-        out.append(niveau)
+    exige, profil = _exige(o, rubriques)
+    tout = (titre, *_lignes(rubriques))
+    paires = sorted((int(m[1]) > 10, *_ORDRE_PAIRE[m[2]], int(m[1])) for x in exige for m in _PAIRE.finditer(x)) if emploi else []
+    niveau = paires[0][2] if paires else next((nom for nom, motif in _NIVEAUX if any(re.search(motif, x) for x in (*(exige if emploi else ()), titre))), "") or o.get("niveau", "")
+    out = {"niveau": niveau, "equivalent": any(_OU_EQUIVALENT.search(x) for x in exige), "sans_diplome": bool(emploi and not niveau and o["sans_diplome"] and any(op._SANS_DIPLOME.search(x) for x in tout))}
+    if age := next((m for x in (*exige, titre) for m in [_AGE.search(x)] if m), None):
+        out["age"] = (int(age[1]), int(age[2]))
     if not emploi:
-        out += ["financement complet annoncé"] if _TOUT_PAYE.search(titre) else []
-    else:
-        if not niveau and o["sans_diplome"]:
-            # Écrit dans l'annonce, on le dit. Déduit du métier, on ne l'affirme pas : l'annonce peut demander un CAP.
-            ecrit = any(op._SANS_DIPLOME.search(x) for x in (titre, *_lignes(rubriques)))
-            out.append("sans diplôme" if ecrit else "métier souvent ouvert sans diplôme")
-        # Le plus long des délais demandés : « 7 ans, dont 3 à un poste identique » ne se résume pas à trois.
-        annees = [_CHIFFRES.get(m[1]) or int(m[1]) for x in exige if _EXPERIENCE.search(x) for m in [_ANS.search(x)] if m]
-        paires = sorted((_ORDRE_PAIRE.index(m[2]), int(m[1])) for x in exige for m in _PAIRE.finditer(x))
-        n = paires[0][1] if paires else max((a for a in annees if a <= 15), default=0)
-        if n:
-            out.append(f"{n} an{'s' if n > 1 else ''} d'expérience")
-        elif any(_DEBUTANT.search(x) for x in (*profil, titre)):
-            out.append("débutants acceptés")
-        elif re.search(r"\bexperimente|\bexperienced\b", titre):
-            out.append("expérience demandée")
-        contrat = {"stage": "stage", "alternance": "alternance", "benevolat": "bénévolat"}.get(o["type"]) or next(
-            (nom for nom, motif in _CONTRATS if any(re.search(motif, x) for x in (titre, *_lignes(rubriques)))), "")
-        out += [contrat] if contrat else []
-    return out + (["annonce en anglais"] if _langue(o, rubriques) == "en" else [])
+        return {**out, "finance": bool(_TOUT_PAYE.search(titre))}
+    # Le plus long des délais demandés : « 7 ans, dont 3 à un poste identique » ne se résume pas à trois. « Deux ans au maximum » est une autre demande.
+    annees = [(bool(_AU_PLUS.search(x)), _CHIFFRES.get(m[1]) or int(m[1])) for x in (_FOURCHETTE.sub(r"\1", x) for x in exige) if _EXPERIENCE.search(x) and not _ANNEES_DETUDES.search(x) for m in [_ANS.search(x)] if m]
+    ans = paires[0][3] if paires else max((a for plafond, a in annees if a <= 15 and not plafond), default=0)
+    au_plus = 0 if ans else max((a for plafond, a in annees if plafond), default=0)
+    contrat = {"stage": "Stage", "alternance": "Alternance", "benevolat": "Bénévolat"}.get(o["type"]) or next((nom for nom, motif in _CONTRATS if any(re.search(motif, x) for x in tout)), "")
+    sues = [x for x in exige if re.search(r"fluen|langue|language|bilingu|parle|speak|maitris|proficien|command|written|francais|french", x)]
+    return {**out, "ans": ans, "au_plus": au_plus, "contrat": contrat, "debutant": not ans and any(_DEBUTANT.search(x) for x in (*profil, titre)), "experience": not ans and bool(re.search(r"\bexperimente|\bexperienced\b", titre)),
+            "langues": [nom for nom, motif in _LANGUES if any(re.search(motif, x) for x in sues)], "permis": any(_PERMIS.search(x) for x in (*exige, titre)),
+            "outils": [nom for nom, motif in _OUTILS if any(re.search(motif, x) for x in exige)]}
+
+
+_SUJETS_DUNE_LIGNE = (("niveau", "|".join(motif for _, motif in _NIVEAUX) + r"|\bdiplome|\bdegree"), ("ans", _ANS.pattern + r"|\bexperience"), ("langues", "|".join(motif for _, motif in _LANGUES)), ("permis", _PERMIS.pattern),
+                      ("outils", "|".join(motif for _, motif in _OUTILS) + r"|\blogiciel|\binformatique"))
+
+
+def _au_propre(t: str) -> str:
+    """« (02) ans minimum d'expérience ; » → « 2 ans minimum d'expérience ». Une ligne trop longue s'arrête à une virgule, pas au milieu d'une idée."""
+    t = re.sub(r"[,\s]*\.{3,}(?=\))", "…", re.sub(r"\s+", " ", t)).strip(" \t;,.-–—•·")
+    t = re.sub(r"^\(0?(\d{1,2})\)\s*(?=an)", r"\1 ", t)
+    t = re.sub(r"^Vous (?:avez|justifiez d['’e])\s*", "", t)
+    court = op._court(t[:1].upper() + t[1:], 140)
+    if court.endswith("…") and (coupe := max(court.rfind(x) for x in (", ", "; ", ". ", " ("))) >= 50:
+        return court[:coupe]
+    return court
+
+
+TRADUIRE = ("Traduis en français ces exigences d'une annonce, une par ligne, dans le même ordre. Traduis seulement : n'ajoute rien, n'explique rien, garde les chiffres, les noms propres et les noms "
+            "de logiciels. « Bachelor's degree » se dit « licence », « Master's degree » « master ». Une ligne courte par exigence, sans tiret ni numéro.")
+
+
+def a_traduire(o: dict, rubriques: list | None) -> list:
+    """Les lignes du profil qu'une annonce en anglais donne, les plus utiles d'abord : trois au plus. [] quand elle est en français."""
+    if _langue(o, rubriques) != "en" or _mots_de_lannonce(rubriques):
+        return []
+    lues = [x for r in rubriques or [] if r.get("nom") in _OU_LE_PROFIL[:2] for x in r.get("lignes") or []]
+    utiles = [x for x in lues if len(x) >= 12 and not _UN_PLUS.search(so.plie(x)) and any(re.search(motif, so.plie(x)) for _, motif in _SUJETS_DUNE_LIGNE)]
+    return [x.rstrip("…").strip() for x in utiles[:3]]
+
+
+def traduites(anglaises: list, reponse: str) -> list:
+    """La traduction, si elle dit la même chose : autant de lignes, les mêmes chiffres, en français. [] sinon, et la fiche garde ses faits."""
+    lignes = [re.sub(r"^\s*(?:[-•*]|\d+[.)])\s+", "", x).strip() for x in str(reponse or "").strip().splitlines() if x.strip()]
+    def chiffres(t): return sorted(re.findall(r"\d+", t))
+    bonnes = len(lignes) == len(anglaises) and all(8 <= len(f) <= 2 * len(a) + 20 and chiffres(a) == chiffres(f) and _EN_FRANCAIS_ICI.search(f) and pertinence.langue_du_titre(f) != "en"
+                                                   for a, f in zip(anglaises, lignes, strict=True))
+    return lignes if bonnes else []
+
+
+def en_francais(rubriques: list, lignes: list) -> list:
+    """Les mêmes rubriques, avec le profil traduit à la place du sien. Les lignes anglaises restent derrière : les faits s'y lisent."""
+    return [{"nom": _OU_LE_PROFIL[0], "lignes": lignes, "traduit": True}, *rubriques] if lignes else rubriques
+
+
+def _mots_de_lannonce(rubriques: list | None) -> list:
+    """Jusqu'à trois lignes du profil, telles que l'annonce les écrit : [(sujets, ligne)]. En français seulement : le reste passe par `faits`."""
+    lues = [x for r in rubriques or [] if r.get("nom") in _OU_LE_PROFIL[:2] for x in (r.get("lignes") or re.split(r"\s*[;\n]\s*", r.get("texte") or ""))]
+    lues = [(x, so.plie(x)) for x in lues if len(x) >= 12]
+    lues = [({nom for nom, motif in _SUJETS_DUNE_LIGNE if re.search(motif, p)}, x) for x, p in lues
+            if not _UN_PLUS.search(p) and not _QUALITE.search(p) and (pertinence.langue_du_titre(x) or ("fr" if _EN_FRANCAIS_ICI.search(x) else "")) == "fr"]
+    lues.sort(key=lambda a: 0 if {"niveau", "ans"} & a[0] else 1 if a[0] else 2)
+    return [(sujets, _au_propre(x)) for sujets, x in lues[:3]]
+
+
+_DEGRES = (("Licence", r"\bundergraduates?\b"), ("après la licence", r"\b(?:post)?graduates?\b(?! programme)"), ("chercheurs", r"\bresearchers?\b|\bvisiting chair\b"), ("journalistes", r"\bjournalists?\b"))
+_BAC_PLUS = {"Licence": "Licence (bac+3)", "Master": "Master (bac+5)"}
+
+
+def _diplome(f: dict) -> str:
+    quoi = "Un diplôme universitaire" if f["niveau"] == _UNIVERSITAIRE else f"Diplôme : {_BAC_PLUS.get(f['niveau'], f['niveau'])}"
+    return quoi + (" ou équivalent" if f["equivalent"] else "")
+
+
+def _a_la_suite(noms: list) -> str:
+    return noms[0] if len(noms) == 1 else ", ".join(noms[:-1]) + " et " + noms[-1]
+
+
+def _pour_qui(o: dict) -> str:
+    t = so.plie(o["titre"])
+    qui = "Béninoises et aux Béninois" if op.CHEZ in o["pour"] else "candidates et candidats africains" if _pour_nous(o, op.CHEZ) else ""
+    return "Réservé aux femmes" + (" africaines" if "africain" in qui else "") if re.search(r"\b(?:women|girls|femmes|filles)\b", t) else f"Ouvert aux {qui}" if qui else ""
+
+
+def exigences(o: dict, rubriques: list | None = None) -> list:
+    """Ce qui est requis, en quatre points au plus. [] quand l'annonce ne le dit pas ou que nous n'avons pas le droit de la lire.
+
+    D'abord les mots de l'annonce quand elle est en français, puis les faits qu'ils ne couvrent pas."""
+    f = faits(o, rubriques)
+    if o["type"] not in op._POSTES:
+        titre = so.plie(o["titre"])
+        niveau = f["niveau"] or next((nom for nom, motif in _DEGRES if re.search(motif, titre)), "")
+        sus = (_pour_qui(o), f"Niveau : {_BAC_PLUS.get(niveau, niveau)}" if niveau else "", f"Âge : {f['age'][0]} à {f['age'][1]} ans" if f.get("age") else "")
+        return [x for x in (*sus, *(x for _, x in _mots_de_lannonce(rubriques))) if x][:4]
+    dits = _mots_de_lannonce(rubriques)
+    couverts = set().union(*(sujets for sujets, _ in dits))
+    reste = (("niveau", _diplome(f) if f["niveau"] else "Aucun diplôme demandé" if f["sans_diplome"] else ""),
+             ("ans", f"Expérience : {f['ans']} an{'s' if f['ans'] > 1 else ''}" if f["ans"] else f"Expérience : {f['au_plus']} ans au plus" if f["au_plus"] else "Débutants acceptés" if f["debutant"] else "Expérience demandée" if f["experience"] else ""),
+             ("langues", f"Langue{'s' if len(f['langues']) > 1 else ''} : {_a_la_suite(f['langues'])}" if f["langues"] else ""), ("permis", "Permis de conduire" if f["permis"] else ""),
+             ("outils", f"Logiciels : {_a_la_suite(f['outils'][:4])}" if f["outils"] else ""), ("age", f"Âge : {f['age'][0]} à {f['age'][1]} ans" if f.get("age") else ""))
+    return [*(x for _, x in dits), *(x for nom, x in reste if x and nom not in couverts)][:4]
+
+
+_DROIT = re.compile(r"\bright to work in\b|\bopen to people who can (?:already )?work in\b|\b(?:eligible|authori[sz]ed) to work in\b|\bautorisation de travail(?:ler)? (?:valide|en cours|exigee|obligatoire)")
 
 
 def _reserve_au_pays(rubriques: list | None):
-    return next((m for x in _lignes(rubriques) for m in [_DU_PAYS.search(x)] if m), None)
+    lignes = _lignes(rubriques)
+    return next((m for motif in (_DU_PAYS, _DROIT) for x in lignes for m in [motif.search(x)] if m), None)
 
 
 def reserve(o: dict, rubriques: list | None = None) -> str:
     """À qui c'est réservé, "" quand rien ne le dit."""
-    if m := _reserve_au_pays(rubriques):
+    m = _reserve_au_pays(rubriques)
+    if m and m.re is _DROIT:
+        return "Il faut déjà avoir le droit de travailler dans le pays"
+    if m:
         return "Ressortissants" + (" et résidents" if m["res"] else "") + f" du pays seulement{' (' + o['lieu'] + ')' if o['lieu'] else ''}"
     return op._reserve(o)
 
 
 # ── 3. Choisir ──────────────────────────────────────────────────────────────────────────────
 
+# Les pays d'Afrique où l'on recrute en français. Un juriste à Lagos ou un gardien à Nairobi se recrutent sur place et en anglais ; une
+# organisation internationale, elle, recrute partout.
+_RECRUTE_EN_FRANCAIS = frozenset("bj tg ci sn bf ne ml gn cm ga cg cd td cf km dj mg bi rw ma tn dz mr mu".split())
+
+
 def _du_theme(o: dict, theme: str) -> bool:
     postes = o["type"] in op._POSTES
     if theme == "etudes":
         return not postes
     if not postes or o["pays"] == "fr":                    # les postes de France ont leur page ; la chaîne est lue d'abord au Bénin
+        return False
+    if o["pays"] not in _RECRUTE_EN_FRANCAIS and not op._du_site(o["source"], _INSTITUTIONS):
         return False
     if theme == "ailleurs":
         return o["pays"] != op.CHEZ
@@ -233,8 +355,8 @@ def _ouverte(o: dict, jour: date, ici: str = op.CHEZ) -> bool:
 
 
 def _points(o: dict, jour: date) -> int:
-    """À lieu égal : une date limite connue, une annonce qu'on peut résumer, une annonce fraîche."""
-    return 3 * bool(o["fin"] and (o["type"] not in op._POSTES or o["fin"] <= (jour + timedelta(days=120)).isoformat())) + 2 * (not o["direct"]) + 2 * ((o["paru"] or o["vue"][:10]) >= (jour - timedelta(days=7)).isoformat()) + bool(o["familles"])
+    """À lieu égal : une annonce qu'on a le droit de lire (elle dira ce qui est requis), une date limite connue, une annonce fraîche."""
+    return 3 * bool(o["fin"] and (o["type"] not in op._POSTES or o["fin"] <= (jour + timedelta(days=120)).isoformat())) + 4 * (not o["direct"]) + 2 * ((o["paru"] or o["vue"][:10]) >= (jour - timedelta(days=7)).isoformat()) + bool(o["familles"])
 
 
 def _meme_annonce(o: dict, x: dict) -> bool:
@@ -250,7 +372,7 @@ def _meme_annonce(o: dict, x: dict) -> bool:
 
 def _varier(offres: list, combien: int, passees: list = ()) -> list:
     """Les premières, avec des métiers et des sites différents d'abord, et jamais deux fois la même annonce."""
-    choix, sortes, par_site = [], [], max(2, combien // 3)
+    choix, sortes, par_site = [], [], max(2, combien // 6)
     for fois, du_site in ((1, par_site), (2, par_site), (combien, combien)):      # un métier chacun ; faute de mieux, deux ; et enfin ce qu'il y a
         for o in offres:
             sorte = o["familles"][0] if o["familles"] else "" if o["type"] in op._POSTES else genre(o)
@@ -261,8 +383,11 @@ def _varier(offres: list, combien: int, passees: list = ()) -> list:
     return choix
 
 
-_POUR_LES_AFRICAINS = re.compile(r"\b(?:for|pour|aux?)\b.{0,40}(?<!south )(?<!north )(?<!sud.)(?<!nord.)\b(?:africans?|africain(?:e?s?))\b(?! (?:countries|studies|union|development|history))|(?<!south )(?<!north )(?<!sud.)(?<!nord.)\bafrican (?:students?|youths?|graduates?|applicants?|women)\b")
-_ETUDIER = re.compile(r"\b(?:scholarships?|bourses?)\b")
+# « For South African students », « for East African professionals » : d'autres Africains que nous.
+_DAILLEURS = r"(?<!south )(?<!southern )(?<!north )(?<!northern )(?<!east )(?<!eastern )(?<!central )(?<!sud.)(?<!nord.)"
+_POUR_LES_AFRICAINS = re.compile(rf"\b(?:for|pour|aux?)\b.{{0,40}}{_DAILLEURS}\b(?:africans?|africain(?:e?s?))\b(?! (?:countries|studies|union|development|history|de l.est|du sud|centrale?))"
+                                 rf"|{_DAILLEURS}\bafrican (?:students?|youths?|graduates?|applicants?|women)\b")
+_ETUDIER = re.compile(r"\b(?:scholarships?|bourses?)\b(?!.*\b(?:chairs?|researchers?|professionals?|professors?)\b)(?<!chair scholarship)")
 
 
 def _pour_nous(o: dict, ici: str) -> bool:
@@ -272,22 +397,30 @@ def _pour_nous(o: dict, ici: str) -> bool:
 
 def _rang_detudes(o: dict) -> int:
     """Une bourse d'études « for African students », puis le reste de ce qui nous est ouvert, puis le monde : un prix de recherche mondial se gagne rarement d'ici."""
-    if _pour_nous(o, op.CHEZ):
+    if _pour_nous(o, op.CHEZ):                             # une chaire de chercheur s'appelle aussi « scholarship »
         return 0 if _ETUDIER.search(so.plie(o["titre"])) else 1
     return 2 + reseaux._place(o, "mercredi")
 
 
-def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, combien: int = PAR_MESSAGE, aussi: list = ()) -> list:
-    """Les prochaines à publier. `deja` : ce qui est parti (voir `noter`), pour ne remontrer ni une offre ni sa copie ailleurs.
+def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, combien: int = CANDIDATES, aussi: list = ()) -> list:
+    """Les annonces qu'il vaut la peine de lire. `deja` : ce qui est parti (voir `noter`), pour ne remontrer ni une offre ni sa copie ailleurs.
     `aussi` : ce que la rubrique du matin montre déjà aujourd'hui."""
     deja = deja or {}
-    passees = [*({"titre": t, "fin": f, "pays": p, "poste": (quoi, qui)} for t, f, p, quoi, qui in deja.values()), *aussi]
+    passees = [*({"titre": t, "fin": f, "pays": p, "poste": (quoi, qui)} for t, f, p, quoi, qui, *_ in deja.values()), *aussi]
     libres = [o for o in offres if o["id"] not in deja and o not in aussi and _du_theme(o, theme) and _ouverte(o, jour) and poste(o)[0]]
     libres.sort(key=lambda o: o["vue"], reverse=True)
     libres.sort(key=lambda o: -_points(o, jour))
     libres = op._chacun_son_tour(libres)                   # un tour par employeur ne fait pas passer Nairobi devant Cotonou : le lieu se range après
     libres.sort(key=_rang_detudes if theme == "etudes" else lambda o: reseaux._place(o, ""))
-    return _varier(libres, combien, passees)
+    if theme != "etudes":                                  # lire ne dira rien de plus de ces annonces-là : on ne leur laisse pas toutes les places
+        muettes = [o["id"] for o in libres if o["direct"] and not exigences(o)][_MUETTES:]
+        libres = [o for o in libres if o["id"] not in muettes]
+    return [_avec_sa_date(o, libres) for o in _varier(libres, combien, passees)]
+
+
+def _avec_sa_date(o: dict, offres: list) -> dict:
+    """La même annonce circule sur deux sites : celle qu'on peut lire ne donne pas toujours la date, sa copie oui."""
+    return o if o["fin"] else {**o, "fin": next((x["fin"] for x in offres if x["fin"] and x is not o and _meme_annonce(o, x)), "")}
 
 
 # Les organismes internationaux demandent presque toujours des années d'expérience. Sans rien savoir de la personne, on ne commence pas par là.
@@ -323,56 +456,67 @@ def pour_accueillir(offres: list, jour: date, ici: str) -> list:
     return [*un, *deux, *bourse]
 
 
-def retenir(candidates: list, rubriques: dict, combien: int = PAR_MESSAGE) -> list:
-    """Parmi ces candidates dont on a lu l'annonce, celles qui disent le plus de quoi décider. Un poste que l'annonce réserve aux habitants
-    d'un autre pays ne part pas sur la chaîne."""
-    gardees = [o for o in candidates if o["pays"] == op.CHEZ or not _reserve_au_pays(rubriques.get(o["id"]))]
-    faits = {o["id"]: 2 * bool(o["fin"]) + len([x for x in besoins(o, rubriques.get(o["id"])) if x != "annonce en anglais"]) for o in gardees}
-    gardees.sort(key=lambda o: (min(op._rang(o), 2), -min(faits[o["id"]], 3)))        # tri stable : à faits égaux, l'ordre de `choisir`
-    return _varier(gardees, combien)
+def _valeur(o: dict, rubriques: list | None) -> int:
+    """Ce qui fait une bonne offre pour la chaîne : on sait ce qu'elle demande, qui recrute, jusqu'à quand, et beaucoup peuvent y répondre."""
+    ans = faits(o, rubriques).get("ans", 0)
+    return (2 * min(len(exigences(o, rubriques)), 3) + 3 * bool(o["fin"]) + 2 * bool(poste(o)[1]) + bool(o["villes"]) + 2 * (_langue(o, rubriques) != "en")
+            + 2 * (o["type"] in ("stage", "alternance") or 0 < ans <= 3) - 4 * (ans >= 8))
 
 
-def noter(deja: dict | None, choix: list, garder: int = 400) -> dict:
-    """La mémoire de ce qui est parti, avec ces offres en plus. Les plus anciennes sortent."""
-    tout = {**(deja or {}), **{o["id"]: [o["titre"], o["fin"], o["pays"], *poste(o)] for o in choix}}
+LOIN = 3
+_VOISINES = 7              # le même employeur ne revient pas dans les sept messages qui suivent, tant qu'un autre recrute
+
+
+def retenir(candidates: list, rubriques: dict, theme: str, deja: dict | None = None) -> tuple | None:
+    """(à quel point elle est loin d'ici, la meilleure), une fois les annonces lues. None quand aucune ne mérite la chaîne. Au-delà de `LOIN`,
+    mieux vaut regarder un autre thème avant de s'en contenter.
+
+    Il faut savoir ce qui est requis. Seule exception, une fois par jour environ : un poste au Bénin dont l'employeur et la date sont connus, quand
+    plus aucun autre au Bénin ne le dit ; la fiche renvoie alors à l'annonce. Un poste que l'annonce réserve aux habitants d'un autre pays ne part pas."""
+    recentes = list((deja or {}).values())[-_VOISINES:]
+    muette_permise = theme != "etudes" and all(x[6] for x in recentes if len(x) > 6)
+
+    def rang(o) -> float:
+        lus, qui = rubriques.get(o["id"]), poste(o)[1]
+        if theme == "etudes":
+            return _rang_detudes(o) if exigences(o, lus) else 99
+        lieu = reseaux._place(o, "")
+        if not exigences(o, lus):
+            return .5 if muette_permise and not lieu and o["fin"] and qui else 99
+        if not qui and not o["fin"]:                       # on ne sait ni qui recrute ni jusqu'à quand : sa place est sur le site
+            return 99
+        return 99 if lieu and _langue(o, lus) == "en" and not op._du_site(o["source"], _INSTITUTIONS) else lieu
+    chez, metiers = {so.plie(x[4]) for x in recentes if x[4]}, {x[5] for x in recentes[-3:] if x[5:] and x[5]}
+    libres = [o for o in candidates if rang(o) < 99 and (o["pays"] == op.CHEZ or not _reserve_au_pays(rubriques.get(o["id"])))]
+    choix = min(libres, default=None, key=lambda o: (so.plie(poste(o)[1]) in chez, rang(o), bool(metiers & set(o["familles"])), -_valeur(o, rubriques.get(o["id"]))))
+    return choix and (rang(choix) + 2 * (theme != "etudes" and so.plie(poste(choix)[1]) in chez), choix)
+
+
+def noter(deja: dict | None, o: dict, complete: bool = True, garder: int = 400) -> dict:
+    """La mémoire de ce qui est parti, avec cette offre en plus. `complete` : sa fiche disait ce qui est requis. Les plus anciennes sortent."""
+    tout = {**(deja or {}), o["id"]: [o["titre"], o["fin"], o["pays"], *poste(o), (o["familles"] or [""])[0], complete]}
     return dict(list(tout.items())[-garder:])
 
 
 # ── 4. Écrire ───────────────────────────────────────────────────────────────────────────────
-
-def _jour_ecrit(d: date) -> str:
-    return f"{reseaux.NOMS[d.weekday()]} {_date_ecrite(d).rsplit(' ', 1)[0]}"
-
 
 def _fin_ecrite(fin: date, jour: date) -> str:
     """« 14 janvier ». L'année s'écrit quand elle ne va pas de soi : lu en janvier, « 29 décembre » semble déjà passé."""
     return _date_ecrite(fin) if (fin - jour).days > 120 else _date_ecrite(fin).rsplit(" ", 1)[0]
 
 
-def fiche(o: dict, jour: date, rubriques: list | None = None) -> str:
-    """Une offre en quatre à six lignes courtes. `*gras*` de WhatsApp."""
-    quoi, qui = poste(o)
+_SIGNES = {"Concours": "🏆", "Formation": "📚", "Bourse": "🎓", "Stage": "🌱"}
+_DEJA_DIT = re.compile(r"\s*[|(–—-]+\s*(?:fully[- ]funded|entièrement financé).*$|\s*\([^)]*…$", re.I)
+
+
+def message(o: dict, jour: date, rubriques: list | None = None) -> str:
+    """Le message à coller dans la chaîne : une offre, ce qu'elle demande, et où sont les autres. `*gras*` de WhatsApp."""
+    (quoi, qui), f, demande = poste(o), faits(o, rubriques), exigences(o, rubriques)
     lieu = f"{op.VILLES[o['villes'][0]][1]}, {o['lieu']}" if len(o["villes"]) == 1 else o["lieu"]
     fin = date.fromisoformat(o["fin"]) if o["fin"] else None
-    demande = besoins(o, rubriques)
-    lignes = (f"*{op._court(quoi, 80)}*",
-              "📍 " + " · ".join(x for x in (lieu, op._court(qui, 45)) if x) if lieu or qui else "",
-              "🎓 " + (", ".join(demande)[:1].upper() + ", ".join(demande)[1:]) if demande else "",
-              f"🔒 {r}" if (r := reserve(o, rubriques)) else "",
-              f"⏳ Jusqu'au {_fin_ecrite(fin, jour)}" if fin else "",
-              f"👉 Détails{' sur ' + o['source'] if o['direct'] else ''} : {op.SITE}/o/{o['id']}")
-    return "\n".join(x for x in lignes if x)
-
-
-_ENTETES = {"etudes": "Bourses, formations et concours ouverts", "ailleurs": "Des postes ailleurs en Afrique", "debuter": "Pour débuter ou changer de métier"}
-
-
-def message(choix: list, theme: str, jour: date, rubriques: dict | None = None) -> str:
-    """Le message à coller dans la chaîne, "" s'il n'y a rien. `rubriques` : {id: ce qu'`extraits` a lu de l'annonce}."""
-    if not choix:
-        return ""
-    n, loin = len(choix), max(op._rang(o) for o in choix)
-    ou = "au Bénin" if not loin else "au Bénin et chez ses voisins" if loin == 1 else "au Bénin et ailleurs en Afrique"
-    tete = f"📢 *{_ENTETES.get(theme) or f'{n} offre' + 's' * (n > 1) + ' ' + ou}*\n{_jour_ecrit(jour).capitalize()}"
-    pied = f"Toutes les offres ouvertes : {op.SITE}/offres\nUn coup de main pour ton CV ou ta lettre : {op.SITE}/wa/src_chaine_wa"
-    return "\n\n".join((tete, *(fiche(o, jour, (rubriques or {}).get(o["id"])) for o in choix), pied))
+    cadre = " · ".join(x for x in (f.get("contrat", ""), "financement complet annoncé" if f.get("finance") else "", "annonce en anglais" if _langue(o, rubriques) == "en" else "") if x)
+    tete = (f"{_SIGNES.get(genre(o), '💼')} *{op._court(_DEJA_DIT.sub('', quoi), 110)}*", f"📍 {lieu}" if lieu else "", f"🏢 {op._court(qui, 60)}" if qui else "", f"📄 {cadre[:1].upper()}{cadre[1:]}" if cadre else "")
+    requis = ("*Ce qui est requis*" if o["type"] in op._POSTES else "*Pour qui*", *(f"• {x}" for x in demande)) if demande else ("Les conditions sont dans l'annonce.",)
+    suite = (f"🔒 {r}" if (r := reserve(o, rubriques)) else "", f"⏳ Jusqu'au {_fin_ecrite(fin, jour)}" if fin else "", f"👉 Voir l'offre{' sur ' + o['source'] if o['direct'] else ' et postuler'} : {op.SITE}/o/{o['id']}")
+    pied = (f"Il y en a d'autres, au Bénin et ailleurs : {op.SITE}/offres", f"Un coup de main pour ton CV ou ta lettre : {op.SITE}/wa/src_chaine_wa")
+    return "\n\n".join("\n".join(x for x in bloc if x) for bloc in (tete, requis, suite, pied))
