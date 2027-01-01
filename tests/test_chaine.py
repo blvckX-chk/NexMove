@@ -194,9 +194,16 @@ def test_une_bourse_dit_pour_qui_elle_est():
     o = _une("Exemple University Scholarship for African Students 2027 | Fully Funded", type="bourse", pays="be")
     texte = chaine.message(o, JOUR)
     assert texte.startswith("🎓 *Exemple University Scholarship for African Students 2027*\n") and "📄 Financement complet annoncé · annonce en anglais" in texte
-    assert "*Pour qui*\n• Ouvert aux candidates et candidats africains" in texte and "Ce qui est requis" not in texte
+    assert "*Pour qui*\n• Annoncé pour les Africains, vérifie que ton pays est dans la liste" in texte and "Ce qui est requis" not in texte
     femmes = _une("Exemple Fellowship for African Women 2027", type="bourse", pays="")
-    assert chaine.exigences(femmes) == ["Réservé aux femmes africaines"]
+    assert chaine.exigences(femmes) == ["Réservé aux femmes africaines, vérifie que ton pays est dans la liste"]
+
+
+def test_pour_les_africains_ne_veut_pas_dire_pour_le_benin():
+    """Une bourse « for African Women » n'acceptait que le Kenya, le Malawi, le Rwanda, la Tanzanie et l'Ouganda."""
+    o, = op.choisir([_o(1, "Exemple Fellowship 2027 for African Women", type="bourse", pays="")], JOUR)
+    assert chaine.retenir([o], {o["id"]: _profil("Citizens of and residing in Kenya, Malawi, Rwanda, Tanzania or Uganda")}, "etudes") is None
+    assert chaine.retenir([o], {o["id"]: _profil("Citizens of Benin, Togo or Ghana")}, "etudes") and chaine.retenir([o], {o["id"]: _profil("Citizens of any African country")}, "etudes")
 
 
 def test_un_prix_nest_pas_une_bourse():
@@ -299,6 +306,19 @@ def test_la_date_de_la_copie_sert_a_loriginal():
                        _o(2, "Programme Officers (ROF Cotonou)", organisme="LuxDev", deadline_iso="", date="2026-12-27", url="https://www.luxdev.lu/x")], JOUR)
     choix = chaine.choisir(pool, "pres", JOUR)
     assert len(choix) == 1 and choix[0]["fin"] == "2027-01-17"
+
+
+def test_la_date_de_lagos_ne_vaut_pas_pour_cotonou():
+    """Sun King ouvre le même poste dans deux pays. La date du Nigeria s'affichait sur l'offre du Bénin."""
+    pool = op.choisir([_o(1, "Technology Operations Associate", organisme="Sun King", deadline_iso="", date="2026-12-27", url="https://sunking.pinpointhq.com/1"),
+                       _o(2, "Technology Operations Associate", organisme="Sun King", pays="tg", deadline_iso="2027-01-10", url="https://sunking.pinpointhq.com/2")], JOUR)
+    assert {o["pays"]: o["fin"] for o in chaine.choisir(pool, "pres", JOUR)}["bj"] == ""
+
+
+def test_une_bourse_sans_date_reste_sur_le_site():
+    """La bourse WAAW 2026-27 avait fermé le 18 décembre ; un site la montrait encore en janvier, sans date."""
+    sans, avec = (op.choisir([_o(1, "Exemple Scholarship for African Undergraduates 2026/27", type="bourse", pays="", deadline_iso=fin, date="2026-12-27")], JOUR) for fin in ("", "2027-01-20"))
+    assert chaine.retenir(chaine.choisir(sans, "etudes", JOUR), {}, "etudes") is None and chaine.retenir(chaine.choisir(avec, "etudes", JOUR), {}, "etudes")
 
 
 @pytest.mark.parametrize("theme", chaine.NOMS)

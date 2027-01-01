@@ -283,10 +283,15 @@ def _a_la_suite(noms: list) -> str:
     return noms[0] if len(noms) == 1 else ", ".join(noms[:-1]) + " et " + noms[-1]
 
 
+_VERIFIE = ", vérifie que ton pays est dans la liste"
+
+
 def _pour_qui(o: dict) -> str:
-    t = so.plie(o["titre"])
-    qui = "Béninoises et aux Béninois" if op.CHEZ in o["pour"] else "candidates et candidats africains" if _pour_nous(o, op.CHEZ) else ""
-    return "Réservé aux femmes" + (" africaines" if "africain" in qui else "") if re.search(r"\b(?:women|girls|femmes|filles)\b", t) else f"Ouvert aux {qui}" if qui else ""
+    """« For young Africans » ne dit pas lesquels : deux appels sur sept, lus le 01/01/2027, n'acceptaient que cinq ou six pays, sans le Bénin."""
+    nous, afrique = op.CHEZ in o["pour"], _pour_nous(o, op.CHEZ)
+    if re.search(r"\b(?:women|girls|femmes|filles)\b", so.plie(o["titre"])):
+        return "Réservé aux femmes" + ("" if nous or not afrique else " africaines" + _VERIFIE)
+    return "Ouvert aux Béninoises et aux Béninois" if nous else "Annoncé pour les Africains" + _VERIFIE if afrique else ""
 
 
 def exigences(o: dict, rubriques: list | None = None) -> list:
@@ -309,6 +314,15 @@ def exigences(o: dict, rubriques: list | None = None) -> list:
 
 
 _DROIT = re.compile(r"\bright to work in\b|\bopen to people who can (?:already )?work in\b|\b(?:eligible|authori[sz]ed) to work in\b|\bautorisation de travail(?:ler)? (?:valide|en cours|exigee|obligatoire)")
+
+
+_NATIONAUX = re.compile(r"\b(?:citizens?|nationals?|residents?|residing|ressortissants?|residant|nationalite)\b")
+
+
+def _sans_nous(rubriques: list | None) -> bool:
+    """L'annonce donne la liste des pays acceptés, et le Bénin n'y est pas."""
+    pays = {p for x in _lignes(rubriques, _OU_LE_PROFIL) if _NATIONAUX.search(x) for p in so.pays_dans(x, phrase=False)}
+    return bool(pays) and op.CHEZ not in pays
 
 
 def _reserve_au_pays(rubriques: list | None):
@@ -419,8 +433,9 @@ def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, comb
 
 
 def _avec_sa_date(o: dict, offres: list) -> dict:
-    """La même annonce circule sur deux sites : celle qu'on peut lire ne donne pas toujours la date, sa copie oui."""
-    return o if o["fin"] else {**o, "fin": next((x["fin"] for x in offres if x["fin"] and x is not o and _meme_annonce(o, x)), "")}
+    """La même annonce circule sur deux sites : celle qu'on peut lire ne donne pas toujours la date, sa copie oui. Dans le même pays : le même
+    employeur ouvre le même poste à Cotonou et à Lagos, avec deux dates."""
+    return o if o["fin"] else {**o, "fin": next((x["fin"] for x in offres if x["fin"] and x is not o and x["pays"] == o["pays"] and _meme_annonce(o, x)), "")}
 
 
 # Les organismes internationaux demandent presque toujours des années d'expérience. Sans rien savoir de la personne, on ne commence pas par là.
@@ -478,8 +493,8 @@ def retenir(candidates: list, rubriques: dict, theme: str, deja: dict | None = N
 
     def rang(o) -> float:
         lus, qui = rubriques.get(o["id"]), poste(o)[1]
-        if theme == "etudes":
-            return _rang_detudes(o) if exigences(o, lus) else 99
+        if theme == "etudes":                              # sans date, une bourse est souvent close : WAAW 2026-27, fermée le 18 décembre, circulait encore en janvier
+            return _rang_detudes(o) if o["fin"] and exigences(o, lus) and not _sans_nous(lus) else 99
         lieu = reseaux._place(o, "")
         if not exigences(o, lus):
             return .5 if muette_permise and not lieu and o["fin"] and qui else 99

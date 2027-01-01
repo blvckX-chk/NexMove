@@ -28,7 +28,7 @@ RUBRIQUES = (
     ("dossier", r"pieces? a fournir|(?:composition|constitution) du dossier|dossier(?:s)? (?:de candidature|a fournir)|documents? (?:a fournir|requis|required|needed)|required documents|"
                              r"application (?:documents|requirements|materials)|candidatures?$|comment (?:postuler|candidater)|modalites de (?:candidature|soumission)|how to apply|application (?:process|procedure)|^(?:to )?apply"),
     ("profil", r"profil\b|profils? recherche|qualifications?|requirements?|competences|skills|who (?:you are|we.re looking|we are looking)|what (?:you.ll need|you bring|we.re looking|we are looking)|criteres|exigences|conditions? (?:d.acces|requises|a remplir)|"
-                                 r"education|formation (?:requise|et experience)|(?<!customer )(?<!user )experience(?! clients?\b)|about you|a propos de vous"),
+                                 r"education|formation (?:requise|et experience)|(?<!customer )(?<!user )(?<!multicultural )experience(?! clients?\b)|about you|a propos de vous"),
     ("missions", r"missions?|respons(?:ab|ib)\w+|expected to do|duties|taches|attributions|activites principales|what you.ll do|what you will do|the role|role (?:overview|summary)|job (?:description|summary|purpose)|description du poste|"
                              r"votre role|objectifs? du poste|key functions|purpose of|scope of work"),
     ("avantages", r"benefits?|avantages|we offer|what .{0,25}\boffers?$|nous offrons|remuneration|salaire|salary|compensation|funding|financement|couverture|what .{0,20}covers|awards?$|stipend"),

@@ -18,6 +18,10 @@ français. Au moindre doute, la traduction est jetée et les faits restent. Pour
 pas : un poste réservé aux habitants d'un autre pays ou à qui peut déjà y travailler, un emploi en anglais à Lagos ou à Nairobi (on y recrute sur place ; une organisation internationale reste
 possible). Le même employeur attend sept messages. Chaque message se termine par la page `/offres`.
 
+**Une bourse ne part que si elle a une date, et si le Bénin y a droit.** Sept appels relus à la main le 1er janvier : la bourse WAAW avait fermé le 18 décembre et circulait encore, sans date ; deux
+appels « pour les Africains » n'acceptaient que cinq ou six pays, sans le Bénin. Le message n'écrit donc plus « ouvert aux Africains » d'après le titre, il dit de vérifier la liste des pays. Une
+date lue sur une copie de l'annonce ne vaut plus que dans le même pays.
+
 **Une meilleure lecture des pages** (`api/extraits.py`), qui profite aussi au site. « Vous possédez », « Exigences », « La bonne personne si… » sont reconnus comme des profils. Le diplôme, les
 années, les langues et le permis passent avant l'esprit d'équipe. Les annonces lues avant se relisent (`LECTURE`). Erreurs trouvées sur de vraies annonces et corrigées : « 1 to 3 years » donnait
 trois ans, deux ans d'études donnaient deux ans d'expérience, « you master spreadsheets » donnait un master, « 17 ans avec le bac » cachait « 7 ans avec une licence ».

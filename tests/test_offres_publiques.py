@@ -202,7 +202,7 @@ def test_le_profil_se_reconnait_sous_ses_noms(titre):
     assert [(r["nom"], len(r["lignes"])) for r in lu] == [("Missions", 1), ("Profil demandé", 2)]
 
 
-@pytest.mark.parametrize("titre", ["Expérience client", "Mon profil candidat : se connecter", "Des profils qui structurent : définition du modèle de reporting et des normes"])
+@pytest.mark.parametrize("titre", ["Expérience client", "Mon profil candidat : se connecter", "Des profils qui structurent : définition du modèle de reporting et des normes", "A truly multicultural experience: you will have the chance to work with people"])
 def test_ce_qui_ressemble_a_un_profil_nen_est_pas_un(titre):
     assert "Profil demandé" not in [r["nom"] for r in extraits.tirer(f"<h1>Comptable</h1><h3>Missions</h3><p>Tenir la comptabilité générale</p><h3>{titre}</h3><p>Nous soignons chaque visite de nos boutiques</p>")]
 
