@@ -212,12 +212,12 @@ def test_oublie_ca_retire_le_dernier_echange_et_ce_quil_a_appris():
     assert s["profil"]["contraintes"]["budget"]
     main.opp_store.add_miss({"ts": "2999-01-01", "uid": "mem-ca", "text": "nouvelle phrase"})
     msg, s = _parle(s, "oublie ça")
-    assert "Budget" in msg and "Domaine" not in msg, "seulement ce que le dernier message a appris"
+    assert "« je n'ai pas d'argent pour payer une école »" in msg and "Domaine" not in msg, "seulement ce que le dernier message a appris"
     assert _fil(s)[0] == "bonjour" and not any("argent" in x for x in _fil(s))
     rates = [m["text"] for m in main.opp_store.list_misses(500) if m["uid"] == "mem-ca"]
     assert "ancienne phrase" in rates and "nouvelle phrase" not in rates
     _, s = _parle(s, "oui")
-    assert not s["profil"]["contraintes"]
+    assert not s["profil"]["contraintes"] and not main._dits(s)
 
 
 def test_oublie_ca_quand_rien_na_ete_appris():
@@ -306,7 +306,7 @@ def test_le_premier_message_aussi_peut_soublier():
         _, s = await main.process_text_message(s, "je n'ai pas d'argent pour payer une école")
         return await main.process_text_message(s, "oublie ça")
     msg, _ = asyncio.run(_suite())
-    assert "Budget" in msg
+    assert "« je n'ai pas d'argent pour payer une école »" in msg
 
 
 def test_la_recherche_en_cours_tombe_avec():

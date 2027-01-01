@@ -2,6 +2,315 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.15 — Bourses, concours, subventions : chacun sa page
+
+Quatrième proposition acceptée le 01/01/2027. La page « Bourses » annonçait 1 913 offres. Une fois les titres lus : 302 bourses, 501 programmes (échanges, écoles d'été, conférences),
+101 subventions, 86 prix et concours, et 919 thèses ou postes de chercheur, dont 830 d'un seul site européen. Un bachelier qui cherchait une bourse lisait des postdoctorats.
+
+**Le nom du programme décide.** « Policy Fellowships 2027: Apply for £220,000 Funding » est un programme : la suite vante, elle ne range pas. « PTDF Scholarship » vient d'un fonds et reste une
+bourse. La règle est dans `genres.rayon`, une seule fois : le site, la barre de recherche, la chaîne et les posts la lisent. La chaîne et les posts laissent les postes de chercheur de côté.
+
+**« Concours » veut dire deux choses.** Au Bénin, on pense à la police ou aux douanes. La page parle de prix à gagner, et dit où sont les concours de l'État. « Concours police », tapé dans la
+barre, ne montre pas un concours photo.
+
+**Sur téléphone**, les rubriques tiennent sur deux rangées, la choisie en tête. Sa pastille porte la croix qui la retire : elle n'est plus écrite deux fois. L'ordre est celui de la page, plus
+celui du nombre : les postes de chercheur passaient deuxièmes. `/offres/financements` renvoie à `/offres/subventions`.
+
+**Trouvé en rangeant.** Six articles de conseils passaient pour des offres (« Will AI Take All Our Jobs by 2050? »). Douze emplois étaient rangés en bourses, dont « Chargé de mission programmes de
+bourse H/F ». « UNESCO-Equatorial Guinea » s'affichait « Guinée » : un tiret devant un pays cachait son nom entier, pour le Soudan du Sud et la RD Congo aussi.
+
+**La semaine du kit.** Les messages de la chaîne du 2 au 8 janvier sont déjà écrits à la main. Le bot se tait à ces heures-là, puis prend la suite le 9 sans reprendre une des 51 offres publiées.
+Sans cela, un déploiement cette semaine aurait donné deux textes différents à chaque heure.
+
+**Ce qui reste.** Le tri lit le titre, rien d'autre : un titre qui ne dit rien va dans « Programmes ». Aucune annonce béninoise du stock ne porte le mot « concours » ce jour-là.
+
+## v5.14 — « Cette annonce, c'est vrai ? », et la cloche de la chaîne
+
+Deux propositions acceptées le 01/01/2027.
+
+**Une annonce douteuse.** On envoie le texte, le lien ou la photo, et le bot dit ce qui cloche avec les mots de l'annonce : « Une caution de 10 000 FCFA est demandée pour la tenue ». Il relève
+l'argent demandé, le paiement par Mobile Money, le code secret, le visa garanti, les petites tâches payées, l'investissement déguisé, l'adresse Gmail d'une annonce « de l'UNICEF », le site qui
+porte le nom d'un autre. Puis il donne trois gestes pour vérifier. Aucune IA : la même annonce reçoit toujours la même réponse.
+
+« C'est vrai ? » tout court parle de l'annonce vue à l'instant. Sans annonce, le bot la demande, et lit le message suivant. « C'est une arnaque ? » au premier message reste une question sur
+NexMove.
+
+**Sans attendre qu'on demande.** Un signe grave se dit même si la personne veut seulement savoir si elle peut postuler. Avant, une affiche qui réclamait une caution recevait « tu sembles
+éligible » : le texte collé et le lien avaient chacun leur contrôle, la photo n'en avait aucun. Les trois passent par la même lecture, et l'annonce d'un recruteur aussi.
+
+**L'âge du site.** Le registre public des noms de domaine dit quand un site a été déposé. « Récent » n'est pas une accusation, c'est un fait à peser. Le registre ne reçoit que le nom du site.
+Les `.bj` n'y figurent pas : on n'en dit rien.
+
+**Réglé sur de vraies annonces.** 1 384 textes longs, lus dans 46 flux : aucun arrêté à tort. La première version en arrêtait trois, dont deux bourses qui paient les frais d'inscription. Le même
+défaut sortait des résultats une vraie bourse de la Direction des Bourses du Bénin (« la bourse couvre les frais de participation ») : corrigé dans la recherche aussi.
+
+**La cloche.** WhatsApp coupe les notifications d'une chaîne dès qu'on la suit. Le rappel part le 1er du mois à 11 h, à la place d'une offre, et `/chaine cloche` le donne à tout moment. Il était
+proposé comme message épinglé : WhatsApp y travaille, mais ne l'a pas encore ouvert aux chaînes.
+
+**Ce qui reste.** Rien d'anormal ne veut pas dire vrai, et la réponse le dit. Une fausse annonce bien écrite, sans argent demandé, passe. Les pages Facebook et LinkedIn ne s'ouvrent pas : il faut
+coller le texte ou envoyer une capture.
+
+## v5.13 — Une affiche suffit : le recruteur l'envoie, le Propriétaire appuie, l'offre paraît partout
+
+Proposition acceptée le 01/01/2027. Beaucoup d'offres du Bénin ne sont sur aucun site. 41 des 74 annonces ouvertes ce jour-là viennent de sites qui refusent la reprise : on ne peut pas dire ce
+qu'elles demandent. Une annonce déposée chez nous n'a pas ce défaut.
+
+**Le recruteur.** Il envoie la photo avec « je recrute », un PDF, ou colle le texte : l'annonce se remplit, il vérifie, il confirme. L'affiche envoyée d'abord et « publie mon annonce » écrit
+ensuite marchent aussi, pendant une demi-heure. Un texte entier collé à la place de l'intitulé devenait le nom du poste : il remplit maintenant toutes les cases. Une fois l'annonce en ligne, il
+reçoit son lien à partager. « Le poste est pourvu », et elle disparaît du site, des offres du matin et de la chaîne.
+
+**Le Propriétaire.** L'annonce arrive avec trois boutons : Publier, Corriger, Refuser. La carte dit ce qu'elle coûte, à combien de personnes elle va, si elle ressemble à une autre, et les signes
+d'arnaque. Quand les crédits manquent, « L'offrir » remplace « Publier ». `/refuser 12 le contact ne répond pas` envoie la raison au recruteur ; les chiffres de la raison se collaient au numéro
+de l'annonce.
+
+**À qui elle part.** Le site promet « aux candidats dont le profil correspond ». Jusqu'ici, toute personne qui cherchait un emploi recevait chaque annonce, quel que soit son métier. C'est
+maintenant la règle des offres du matin : le métier, et un pays visé. Qui n'a dit aucun métier reçoit ce qui s'ouvre sans diplôme. Personne ne la reçoit deux fois. `/valider 12 tous envoyer`
+reste là pour un envoi large.
+
+**Partout.** Sur la chaîne, une annonce déposée passe devant, et ce qu'elle demande se lit : ses cases n'y arrivaient pas.
+
+**Trouvé en mesurant.** « Comptables », dont le texte dit « comptabilité », valait moitié moins que la même annonce sans texte : la première lecture trouvée l'emportait sur la meilleure. Qui
+cherchait « comptabilité » ne la recevait pas le matin. Corrigé pour toutes les recherches ; sur 6 260 vraies offres et quinze métiers, une seule ligne change. « Conduite », « logistique »,
+« banque » et « BTP » trouvent aussi leurs postes (chauffeur, magasinier, chargé de clientèle, conducteur de travaux).
+
+**Ce qui reste.** Une annonce payante dont personne n'a le métier attend que le Propriétaire l'offre ou élargisse l'envoi. Aucune vraie affiche de recruteur n'est encore passée par là.
+
+## v5.12 — Le site allégé : les motifs d'avant, une vraie barre de recherche, les offres dès le premier écran
+
+Demande du Propriétaire (01/01/2027) : « Revois le site avec les règles senior UI. La barre de recherche déjà, les motifs qu'on a appliqués me paraissent chargés. Remets l'ancienne version
+sauvegardée. »
+
+**Les motifs.** L'identité à l'essai (bande tissée entre les sections, carreau devant chaque offre, losanges numérotés) quitte l'accueil : il reste le fond en losanges et la frise, comme avant le
+29 décembre. `web/motifs.css` est gardé ; une ligne dans `index.html` la remet. Sur les pages qui se lisent (offres, guides), le fond est deux fois plus discret.
+
+**La recherche.** Une seule barre, avec sa loupe et son bouton dedans, un contour net quand on y écrit, et trois exemples qui se touchent au lieu de se recopier. Le bouton dit « Je cherche… »
+pendant l'attente et n'envoie pas deux fois. Elle est écrite une fois, dans `vigie/cadre.mjs`, pour l'accueil et les pages d'offres.
+
+**La page des offres.** Sur un téléphone, la première offre était au deuxième écran : trois blocs de filtres la précédaient. Elle est maintenant au premier. Les rubriques tiennent sur une ligne ;
+pays, ville et métier se déplient par-dessus la liste ; chaque filtre posé se retire d'un geste (`retirer`, dans la réponse de l'API). Une offre tient en un titre et une ligne : quoi, où, jusqu'à
+quand, chez qui. Sur la page d'une offre, « Lire l'annonce d'origine » est un bouton, plus un lien perdu dans une note.
+
+**Une seule façon de dessiner.** Trois feuilles décrivaient trois boutons. Boutons, petits titres, cartes d'offres et recherche sont dans `site.css` ; un test refuse qu'une autre feuille les
+redessine. Ce qui mène à WhatsApp est vert partout. Une police de moins à télécharger. Le bandeau des programmes prend 75 pixels sur un téléphone, au lieu de 180.
+
+**Trouvé en route, et corrigé.** « Stage au Bénin », un jour sans stage au Bénin, répondait « aucune annonce » : la recherche montre maintenant les stages ailleurs, les plus proches d'abord. Le test
+d'orientation s'arrêtait sur une erreur en affichant son résultat. La FAQ parlait d'un bouton « Payer sur WhatsApp » qui n'existe pas.
+
+## v5.11 — La chaîne WhatsApp : sept messages par jour, et ce que chaque poste demande
+
+Demande du Propriétaire (01/01/2027) : « plutôt 7 messages par jour, partager à différentes heures. Ne dis pas métier souvent demandé sans diplôme, dis ce qui est requis pour le poste. Trie les
+meilleures offres, on ne peut pas tout y mettre. À la fin on dit qu'il y a d'autres offres sur la page du site. »
+
+**Une offre par message, sept messages par jour** : 7, 9, 11, 13, 16, 18 et 20 h, dimanche compris. La rubrique du matin compte pour un. Dans la journée, le Bénin revient quatre fois, et les
+débutants, le reste de l'Afrique et les études une fois chacun. Rien de bon à une heure donnée : un autre thème prend la place, et s'il n'a rien non plus, la chaîne se tait.
+
+**Ce qui est requis, et rien d'autre.** « Métier souvent ouvert sans diplôme » était déduit du métier : supprimé. Le message reprend jusqu'à trois lignes du profil avec les mots de l'annonce, puis
+les faits qu'elles ne couvrent pas : diplôme, années, langues, permis, logiciels, âge. Une annonce en anglais est traduite par l'IA et relue par le code : même nombre de lignes, mêmes chiffres, en
+français. Au moindre doute, la traduction est jetée et les faits restent. Pour une bourse, le titre est « Pour qui ».
+
+**Le tri.** Vingt-quatre annonces sont lues pour en garder une. Passe devant celle qui dit ce qu'elle demande, qui recrute et jusqu'à quand, et à laquelle beaucoup peuvent répondre. Ne partent
+pas : un poste réservé aux habitants d'un autre pays ou à qui peut déjà y travailler, un emploi en anglais à Lagos ou à Nairobi (on y recrute sur place ; une organisation internationale reste
+possible). Le même employeur attend sept messages. Chaque message se termine par la page `/offres`.
+
+**Une bourse ne part que si elle a une date, et si le Bénin y a droit.** Sept appels relus à la main le 1er janvier : la bourse WAAW avait fermé le 18 décembre et circulait encore, sans date ; deux
+appels « pour les Africains » n'acceptaient que cinq ou six pays, sans le Bénin. Le message n'écrit donc plus « ouvert aux Africains » d'après le titre, il dit de vérifier la liste des pays. Une
+date lue sur une copie de l'annonce ne vaut plus que dans le même pays.
+
+**Une meilleure lecture des pages** (`api/extraits.py`), qui profite aussi au site. « Vous possédez », « Exigences », « La bonne personne si… » sont reconnus comme des profils. Le diplôme, les
+années, les langues et le permis passent avant l'esprit d'équipe. Les annonces lues avant se relisent (`LECTURE`). Erreurs trouvées sur de vraies annonces et corrigées : « 1 to 3 years » donnait
+trois ans, deux ans d'études donnaient deux ans d'expérience, « you master spreadsheets » donnait un master, « 17 ans avec le bac » cachait « 7 ans avec une licence ».
+
+**Ce qui reste.** Le 1er janvier, 41 des 74 offres ouvertes au Bénin viennent de sites qui refusent la reprise de leurs annonces : on ne peut pas dire ce qu'elles demandent. Une seule part par
+jour environ, quand l'employeur et la date sont connus, avec « Les conditions sont dans l'annonce ». Les sept heures sont à ajuster d'après les vues que WhatsApp montre à l'administrateur. Le même
+poste annoncé en français par un site et en anglais par l'employeur n'est pas reconnu comme un doublon.
+
+## v5.10 — Proposer selon le lieu, et chercher avec ses mots
+
+Demande du Propriétaire (01/01/2027) : « quand quelqu'un visite le bot ou le site, ça détecte sa localisation et lui propose déjà en fonction de ça, et après s'il veut des propositions
+particulières il peut le dire dans le chat ou dans la barre de recherche ».
+
+**L'accueil du bot montre des offres.** Un poste qualifié, un poste accessible (stage, métier sans diplôme) et une bourse à laquelle la personne a droit, ouverts là où elle est, avec lieu,
+date limite et lien. Un numéro suffit pour en ouvrir une. Le choix (`chaine.pour_accueillir`) laisse de côté les organismes internationaux quand un employeur ordinaire recrute : ils
+demandent presque toujours des années d'expérience. Aucun poste courant dans ce pays : l'accueil d'avant, plutôt que trois annonces d'ailleurs.
+
+**D'où vient le pays.** WhatsApp : l'indicatif du numéro. Site : Cloudflare le donne à chaque visite, sans rien demander au navigateur. Telegram ne dit rien : le bouton du site ajoute le pays
+au code de départ (`src_site_tg-bj`). Sans lieu connu, le bot demande dans quel pays la personne vit. Ce pays reste une supposition, écrite comme telle : un voyage ou un réseau d'entreprise le
+fausse. Il n'entre dans le profil qu'après un « oui ». `/srcstats` compte toujours une seule source par bouton.
+
+**La barre de recherche** (`api/chercher.py`, sans IA). Sur l'accueil et les pages d'offres : « comptable à Parakou », « bourse master Canada », « chauffeur sans diplôme ». Le métier, le lieu, le
+type, le niveau et les fautes de frappe sont lus. Le pays du visiteur passe devant, sauf s'il en nomme un autre. Ce qui ne répond pas exactement vient après, sous un titre qui dit en quoi c'est
+différent. Ce qu'une annonce précise rarement (CDI, temps partiel) est signalé au lieu d'être ignoré en silence. Mesuré sur 75 recherches et les 8 992 offres du jour : de 0,05 à 0,27 seconde.
+
+**La conversation reprend où la recherche s'arrête.** Les boutons WhatsApp et Telegram de la page de résultats emportent la demande : le bot ne la redemande pas.
+
+**Ce qu'une personne tape.** Ni gardé en base, ni écrit dans les journaux de l'API : le site l'envoie dans le corps de la requête. La page ne recopie un mot dans son titre que s'il figure
+dans nos offres, et n'en met jamais dans l'aperçu : un lien piégé ne fait pas dire n'importe quoi à NexMove. Une recherche à la fois par processus ; au-delà de quatre secondes d'attente, on le dit.
+
+**Une fiche de la chaîne n'affirme plus ce qu'elle déduit.** « Accessible sans diplôme » venait du métier, pas de l'annonce. C'est maintenant « métier souvent ouvert sans diplôme », sauf si
+l'annonce l'écrit.
+
+**Bourses de la chaîne.** Les bourses d'études ouvertes aux Africains passent d'abord. Le premier lot montrait un prix de recherche mondial et un programme d'IA ; KU Leuven pour étudiants
+africains attendait derrière.
+
+**Ordre de mise en ligne.** Le site paraît dès la fusion, l'API plus tard. La barre ne s'affiche que lorsque l'API répond qu'elle sait chercher.
+
+**Ce qui reste.** 86 offres au Bénin sur 7 694 ce jour-là : « comptable Parakou » ne trouve rien à Parakou, et le dit. Le pays vu par le site est celui de la connexion, pas la ville.
+
+## v5.9 — La chaîne WhatsApp : peu de messages, et de quoi décider
+
+Demande du Propriétaire (01/01/2027) : « trouver une cadence de publication pour ne pas spammer les gens et un format pour que les textes soient lisibles et faire apparaître l'intitulé du
+poste, le lieu et ce qu'il faut pour savoir s'il faut cliquer ». Chaque matin, toutes les nouvelles offres partaient d'un coup, quatorze par message, avec le titre brut du site d'origine.
+
+**La cadence** (`api/chaine.py`). Quatre offres par message. Deux messages par jour au plus, la rubrique du matin comprise. Lundi, mardi, jeudi et samedi : la rubrique à 7 h, des offres à 12 h.
+Mercredi : des emplois à 12 h, des bourses et des formations à 19 h. Vendredi : des emplois à 12 h, l'Afrique à 19 h. Dimanche, rien. Un test refuse un troisième message. Chaque texte arrive
+à l'administrateur à l'heure de le poster ; le message géant du matin n'existe plus.
+
+**La fiche.** Le poste d'abord : « SOBEBRA recrute un (01) Conducteur de véhicule de direction » devient « Conducteur de véhicule de direction », puis le lieu et l'employeur, ce qui est
+demandé (diplôme, expérience, contrat, langue), à qui c'est réservé, la date limite et le lien. Les exigences sont lues dans l'annonce. Ce qu'elle ne dit pas, la fiche ne le dit pas.
+« Orabank Bénin recrute », qui ne nomme aucun poste, reste sur le site et ne part pas sur la chaîne.
+
+**Le choix.** Le Bénin d'abord, puis ses voisins. Quatre métiers différents quand c'est possible. Ni ce qui ferme demain, ni ce qui dort depuis trois semaines sans date, ni un poste réservé aux
+habitants d'un autre pays, ni un site de candidature fermé. Une offre partie ne revient pas, même recopiée par un autre site ou redite par le même employeur. Ce qui n'est pas choisi reste candidat.
+
+**Trois défauts trouvés en chemin, et corrigés pour tous les canaux.**
+- Un site sénégalais écrit ses deux dates côte à côte : « 30 Déc. 2027-01-14 ». On lisait « 30 décembre 2027 » : douze annonces restaient ouvertes un an de trop.
+- Le même site met des accents dans ses adresses. Quinze de ses trente-sept offres n'étaient pas lues, et l'annonce d'avant prenait leur date limite.
+- « Recrute 02 agences pour la gestion des équipements » est un marché pour des entreprises. Trois annonces de ce genre quittent les offres.
+
+**Ce qui reste.** Pour les sites dont on ne reprend pas l'annonce (lien seulement), la fiche n'a que le titre, le lieu et la date. Les heures sont une proposition : WhatsApp montre à
+l'administrateur combien de personnes voient chaque message, c'est ce nombre qui les confirmera.
+
+## v5.8 — Dire ce que le titre d'une offre dit déjà
+
+Suite de « on continue » (01/01/2027). Les 8 992 offres ouvertes ce jour-là ont été relues une par une, par leur titre.
+
+**Mesuré**, même base, avant et après. La page publique passe de 8 166 offres à 8 127 : 39 de moins, toutes relues. 145 titres sont plus propres, 11 offres de plus disent leur date limite,
+203 disent à qui elles sont réservées (aucune avant).
+
+**La clôture était écrite sous nos yeux.** Un site togolais la colle au titre : « DKOM GROUP recrute-30/12/2026 ». Quatre annonces closes s'affichaient encore comme ouvertes. La date est
+lue, le titre nettoyé. Seule cette forme compte : collée, en fin de titre. « Session du 08/01/2027 » n'est pas une clôture.
+
+**Les postes nationaux.** « National Project Officer » est, chez les organismes internationaux, réservé aux ressortissants du pays. Le filtre du bot le savait, la page publique et la chaîne ne
+le disaient pas. Elles l'écrivent maintenant, et ces postes passent après les autres pour qui vit ailleurs. Le bot prévient aussi la personne qui vit sur place sans avoir dit sa nationalité. « National
+Marketing Manager » n'est pas concerné.
+
+**Ce à quoi personne ne peut postuler** ne s'affiche plus : 17 postes réservés au personnel déjà en place, cinq marchés déjà attribués, trois récapitulatifs, deux annonces retirées par leur auteur.
+
+**« 02 Stagiaires » n'est pas un palmarès.** Un titre qui commence par un nombre passait pour « 10 meilleurs sites » : l'annonce n'apparaissait jamais et sa date limite n'était pas lue.
+La règle existait en deux exemplaires, il n'en reste qu'un (`texte.enumere`).
+
+**« Worldwide Clinical Trials »** est un employeur, pas un poste ouvert au monde entier. Cinq postes étaient affichés pour cette seule raison. Deux autres, chez Islamic Relief au Mali, l'étaient aussi :
+ceux-là reviendront avec leur vrai pays à la prochaine collecte.
+
+**Les étiquettes** que les sites collent au titre (« SIRA AI · 1 clic », « À la une Temps complet », « Submit CVs ») s'en vont, les accents relus de travers sont réparés. Tout se passe
+à la collecte (`collecte.lire_la_carte`), une seule fois pour le site, le bot et les alertes. Le stock déjà en base est relu chaque matin : 0,2 seconde pour ces 8 992 titres, mesurée hors du serveur.
+
+**Ce qui reste.** Sept offres sur dix (69 %) n'ont pas de date limite : leur source ne la donne pas dans son flux. 589 titres d'un site égyptien restent en minuscules.
+
+## v5.7 — Se souvenir de ce qu'une personne a confié
+
+Suite de « on continue les améliorations » (31/12/2026). Le conseiller relit les derniers messages. Ce qui avait été dit avant était perdu : « j'ai deux enfants et je ne peux pas quitter
+Cotonou », puis seize échanges plus loin il proposait un poste à Parakou.
+
+**Mesuré.** Sur 104 confidences inventées, 5 étaient encore sous les yeux du conseiller seize échanges plus tard. Il en voit maintenant 102. Ces phrases ont servi à écrire le code : sur les
+trois derniers lots, lus une seule fois avant toute correction, 38 phrases sur 64 étaient reconnues, soit 59 %. C'est ce dernier chiffre qui vaut pour une phrase nouvelle, sans l'aide
+de l'IA. Aucune des 34 phrases à écarter de ces trois lots n'est passée.
+
+**Retenir** (`api/confidences.py`). On garde sa phrase, avec ses mots et la date, jamais une déduction. Douze au plus, la plus récente remplace celle qu'elle contredit (« je n'ai pas
+d'ordinateur », puis « j'ai acheté un ordinateur »). Le modèle peut désigner une phrase que nos motifs n'ont pas vue, dans le même appel, sans coût de plus : le code vérifie qu'elle l'a
+bien écrite, et garde la sienne.
+
+**Ne jamais garder.** Santé, grossesse, religion, politique, ethnie, vie intime, justice, deuil, papiers. Ni ce qu'elle dit d'elle un jour de découragement (« je suis un échec »). L'interdit
+est dans le code, il vaut aussi pour le modèle et pour les captures plus anciennes, qui n'en avaient pas. Un élève ne laisse rien sur sa famille, comme la page de confidentialité le promet.
+
+**Montrer et oublier.** « Que sais-tu de moi ? » les liste une par une. « Oublie mes enfants » demande confirmation et n'efface que celle-là, y compris dans le fil. La copie
+de ses données les donne aussi, en clair.
+
+**Prendre des nouvelles.** Elle avait un entretien mercredi, elle revient dire bonjour samedi : « Tu m'avais dit : « j'ai un entretien mercredi à la banque ». Ça s'est passé comment ? » Une
+seule fois, et seulement quand elle revient d'elle-même. Rien n'est envoyé.
+
+**Trouvé en chemin.** Envoyer ou créer un nouveau CV effaçait le test d'orientation et les contraintes. Créer un CV faisait aussi oublier ce qu'on cherchait. Les deux chemins passent maintenant par
+la même fonction.
+
+**Pas encore vrai.** La page de confidentialité ne parle pas de ces phrases gardées. La version ne sort pas tant que le Propriétaire n'a pas tranché le texte. Aucun vrai modèle n'a été essayé.
+
+## v5.6 — Mesurer avec de vrais modèles, et préparer le meilleur pour les questions difficiles
+
+La suite du même plan. Rien ici ne change ce que reçoit un compte gratuit.
+
+**Un banc de conversations** (`scripts/banc-conversations.py`), à lancer sur le serveur, où sont les clés. Vingt-quatre conversations inventées passent par la vraie consigne du
+conseiller. Pour chaque modèle, le code compte les réponses qui tiennent compte de ce qui a été dit, les outils ouverts à tort, les défauts que la relecture trouve et ceux qui restent,
+le délai et le coût. `--voir` montre les réponses. La base des utilisateurs n'est pas touchée, sa dépense entre dans le plafond du jour.
+
+**Les questions difficiles** (`intentions.difficile`) : un choix à peser, un récit, un long message, une peine. Le chemin vers un meilleur modèle est prêt pour les comptes gratuits, et
+**fermé** : `depense.OUVERT_A` ne les nomme pas, et un test l'empêche tant que la page de confidentialité ne le dit pas. `/ia` compte ces questions sur sept jours et donne le prix que
+coûterait Claude Haiku. La décision revient au Propriétaire, avec ces deux chiffres.
+
+**Trouvé en écrivant le banc.**
+- Sans IA, « ma mère est décédée », « je suis à bout » ou « on m'a viré hier » recevaient « dis-moi ce que tu cherches (offres, école, logement…) ». Treize phrases de peine sur seize
+  n'étaient pas reconnues. Elles le sont.
+- La relecture refusait un total juste quand il additionnait trois montants.
+
+## v5.5 — Comprendre avant d'écrire, puis relire
+
+Suite du plan accepté par le Propriétaire le 31/12/2026 : « Ensuite le 5.5 et la suite ».
+
+**Comprendre.** Avant sa réponse, et dans le même appel, le modèle pose quatre choses : ce que la personne veut vraiment, ce qu'on sait déjà d'elle, l'émotion que ses mots montrent,
+la seule information qui manque. Un modèle écrit dans l'ordre : ce qu'il vient de poser guide la suite. Ces lignes ne sont ni envoyées, ni gardées, ni journalisées. Le conseiller et
+l'orientation le font.
+
+**Relire** (`api/relecture.py`). Nos consignes disaient déjà « n'invente aucun chiffre » et « ne promets pas ». Rien ne vérifiait. Le code compare maintenant la réponse à ce que le modèle
+avait lu :
+- un montant, une statistique, une date, un nombre de jours restants ou un établissement qui n'y sont pas. Un calcul juste passe, un ordre de grandeur annoncé comme tel aussi ;
+- une promesse que personne ne tiendra (« je te recontacte demain »), un résultat garanti ;
+- une question sans réponse, « combien » ou « quand » sans chiffre ni aveu ;
+- une phrase déjà dite, une information redemandée, plusieurs questions à la fois.
+
+Un défaut de fond est rendu au modèle une seule fois, nommé. S'il recommence, la phrase sort. S'il ne reste rien, le bot dit qu'il n'arrive pas à répondre.
+
+**Mesuré** sur des réponses inventées, lues une seule fois avant correction : 39 sur 41 bien jugées, une fausse alerte et un oubli. Sur 147 textes du bot écrits à la main, aucune fausse
+promesse ni fausse statistique signalée. C'est nous qui avons écrit ces réponses : le vrai chiffre viendra du serveur. `/ia` montre sur sept jours combien de réponses ont été relues,
+réécrites, et pourquoi, sans aucun texte.
+
+**Aussi.**
+- « L'informatique ça recrute vraiment ? » ouvrait une recherche. C'est un avis qu'on demande. « Qui recrute ? » cherche toujours.
+- Avant l'inscription, une consigne faisait dire au bot « je cherche » alors que rien ne partait. Il donne maintenant la phrase à écrire.
+
+**Ce que ça coûte.** Environ 150 jetons de consigne de plus par réponse, et un second appel seulement quand un défaut est trouvé.
+
+## v5.4 — Suivre la conversation, et répondre à la question
+
+Demandé par le Propriétaire le 31/12/2026 : « Qu'est ce qu'on peut améliorer dans la conversation, les réponses ? La compréhension du contexte et tout ce qu'il faut pour
+fournir de bonnes réponses réfléchies comme un humain. » Puis « Oui, prépare la v5.4 sur la branche ».
+
+**Ce qui n'allait pas**, mesuré avec des phrases inventées et une IA simulée :
+
+| | v5.3 | v5.4 |
+|---|---|---|
+| Le conseiller a sous les yeux de quoi répondre (40 suites de conversation) | 18 sur 36 | 39 sur 39 |
+| Trente questions humaines qui recevaient un outil ou une réponse à côté | 19 | 0 |
+| Question ou commande, phrases lues une seule fois (76) | 40 | 68 |
+
+La première ligne a servi à écrire la correction. La dernière est la seule qui dise ce que ça vaut sur des phrases nouvelles : environ neuf sur dix.
+
+**Le fil** (`api/fil.py`). Le conseiller recevait quatre messages coupés à 160 caractères. Il reçoit la conversation dans un budget de 6 000 : sa dernière réponse presque entière,
+tout ce que la personne a dit, et le temps passé entre deux messages. Les offres montrées y sont avec leur numéro et leurs jours restants, comptés par le code. Ni nom, ni adresse,
+ni numéro de téléphone : ils reviennent dans la réponse si elle en parle. Six chemins de réponse s'en servent, dont l'orientation et l'accueil d'un nouveau.
+
+**Question ou commande ?** (`intentions.attend_une_reponse`). « Une bourse ça se rembourse ? » lançait une recherche, « mon mari ne veut pas que je parte en stage loin » aussi. Un
+mot ne suffit plus : il faut une demande. Le conseiller peut toujours ouvrir l'outil s'il le juge utile.
+
+**Sa vie n'est pas une panne du bot.** « J'ai eu un échec au bac », « mon passeport est périmé », « mon contrat est arrêté » recevaient « Désolé, ça n'aurait pas dû arriver, envoie une
+capture ». Douze phrases de vie sur les trente-trois essayées. « Je comprends pas » reçoit maintenant une autre explication, au lieu de « quelle partie ? ».
+
+**Aussi.**
+- `/formations` sans domaine cherchait de l'informatique, pour tout le monde. Le bot demande le domaine.
+- « J'ai menti sur mon CV, je fais quoi ? » ouvrait la page sur les données personnelles.
+- Quand l'IA ne répond pas, une question reçoit « je n'arrive pas à te répondre, renvoie-la dans une minute », et non une liste au hasard.
+- Le bouton WhatsApp quitte l'en-tête du site. Ceux des pages restent.
+
+**Pas fait.** Aucun vrai modèle n'a été essayé : le bac à sable n'a pas de clé. La qualité des textes se jugera sur le serveur.
+
 ## v5.3 — La France : alternance, stage, emploi
 
 Demandé par le Propriétaire le 31/12/2026 : « Quelqu'un en France qui cherche une alternance, un travail, un stage, NexMove lui présente quoi ? », puis « Oui, commence

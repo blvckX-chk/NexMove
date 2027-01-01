@@ -12,7 +12,7 @@ RACINE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import dates
-import main
+import annonces
 
 AUJ = date(2026, 12, 14)
 
@@ -113,7 +113,7 @@ LEGITIMES = [
 
 def test_les_signaux_darnaque_sont_releves():
     for offre, attendu in ARNAQUES:
-        sig = main.signaux_arnaque_offre(offre)
+        sig = annonces.signaux_arnaque_offre(offre)
         assert attendu in sig, (offre["titre"], sig)
 
 
@@ -121,15 +121,15 @@ def test_les_annonces_legitimes_ne_declenchent_rien():
     """L'erreur chère ici est le faux positif : marquer « à vérifier » une offre d'État
     décrédibilise l'alerte le jour où elle compte vraiment. Le concours des douanes, avec
     ses frais payés au Trésor public et sa quittance, est le cas limite à tenir."""
-    fp = [(o["titre"], main.signaux_arnaque_offre(o)) for o in LEGITIMES
-          if main.signaux_arnaque_offre(o)]
+    fp = [(o["titre"], annonces.signaux_arnaque_offre(o)) for o in LEGITIMES
+          if annonces.signaux_arnaque_offre(o)]
     assert not fp, fp
 
 
 def test_une_source_officielle_nest_jamais_marquee():
     """Un domaine gouvernemental fait taire le détecteur : s'il se met à signaler l'État,
     c'est l'alerte qui perd, pas l'État."""
-    assert not main.signaux_arnaque_offre(
+    assert not annonces.signaux_arnaque_offre(
         {"titre": "Recrutement", "resume": "Frais de dossier à verser",
          "description": "publié sur gouv.bj"})
 
@@ -143,17 +143,14 @@ def test_le_detecteur_ne_sallume_pas_sur_une_offre_ordinaire():
         {"titre": "Bourse d'études en agronomie", "resume": "Master, frais de scolarité couverts."},
     ]
     for o in ordinaires:
-        assert not main.signaux_arnaque_offre(o), o["titre"]
+        assert not annonces.signaux_arnaque_offre(o), o["titre"]
 
 
-def test_lavertissement_est_pose_sur_les_liens_colles():
-    """C'est là que les arnaques arrivent : pas par nos sources, qui sont curées, mais par
-    un lien reçu d'un « contact », d'un groupe ou d'une story."""
-    src = (RACINE / "api" / "main.py").read_text(encoding="utf-8")
-    debut = src.index("_sig_lien = signaux_arnaque_offre(")
-    bloc = src[debut:debut + 900]
-    assert "_page_blob" in bloc, "la page elle-même doit être lue, pas seulement le résumé"
-    assert "jamais d'argent" in bloc
+def test_une_bourse_qui_paie_les_frais_nest_pas_une_arnaque():
+    """Relevé sur une vraie page de la Direction des Bourses du Bénin : « la bourse couvre les frais de participation » sortait des résultats."""
+    for dit in ("La bourse couvre les frais de participation au programme.", "Nous ne demandons aucuns frais de dossier.", "Frais de dossier pris en charge par l'organisateur."):
+        assert not annonces.signaux_arnaque_offre({"titre": "Programme de bourses", "resume": dit}), dit
+    assert annonces.signaux_arnaque_offre({"titre": "Recrutement", "resume": "Aucune expérience exigée. Frais de dossier 15 000 F."})
 
 
 def test_plusieurs_echeances_une_offre_nest_close_que_si_toutes_sont_passees():

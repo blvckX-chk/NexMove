@@ -126,6 +126,19 @@ def _sorte(titre: str, contrat: str) -> str:
     return _SORTES.get(next((t for t, motif in emp._TYPES if re.search(motif, titre, re.I)), ""), "")
 
 
+def est_entiere(texte: str) -> bool:
+    """Toute une annonce, collée d'un bloc : un contact, et plus qu'une phrase. Une réponse à une question n'a pas les deux."""
+    t = str(texte or "").strip()
+    return len(t) >= 90 and (len(t.split()) >= 15 or "\n" in t) and bool(contacts(t))
+
+
+# Le recruteur le dit quand il a trouvé. Un candidat aussi, d'une offre qui n'est pas à lui : l'appelant regarde s'il a déposé quelque chose.
+POURVU = re.compile(
+    r"\b(?:postes?|offres?|annonces?|places?)\b.{0,25}\bpourvue?s?\b(?! d)"
+    r"|\b(?:retir|supprim|enlev|desactiv|ferm|arret|annul)\w* (?:mon |l'|cette |ma |notre |nos |mes )(?:annonce|offre|publication)s?\b"
+    r"|\b(?:j'ai|on a|nous avons) (?:deja |enfin )?(?:trouve|recrute|embauche) (?:quelqu'un|la personne|le candidat|la candidate|un candidat|une candidate|mon |ma )")
+
+
 def _case(annonce: dict, cle: str, texte: str, part: float = .8) -> str:
     brut = annonce.get(cle)
     v = re.sub(r"\s+", " ", _sans_contact(str(brut))).strip(" .,;:-•*") if isinstance(brut, (str, int)) else ""

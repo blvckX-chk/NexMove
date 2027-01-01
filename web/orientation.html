@@ -25,7 +25,7 @@
 <script>(function(){try{var t=localStorage.getItem('nex-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&family=Geist+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/site.css">
 <!-- /cadre:tete -->
 <style>
@@ -33,8 +33,6 @@
   main{padding:36px 0 72px}
   h1{font-family:"Big Shoulders",sans-serif;font-weight:800;font-size:clamp(2.1rem,7vw,3rem);
     line-height:1.04;margin:.2rem 0 .6rem;text-wrap:balance}
-  .kicker{font-family:"Geist Mono",monospace;font-size:.74rem;font-weight:700;letter-spacing:.12em;
-    text-transform:uppercase;color:var(--ambre)}
   .lead{color:var(--gris);font-size:1.02rem;text-wrap:pretty;margin:0 0 4px}
   .meta{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;font-size:.86rem;color:var(--gris)}
   .meta b{color:var(--txt)}
@@ -45,7 +43,7 @@
   .jauge{height:6px;background:var(--bord);border-radius:999px;overflow:hidden;margin-bottom:18px}
   .jauge span{display:block;height:100%;background:var(--ambre);border-radius:999px;width:0;
     transition:width 500ms cubic-bezier(.22,1,.36,1)}
-  .qnum{font-family:"Geist Mono",monospace;font-size:.76rem;font-weight:700;letter-spacing:.08em;color:var(--ambre)}
+  .qnum{font-size:.9rem;font-weight:700;color:var(--gris)}
   .qtitle{font-weight:700;font-size:1.18rem;margin:.45rem 0 1rem;line-height:1.35;text-wrap:balance}
 
   .opts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
@@ -55,23 +53,15 @@
     transition:transform 300ms cubic-bezier(.22,1,.36,1),border-color 300ms,background 300ms}
   .opt .n{flex:0 0 auto;width:26px;height:26px;border-radius:8px;background:var(--bord);
     display:flex;align-items:center;justify-content:center;
-    font-family:"Geist Mono",monospace;font-size:.78rem;font-weight:700;color:var(--gris)}
+    font-size:.78rem;font-weight:700;color:var(--gris)}
   .opt:hover{border-color:var(--ambre);transform:translateY(-1px)}
   .opt:active{transform:scale(.99)}
   .opt:focus-visible{outline:3px solid var(--bleu);outline-offset:2px}
   .opt[aria-pressed="true"]{border-color:var(--ambre);background:color-mix(in srgb,var(--ambre) 14%,transparent)}
   .opt[aria-pressed="true"] .n{background:var(--ambre);color:#2a1b00}
 
-  .btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:48px;
-    padding:12px 20px;border-radius:12px;font-weight:700;text-decoration:none;border:1.5px solid var(--bord2);
-    background:var(--carte);color:var(--txt);cursor:pointer;font:inherit;font-weight:700;
-    transition:transform 300ms cubic-bezier(.22,1,.36,1),background 300ms,border-color 300ms}
-  .btn:hover{transform:translateY(-1px);border-color:var(--bleu)}
-  .btn:active{transform:scale(.99)}
-  .btn:focus-visible{outline:3px solid var(--bleu);outline-offset:2px}
-  .btn-amb{background:var(--bleu);color:#fff;border-color:transparent}
-  .btn-wa{background:#25D366;color:#06281a;border-color:transparent}
-  .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+  .boutons{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}
+  @media(max-width:560px){.carte > .btn,.suite .btn{width:100%}}
   .lien-discret{background:none;border:none;color:var(--gris);text-decoration:underline;
     cursor:pointer;font:inherit;font-size:.9rem;min-height:44px;padding:0}
 
@@ -79,7 +69,7 @@
   .dom{display:flex;flex-direction:column;gap:10px;margin:16px 0}
   .dom div{display:flex;gap:10px;align-items:flex-start}
   .pastille{flex:0 0 auto;width:30px;height:30px;border-radius:9px;background:var(--ambre);color:#2a1b00;
-    display:flex;align-items:center;justify-content:center;font-family:"Geist Mono",monospace;font-weight:700}
+    display:flex;align-items:center;justify-content:center;font-weight:700}
   .metiers{margin:14px 0 0;padding-left:20px}
   .metiers li{margin:5px 0}
   .avert{margin-top:18px;padding:14px;border-radius:12px;background:var(--bg2);
@@ -118,7 +108,7 @@
 
 <main id="contenu">
   <div class="wrap">
-    <span class="kicker">Gratuit · sans inscription</span>
+    <span class="sur">Gratuit · sans inscription</span>
     <h1>Quel métier te ressemble&nbsp;?</h1>
     <p class="lead" id="lead">Six questions, deux minutes. Aucune réponse n'est meilleure qu'une autre, alors réponds pour toi, pas pour la personne qui lira.</p>
     <div class="meta" id="meta">
@@ -145,7 +135,7 @@
         <li>Reconversion, concours raté, pression de la famille, budget serré : pris au sérieux</li>
         <li>L'apprentissage, l'artisanat et l'auto-emploi comptent comme de vrais choix</li>
       </ul>
-      <div class="btns"><a class="btn btn-wa" href="/wa/src_tous_weborientation">En parler sur WhatsApp</a><a class="btn" href="/tg/src_tous_weborientationtg">Sur Telegram</a></div>
+      <div class="boutons"><a class="btn wa" href="/wa/src_tous_weborientation">En parler sur WhatsApp</a><a class="btn bord" href="/tg/src_tous_weborientationtg">Sur Telegram</a></div>
     </section>
   </div>
 </main>
@@ -186,7 +176,7 @@
 
   function accueil() {
     zone.innerHTML = "";
-    var b = el('<button class="btn btn-amb" type="button">Commencer le test</button>');
+    var b = el('<button class="btn" type="button">Commencer le test</button>');
     b.addEventListener("click", function () { etat.demarre = true; question(); });
     zone.appendChild(b);
   }
@@ -248,7 +238,7 @@
 
     var html =
       '<div class="res">' +
-      '<span class="kicker">Ton résultat</span>' +
+      '<span class="sur">Ton résultat</span>' +
       "<h2>" + esc(noms) + "</h2>" +
       '<div class="dom">' +
       lettres.map(function (l) {
@@ -259,9 +249,9 @@
       "<p style=\"margin:0\"><strong>Familles de métiers qui vont souvent avec&nbsp;:</strong></p>" +
       '<ul class="metiers">' + vus.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>" +
       '<div class="avert">Reste la vraie question&nbsp;: quelle filière, combien d\'années, à quel prix, et s\'il existe une voie plus courte. Le conseiller part de ta situation pour y répondre.</div>' +
-      '<div class="btns">' +
-      '<a class="btn btn-wa" href="' + WA + "?text=" + encodeURIComponent("Bonjour NexMove 👋 J'ai fait le test d'orientation : " + lettres.map(function (l) { return D.riasec[l].nom; }).join(", ") + ". Et maintenant ?") + '">Continuer sur WhatsApp</a>' +
-      '<a class="btn" href="' + TG + "?start=ori_" + encodeURIComponent(code) + '">Continuer sur Telegram</a>' +
+      '<div class="boutons">' +
+      '<a class="btn wa" href="' + WA + "?text=" + encodeURIComponent("Bonjour NexMove 👋 J'ai fait le test d'orientation : " + lettres.map(function (l) { return D.riasec[l].nom; }).join(", ") + ". Et maintenant ?") + '">Continuer sur WhatsApp</a>' +
+      '<a class="btn bord" href="' + TG + "?start=ori_" + encodeURIComponent(code) + '">Continuer sur Telegram</a>' +
       "</div>" +
       '<div class="suite" id="suite"></div>' +
       "</div>";
@@ -275,7 +265,7 @@
       suite.innerHTML =
         "<p style=\"margin:0 0 10px;color:var(--gris);font-size:.92rem\">Ce résultat vient de " + D.court +
         " questions. Six de plus et tu gagnes une <strong>troisième dominante</strong>. C'est souvent elle qui départage deux métiers proches.</p>";
-      var b = el('<button class="btn" type="button">Affiner avec 6 questions de plus</button>');
+      var b = el('<button class="btn bord" type="button">Affiner avec 6 questions de plus</button>');
       b.addEventListener("click", function () {
         etat.total = D.questions.length;   // on garde les réponses déjà données
         question();
@@ -286,7 +276,7 @@
       r.addEventListener("click", function () { etat = { i: 0, reps: [], total: D.court, demarre: true }; question(); });
       suite.appendChild(r);
     }
-    document.getElementById("test").scrollIntoView({ block: "start" });
+    zone.scrollIntoView({ block: "start" });
   }
 
   if (!D || !D.questions || !D.questions.length) {

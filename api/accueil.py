@@ -428,10 +428,11 @@ _Q_TIERS_SUITE = {"objectif": "Qu'est-ce que cette personne cherche d'abord\u00a
                   "pays": "Dans quel pays est cette personne, et cherche-t-elle là ou ailleurs\u00a0?"}
 
 
-def prochaine_question(faits: dict, poses=(), pays_connu: bool = False) -> tuple:
+def prochaine_question(faits: dict, poses=(), pays_connu: bool = False, indice: str = "") -> tuple:
     """(clé, question) la plus utile pour CETTE personne, ou ("", "") s'il n'y a rien à demander.
 
     `poses` : clés déjà demandées. `pays_connu` : l'indicatif du numéro dit déjà où elle vit.
+    `indice` : le pays d'où elle a cliqué sur le site. Un voyage ou un réseau d'entreprise le fausse : on demande, on ne le retient pas tout seul.
     """
     f = faits or {}
     if len([x for x in poses if x != "situation"]) >= QUESTIONS_MAX:     # l'accueil n'en est pas une
@@ -468,6 +469,8 @@ def prochaine_question(faits: dict, poses=(), pays_connu: bool = False) -> tuple
         if f.get("partir"):                  # « dans un autre pays » : savoir d'où l'on part ne suffit pas
             return ou_tiers("pays", _Q_OU)
         if objectif == "étudier" or not (f.get("vit") or (pays_connu and not tiers)):
+            if indice and not tiers and objectif in ("emploi", "stage"):
+                return "pays", f"Tu vis bien {so.dans_pays(indice)}\u00a0? Et tu cherches là, ailleurs, ou à distance\u00a0?"
             return ou_tiers("pays", _Q_PAYS[objectif])
     return "", ""
 
@@ -874,9 +877,18 @@ _VENU_POUR = {
 }
 
 
-def bienvenue(source: str = "", pays: str = "", parraine: bool = False) -> str:
+def vient_pour(source: str) -> str:
+    """La clé de `_VENU_POUR` quand le bouton dit déjà pourquoi la personne vient, "" sinon."""
+    lieu = str(source or "").lower().rsplit("_", 1)[-1].removesuffix("fin")      # « webrecruteursfin » : la même page, le bouton du bas
+    return lieu if lieu in _VENU_POUR else ""
+
+
+def bienvenue(source: str = "", pays: str = "", parraine: bool = False, offres: str = "", par_le_site: bool = False) -> str:
     """Le premier message, selon ce que l'on sait SANS rien demander : le bouton cliqué,
-    l'indicatif du numéro, l'invitation d'un proche.
+    l'indicatif du numéro ou le pays que le site a vu, l'invitation d'un proche.
+
+    `offres` : deux ou trois offres ouvertes dans ce pays, déjà écrites. « Ça détecte sa localisation et lui propose déjà en fonction de ça, et après,
+    s'il veut des propositions particulières, il peut le dire dans le chat » (le Propriétaire, 01/01/2027). On dit toujours d'où vient le pays.
 
     Pas de boutons, et c'est un choix du Propriétaire (12/12/2026) : ils conditionnent la réponse
     et ne laissent pas de place à qui veut juste discuter. Ni CV exigé, ni procédure en vitrine.
@@ -886,15 +898,18 @@ def bienvenue(source: str = "", pays: str = "", parraine: bool = False) -> str:
     tete = "👋 *Bienvenue sur NexMove.*\n\n"
     if parraine:
         tete += "Un proche t'a invité ici. "
-    lieu = str(source or "").lower().rsplit("_", 1)[-1].removesuffix("fin")      # « webrecruteursfin » : la même page, le bouton du bas
-    if lieu in _VENU_POUR:
+    if lieu := vient_pour(source):
         return tete + _VENU_POUR[lieu]
-    msg = tete + ("Je suis ton conseiller\u00a0: emploi, études, bourses, CV, ici ou ailleurs.\n\n"
-                  "*Dis-moi simplement où tu en es*, avec tes mots, ou pose-moi ta question. "
-                  "La suite dépend de ta réponse.\n" + _RIEN_A_ENVOYER)
+    msg = tete + "Je suis ton conseiller\u00a0: emploi, études, bourses, CV, ici ou ailleurs.\n\n"
+    vu = f"📍 D'après ta connexion, tu es *{so.dans_pays(so.iso_du_nom(pays)) or pays}*." if par_le_site else f"📍 Ton numéro indique\u00a0: *{pays}*."
+    if pays and offres:
+        return (msg + f"{vu} Pour commencer, {offres}\n\n"
+                "*Aucune ne te va\u00a0? Dis-moi où tu en es et ce que tu cherches*, avec tes mots\u00a0: le métier, la ville, un autre pays, une bourse. "
+                "Je cherche plus juste.\n\n" + _CV_SI_TU_VEUX)
+    msg += ("*Dis-moi simplement où tu en es*, avec tes mots, ou pose-moi ta question. "
+            + ("La suite dépend de ta réponse.\n" if pays else "Et dis-moi *dans quel pays tu vis*\u00a0: je commencerai par là.\n") + _RIEN_A_ENVOYER)
     if pays:
-        msg += (f"\n\n📍 _Ton numéro indique\u00a0: {pays}. Je commencerai par là. "
-                "Tu vis ailleurs, ou tu vises un autre pays\u00a0? Dis-le-moi._")
+        msg += f"\n\n{vu} _Je commencerai par là. Tu vis ailleurs, ou tu vises un autre pays\u00a0? Dis-le-moi._"
     return msg + "\n\n" + _CV_SI_TU_VEUX
 
 

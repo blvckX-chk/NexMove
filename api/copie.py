@@ -13,6 +13,8 @@ import json
 import re
 from datetime import datetime
 
+import confidences
+
 _TITRES = {                          # dans l'ordre du fichier
     "offres": "OFFRES TROUVÉES",
     "candidatures": "CANDIDATURES SUIVIES",
@@ -36,7 +38,7 @@ _NOMS = {
     "user_id": "identifiant", "uid": "identifiant", "chat_id": "conversation", "channel": "application", "canal": "application", "username": "nom du compte",
     "created_at": "créé le", "updated_at": "modifié le", "ts": "date", "le": "date", "titre": "titre", "url": "lien", "deadline": "date limite", "deadline_iso": "date limite (AAAA-MM-JJ)",
     "message": "message", "text": "texte", "texte": "version de la question", "moyen": "répondu par", "choix": "réponse", "identite": "identité", "experience": "expérience",
-    "competences": "compétences", "resume_profil": "résumé", "preferences": "recherche", "profil_plus": "autres informations données", "mots_cles": "domaine", "pays_cibles": "pays visés",
+    "competences": "compétences", "resume_profil": "résumé", "preferences": "recherche", "profil_plus": "autres informations données", "dits": "choses confiées", "mots_cles": "domaine", "pays_cibles": "pays visés",
     "pays_exclus": "pays écartés", "telephone": "téléphone", "email": "e-mail", "derniere_activite": "dernière activité", "dernier_recu": "dernier message reçu",
     "onboarding_complete": "profil terminé", "recovery_code": "code de récupération", "last_doc": "dernier document envoyé", "cv_jury": "relecture de CV en cours", "cv_avant": "CV avant les dernières corrections", "forme": "tu ou vous", "notif": "réglage des offres du matin",
     "premium_tier": "abonnement", "premium_until": "abonné jusqu'au", "relances_off": "messages automatiques arrêtés", "last_offers": "dernières offres montrées",
@@ -63,6 +65,8 @@ def _lignes(v, retrait: int = 0) -> list:
     for cle, x in (v.items() if isinstance(v, dict) else [("-", x) for x in v]):
         if _vide(x):
             continue
+        if cle == "dits":                    # la même ligne que dans « que sais-tu de moi ? »
+            x = [confidences.en_clair(n) for n in x]
         tete = "-" if cle == "-" else f"{_nom(cle)} :"
         if isinstance(x, (dict, list)):
             dedans = _lignes(x, retrait + 1)

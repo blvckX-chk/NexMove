@@ -27,6 +27,7 @@ import routage as rt
 import sources_officielles as so
 from dates import _echeance_de_loffre, _echeance_du_corps, _lit_dates_limite
 from http_client import http
+from texte import reparer
 
 logger = logging.getLogger("forge-nex")
 
@@ -341,6 +342,12 @@ def _cloture_de_la_carte(carte: str, jour: date) -> str:
     return _echeance_de_loffre("", carte)
 
 
+def _est_du_motif(motif: str, lien: str) -> bool:
+    """Le lien, ou le même sans ses accents. « contrôleur-qualité_e_165653.html » échappait à `[a-z0-9-]+` : quinze offres sénégalaises sur
+    trente-sept n'étaient pas lues, et la carte d'avant prenait leur date limite (01/01/2027)."""
+    return bool(re.search(motif, lien) or not lien.isascii() and re.search(motif, re.sub(r"[^a-z0-9_./:-]", "-", so.plie(lien))))
+
+
 async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_requete: bool = False,
                              titre_adresse: str = "", ailleurs: str = "") -> list:
     """Lit une page de LISTE et en extrait les offres, pour les sites sans flux RSS.
@@ -363,7 +370,7 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
             return []
         vus, out = set(), []
         _href = r'<a[^>]+href="([^"#?]+)' + (r'([?#][^"]*)?' if requete or garde_requete else "()") + r'"[^>]*>(.*?)</a>'
-        liens = [m for m in re.finditer(_href, r.text, re.S | re.I) if re.search(motif, m.group(1))]
+        liens = [m for m in re.finditer(_href, r.text, re.S | re.I) if _est_du_motif(motif, m.group(1))]
         jour = datetime.now(timezone.utc).date()
         for i, m in enumerate(liens):
             lien, texte = m.group(1), m.group(3)
@@ -374,6 +381,8 @@ async def fetch_html_listing(url: str, motif: str, requete: bool = False, garde_
             cloture = _cloture_de_la_carte(autour, jour)
             # `urljoin` et non `base + lien` : « emploi-societe-34626… », sans barre au début,
             # donnait « mediacongo.netemploi-societe… ».
+            if not re.search(motif, lien):
+                lien = quote(lien, safe="/:%")
             lien = urljoin(url, lien) + (_htmlmod.unescape(m.group(2) or "") if garde_requete else "")
             # Certains sites glissent leur feuille de style DANS le lien (hôtellerie, 23/12) : le titre
             # devenait « .res-1cmogz{box-sizing… ».
@@ -422,14 +431,14 @@ def lire_articles(articles: list, jour: date) -> list:
         rubriques = a.get("class_list") or []
         rubriques = [x[9:] for x in (rubriques.values() if isinstance(rubriques, dict) else rubriques) if str(x).startswith("category-")]
         titre, url, paru = _texte_de_flux((a.get("title") or {}).get("rendered") or "")[:180], str(a.get("link") or ""), str(a.get("date") or "")[:10]
-        if len(titre) < 6 or not url.startswith("http") or not paru or _PAS_DES_OFFRES & set(rubriques) or fiches._LISTE.search(so.plie(titre)):
+        genre = next((g for g, motif in _RAYONS if any(re.fullmatch(motif, r) for r in rubriques)), "")
+        if len(titre) < 6 or not url.startswith("http") or not paru or _PAS_DES_OFFRES & set(rubriques) or fiches.est_une_liste(titre, genre == "emploi"):
             continue
         corps = _texte_de_flux((a.get("content") or {}).get("rendered") or "")[:20000]
         faits = _faits_de_larticle(titre, corps[:300], corps, date.fromisoformat(paru))
         fin = faits.get("deadline_iso") or _echeance_de_loffre(titre, corps[:300])
         if fin < jour.isoformat() if fin else paru < (jour - timedelta(days=_JOURS_DU_RELAIS)).isoformat():
             continue
-        genre = next((g for g, motif in _RAYONS if any(re.fullmatch(motif, r) for r in rubriques)), "")
         out.append({"titre": titre, "url": url, "resume": corps[:300], "date": paru, **faits, "deadline_iso": fin,
                     **({"type": genre} if genre else {}), **({} if fin else {"vu_le": paru})})
     return out
@@ -755,9 +764,49 @@ _SECTEUR_DE_CARTE = re.compile(r"^(Autres Arts / Culture / Média|ONG / Humanita
                                r"Banque / Assurance|Finance / Comptabilité|Gestion de projet|Entrepreneuriat|Informatique|[ée]lectromécanique|Santé)\s+(?=\S.*\brecrut)", re.I)
 
 
+# emploitogo.info colle la clôture au titre : « Orabank Bénin recrute-08/01/2027 (02 postes) ». Le 1er janvier 2027, quatre annonces closes s'affichaient
+# encore, leur date sous les yeux du visiteur. Sur les 8 992 offres ouvertes ce jour-là, dix-huit titres ont cette forme, tous de ce site, et les
+# quatre dont on connaissait la clôture par ailleurs la confirment. Collée, sans espace, en fin de titre : « Session du 08/01/2027 » n'en est pas une.
+_DATE_COLLEE = re.compile(r"(?<=[^\W\d_)])\)?-(\d{2}/\d{2}/20\d{2})(?=\s*(?:\([^()]*\)\s*)?$)")
+
+# Ce que la mise en page d'un site colle au titre, et qui n'est pas du métier. Relevé sur ces mêmes 8 992 titres : ce qui se répète en tête ou en queue.
+_COLLES = tuple((re.compile(motif), par) for motif, par in (
+    (r"^(?:(CDD|CDI|Stage|Freelance|Int[ée]rim|Consultance)\s+)?SIRA AI · 1 clic\s+(?=\S)", ""),                                     # yaemploi-ici.com
+    (r"^(?:CDD|CDI)\s+(?=[^\W\d_].{10,} · )", ""),
+    (r"^(?:\S{1,3}\s+)?À la une\s+(?:Nouveau\s+)?(?:Temps (?:complet|partiel)|Temporaire|Consultance|Freelance|CDD|CDI|Stage)\s+(?=\S)", ""),     # minajobs.net
+    (r"\s+(?:(?:National|International)\s+)?Il y a \d+\W*(?:\w+\W*)?$", ""),
+    (r"\s+–\s+Session 20\d\d/20\d\d(?=\)|$)", ""),                                                                                 # concoursn.com, sur des emplois
+    (r"^Submit CVs?\s+[–-]\s+(?=\S)", ""), (r"^Republication\s+(?=\S)", "")))                                                      # jobsinnigeria, mediacongo
+# La référence de mediacongo (« Comptable OEM45427 ») reste : elle seule distingue deux postes du même nom.
+# « Agent d'accueil Institut français · Abidjan, Côte d'Ivoire L'Institut français de Côte d'Ivoire recrute… » : après le lieu commence la description.
+_PAYS_DE_CARTE = (r"(?:Mali|S[ée]n[ée]gal|C[ôo]te d['’ ]Ivoire|Burkina Faso|Niger|B[ée]nin|Togo|Guin[ée]e(?:[- ]Bissau| [ÉEée]quatoriale)?|Cameroun|Gabon|Tchad|Mauritanie|"
+                  r"Congo|RDC|Madagascar|Rwanda|Burundi|Centrafrique|Maroc|Tunisie|Alg[ée]rie|France)")
+_LIEU_DE_CARTE = re.compile(rf"^(.{{4,160}}? · [^·]{{2,80}}?\b{_PAYS_DE_CARTE}(?:\s*,\s*{_PAYS_DE_CARTE})*+)\b[ .,]+(\S.*)$", re.I)
+# « Programme Support Officer – OIM Cameroun, Yaoundé OIM - Organisation internationale… » : le sigle revient, suivi de son nom en entier.
+_SIGLE_REPETE = re.compile(r"^(.*\b([A-ZÉ]{3,10})\b.*?)\s+\2\s+[-–]\s+\S.*$")
+
+
+def sans_etiquettes(titre: str) -> tuple:
+    """(titre sans ce que le site y a collé, ce qu'on en a retiré et qui décrit le poste)."""
+    avant = t = str(titre or "")
+    contrat = re.match(r"(?:CDD|CDI)(?=\s)", t)
+    for motif, par in _COLLES:
+        t = motif.sub(par, t)
+    reste = f"{contrat.group(0)}. " if contrat and t != avant else ""
+    if m := _LIEU_DE_CARTE.match(t):
+        t, reste = m.group(1), reste + m.group(2)
+    if "À la une" in avant and (m := _SIGLE_REPETE.match(t)):
+        t = m.group(1)
+    return t.strip(), reste.strip()
+
+
 def lire_la_carte(titre: str, url: str) -> tuple:
     """(titre lisible, date limite en ISO ou "", secteur ou ""). Sert à la collecte, et à relire ce qui est déjà en base."""
-    t, fin = titre_de_carte(titre)
+    t, fin = titre_de_carte(reparer(titre))
+    if m := _DATE_COLLEE.search(t):
+        lues = _lit_dates_limite(m.group(1))
+        t, fin = (t[:m.start(1) - 1] + t[m.end(1):]).strip(), fin or (lues[0].isoformat() if lues else "")
+    t = sans_etiquettes(t)[0] or t
     if "emploisbenin.bj" in str(url) and (m := _SECTEUR_DE_CARTE.match(_ETIQUETTES_DE_CARTE.sub("", t))):
         return m.string[m.end():], fin, m.group(1)
     return t, fin, ""
@@ -799,7 +848,7 @@ def nature(titre: str, url: str) -> str:
 _BOURSE_DITE = re.compile(r"\b(?:scholarships?|scholars?|bourses?|bursar(?:y|ies)|fellowships?|fellows?|studentships?|grants?|awards?|prizes?|exchange|"
                           r"summer schools?|competitions?|challenge|mentorship|volunteer\w*|ambassadors?)\b")
 _ETUDES_DITES = re.compile(r"\b(?:ph\.? ?d|d\.? ?phil|(?:pre)?doctora\w*|doctorant\w*|dokto\w*|esr\b|early[- ]stage|msca|marie curie|masters?|msc|mba|students?|"
-                           r"thes[ie]s|theses|tuition|degrees?|courses?|training|certificat\w*)\b")
+                           r"thes[ie]s?|theses|tuition|degrees?|courses?|training|certificat\w*)\b")
 _EMBAUCHE = re.compile(r"\b(?:(?:management|graduate|technical|sales|engineer(?:ing)?|associate) (?:\w+ ){0,2}train(?:ee|eeship)s?|train(?:ee|eeship)s? (?:program|scheme|recruit)\w*|"
                        r"graduate (?:recruit|scheme|development program|analyst)\w*|early careers? program\w*|research analyst program\w*|young (?:\w+ )?professionals? program\w*|junior professional officers?|"
                        r"(?:global|management) (?:graduate|management|development) program\w*|entry[- ]level (?:job|graduate)\w*)")
@@ -808,6 +857,8 @@ _PAIE_DITE = re.compile(r"\bjobs?\b|\bcareers?\b|\brecruit\w*|\bearn\b|\bsalary\
 _POSTE_DIT = re.compile(r"\b(?:professors?|professeure?s?|lecturers?|lectureships?|technicians?|research (?:assistants?|associates?|engineers?|scientists?|managers?)|"
                         r"(?:project|program\w*|communications?|laboratory|finance|hr|data|operations|policy|country|regional) (?:managers?|officers?|coordinators?|analysts?|specialists?|assistants?)|"
                         r"\w+ jobs? (?:20\d\d|opportunit\w*|in\b)|jobs 20\d\d|summer jobs program|is (?:now )?(?:recruiting|hiring)|recruitment 20\d\d|vacanc(?:y|ies)|work contract|international staff|consultants?)\b")
+# « Chargé de mission, programme de bourses H/F », « Bourse de l'emploi : 221 postes à pourvoir » : on y est embauché.
+_ON_Y_EMBAUCHE = re.compile(r"\b(?:h ?/ ?f|f ?/ ?h|(?:bourse|foire|salon) de l'emploi|job fair)\b")
 _PAS_UNE_EMBAUCHE = re.compile(r"\bsap young\b|\bstudy program|\buniversit(?:y|ies)\b.{0,30}\bgraduate program|\bfully funded\b")
 
 
@@ -817,6 +868,8 @@ def nature_dite(titre: str) -> str:
     Le NOM du programme tranche, avant les deux points : « Gilman Scholarship 2027: Study or Intern Abroad » reste une bourse."""
     t = so.plie(titre).replace("’", "'")
     nom = re.split(r"\s*[:|]\s| [–-] ", t, maxsplit=1)[0]
+    if _ON_Y_EMBAUCHE.search(t) and not _ETUDES_DITES.search(t):
+        return "stage" if _POUR_STAGIAIRES.search(nom) and not _ENCADRE_DES_STAGIAIRES.search(t) else "emploi"
     if _BOURSE_DITE.search(nom):
         return ""
     if _POUR_STAGIAIRES.search(nom) and not _ENCADRE_DES_STAGIAIRES.search(t):
@@ -838,6 +891,9 @@ def type_dit(genre: str, titre: str, url: str) -> str:
 def _enrichit(it: dict, meta: dict) -> dict:
     if meta.get("titre_sans"):
         it["titre"] = re.sub(meta["titre_sans"], "", str(it.get("titre") or "")).strip()
+    if not it.get("resume"):                                     # la description restée dans le titre garde sa place, à côté
+        it["resume"] = sans_etiquettes(reparer(it.get("titre")))[1]
+    it["resume"] = reparer(it["resume"])
     it["titre"], fin, secteur = lire_la_carte(it.get("titre"), it.get("url"))
     it["type"] = type_dit(it.get("type") or meta.get("type") or "bourse", it["titre"], str(it.get("url") or ""))
     if fin and not it.get("deadline_iso"):

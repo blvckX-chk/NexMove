@@ -16,6 +16,7 @@ from html.parser import HTMLParser
 from sources_officielles import plie
 
 LIGNES, SIGNES = 5, 180          # par rubrique, puis par ligne
+LECTURE = 2                      # ce que la base garde d'une lecture plus ancienne se relit : à augmenter quand cette lecture s'améliore
 _BLOCS = frozenset("p li dt dd td th div section article ul ol tr table br hr h1 h2 h3 h4 h5 h6 blockquote".split())
 _MUETS = frozenset("script style nav header footer form aside noscript button select svg template".split())
 _TITRES = frozenset("h1 h2 h3 h4 h5 h6 dt".split())
@@ -23,19 +24,19 @@ _GRAS = frozenset(("strong", "b"))
 
 # (clé, ce que dit le titre de la rubrique). L'ordre compte : « Who is eligible to apply » parle des candidats, « How to apply » du dossier.
 RUBRIQUES = (
-    ("profil", r"eligib\w+|who can apply|peut postuler"),
+    ("profil", r"eligib\w+|who can apply|peut postuler|(?:strong|ideal|great|good|right) (?:candidate|fit)|candidat\(?e?\)? ideal|^vous (?:possedez|etes fait)\b|^vous avez$|^you (?:have|possess|are)$|must[- ]have|pre-?requis|la bonne personne|fait pour (?:ce poste|vous)"),
     ("dossier", r"pieces? a fournir|(?:composition|constitution) du dossier|dossier(?:s)? (?:de candidature|a fournir)|documents? (?:a fournir|requis|required|needed)|required documents|"
                              r"application (?:documents|requirements|materials)|candidatures?$|comment (?:postuler|candidater)|modalites de (?:candidature|soumission)|how to apply|application (?:process|procedure)|^(?:to )?apply"),
-    ("profil", r"profil|qualifications?|requirements?|competences|skills|who (?:you are|we.re looking|we are looking)|what (?:you.ll need|you bring|we.re looking|we are looking)|criteres|conditions? (?:d.acces|requises|a remplir)|"
-                                 r"education|formation (?:requise|et experience)|experience|about you|a propos de vous"),
-    ("missions", r"missions?|respons(?:ab|ib)\w+|duties|taches|attributions|activites principales|what you.ll do|what you will do|the role|role (?:overview|summary)|job (?:description|summary|purpose)|description du poste|"
+    ("profil", r"profil\b|profils? recherche|qualifications?|requirements?|competences|skills|who (?:you are|we.re looking|we are looking)|what (?:you.ll need|you bring|we.re looking|we are looking)|criteres|exigences|conditions? (?:d.acces|requises|a remplir)|"
+                                 r"education|formation (?:requise|et experience)|(?<!customer )(?<!user )(?<!multicultural )experience(?! clients?\b)|about you|a propos de vous"),
+    ("missions", r"missions?|respons(?:ab|ib)\w+|expected to do|duties|taches|attributions|activites principales|what you.ll do|what you will do|the role|role (?:overview|summary)|job (?:description|summary|purpose)|description du poste|"
                              r"votre role|objectifs? du poste|key functions|purpose of|scope of work"),
-    ("avantages", r"benefits?|avantages|we offer|what we offer|nous offrons|remuneration|salaire|salary|compensation|funding|financement|couverture|what .{0,20}covers|awards?$|stipend"),
+    ("avantages", r"benefits?|avantages|we offer|what .{0,25}\boffers?$|nous offrons|remuneration|salaire|salary|compensation|funding|financement|couverture|what .{0,20}covers|awards?$|stipend"),
 )
 NOMS = {"missions": "Missions", "profil": "Profil demandé", "avantages": "Ce que ça offre", "dossier": "Pour candidater"}
 _RUBRIQUES = [(cle, re.compile(rf"\b(?:{motif})" if not motif.startswith("^") else motif)) for cle, motif in RUBRIQUES]
 _CONTACT = re.compile(r"\S+@\S+\.\w|(?:\+|\b00)?\d(?:[ .-]?\d){7,}|https?://|\bwww\.")
-_DECOR = re.compile(r"\b(?:cookies?|newsletter|share (?:this|on)|partager|log ?in|sign (?:in|up)|se connecter|privacy|apply now|back to|read more|lire la suite|click here|cliquez ici|javascript|follow us|whatsapp|telegram|for more information|for enquiries|required field|autofill\w*|refer a friend|i.m interested|aper[cç]u des informations)\b", re.I)
+_DECOR = re.compile(r"\b(?:cookies?|newsletter|share (?:this|on)|partager|log ?in|sign (?:in|up)|se connecter|privacy|apply now|back to|read more|lisez l.annonce|synth[èe]se originale|lire la suite|click here|cliquez ici|nouvel onglet|new tab|donn[ée]es (?:[àa] caract[èe]re )?personnel\w*|javascript|follow us|whatsapp|telegram|for more information|for enquiries|required field|autofill\w*|refer a friend|i.m interested|aper[cç]u des informations)\b", re.I)
 # Après l'article viennent ses voisins et la vie de son auteur.
 _FIN = re.compile(r"^(?:previous|next) (?:article|post)\b|^(?:related|similar) (?:posts?|jobs?|articles?|opportunities)\b|^(?:articles?|offres?) similaires\b|^leave a (?:comment|reply)\b|^you may also like\b", re.I)
 _ETIQUETTE = re.compile(r"[^:]{2,40}\s?:\s?.{1,70}")            # « Grade : NOA » : déjà dit en tête, ou sans intérêt ici
@@ -125,12 +126,21 @@ def _rubrique(titre: str) -> str:
 
 
 def _court(t: str) -> str:
+    t = re.sub(r"^(?:Experience|Education|Skills|Languages?)(?=[A-Z][a-z])", "", t)          # « ExperienceMeet the criteria » : l'étiquette collée au texte
     return t if len(t) <= SIGNES else t[:SIGNES - 1].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+
+
+# Ce qui écarte ou retient une candidature : le diplôme, les années, les langues, le permis. Ces lignes-là passent avant « avoir l'esprit d'équipe ».
+_TITRE_NU = re.compile(r"(?:votre |le )?profil (?:du|de la|des|recherche|requis|demande|souhaite|ideal)\b|(?:qualifications?|requirements?|competences requises|exigences|criteres de selection)\s*:?$")
+_DECISIF = re.compile(r"\b(?:degree|diplom\w*|licence|bachelor\w*|master\w*|bac|bts|dut|cap|bepc|cep|doctora\w*|ph\.?d|ingenieur|qualification|\d+ ?\+? ?(?:-|a|to)? ?\d* ?\)? (?:ans?|annees?|years?)|permis|driving licen[cs]e|"
+                      r"langues?|languages?|fluen\w+|bilingu\w+|(?:parl|maitris)\w+ .{0,25}(?:francais|anglais)|nationalit\w+|nationals?|residents?)\b")
 
 
 def _ranger(lignes: list) -> dict:
     out, ici = {}, ""
-    for titre, _, t in lignes:
+    for n, (titre, point, t) in enumerate(lignes):
+        # « Profil du candidat », écrit sans gras ni deux-points, mais suivi d'une liste : c'est un titre.
+        titre = titre or not point and bool(_TITRE_NU.match(plie(t))) and len(t) <= 60 and bool(lignes[n + 1:n + 2]) and lignes[n + 1][1]
         if _FIN.search(t):
             if out:                               # le même mot peut servir au menu, avant l'annonce
                 break
@@ -138,16 +148,22 @@ def _ranger(lignes: list) -> dict:
         # « Missions : assurer la caisse » tient sur une ligne : le titre et la première phrase.
         tete, deux, suite = t.partition(":")
         if (titre and len(t) <= 90) or (deux and not suite.strip() and len(t) <= 90):
-            ici = _rubrique(t)
+            ici = "" if _DECOR.search(t) else _rubrique(t)
             continue
-        if deux and len(suite) > 20 and len(tete) <= 45 and (cle := _rubrique(tete)) and len(tete.split()) <= 5:
+        if deux and len(suite) > 20 and len(tete) <= 45 and (cle := _rubrique(tete)) and len(tete.split()) <= (3 if point and ici else 5):
             ici, t = cle, suite.strip()
         garde = out.setdefault(ici, []) if ici else None
-        if garde is None or len(garde) >= LIGNES or len(t) < 12 or _CONTACT.search(t) or _DECOR.search(t) or t in garde:
+        # « Qualités personnelles » entre deux listes, sans gras ni deux-points : un intertitre, pas une ligne du profil.
+        if garde and not point and len(t) <= 60 and t[-1] not in ".;!" and lignes[n - 1][1] and lignes[n + 1:n + 2] and lignes[n + 1][1]:
+            continue
+        if garde is None or len(garde) >= (4 * LIGNES if ici == "profil" else LIGNES) or len(t) < 12 or _CONTACT.search(t) or _DECOR.search(t) or t in garde:
             continue
         if (ici in ("missions", "dossier") and _ETIQUETTE.fullmatch(t)) or (ici == "avantages" and _CANDIDATER.search(plie(t))):
             continue
         garde.append(_court(t))
+    if len(profil := out.get("profil", [])) > LIGNES:
+        decisives = [t for t in profil if _DECISIF.search(plie(t))][:LIGNES]
+        out["profil"] = [*decisives, *(t for t in profil if t not in decisives)][:LIGNES]
     return {k: v for k, v in out.items() if v}
 
 

@@ -43,7 +43,7 @@ def test_aucun_lien_interne_ne_mene_nulle_part(page):
         if re.match(r"https?:|mailto:|data:", lien) or "' +" in lien:
             continue
         chemin, _, ancre = lien.partition("#")
-        if re.match(r"/(?:wa|tg)/\w|/chaine$|/offres(?:/|$)", chemin):       # vigie/liens.mjs et vigie/offres.mjs
+        if re.match(r"/(?:wa|tg)/\w|/chaine$|/offres(?:[/?]|$)", chemin):       # vigie/liens.mjs et vigie/offres.mjs
             continue
         assert not chemin.endswith(".html"), f"{lien} : cette forme répond par une redirection, à chaque clic"
         cible = page if not chemin else WEB / "index.html" if chemin == "/" else WEB / chemin.lstrip("/")
@@ -106,7 +106,7 @@ def test_la_page_des_recruteurs_dit_ce_que_le_bot_demande():
     champs = {"titre": "poste", "entreprise": "structure", "lieu": "lieu", "contrat": "contrat", "description": "missions", "profil_recherche": "profil recherché",
               "remuneration": "rémunération", "postuler": "postuler", "deadline": "date limite"}
     assert set(champs) == {c for c, _ in main.RECRUIT_STEPS}, "une question a changé : la page des recruteurs aussi"
-    demande = page.split("Ce que l'on vous demande")[1].split("</ul>")[0].lower()
+    demande = page.split("Ce que l'annonce doit dire")[1].split("</ul>")[0].lower()
     assert all(mot in demande for mot in champs.values())
     assert "/api/prix" in page and "FCFA" not in re.sub(r"<script.*?</script>", "", page, flags=re.S), "le prix vient du bot"
 
@@ -125,9 +125,25 @@ def test_le_plan_du_site_liste_chaque_page():
             assert f"<loc>{adresse}</loc>" in plan and f'<link rel="canonical" href="{adresse}">' in _lire(page), page.name
 
 
-def test_lidentite_a_lessai_se_retire_en_une_ligne():
-    """Le Propriétaire garde l'accueil d'avant en sauvegarde : aucune règle de l'essai ne doit se glisser dans une autre feuille."""
-    assert ACCUEIL.count('<link rel="stylesheet" href="/motifs.css">') == 1 and (WEB / "motifs.css").is_file()
-    for f in ("site.css", "vitrine.css"):
-        assert not re.search(r"\.sep\b|data-g|--bande", _lire(WEB / f)), f
-    assert not re.search(r"\.fil\b", _lire(WEB / "motifs.css").split("*/", 1)[1]), "la conversation d'exemple reste sans cadre"
+def test_lidentite_a_lessai_est_retiree_et_reste_en_sauvegarde():
+    """Le 1er janvier, le Propriétaire a trouvé ces motifs chargés. La feuille est gardée : une ligne dans l'accueil la remet."""
+    assert "/motifs.css" not in ACCUEIL and (WEB / "motifs.css").is_file()
+    for f in WEB.glob("*.css"):
+        assert f.name == "motifs.css" or not re.search(r"\.sep\b|data-g|--bande", _lire(f)), f.name
+
+
+def test_un_bouton_une_offre_et_la_recherche_ne_se_dessinent_qua_un_endroit():
+    """Trois feuilles décrivaient trois boutons, et l'accueil avait ses propres cartes : chaque retouche en oubliait une."""
+    socle = _lire(WEB / "site.css")
+    for regle in (r"\.btn\{", r"\.btn\.wa\{", r"\.sur\{", r"\.offre\{", r"\.champ\{"):
+        assert re.search("^" + regle, socle, re.M), regle
+        for f in [*PAGES, WEB / "vitrine.css", WEB / "blog.css", WEB / "offres.css"]:
+            assert not re.search(r"^\s*" + regle, _lire(f), re.M), f"{f.name} redessine {regle}"
+
+
+def test_ce_qui_mene_a_whatsapp_est_vert_ou_borde():
+    """Un visiteur reconnaît la couleur avant de lire : bleu sur la page d'une offre, blanc sur les guides, le même geste changeait d'air."""
+    pages = {p.name: _lire(p) for p in PAGES} | {"offres.mjs": _lire(RACINE / "vigie" / "offres.mjs")}
+    for nom, html in pages.items():
+        for classes in re.findall(r'<a class="(btn[^"]*)" href="/wa/', html):
+            assert {"wa", "bord"} & set(classes.split()), f"{nom} : {classes}"

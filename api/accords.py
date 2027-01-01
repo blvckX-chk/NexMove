@@ -170,7 +170,9 @@ def demande(texte: str) -> str:
                 return dit
     if re.search(r"\b(?:accord|clause|contrat|metier|poste|emploi|formation|stage|employeur|entreprise|patron|dpo|recruteur|ambassade|campus)\b|\bje\s+(?:ne\s+)?veux\s+(?:plus|pas)\b|\bje\s+(?:peux|veux|voudrais)\s+voir\b|^(?:tu\s+peux|vous\s+pouvez|peux[ -]tu|pouvez[ -]vous)\s+\w+(?:er|ir|re)\s+mon\b|\bcomment\s+\w+(?:er|ir|re)\b(?!\s+vous)", p):
         return ""
-    return "page" if _PAGE.search(p) or (_SORT_DE.search(p) and _QUESTION.search(p)) else ""
+    # « J'ai menti sur mon CV, je fais quoi ? » : c'est elle qui fait, pas nous.
+    dehors = re.sub(r"\bje\s+(?:le\s+|la\s+|les\s+)?(?:fais|garde|partage|donne|lis|vois)\b", " ", p)
+    return "page" if _PAGE.search(p) or (_SORT_DE.search(dehors) and _QUESTION.search(p)) else ""
 
 
 # ── Les élèves, et qui dit être mineur ─────────────────────────────────────────────────────

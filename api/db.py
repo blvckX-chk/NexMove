@@ -10,6 +10,7 @@ from itertools import islice
 from typing import Optional
 from urllib.parse import urlparse
 
+import arrivees
 import fiches
 import pertinence
 
@@ -95,7 +96,7 @@ class SessionManager:
                 s = json.loads(d)
             except ValueError:
                 continue
-            src = s.get("source") or "(direct)"
+            src = arrivees.separer(s.get("source") or "(direct)")[0]      # « src_site_tg-bj » : même bouton, le pays n'en fait pas une autre source
             a = agg.setdefault(src, {"total": 0, "onboarded": 0, "paid": 0})
             a["total"] += 1
             if s.get("onboarding_complete"):
@@ -332,7 +333,7 @@ class OppStore:
         con, n = sqlite3.connect(self._path, timeout=10), 0
         try:
             for table in ("sources_offres", "offres"):
-                for oid, titre, url, fin in con.execute(f"SELECT id,titre,url,deadline_iso FROM {table} WHERE titre LIKE '%Voir plus%' OR url LIKE '%emploisbenin.bj%'").fetchall():
+                for oid, titre, url, fin in con.execute(f"SELECT id,titre,url,deadline_iso FROM {table}").fetchall():
                     propre, lue, _ = lire(titre, url)
                     if propre and (propre != titre or (lue and not fin)):
                         con.execute(f"UPDATE {table} SET titre=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?", (propre, lue, oid))
@@ -453,16 +454,17 @@ class OppStore:
         con.commit(); con.close()
 
     # Le site ne connaît que les douze premiers signes d'un identifiant. GLOB, et non substr() : il se sert de l'index.
-    def extrait(self, debut: str) -> Optional[list]:
-        """Les rubriques lues sur la page de l'annonce. None : personne ne l'a encore ouverte."""
+    def extrait(self, debut: str, version: int) -> Optional[list]:
+        """Les rubriques lues sur la page de l'annonce. None : personne ne l'a encore ouverte, ou elle l'a été par une lecture moins bonne."""
         con = sqlite3.connect(self._path, timeout=10)
         r = con.execute("SELECT extrait FROM sources_offres WHERE id GLOB ? LIMIT 1", (debut + "*",)).fetchone()
         con.close()
-        return json.loads(r[0]) if r and r[0] else None
+        lu = json.loads(r[0]) if r and r[0] else None
+        return lu["rubriques"] if isinstance(lu, dict) and lu.get("version") == version else None
 
-    def ranger_extrait(self, debut: str, rubriques: list) -> None:
+    def ranger_extrait(self, debut: str, rubriques: list, version: int) -> None:
         con = sqlite3.connect(self._path, timeout=10)
-        con.execute("UPDATE sources_offres SET extrait=? WHERE id GLOB ?", (json.dumps(rubriques, ensure_ascii=False), debut + "*"))
+        con.execute("UPDATE sources_offres SET extrait=? WHERE id GLOB ?", (json.dumps({"version": version, "rubriques": rubriques}, ensure_ascii=False), debut + "*"))
         con.commit(); con.close()
 
     # ---- candidatures (dossiers suivis) ----
@@ -1905,6 +1907,16 @@ class RecruiterOfferStore:
         try:
             rows = con.execute("SELECT * FROM recruiter_offers WHERE status='validee' AND (?='' OR recruiter_id=?) AND en_ligne>=? ORDER BY id DESC",
                                (str(recruiter_id), str(recruiter_id), int(en_ligne))).fetchall()
+        finally:
+            con.close()
+        return [self._row_to_dict(r) for r in rows]
+
+    def en_cours(self, recruiter_id: str) -> list:
+        """Les annonces d'un recruteur qui sont en ligne ou qui attendent d'être relues."""
+        con = sqlite3.connect(self._path, timeout=10)
+        try:
+            rows = con.execute("SELECT * FROM recruiter_offers WHERE recruiter_id=? AND recruiter_id<>'' AND status IN ('validee', 'en_attente') ORDER BY id DESC",
+                               (str(recruiter_id),)).fetchall()
         finally:
             con.close()
         return [self._row_to_dict(r) for r in rows]

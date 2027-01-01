@@ -1100,6 +1100,9 @@ def _offre(source: dict, dem: Demande, **choix) -> dict:
         o["_hors_sujet"], o["_a_verifier"] = False, "Plusieurs postes dans cette annonce : ouvre-la pour voir si le tien y est."
     if source.get("_a_verifier"):
         o["_a_verifier"] = source["_a_verifier"]
+    # Le filtre a déjà écarté ce poste pour qui vit ailleurs. À qui vit sur place sans avoir dit sa nationalité, on le dit : vivre à Cotonou n'est pas être béninois.
+    if not o.get("_a_verifier") and dem.candidat.get("nationalite") != source.get("pays") and so.restreint(source) == "nationaux":
+        o["_a_verifier"] = f"Poste national : en principe réservé aux ressortissants ({so.nom_pays(source.get('pays')) or 'du pays'})."
     if source.get("pays"):
         o["pays"] = so.nom_pays(source["pays"])
     if "_palier" in source:

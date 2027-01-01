@@ -213,7 +213,7 @@ _SUR_MESURE = re.compile(r"\btailor(?:ed|ing)?[- ](?:made|to|for)\b|\btailored\b
 # « Serveur » cherche une salle de restaurant, pas « une infrastructure systèmes et réseaux » (essai du 31/12/2026).
 _AUTRE_SERVEUR = re.compile(r"\bserveurs?\b(?=.{0,40}\b(?:linux|windows|web|informati\w+|systemes?|bases? de donnees|applicati\w+|fichiers?|virtuel\w*))|"
                             r"\b(?:linux|windows|web|informati\w+|systemes?|reseaux?|infrastructures?|cloud|bases? de donnees|administrat\w+)\b.{0,40}\bserveurs?\b")
-_MEME_METIER = {"serveur": "serveuse", "serveurs": "serveuse"}          # le lexique ne connaît que « serveuse » : « serveur » y ramènerait des informaticiens
+_MEME_METIER = {"serveur": "serveuse", "serveurs": "serveuse", "conduite": "chauffeur"}          # le lexique ne connaît que « serveuse » : « serveur » y ramènerait des informaticiens
 _MASQUES = (("securite", _AUTRE_SECURITE), ("developer*", _AUTRE_DEV), ("gestion", _AUTRE_GESTION), ("reseau*", _AUTRE_RESEAU),
             ("tailor*", _SUR_MESURE), ("serveuse*", _AUTRE_SERVEUR))
 
@@ -224,7 +224,9 @@ _MASQUES = (("securite", _AUTRE_SECURITE), ("developer*", _AUTRE_DEV), ("gestion
 _POSTES_DU_DOMAINE = {
     "sante": ("infirmier*", "infirmiere*", "medecin*", "sage-femme*", "sages-femmes", "aide-soignant*", "pharmacien*", "laborantin*", "medica*"),
     "commerce": ("commercial*", "commerciaux", "vendeu*", "vente*", "caissier*"),
-    "btp": ("macon*", "electricien*", "plombier*", "carreleur*", "ferrailleur*", "coffreur*", "topograph*", "chef* de chantier"),
+    "btp": ("macon*", "electricien*", "plombier*", "carreleur*", "ferrailleur*", "coffreur*", "topograph*", "chef* de chantier", "conducteur* de travaux", "conductrice* de travaux"),
+    "logistique": ("magasinier*", "magasiniere*", "cariste*", "gestionnaire* de stock*"),
+    "banque": ("charge* de clientele", "guichetier*", "guichetiere*", "caissier* de banque"),
     "transport": ("chauffeur*", "livreur*", "conducteur* poids lourd*", "driver*"),
     "informatique": ("data analyst*", "data scientist*", "webmaster*", "webmestre*"),
     "ong": ("croix-rouge", "red cross", "caritas", "oxfam", "plan international", "medecins sans frontieres", "humanitaire*", "association*"),
@@ -274,14 +276,18 @@ class Terme:
         """0 à 1 : dans le titre plutôt que le résumé, le métier plutôt que son domaine."""
         if self.masque is not None:
             titre, resume = self.masque.sub(" ", titre), self.masque.sub(" ", resume)
+        # La meilleure des lectures, pas la première : « Comptables », dont le texte dit « comptabilité », valait moitié moins qu'une annonce muette (01/01/2027).
+        mieux = 0.0
         for motif, poids in ((self.exact, 1.0), (self.voisin, 0.9), (self.metiers, 0.7), (self.partiel, 0.55), (self.large, 0.35)):
+            if poids <= mieux:
+                break
             if motif is None:
                 continue
             if motif.search(titre):
                 return poids
-            if poids > 0.35 and motif.search(resume):
-                return poids * 0.5
-        return 0.0
+            if poids > 0.35 and not mieux and motif.search(resume):
+                mieux = poids * 0.5
+        return mieux
 
 
 def termes(mots) -> list:
@@ -444,6 +450,13 @@ def _plis(titre: str, resume: str) -> tuple:
 # Ce que des sites publient au milieu de leurs offres. « Banque, microfinance, assurance » est arrivé à une personne
 # comme une offre du jour : c'était un onglet du menu (26/12/2026).
 _PAS_UNE_OFFRE = re.compile(r"^how to (?:craft|improve|boost|write|make|prepare|win|apply|get|find|choose|become)\b(?!.*\b(?:courses?|training|workshops?|webinars?|class)\b)|"
+                            # Un portrait d'ancien lauréat, un article de conseils : « Why Am I Getting Rejected… », « Will AI Take All Our Jobs by 2050? » (01/01/2027).
+                            r"\byoung person of the month\b|^(?!.*\b(?:courses?|training|workshops?|webinars?|class)\b)[^:|]{5,40} on (?:applying|winning|getting)\b|"
+                            r"^(?:why|will|what)\b(?!.*\b(?:courses?|training|workshops?|webinars?|class|scholarship|fellowship)\b)|"
+                            # Un marché déjà attribué, une annonce retirée par son auteur, le récapitulatif du jour : rien à quoi postuler (01/01/2027).
+                            r"^attribution (?:de marche|du contrat)|\bdo not apply\b|\brecapitulatif du \d|"
+                            # Un marché à prendre s'adresse à des entreprises : « recrute 02 agences pour la gestion des équipements ».
+                            r"\blance (?:un |des )?(?:appels? d'offres?|consultations?)\b|\brecrute(?:nt)? (?:une?|des|\d+|deux|trois|quatre|cinq)\s*(?:\(\d+\) )?(?:prestataires?|fournisseurs?|agences?|bureaux?|cabinets?|entreprises?|firmes?|societes?) (?:pour|en vue|charge\w*|de )|"
                             r"\b(?:list of successful candidates|successful candidates for|candidatures spontanees|"
                             r"liste des (?:admis|candidats retenus)|tips (?:for|to)|"
                             r"epreuves? (?:de|d'|et)[^|]*\b(?:reponses|corriges?)|(?:anciens )?sujets (?:et|avec) corriges?|annales)\b")

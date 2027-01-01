@@ -49,6 +49,7 @@ COMMANDES: dict[str, tuple[str, ...]] = {
     # ── Chercher et postuler ──
     "veille": ("/veille",),
     "mobilite": ("/mobilite", "/mobilité"),
+    "doute": ("/verifier", "/vérifier", "/arnaque"),
     "lien": ("/lien", "/analyser", "/analyselien", "/audit"),
     "chances": ("/chances", "/monscore"),
     "compatibilite": ("/compatibilite", "/compatibilité", "/match"),

@@ -1,4 +1,4 @@
-// Ce que toutes les pages du site ont en commun : la tête, le menu et le pied. Écrit ici, et nulle part ailleurs.
+// Ce que toutes les pages du site ont en commun : la tête, le menu, le pied, et la barre de recherche de celles qui en ont une. Écrit ici, et nulle part ailleurs.
 //
 // Les pages de `web/` le reçoivent par `node scripts/gen-cadre.mjs`, qui remplit leurs blocs « cadre: ». Les pages d'offres, fabriquées
 // à la demande, l'importent directement (offres.mjs). Avant la v4.99.5, chaque page avait le sien : l'accueil portait huit onglets, les
@@ -18,8 +18,19 @@ export const ONGLETS = [
 export const tete = `<script>(function(){try{var t=localStorage.getItem('nex-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&family=Geist+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/site.css">`;
+
+/** Ce qu'on peut chercher, montré par l'exemple. Sans pays : les résultats du pays du visiteur passent devant. */
+const ESSAIS = ["commercial", "chauffeur", "bourse Canada"];
+export const LONGUEUR_RECHERCHE = 120;
+
+/** `valeur` : déjà échappée par celui qui appelle. `plus` : les attributs propres à une page. */
+export const barre = (valeur = "", plus = "") => `<form class="cherche" action="/offres" method="get" role="search"${plus}>
+  <label for="q">Cherche avec tes mots</label>
+  <div class="champ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg><input id="q" type="search" name="q" value="${valeur}" maxlength="${LONGUEUR_RECHERCHE}" placeholder="Métier, ville, bourse…" autocomplete="off" enterkeyhint="search" required><button class="btn" type="submit">Chercher</button></div>
+  <p class="essais">Essaie ${ESSAIS.map((m) => `<a href="/offres?q=${m.replaceAll(" ", "+")}" rel="nofollow">${m}</a>`).join("")}</p>
+</form>`;
 
 /** `ici` : l'onglet de la page affichée, ou rien. */
 export const entete = (ici = "") => `<a class="passer" href="#contenu">Aller au contenu</a>

@@ -148,3 +148,45 @@ def voisin(genre: Genre, titre: str, type_source: str = "") -> bool:
 
 def portails(genre: Genre, vises=()) -> list:
     return [{"titre": t, "url": u} for t, u, iso in genre.portails if not iso or not vises or iso in vises]
+
+
+# ── Les rayons du site (v5.15) ──────────────────────────────────────────────────────────────
+
+# La source range sous « bourse » quatre choses que personne ne cherche ensemble : de l'argent pour étudier, un poste de chercheur, un prix à
+# gagner, un voyage d'une semaine. Mesuré le 01/01/2027 : sur 1 913 « bourses », 830 étaient des postes de laboratoire.
+_DES_CHERCHEURS = ("euraxess.ec.europa.eu",)
+_APRES_LA_THESE = _r(r"post[- ]?doc\w*|predoctoral|habilitation\b")
+# Dans l'ordre où ils tranchent : « PhD Scholarship » est une bourse, « Research Grant » une subvention, « Startup Prize » un prix.
+_RAYONS = (
+    ("bourse", _r(r"scholarships?\b|bursar(?:y|ies)\b|studentships?\b|bourses?\b(?! de (?:recherche|l'emploi))|becas?\b|bolsas?\b|stipendi\w+|tuition|erasmus mundus|eiffel\b|chevening|"
+                  r"(?:masters?|master's|msc|mba|undergraduate|bachelor\w*|degree|licence) (?:programme?s?|degrees?|funding|studies)\b|"
+                  r"(?:master(?:'?s)?|msc|mba)(?: degrees?)?,? ?(?:&|and|or|et|ou)? ?ph\.?d")),
+    ("formation", _r(r"(?:free|online|certificate|short) (?:\w+ ){0,4}courses?\b|mooc\b|webinars?\b|webinaires?\b|cours (?:gratuits?|en ligne)|formations? (?:gratuites?|en ligne|certifiantes?)|"
+                     r"masterclass\w*|bootcamps?\b")),
+    ("subvention", _r(r"(?<!travel )grants?\b|subventions?\b|appels? a projets?|call for proposals?|accelerat(?:or|eur)s?\b|acceleration\b|incubat\w+|seed fund\w*|start-?ups?\b|entrepreneur\w*\b(?! fellow)|"
+                      r"funding (?:opportunit|call|program)\w*|business plan")),
+    ("concours", _r(r"competitions?\b|contests?\b|challenges?\b|hackathons?\b|prizes?\b|prix\b|awards?\b(?! foundation)|olympiad\w*|concours\b(?! de recrutement)|essays?\b|tournament\b")),
+    ("programme", _r(r"summer\b|(?:winter|spring|autumn) (?:school|academy|camp)|exchange\b|echanges?\b|conferences?\b|summit\b|sommet\b|forum\b|symposium\b|congress\b|mentor\w*|ambassador\w*|"
+                     r"ambassad(?:eur|rice)s?\b|residenc(?:y|ies|e|es)\b|volunteer\w*|academy\b(?! of)")),
+    ("recherche", _r(r"ph\.?d\b|doctora(?:l|te|t|nte?s?)\b|research\b|researchers?\b|chercheu(?:rs?|ses?)\b|recherche\b|theses?\b|scientists?\b|professors?\b|lecturers?\b|msca\b|visiting (?:chair|scholar)")),
+    ("programme", _r(r"fellow(?:s|ships?)?\b|internships?\b|stages?\b|training\b")),
+)
+_UN_FONDS = _r(r"fund\b|ventures?\b|funding\b")          # le nom d'un organisme aussi : « PTDF Scholarship » vient d'un fonds, et c'est une bourse
+
+
+def rayon(titre: str, type_source: str, site: str = "") -> str:
+    """Le rayon du site où ranger cette annonce : un poste garde celui de la source, un programme se lit dans son titre.
+
+    Le NOM du programme parle d'abord : dans « UKRI Policy Fellowships 2027: Apply for £220,000 Funding », la suite vante, elle ne range pas."""
+    if type_source in _EMPLOIS or type_source == "benevolat":
+        return type_source
+    t = so.plie(titre).replace("’", "'")
+    nom = re.split(r"\s*[:|]\s| [–—-] ", re.sub(r"\([^)]*(?:\)|$)", " ", t), maxsplit=1)[0]
+    if type_source == "formation":                     # un cours qui parle de subventions reste un cours
+        return "bourse" if re.search(r"\bscholarships?\b", nom) else "programme" if re.search(r"\bfellowships?\b", nom) else "formation"
+    if site in _DES_CHERCHEURS or _APRES_LA_THESE.search(t):
+        return "recherche"
+    for texte in (nom, t):
+        if lu := next((r for r, motif in _RAYONS if motif.search(texte)), ""):
+            return lu
+    return "subvention" if type_source == "financement" or _UN_FONDS.search(nom) else "programme"

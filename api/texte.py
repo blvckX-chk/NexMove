@@ -2,7 +2,35 @@
 
 Rien ici ne connaît une personne ni un canal : une chaîne entre, une chaîne sort.
 """
+import html
 import re
+
+# « Engineer â\x80\x93 Telecoms » : un tiret écrit en UTF-8 et relu en latin-1 par le site qui publie.
+# Seulement les formes qu'aucune langue n'écrit : « QUALITÉ » » en majuscules, É suivi d'une espace insécable, ressemble à un octet de tête et sa suite.
+_MAL_RELU = re.compile("\u00e2[\u0080-\u0082][\u0080-\u00bf]|\u00c3[\u0080-\u009f\u00a1-\u00bf]|\u00c2[\u00a0-\u00bf]|\u00f0\u009f[\u0080-\u00bf]{2}")
+
+
+def _bien_relu(m) -> str:
+    try:
+        return m.group(0).encode("latin-1").decode("utf-8")
+    except UnicodeDecodeError:
+        return m.group(0)
+
+
+def reparer(s) -> str:
+    """Le texte tel que son auteur l'a écrit : accents relus de travers, « &amp; » resté en clair."""
+    return html.unescape(_MAL_RELU.sub(_bien_relu, str(s or "")))
+
+
+# « 02 Stagiaires », « 15 agents commerciaux » : un nombre de postes, pas un palmarès. Jusqu'au 01/01/2027, la page publique ne montrait jamais ces
+# annonces, et leur date limite n'était jamais lue. Seul un pluriel énumère : « 10 programmes » oui, « 3 programme officers » non.
+_CE_QUON_ENUMERE = re.compile(r"^\s*(?:top\s+\d|\d+\+?\s(?:\S+\s+){0,4}?(?:jobs|offres|opportunit(?:ies|[eé]s)|recrutements|vacancies|job openings|careers|companies|entreprises|employers|"
+                              r"(?:web)?sites|internships|program(?:me)?s|scholarships|bourses|fellowships|ways|tips|conseils|astuces|reasons|raisons|things|places|countries|pays)\b)", re.I)
+
+
+def enumere(titre) -> bool:
+    """« Top 10 employers », « 25 scholarships for Africans » : le titre compte des annonces, il n'en est pas une."""
+    return bool(_CE_QUON_ENUMERE.search(str(titre or "")))
 
 
 def _md_clean(s):

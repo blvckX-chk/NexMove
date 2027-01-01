@@ -328,6 +328,10 @@ _BENIN_CITY = re.compile(r"\bbenin(?:\s+city\b|\s*,\s*(?:edo|nigeria)\b)")
 _SANS_APOSTROPHE = {re.sub(r"[^a-z]+", " ", k.replace("'", a)).strip(): v for k, v in _VERS_ISO.items() if len(k) > 3 for a in (" ", "")}
 _RE_PAYS, _RE_LIEUX = _regex_de(_VERS_ISO), _regex_de(_LIEUX)
 
+# « UNESCO-Equatorial Guinea » : le tiret cachait le nom entier, et il restait « Guinea ». Vaut pour tout nom qui en contient un autre (Sud-Soudan, RD Congo…).
+_COLLE_A_UN_PAYS = re.compile(r"(?<=[a-z0-9])-(?=(?:" + "|".join(
+    re.escape(n) for n, iso in _LEXIQUE if " " in n and any(_VERS_ISO.get(bout, iso) != iso for bout in (n.split(" ", 1)[1], n.rsplit(" ", 1)[0]))) + r")(?![a-z0-9]))")
+
 
 # « Musique Afrique » : le continent dit où chercher, il n'est pas dans le métier.
 RE_ZONE = re.compile(r"\b(?:europe|afrique(?:\s+(?:de\s+l'ouest|centrale|de\s+l'est|du\s+nord|australe))?|asie|amerique(?:\s+(?:du\s+nord|latine))?|cedeao|uemoa)\b")
@@ -402,7 +406,7 @@ def pays_dans(texte: str, phrase: bool = True) -> list:
     """Codes ISO des pays nommés dans `texte`, dans l'ordre où ils apparaissent."""
     vus = []
     # Benin City est au Nigeria. Un poste d'Ekpoma (« Benin, Nigeria ») arrivait à Cotonou comme une offre du pays.
-    for m in (_RE_PAYS if phrase else _RE_LIEUX).finditer(_BENIN_CITY.sub("nigeria", plie(texte))):
+    for m in (_RE_PAYS if phrase else _RE_LIEUX).finditer(_COLLE_A_UN_PAYS.sub(" ", _BENIN_CITY.sub("nigeria", plie(texte)))):
         if phrase and m.group(1) in _AMBIGUS_DANS_UNE_PHRASE:
             continue
         iso = _LIEUX[m.group(1)]
@@ -922,7 +926,11 @@ def est_officiel(url: str) -> bool:
 _RE_NATIONAUX = re.compile(
     r"\bnationals?\s+only\b|\bonly\s+nationals\b|\bnationals?\s+of\s+(?:the\s+)?(?:duty|host)\b|"
     r"\bfor\s+(?:the\s+)?nationals?\b(?!\s+[a-z]*(?:park|security))|"
-    r"\bnational\s+(?:post|position)\b|\bposte\s+national\b", re.I)
+    r"\bnational\s+(?:post|position)\b|\bposte\s+national\b|"
+    # « Consultant national », « Chargé(e) national(e) de projet » : le mot des organismes, repris tel quel par les sites qui relaient leurs annonces.
+    # « National Marketing Manager » dit un périmètre, « consultant national ou international » prend tout le monde.
+    r"\b(?:consultant|expert|charg[ée])(?:\(?e\)?)?(?:\(?s\)?)?\s+national(?:\(?e\)?)?s?\b(?!\s+(?:ou|et|or|and|/)\s+international|\s+d[ée]tach)|"
+    r"(?<!international or )(?<!international and )\bnational\s+(?:consultants?|experts?)\b", re.I)
 # Propres aux organismes : hors d'eux, « NOC » est un centre d'exploitation réseau et
 # « National … » le début de n'importe quel nom.
 _RE_NATIONAUX_ORG = re.compile(
@@ -1086,6 +1094,14 @@ def reserve_aux_nationaux(titre: str, resume: str = "", organisme: bool = False)
     if _RE_NATIONAUX.search(f"{titre} | {resume[:200]}"):
         return True
     return organisme and bool(_RE_NATIONAUX_ORG.search(plie(titre)))
+
+
+def restreint(offre: dict) -> str:
+    """Ce que le titre ferme à presque tout le monde, lu sans savoir qui regarde : « interne », « nationaux » ou ""."""
+    titre = _champ(offre, "titre", "title")
+    if _RE_INTERNE.search(titre):
+        return "interne"
+    return "nationaux" if reserve_aux_nationaux(titre, _champ(offre, "resume", "content"), bool(offre.get("officiel")) and not offre.get("national")) else ""
 
 
 # Un site d'emploi du Golfe dit la région, pas le pays : on garde ce qu'il dit, sans deviner.

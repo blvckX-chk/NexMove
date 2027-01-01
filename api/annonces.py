@@ -273,7 +273,7 @@ def fusionner_doublons(opps: list, seuil: float = SEUIL_RECOUPEMENT,
 # Un détecteur qui s'allumerait sur une offre sur deux apprendrait à ignorer l'alerte.
 # Sa vraie valeur est sur les liens que les gens COLLENT, là où les arnaques arrivent.
 # ══════════════════════════════════════════════════════════════════════════════════════════
-_MONTANT = r"(?:\d[\d\s.,]{2,}\s*(?:f\s*cfa|fcfa|francs?|xof|f\b)|\d+\s*(?:mille|millions?))"
+_MONTANT = r"(?:\d[\d\s.,]{2,18}\s?(?:f\s*cfa|fcfa|francs?|xof|f\b)|\d+\s*(?:mille|millions?))"
 
 # Chaque signal porte son libellé : ce qu'on dira à la personne, pas un code interne.
 _SIGNAUX = [
@@ -305,6 +305,27 @@ _LEGITIME = re.compile(
     r"|tresor\s+public|quittance|recu\s+officiel|gouv\.bj|\.gouv\.|\.gov\.)\b")
 
 
+# « La bourse couvre les frais de participation », « nous ne demandons aucuns frais de dossier » : l'annonce dit le contraire de ce que le mot fait croire.
+# La première, relevée sur la page de la Direction des Bourses du Bénin, était marquée « frais pour candidater » et sortait des résultats (01/01/2027).
+_NON = re.compile(r"\b(?:aucune?s?\s+(?:\w+\s+){0,3}|sans\s+(?:les\s+|de\s+)?|(?:jamais|ni|not?|never|without|any|pas)\s+(?:\w+\s+){0,2}(?:\w+')?)$")
+_COUVERT = re.compile(r"\b(?:couvr\w+|couvert\w*|prend\w*\s+en\s+charge|covers?|covering|includ\w+|waiv\w+|exoner\w+|rembourse(?:r|nt)?)\b")
+_PRIS = re.compile(r"^[^.!?\n]{0,60}\b(?:pris\w*\s+en\s+charge|offerts?|couverts?|gratuits?|waived|covered)\b")
+
+
+def _juste_avant(txt: str, m) -> str:
+    return re.split(r"[.!?;:\n]", txt[max(0, m.start() - 90):m.start()])[-1]
+
+
+def est_nie(txt: str, m) -> bool:
+    """« Aucuns frais », « n'est pas garanti ». `txt` : sans accents ni majuscules."""
+    return bool(_NON.search(_juste_avant(txt, m)))
+
+
+def dit_le_contraire(txt: str, m) -> bool:
+    """Des frais niés, ou payés par l'organisateur (« la bourse couvre les frais », « frais de visa pris en charge »)."""
+    return est_nie(txt, m) or bool(_COUVERT.search(_juste_avant(txt, m)) or _PRIS.search(txt[m.end():m.end() + 80]))
+
+
 def signaux_arnaque_offre(opp: dict) -> list:
     """Rend la liste des signaux relevés dans une annonce, vide si rien.
 
@@ -315,7 +336,7 @@ def signaux_arnaque_offre(opp: dict) -> list:
                          ("titre", "resume", "content", "raison", "description")))
     if not txt or _LEGITIME.search(txt):
         return []
-    return [nom for nom, motif in _SIGNAUX if motif.search(txt)]
+    return [nom for nom, motif in _SIGNAUX if any(not dit_le_contraire(txt, m) for m in motif.finditer(txt))]
 
 
 # --- Préférences géographiques : distinguer les pays VISÉS des pays EXCLUS -----

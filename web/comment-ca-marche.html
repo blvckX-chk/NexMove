@@ -27,7 +27,7 @@
 <script>(function(){try{var t=localStorage.getItem('nex-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&family=Geist+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/site.css">
 <!-- /cadre:tete -->
 <link rel="stylesheet" href="/blog.css">
@@ -35,7 +35,7 @@
   /* Conversations montrées. Propre à cette page : inutile d'alourdir blog.css,
      partagé par toutes les autres. */
   .scene{margin:48px 0 0}
-  .scene-num{font-family:'Geist Mono',ui-monospace,monospace;font-weight:700;font-size:.72rem;
+  .scene-num{font-weight:700;font-size:.72rem;
     letter-spacing:.14em;text-transform:uppercase;color:var(--gris)}
   .scene h2{margin:.35rem 0 .2rem;text-wrap:balance}
   .scene > p{color:var(--gris);margin:0 0 20px;max-width:62ch;text-wrap:pretty}
@@ -52,7 +52,7 @@
   .qui{position:absolute;left:-9999px}
   .piece{align-self:flex-end;display:flex;align-items:center;gap:8px;background:var(--carte);
     border:1px solid var(--bord2);border-radius:12px;padding:10px 14px;
-    font-family:'Geist Mono',ui-monospace,monospace;font-size:.82rem;color:var(--gris)}
+    font-size:.82rem;color:var(--gris)}
   .apres{margin:14px 0 0;padding-left:14px;border-left:3px solid var(--or);color:var(--gris);
     max-width:62ch;text-wrap:pretty}
   .apres strong{color:var(--txt)}
@@ -130,7 +130,7 @@
 
 <main id="contenu"><div class="wrap">
   <nav class="crumb"><a href="/">Accueil</a> › Comment ça marche</nav>
-  <div class="kicker">Avant de te lancer</div>
+  <div class="sur">Avant de te lancer</div>
   <h1>Regarde-le travailler, puis décide</h1>
   <p class="lead">Confier son dossier d'études ou son CV à un outil qu'on ne connaît pas, ça ne se demande pas à la légère. Alors voici trois conversations, de bout en bout, sans coupure : ce que la personne écrit, ce que NexMove répond.</p>
   <p class="note">Les trois situations ci-dessous sont celles qui reviennent le plus souvent. Les messages sont réécrits pour ne reprendre les mots de personne, mais les réponses de NexMove sont bien les siennes.</p>
@@ -194,6 +194,7 @@
           <li><strong>Chercher</strong> des offres, bourses et formations sur des sources réelles, avec leur lien</li>
           <li><strong>Noter chaque offre</strong> pour ton profil, en disant tes points forts et ce qu'il reste à renforcer</li>
           <li><strong>Écarter</strong> les offres closes et celles réservées à une autre nationalité</li>
+          <li><strong>Vérifier une annonce douteuse</strong> : ce qui cloche dans le texte, le lien ou la photo, et comment en avoir le cœur net</li>
           <li><strong>Guider pas à pas</strong> sur Campus France, le visa, l'immigration au Canada</li>
           <li><strong>Préparer un entretien</strong>, en te posant les questions et en corrigeant tes réponses</li>
           <li><strong>Suivre tes candidatures</strong>, du brouillon à la réponse, et te prévenir avant une date limite</li>
@@ -234,10 +235,9 @@
 
   <!-- ── Offre datée : ce bloc s'efface tout seul après sa date ──────────── -->
   <div class="cta reveal" id="offre" data-fin="2027-03-01">
-    <div class="kente" aria-hidden="true" style="width:72px;height:6px;margin:0 auto 16px;border-radius:999px"></div>
     <h2>Essaie, et dis-nous ce qui ne marche pas</h2>
     <p id="offreTxt"><span id="offreQuand">En ce moment</span>, tout est ouvert sans quota pour qui accepte d'être testeur. La contrepartie est minuscule&nbsp;: quand quelque chose coince ou qu'une réponse tombe à côté, tu le dis. Deux mots suffisent. Pas de formulaire, pas d'engagement.</p>
-    <p class="boutons"><a class="btn" href="/wa/src_tous_webccmwa">Ouvrir WhatsApp</a><a class="btn second" href="/tg/src_tous_webccm">Telegram</a></p>
+    <p class="boutons"><a class="btn wa" href="/wa/src_tous_webccmwa">Ouvrir WhatsApp</a><a class="btn bord" href="/tg/src_tous_webccm">Telegram</a></p>
   </div>
 
   <!-- ── FAQ ─────────────────────────────────────────────────────────────── -->

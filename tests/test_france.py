@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 os.environ.setdefault("FORGE_NEX_API_KEY", "test-key")
 import accueil
 import catalogue
+import chaine
 import collecte
 import france
 import genres
@@ -275,10 +276,7 @@ def test_une_ville_secrit_avec_sa_preposition(ville, dit):
 
 def test_la_chaine_ne_se_noie_pas_dans_les_postes_de_france():
     offres = op.choisir([_site(i) for i in range(40)] + [_site(99, typ="emploi", pays="bj")], JOUR)
-    (message,) = op.pour_la_chaine(offres, JOUR)
-    assert "1 nouvelle offre" in message and "🇫🇷 Et 40 autres offres en France" in message and message.count("/o/") == 1
-    assert op.pour_la_chaine([o for o in offres if o["pays"] == "fr"], JOUR) == [], "une chaîne pour l'Afrique ne sonne pas pour la seule France"
-    assert "🇫🇷" not in op.pour_la_chaine([o for o in offres if o["pays"] == "bj"], JOUR)[0]
+    assert [o["pays"] for theme in chaine.NOMS for o in chaine.choisir(offres, theme, JOUR)] == ["bj"], "une chaîne pour l'Afrique ne sonne pas pour la seule France"
 
 
 def test_les_offres_du_matin_dun_alternant_viennent_aussi_de_letat(monkeypatch):

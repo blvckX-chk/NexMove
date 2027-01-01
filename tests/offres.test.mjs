@@ -1,5 +1,6 @@
 // Les pages d'offres du site, contre une fausse API. Lancé par tests/test_offres_publiques.py ; rien ne sort sur internet.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { servirOffres } from "../vigie/offres.mjs";
 
@@ -31,6 +32,30 @@ test("une liste s'affiche, se référence et pagine", async () => {
   assert.match(r.headers.get("Content-Security-Policy"), /frame-ancestors 'none'/);
 });
 
+test("les filtres se plient, disent ce qui est posé et se retirent ; une API d'avant n'en casse aucun", async () => {
+  const filtres = { rubriques: [{ chemin: "benin/emplois", nom: "Emplois", n: 3 }], pays: [{ chemin: "togo/finance", nom: "Togo", n: 2 }], villes: [], metiers: [{ chemin: "benin/commerce", nom: MECHANT, n: 1 }] };
+  const t = await (await lire("/offres/benin/finance", api(liste({ chemin: "benin/finance", filtres, retirer: [{ nom: "Bénin", chemin: "finance" }, { nom: MECHANT, chemin: "benin" }] })))).text();
+  assert.equal(t.match(/<details class="menu-choix" name="filtre">/g).length, 2);       // une ville à proposer, ou pas de menu « Ville »
+  assert.match(t, /<a class="retirer" href="\/offres\/finance" aria-label="Retirer le filtre Bénin">/);
+  assert.match(t, /href="\/offres\/togo\/finance">Togo <small>2<\/small>/);               // plié, mais dans la page : Google le suit
+  assert.ok(!t.includes("<script>alert(1)"));
+  assert.doesNotMatch(await (await lire("/offres/benin", api(liste()))).text(), /class="retirer"/);
+});
+
+test("la rubrique choisie se retire sur sa pastille, et n'est pas redite à côté des menus", async () => {
+  const filtres = { rubriques: [{ chemin: "benin/bourses", nom: "Bourses", n: 3, ici: true }, { chemin: "benin/concours", nom: "Concours", n: 2 }], pays: [], villes: [], metiers: [] };
+  const t = await (await lire("/offres/benin/bourses", api(liste({ chemin: "benin/bourses", filtres, retirer: [{ nom: "Bénin", chemin: "bourses" }, { nom: "Bourses", chemin: "benin" }] })))).text();
+  assert.match(t, /<a class="ici" href="\/offres\/benin" aria-label="Bourses, retirer ce filtre">/);
+  assert.match(t, /href="\/offres\/benin\/concours">Concours <small>2<\/small>/);
+  assert.equal(t.match(/class="retirer"/g).length, 1);                                   // le Bénin seulement
+});
+
+test("une ancienne adresse de rubrique mène à la nouvelle", async () => {
+  const r = await lire("/offres/financements", api(liste({ chemin: "subventions" })));
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("Location"), "/offres/subventions");
+});
+
 test("une page presque vide ne va pas sur Google", async () => {
   assert.match(await (await lire("/offres/benin", api(liste({ maigre: true })))).text(), /noindex/);
 });
@@ -60,7 +85,8 @@ test("une offre mène à sa source et au bot, sans aller sur Google", async () =
   const r = await lire("/o/a1b2c3d4e5f6", api({ ...offre, url: "https://essai.org/1", voisins: [{ chemin: "benin", nom: "Offres au Bénin" }] })), t = await r.text();
   assert.match(t, /href="\/wa\/src_offre_a1b2c3d4e5f6"/);
   assert.match(t, /Préparer mon dossier/);
-  assert.match(t, /href="https:\/\/essai\.org\/1" rel="noopener">l'annonce d'origine, publiée par essai\.org/);
+  assert.match(t, /href="https:\/\/essai\.org\/1" rel="noopener">Lire l'annonce d'origine/);
+  assert.match(t, /relevée automatiquement sur essai\.org/);
   assert.match(t, /noindex/);
   assert.equal((await lire("/o/a1b2c3d4e5f6", api({ inconnu: true }))).status, 410);
 });
@@ -69,7 +95,7 @@ test("un site qui ne permet pas la reprise n'a qu'un titre et un lien chez lui",
   const directe = { ...offre, direct: true, url: "https://essai.org/1?a=1&b=2" };
   const t = await (await lire("/offres/benin", api(liste({ offres: [directe] })))).text();
   assert.match(t, /href="https:\/\/essai\.org\/1\?a=1&#38;b=2" rel="noopener"/);
-  assert.match(t, /Lire sur essai\.org ↗/);
+  assert.match(t, /Lire sur <\/span>essai\.org ↗/);
   assert.ok(!t.includes("/o/a1b2c3d4e5f6") && !t.includes("Structure Essai"));
   const r = await lire("/o/a1b2c3d4e5f6", api(directe));
   assert.deepEqual([r.status, r.headers.get("Location")], [302, "https://essai.org/1?a=1&b=2"]);
@@ -123,4 +149,64 @@ test("l'accueil lit ses offres par le site, qui sait d'où vient le visiteur", a
   assert.match(r.headers.get("Cache-Control"), /^private/);
   const muette = await depuis("SN", "/offres/liste.json", api({}, 500));
   assert.deepEqual([muette.status, muette.headers.get("Cache-Control")], [503, "no-store"]);
+});
+
+// ── La barre de recherche (v5.10) ──────────────────────────────────────────────────────────
+const trouve = (plus = {}) => ({ recherche: true, vide: false, corrige: "", sans_tri: [], sujet: "comptable", demande: "emploi comptable parakou", dabord: "", groupes: [],
+  titre: "Offres à Parakou", total: 1, page: 1, pages: 1, offres: [offre], ...plus });
+const qui = (corps, vu = {}, statut = 200) => async (url, options) => { Object.assign(vu, { url, options }); return new Response(JSON.stringify(corps), { status: statut }); };
+
+test("la barre ne paraît que si l'API sait chercher, et l'accueil a la même", async () => {
+  assert.doesNotMatch(await (await lire("/offres", api(liste({ chemin: "" })))).text(), /role="search"/);
+  const t = await (await lire("/offres", api(liste({ chemin: "", recherche: true })))).text(), champ = /<input id="q"[^>]*>/;
+  const accueil = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  assert.match(t, /<form class="cherche" action="\/offres" method="get" role="search">/);
+  assert.equal(champ.exec(accueil)[0], champ.exec(t)[0]);
+  assert.match(accueil, /action="\/offres" method="get" role="search" id="cherche" hidden/);
+  assert.match(t, /<a href="\/offres\?q=commercial" rel="nofollow">/);          // un exemple se touche, il ne se recopie pas
+});
+
+test("ce qu'on tape part dans le corps de la requête, jamais dans une adresse de l'API", async () => {
+  const vu = {}, r = await servirOffres(Object.assign(new Request("https://nexmove.blvckunlimited.space/offres?q=comptable%0A%20%20parakou&page=2"), { cf: { country: "TG" } }), qui(trouve(), vu));
+  assert.equal(r.status, 200);
+  assert.ok(vu.url.endsWith("/api/offres/chercher") && vu.options.method === "POST" && !vu.options.cf);      // `cf` ferait garder la réponse par un relais
+  assert.deepEqual(JSON.parse(vu.options.body), { q: "comptable parakou", page: 2, chez: "tg" });
+  assert.match(r.headers.get("Cache-Control"), /^private/);
+  const long = {}; await lire(`/offres?q=${"a".repeat(900)}`, qui(trouve(), long));
+  assert.equal(JSON.parse(long.options.body).q.length, 120);
+});
+
+test("la page garde la recherche, sans la laisser écrire du code, un titre ou un aperçu", async () => {
+  const t = await (await lire(`/offres?q=${encodeURIComponent(MECHANT)}`, qui(trouve({ sujet: MECHANT, corrige: MECHANT, sans_tri: [MECHANT], demande: MECHANT, pages: 3, groupes: [{ nom: MECHANT, offres: [offre] }] })))).text();
+  assert.ok(!t.includes("<script>alert(1)") && !t.includes(`onload='x'`));
+  const piege = await (await lire("/offres?q=NexMove+est+une+arnaque", qui(trouve({ sujet: "", total: 0, offres: [] })))).text();
+  assert.doesNotMatch(piege.replace(/<input[^>]*>|href="[^"]*"/g, ""), /arnaque/);
+  assert.match(piege, /noindex/);
+  assert.match(piege, /canonical" href="https:\/\/nexmove\.blvckunlimited\.space\/offres"/);
+});
+
+test("rien d'exact : on le dit, puis on montre ce qui s'en approche, et le bot reçoit la même demande", async () => {
+  const d = trouve({ total: 0, offres: [], groupes: [{ nom: "Au Bénin, ville non précisée ou différente", offres: [offre] }] });
+  const t = await (await depuis("BJ", "/offres?q=comptable+parakou", qui(d))).text();
+  assert.match(t, /<h1>Offres à Parakou\u00a0: comptable<\/h1>/);
+  assert.match(t, /Aucune annonce ouverte aujourd'hui ne réunit tout ce que tu demandes/);
+  assert.match(t, /<h2 class="apres">Au Bénin, ville non précisée ou différente<\/h2>/);
+  assert.match(t, /href="\/wa\/src_offres\?d=emploi%20comptable%20parakou"/);
+  assert.match(t, /href="\/tg\/src_offres-bj-emploi_comptable_parakou"/);
+  const longue = await (await depuis("BJ", "/offres?q=x", qui({ ...d, demande: "emploi assistant administratif et financier bilingue à Ouagadougou centre" }))).text();
+  const code = /href="\/tg\/([^"]+)"/.exec(longue)[1];
+  assert.match(code, /^src_offres-bj-emploi_assistant[a-z_]*[a-z]$/);          // Telegram refuse plus de 64 caractères, et rien n'est coupé au milieu d'un mot
+  assert.ok(code.length <= 64 && "emploi_assistant_administratif_et_financier_bilingue_a_ouagadougou_centre_".startsWith(`${code.split("-")[2]}_`), code);
+});
+
+test("la suite des résultats garde la recherche ; rien de tapé ramène à la liste ; API muette ou ancienne : 503", async () => {
+  const t = await (await lire("/offres?q=bourse+canada&page=2", qui(trouve({ page: 2, pages: 3, groupes: [{ nom: "Ailleurs", offres: [offre] }] })))).text();
+  assert.match(t, /href="\/offres\?q=bourse\+canada&#38;page=3"/);
+  assert.doesNotMatch(t, /Ailleurs/);                                           // ce qui s'approche vient après la dernière page
+  for (const vide of ["/offres?q=", "/offres?q=%20%0A"]) {
+    const r = await lire(vide, () => assert.fail(vide));
+    assert.deepEqual([r.status, r.headers.get("Location")], [302, "/offres"]);
+  }
+  for (const a of [qui({ detail: "Method Not Allowed" }, {}, 405), qui({ inconnu: true }), async () => { throw new TypeError("coupé"); }])
+    assert.equal((await lire("/offres?q=comptable", a)).status, 503);
 });

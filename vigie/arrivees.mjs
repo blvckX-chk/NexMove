@@ -6,6 +6,7 @@ const D = {
   "bonjour": "Bonjour NexMove 👋 ",
   "offre": "Cette offre m'intéresse : https://nexmove.blvckunlimited.space/o/",
   "ami": "Un ami m'a parlé de NexMove. Code parrain : ",
+  "cherche": " Je cherche : ",
   "statut": {
     "story": "wa",
     "tt": "tk"
@@ -89,8 +90,10 @@ export function phrase(brut) {
 
 /** /wa et /wa/<code> : vers WhatsApp. null pour toute autre adresse. */
 export function versWhatsapp(adresse) {
-  const m = /^\/wa(?:\/([^/]*))?\/?$/.exec(new URL(adresse).pathname);
+  const url = new URL(adresse), m = /^\/wa(?:\/([^/]*))?\/?$/.exec(url.pathname);
   if (!m) return null;
-  const texte = D.bonjour + phrase(m[1] || "src_site_wa");
+  // `d` : ce que la personne vient de taper dans la recherche du site. Elle le relit avant d'envoyer, et le bot le lit comme sa demande.
+  const demande = (url.searchParams.get("d") ?? "").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 120);
+  const texte = D.bonjour + phrase(m[1] || "src_site_wa") + (demande && D.cherche + demande);
   return new Response(null, { status: 302, headers: { Location: `https://wa.me/22962118761?text=${encodeURIComponent(texte)}`, "Cache-Control": "no-store" } });
 }

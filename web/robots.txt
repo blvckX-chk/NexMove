@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /admin.html
+Disallow: /*?q=
 
 Sitemap: https://nexmove.blvckunlimited.space/sitemap.xml
 Sitemap: https://nexmove.blvckunlimited.space/offres/sitemap.xml

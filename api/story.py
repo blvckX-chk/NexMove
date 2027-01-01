@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 L, H, BORD, HAUT, BAS = 1080, 1920, 84, 250, 1640
 NUIT, CREME, GRIS, OR, BLEU, CLAIR, TERRE = "#0B1326", "#F4F1EA", "#A9B4CE", "#E0A020", "#1B52B0", "#5B86E5", "#C2410C"
 _POLICES = pathlib.Path(__file__).resolve().parent / "polices"
-_COULEURS = {"Bourse": OR, "Formation": TERRE, "Financement": TERRE, "Stage": CLAIR}
+_COULEURS = {"Bourse": OR, "Formation": TERRE, "Subvention": TERRE, "Concours": OR, "Stage": CLAIR}
 
 
 def _police(nom: str, taille: int):
