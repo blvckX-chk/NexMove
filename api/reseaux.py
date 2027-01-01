@@ -34,6 +34,15 @@ JOURS_DU_KIT = {date(2026, 12, 30): "le bilan de fin d'année", date(2027, 1, 1)
 # Et ces jours-là il occupe seulement un canal ou deux. Deux publications le même jour au même endroit se volent leurs lecteurs.
 PRIS_PAR_LE_KIT = {date(2027, 1, 5): ("fb",), date(2027, 1, 9): ("fb", "story"), date(2027, 1, 12): ("fb",), date(2027, 1, 16): ("fb",),
                    date(2027, 1, 21): ("fb", "story"), date(2027, 1, 26): ("fb", "story")}
+# Du 2 au 8 janvier, le kit a aussi les messages de la chaîne, écrits et vérifiés à la main. Le bot se tait à ces heures-là : deux textes à la même heure,
+# et le Propriétaire ne sait plus lequel poster. Après, il ne reprend aucune de ces offres : les abonnés les ont déjà lues.
+KIT_DE_LA_CHAINE = (date(2027, 1, 2), date(2027, 1, 8))
+OFFRES_DU_KIT = frozenset(("07847a1fbb90 0853b7f5edf7 0954e9bf8dea 0c1c0fc2598e 11120cf4a94c 1d2614f4cbde 2264096d4f03 27d3da16feec 2aa402507902 2ad443439306 "
+                          "2f6b5a2370fb 36cb88b2ba12 39ed7c74bf49 465690929679 49b79596d919 58348d6c680c 5db49e137f77 6199a733e208 63d235851d54 65b130cf845d "
+                          "6b437dce7f1c 6dab77cef452 6e5a75b3655e 73208e234552 741d7bac1a64 7623073da532 84182f4be3d2 8a4435a47044 96dfe7708579 9a9e0ffcdae5 "
+                          "a15c332bbad8 a4b49ca58250 a6b298902a8d a6c82a1e86b9 abd1dc2c8d3f b1fb7b1d886e b31a6e8b9079 b925f60a44f4 c231e83a8a48 c350cbf7f363 "
+                          "cf8494e256ae d2088a209223 d934fd9b61df db2d63e437b7 e12042d767c7 e214dfeb9459 e427b4220452 e7b1620afe94 ec0b41b92d98 f963f94717dc "
+                          "ff6ed8e1c75b").split())
 # Où part chaque jour. LinkedIn ne reçoit que ce qui parle de travail : un sondage ou un coup de pouce y tombe à plat.
 OU = {"lundi": ("story", "chaine", "fb", "li"), "mardi": ("story", "chaine", "fb", "li"), "mercredi": ("story", "fb", "li"),
       "jeudi": ("story", "chaine", "fb"), "vendredi": ("story", "fb", "li"), "samedi": ("story", "chaine", "fb")}
@@ -187,6 +196,11 @@ def du_kit(jour: date, heure: int) -> str:
         return JOURS_DU_KIT[jour]
     pris = [CANAUX[c] for c in MOMENTS[heure] if c in PRIS_PAR_LE_KIT.get(jour, ())]
     return " et ".join(pris)
+
+
+def le_kit_a_la_chaine(jour: date) -> bool:
+    debut, fin = KIT_DE_LA_CHAINE
+    return jour in JOURS_DU_KIT or debut <= jour <= fin
 
 
 def programme_attendu(jour: date, heure: int) -> bool:

@@ -19,6 +19,9 @@ celui du nombre : les postes de chercheur passaient deuxièmes. `/offres/finance
 **Trouvé en rangeant.** Six articles de conseils passaient pour des offres (« Will AI Take All Our Jobs by 2050? »). Douze emplois étaient rangés en bourses, dont « Chargé de mission programmes de
 bourse H/F ». « UNESCO-Equatorial Guinea » s'affichait « Guinée » : un tiret devant un pays cachait son nom entier, pour le Soudan du Sud et la RD Congo aussi.
 
+**La semaine du kit.** Les messages de la chaîne du 2 au 8 janvier sont déjà écrits à la main. Le bot se tait à ces heures-là, puis prend la suite le 9 sans reprendre une des 51 offres publiées.
+Sans cela, un déploiement cette semaine aurait donné deux textes différents à chaque heure.
+
 **Ce qui reste.** Le tri lit le titre, rien d'autre : un titre qui ne dit rien va dans « Programmes ». Aucune annonce béninoise du stock ne porte le mot « concours » ce jour-là.
 
 ## v5.14 — « Cette annonce, c'est vrai ? », et la cloche de la chaîne

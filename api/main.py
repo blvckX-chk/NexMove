@@ -10251,7 +10251,7 @@ async def _cmd_chaine(session: dict, t: str, low: str, now: str) -> Optional[tup
     else:
         ici, voulu = datetime.now(voeux.COTONOU), t.split(maxsplit=1)[1] if " " in t.strip() else ""
         if so.plie(voulu).startswith(("programme", "semaine")):
-            msg = chaine.semaine()
+            msg = chaine.semaine() + ("\n\n📁 Cette semaine, ces textes sont dans ton kit : je prends la suite après." if reseaux.le_kit_a_la_chaine(ici.date()) else "")
         elif so.plie(voulu).startswith(("cloche", "notif")):
             msg = f"🔔 Le message de la cloche, à coller sur la chaîne :\n\n```\n{chaine.CLOCHE}\n```"
         else:
@@ -15540,7 +15540,7 @@ async def _envoyer_a_la_chaine(theme: str, ici: datetime) -> int:
 async def _chaine_a_lheure(ici: datetime) -> bool:
     """C'est l'heure des offres sur la chaîne ? Le message part à l'administrateur, une seule fois. Vrai si quelque chose est parti."""
     moment = chaine.creneau(ici)
-    if not moment or ici.date() in reseaux.JOURS_DU_KIT:
+    if not moment or reseaux.le_kit_a_la_chaine(ici.date()):
         return False
     heure, theme = moment
     cle = f"_chaine:{ici.date().isoformat()}:{heure}"

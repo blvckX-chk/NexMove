@@ -352,6 +352,7 @@ def m(monkeypatch, tmp_path):
         return _profil("Une licence et trois ans d’expérience dans le métier")
     monkeypatch.setattr(main, "_alert_admin", _alerte)
     monkeypatch.setattr(main, "_extrait", _sans_reseau)
+    monkeypatch.setattr(reseaux, "KIT_DE_LA_CHAINE", (date(2026, 1, 1),) * 2)
     for n, t in enumerate(METIERS, 1):
         main.opp_store.add_source(_o(n, t, organisme=f"Structure {n}", url=f"https://site{n}.unvacancies.org/x", deadline_iso=(date.today() + timedelta(days=20)).isoformat()))
     yield main
@@ -386,6 +387,20 @@ def test_le_dimanche_aussi_et_jamais_les_jours_du_kit(m):
     assert _a(9, jour=date(2027, 1, 3))
     avant = len(m.partis)
     assert not _a(9, jour=next(iter(reseaux.JOURS_DU_KIT))) and len(m.partis) == avant
+
+
+def test_la_semaine_du_kit_le_bot_se_tait_puis_prend_la_suite(m, monkeypatch):
+    """Le kit a écrit les messages du 2 au 8 janvier. Déployer pendant cette semaine-là donnait deux textes différents à chaque heure."""
+    monkeypatch.setattr(reseaux, "KIT_DE_LA_CHAINE", (date(2027, 1, 2), date(2027, 1, 8)))
+    assert not any(_a(h, jour=j) for h in (9, 11, 20) for j in (date(2027, 1, 2), date(2027, 1, 5), date(2027, 1, 8))) and not m.partis
+    assert _a(9, jour=date(2027, 1, 9)) and m.partis[-1].count("/o/") == 1
+
+
+def test_une_offre_du_kit_ne_repart_pas():
+    deja_lue = next(iter(reseaux.OFFRES_DU_KIT))
+    offres = op.choisir([{**_o(1, "Comptable principal", organisme="Maison Essai"), "id": deja_lue}, _o(2, "Juriste d'entreprise", organisme="Maison Exemple")], JOUR)
+    assert [o["titre"] for o in chaine.choisir(offres, "pres", JOUR)] == ["Juriste d'entreprise"]
+    assert len(reseaux.OFFRES_DU_KIT) == 51 and all(len(i) == 12 for i in reseaux.OFFRES_DU_KIT)
 
 
 def test_rien_au_benin_on_regarde_chez_les_voisins(m, monkeypatch):

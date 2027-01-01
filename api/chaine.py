@@ -429,7 +429,7 @@ def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, comb
     `aussi` : ce que la rubrique du matin montre déjà aujourd'hui."""
     deja = deja or {}
     passees = [*({"titre": t, "fin": f, "pays": p, "poste": (quoi, qui)} for t, f, p, quoi, qui, *_ in deja.values()), *aussi]
-    libres = [o for o in offres if o["id"] not in deja and o not in aussi and _du_theme(o, theme) and _ouverte(o, jour) and poste(o)[0]]
+    libres = [o for o in offres if o["id"] not in deja and o["id"] not in reseaux.OFFRES_DU_KIT and o not in aussi and _du_theme(o, theme) and _ouverte(o, jour) and poste(o)[0]]
     libres.sort(key=lambda o: o["vue"], reverse=True)
     libres.sort(key=lambda o: -_points(o, jour))
     libres = op._chacun_son_tour(libres)                   # un tour par employeur ne fait pas passer Nairobi devant Cotonou : le lieu se range après
