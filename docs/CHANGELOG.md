@@ -2,6 +2,33 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.8 — Dire ce que le titre d'une offre dit déjà
+
+Suite de « on continue » (01/01/2027). Les 8 992 offres ouvertes ce jour-là ont été relues une par une, par leur titre.
+
+**Mesuré**, même base, avant et après. La page publique passe de 8 166 offres à 8 127 : 39 de moins, toutes relues. 145 titres sont plus propres, 11 offres de plus disent leur date limite,
+203 disent à qui elles sont réservées (aucune avant).
+
+**La clôture était écrite sous nos yeux.** Un site togolais la colle au titre : « DKOM GROUP recrute-30/12/2026 ». Quatre annonces closes s'affichaient encore comme ouvertes. La date est
+lue, le titre nettoyé. Seule cette forme compte : collée, en fin de titre. « Session du 08/01/2027 » n'est pas une clôture.
+
+**Les postes nationaux.** « National Project Officer » est, chez les organismes internationaux, réservé aux ressortissants du pays. Le filtre du bot le savait, la page publique et la chaîne ne
+le disaient pas. Elles l'écrivent maintenant, et ces postes passent après les autres pour qui vit ailleurs. Le bot prévient aussi la personne qui vit sur place sans avoir dit sa nationalité. « National
+Marketing Manager » n'est pas concerné.
+
+**Ce à quoi personne ne peut postuler** ne s'affiche plus : 17 postes réservés au personnel déjà en place, cinq marchés déjà attribués, trois récapitulatifs, deux annonces retirées par leur auteur.
+
+**« 02 Stagiaires » n'est pas un palmarès.** Un titre qui commence par un nombre passait pour « 10 meilleurs sites » : l'annonce n'apparaissait jamais et sa date limite n'était pas lue.
+La règle existait en deux exemplaires, il n'en reste qu'un (`texte.enumere`).
+
+**« Worldwide Clinical Trials »** est un employeur, pas un poste ouvert au monde entier. Cinq postes étaient affichés pour cette seule raison. Deux autres, chez Islamic Relief au Mali, l'étaient aussi :
+ceux-là reviendront avec leur vrai pays à la prochaine collecte.
+
+**Les étiquettes** que les sites collent au titre (« SIRA AI · 1 clic », « À la une Temps complet », « Submit CVs ») s'en vont, les accents relus de travers sont réparés. Tout se passe
+à la collecte (`collecte.lire_la_carte`), une seule fois pour le site, le bot et les alertes. Le stock déjà en base est relu chaque matin : 0,2 seconde pour ces 8 992 titres, mesurée hors du serveur.
+
+**Ce qui reste.** Sept offres sur dix (69 %) n'ont pas de date limite : leur source ne la donne pas dans son flux. 589 titres d'un site égyptien restent en minuscules.
+
 ## v5.7 — Se souvenir de ce qu'une personne a confié
 
 Suite de « on continue les améliorations » (31/12/2026). Le conseiller relit les derniers messages. Ce qui avait été dit avant était perdu : « j'ai deux enfants et je ne peux pas quitter

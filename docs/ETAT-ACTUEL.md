@@ -1,6 +1,6 @@
 # NexMove — état actuel du système
 
-> **Statut : À JOUR** · version applicative **v5.7** · 31 décembre 2026
+> **Statut : À JOUR** · version applicative **v5.8** · 1er janvier 2027
 >
 > **C'est le seul document de référence sur ce qu'est le système aujourd'hui.** Les autres
 > fichiers de `docs/` sont soit des guides d'une tâche précise, soit des **documents
@@ -47,7 +47,7 @@ API      api-nexmove.blvckunlimited.space
 ## Qualité
 | | |
 |---|---|
-| Tests | **6026**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
+| Tests | **6095**, exécutés en ~50 s (`python3 -m pytest tests -q`) |
 | Fichiers de test | 118, par domaine (unités, scénarios, orientation, test web, admin, routage, ordre de la chaîne d'aiguillage, journal des ratés, retours par familles de mots, boucle de relances, suite de conversation, testeurs, cas réels, vie privée, sources locales, apprentissage, bandeau daté, bannières multi-pays, page de présentation, mesure de campagne, offre de lancement, RGPD, sauvegarde, déploiement, pages légales…) |
 | CI (`.github/workflows/ci.yml`) | 4 jobs : **`test`**, **`docker-smoke`** (l'image démarre), **`deploy-path`** (le chemin de déploiement réel fonctionne), **`audit`** (failles connues des dépendances) |
 | Protection de `main` | Les jobs `test`, `docker-smoke` et `deploy-path` sont **obligatoires** : une PR en échec ne peut pas être fusionnée. Suppression de branche et force-push bloqués. |
@@ -69,6 +69,7 @@ API      api-nexmove.blvckunlimited.space
 | Vérifier que le SMS, les fautes et l'anglais sont compris | `python3 -m pytest tests/test_langage.py -q` (v4.93). Jeu : `tests/jeu_langage.jsonl`. Après tout mot ajouté à `_MOTS` dans `api/langage.py`, relancer `scripts/mots_proches.py`, qui protège les vrais mots |
 | Vérifier que les textes piégés n'obtiennent rien et que les réponses d'IA sont relues | `python3 -m pytest tests/test_garde.py -q` (v4.94). Jeu : `tests/jeu_pieges.jsonl` |
 | Vérifier les portes d'entrée | `python3 -m pytest tests/test_portes.py -q` (v4.95). Dont un vrai serveur chiffré, et `deploy.sh` joué sans clé Meta |
+| Vérifier ce que le titre d'une offre dit déjà (clôture, poste réservé, étiquettes collées) | `python3 -m pytest tests/test_titre_lu.py -q` (v5.8). Une nouvelle étiquette de site s'ajoute à `_COLLES` dans `api/collecte.py` : le stock est relu à la collecte suivante |
 | Vérifier ce que le bot retient d'une confidence, et ce qu'il ne garde jamais | `python3 -m pytest tests/test_confidences.py -q` (v5.7), jeu `tests/jeu_confidences.jsonl` |
 | Vérifier ce qui est retenu et oublié | `python3 -m pytest tests/test_memoire.py -q` (v4.96), jeu `tests/jeu_memoire.jsonl` |
 | Vérifier le tu/vous et le ton | `python3 -m pytest tests/test_forme.py tests/test_ton.py -q` (v4.97), jeux `tests/jeu_forme.jsonl` et `tests/jeu_ton.jsonl`. Un verbe nouveau dans un texte du bot peut manquer à `api/forme.py` : le test des réponses écrites le dit |

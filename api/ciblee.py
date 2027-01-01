@@ -105,8 +105,9 @@ def a_garder(titre: str, url: str, extrait: str, page: dict, jour: date) -> dict
     a été lue, elle est datée, elle annonce bien un poste ou un programme, et rien n'y ressemble à une arnaque."""
     corps = str(page.get("corps") or "")
     titre = titre_net(titre, url)
+    un_poste = bool(_RECRUTE.search(so.plie(titre)) or pertinence.nomme_un_metier(so.plie(titre)))
     if not page.get("ok") or not lecture_permise(url) or not annonces._opp_quality_ok({"titre": titre, "url": url}) \
-            or annonces._est_page_de_liste(titre, url) or pertinence.pas_une_offre(titre, url) or fiches._LISTE.search(so.plie(titre)) \
+            or annonces._est_page_de_liste(titre, url) or pertinence.pas_une_offre(titre, url) or fiches.est_une_liste(titre, un_poste) \
             or _NUMERO.search(titre) or annonces.signaux_arnaque_offre({"titre": titre, "resume": extrait, "description": corps}):
         return None
     try:

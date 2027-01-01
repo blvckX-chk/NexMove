@@ -7,6 +7,8 @@ import calendar
 import re
 from datetime import date, datetime, timezone
 
+from texte import enumere
+
 _FR_MONTHS = {
     "janvier": 1, "fevrier": 2, "février": 2, "mars": 3, "avril": 4, "mai": 5,
     "juin": 6, "juillet": 7, "aout": 8, "août": 8, "septembre": 9, "octobre": 10,
@@ -237,7 +239,7 @@ def _echeance_du_corps(titre: str, corps: str, ecrit_le: date | None = None) -> 
     POURQUOI UNE SEULE DATE. Un article long en cite plusieurs, et un palmarès (« Top 10
     Scholarships ») en cite dix. Une clôture fausse affichée est pire qu'aucune clôture.
     """
-    if not corps or re.match(r"\s*(?:top\s+)?\d+\+?\s", titre or "", re.I) or _ECHEANCES_MULTIPLES.search(corps):
+    if not corps or enumere(titre) or _ECHEANCES_MULTIPLES.search(corps):
         return ""
     dates = set(_dates_annoncees(corps, ecrit_le))
     return dates.pop().isoformat() if len(dates) == 1 else ""

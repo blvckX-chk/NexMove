@@ -27,14 +27,14 @@ SORTIS = {                                     # module : les autres modules du 
     "demarrer": set(),
     "depense": {"db"},
     "coordonnees": set(),
-    "dates": set(),
+    "dates": {"texte"},
     "texte": set(),
     "garde": {"sources_officielles"},
     "forme": set(),
     "accords": set(),
     "relance": set(),
     "conditions": {"dates", "pertinence", "sources_officielles"},
-    "fiches": {"conditions", "pertinence", "sources_officielles"},
+    "fiches": {"conditions", "pertinence", "sources_officielles", "texte"},
     "copie": {"confidences"},
     "portes": set(),
     "confidences": {"coordonnees", "dates", "fil", "langage"},
@@ -49,7 +49,7 @@ SORTIS = {                                     # module : les autres modules du 
     "langage": {"sources_officielles"},
     "intentions": {"genres", "langage", "orientation", "pertinence", "recherche", "routage", "sources_officielles"},
     "ciblee": {"annonces", "collecte", "dates", "employeurs", "fiches", "pertinence", "sources_officielles"},
-    "collecte": {"dates", "employeurs", "fiches", "france", "genres", "http_client", "pannes", "pertinence", "routage", "sources_officielles"},
+    "collecte": {"dates", "employeurs", "fiches", "france", "genres", "http_client", "pannes", "pertinence", "routage", "sources_officielles", "texte"},
 }
 
 

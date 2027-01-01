@@ -226,6 +226,7 @@ def affichable(o: dict) -> bool:
 
 # « Principal Biostatistician - Anywhere in Europe » n'est pas ouvert à tous : le mot doit être seul.
 _PARTOUT = re.compile(r"\b(?:worldwide|anywhere in the world|work from anywhere|partout dans le monde)\b")
+_LIEU_LIBRE = re.compile(r"\bremote\b|\bdistance\b|^\W*(?:worldwide|anywhere)\W*$", re.I)
 _CONTACT = re.compile(r"\S+@\S+\.\w|(?:\+|\b00)?\d(?:[ .-]?\d){7,}")
 
 
@@ -236,7 +237,12 @@ def utile(o: dict) -> bool:
         return True
     if o.get("officiel"):                         # un poste international s'ouvre à toute nationalité ; un poste national, non
         return not o.get("national") and o.get("scope") == "intl"
-    return not o.get("pays") and bool(_PARTOUT.search(so.plie(f"{o.get('titre')} {o.get('resume')}")))
+    if o.get("pays"):
+        return False
+    texte, employeur = f"{o.get('titre')} {o.get('resume')}", str(o.get("titre") or "").rpartition(" · ")[2]
+    if employeur != o.get("titre") and not _LIEU_LIBRE.search(employeur):
+        texte = texte.replace(employeur, " ")             # « Director, US/UK · Worldwide Clinical Trials » : le nom de l'employeur ne dit pas où est le poste
+    return bool(_PARTOUT.search(so.plie(texte)))
 
 
 def montrable(o: dict) -> bool:
@@ -296,7 +302,7 @@ def _une(o: dict) -> dict:
         "direct": direct, "bref": "" if direct else _bref(o, titre),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "genre": _GENRES[o["type"]],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
-        "pour": pour, "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
+        "pour": pour, "nationaux": bool(o.get("_nationaux")), "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
         "familles": sorted({_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(titre)}) if o["type"] != "financement" else [],
     }
 
@@ -332,14 +338,17 @@ def _juger(o: dict, jour: date) -> dict | None:
     """Ce que la page montre de cette annonce, None si elle n'y a pas sa place."""
     titre, url = str(o.get("titre") or ""), str(o.get("url") or "")
     if (o.get("type") not in _GENRES or not montrable(o) or not annonces._opp_quality_ok(o)
-            or pertinence.pas_une_offre(titre, url) or annonces._est_page_de_liste(titre, url) or fiches._LISTE.search(so.plie(titre))
+            or pertinence.pas_une_offre(titre, url) or annonces._est_page_de_liste(titre, url) or fiches.est_une_liste(titre, o["type"] in _POSTES)
             or _CONTACT.search(titre) or annonces.signaux_arnaque_offre(o)):
+        return None
+    ferme = so.restreint(o) if o["type"] in _POSTES else ""
+    if ferme == "interne":        # « Open to affected staff only » : personne, parmi nos lecteurs, ne peut y postuler
         return None
     # Relue ici : le lecteur de dates progresse, et une annonce rangée avant lui garde une case vide.
     fin = o.get("deadline_iso") or _echeance_de_loffre(titre, str(o.get("resume") or ""))
     if fin < jour.isoformat() if fin else _du_site(_site(url), ARCHIVES):
         return None
-    return _une({**o, "deadline_iso": fin})
+    return _une({**o, "deadline_iso": fin, "_nationaux": ferme == "nationaux"})
 
 
 def choisir(pool: list, jour: date) -> list:
@@ -412,7 +421,7 @@ def _rang(o: dict, ici: str = CHEZ) -> int:
     """Le pays du lecteur, ses voisins, l'Afrique, les programmes ouverts partout, puis le reste du monde. Ce qui est réservé à d'autres
     ferme la marche."""
     p, autour = o["pays"], so.proches({ici})
-    if o["pour"] and not {ici, *autour} & set(o["pour"]):
+    if (o["pour"] and not {ici, *autour} & set(o["pour"])) or (o["nationaux"] and p != ici):
         return 5
     return 0 if p == ici else 1 if p in autour else 2 if p in _AFRIQUE else 3 if o["type"] not in _POSTES else 4
 
@@ -462,6 +471,8 @@ _MONTRE = ("id", "titre", "organisme", "genre", "lieu", "fin", "source", "direct
 
 def _reserve(o: dict) -> str:
     """« réservé à ces nationalités », ou "" quand c'est ouvert à tous ou à une longue liste que la page d'origine dira mieux."""
+    if o["nationaux"] and not o["pour"]:
+        return "Poste national : en principe réservé aux ressortissants" + (f" ({o['lieu']})" if o["lieu"] else " du pays")
     noms = [so.nom_pays(i) for i in o["pour"][:4]]
     return "" if not noms or len(noms) > 3 or not all(noms) else "Nationalité demandée : " + ", ".join(noms)
 

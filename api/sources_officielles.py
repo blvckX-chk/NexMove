@@ -922,7 +922,11 @@ def est_officiel(url: str) -> bool:
 _RE_NATIONAUX = re.compile(
     r"\bnationals?\s+only\b|\bonly\s+nationals\b|\bnationals?\s+of\s+(?:the\s+)?(?:duty|host)\b|"
     r"\bfor\s+(?:the\s+)?nationals?\b(?!\s+[a-z]*(?:park|security))|"
-    r"\bnational\s+(?:post|position)\b|\bposte\s+national\b", re.I)
+    r"\bnational\s+(?:post|position)\b|\bposte\s+national\b|"
+    # « Consultant national », « Chargé(e) national(e) de projet » : le mot des organismes, repris tel quel par les sites qui relaient leurs annonces.
+    # « National Marketing Manager » dit un périmètre, « consultant national ou international » prend tout le monde.
+    r"\b(?:consultant|expert|charg[ée])(?:\(?e\)?)?(?:\(?s\)?)?\s+national(?:\(?e\)?)?s?\b(?!\s+(?:ou|et|or|and|/)\s+international|\s+d[ée]tach)|"
+    r"(?<!international or )(?<!international and )\bnational\s+(?:consultants?|experts?)\b", re.I)
 # Propres aux organismes : hors d'eux, « NOC » est un centre d'exploitation réseau et
 # « National … » le début de n'importe quel nom.
 _RE_NATIONAUX_ORG = re.compile(
@@ -1086,6 +1090,14 @@ def reserve_aux_nationaux(titre: str, resume: str = "", organisme: bool = False)
     if _RE_NATIONAUX.search(f"{titre} | {resume[:200]}"):
         return True
     return organisme and bool(_RE_NATIONAUX_ORG.search(plie(titre)))
+
+
+def restreint(offre: dict) -> str:
+    """Ce que le titre ferme à presque tout le monde, lu sans savoir qui regarde : « interne », « nationaux » ou ""."""
+    titre = _champ(offre, "titre", "title")
+    if _RE_INTERNE.search(titre):
+        return "interne"
+    return "nationaux" if reserve_aux_nationaux(titre, _champ(offre, "resume", "content"), bool(offre.get("officiel")) and not offre.get("national")) else ""
 
 
 # Un site d'emploi du Golfe dit la région, pas le pays : on garde ce qu'il dit, sans deviner.

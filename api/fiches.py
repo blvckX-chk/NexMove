@@ -15,6 +15,7 @@ from functools import lru_cache
 import conditions
 import pertinence
 from sources_officielles import plie
+from texte import enumere
 
 # Ce qu'on publie sans être un poste : le métier n'y est pas toujours nommé.
 PROGRAMMES = ("bourse", "fellowship", "formation", "financement", "benevolat")
@@ -30,6 +31,15 @@ _NIVEAUX = (("postdoctorat", r"post-?\s?doc\w*"), ("doctorat", r"(?<!post)(?<!po
             ("master", r"\bmasters?(?:'s|s)?\b|\bmsc\b|\bmba\b|\bllm\b|\b(?:post)?graduate\b(?!\s+(?:institute|school))"),
             ("licence", r"\bundergraduate\b|\bbachelor(?:'s|s)?\b|\blicence\b"), ("doctorat", r"\bpostgraduate\b|\bgraduate\s+(?:research|fellowship|scholarship)"))
 _LISTE = re.compile(r"^(?:top\s+)?\d+\+?\s|\btop\s+\d+|\bupdated\s+list\b|\blist\s+of\b|:\s*open\s+(?:bursaries|scholarships)|^new\s+scholarships\s+in\b|\bupcoming\b.*\bdeadlines\b")
+
+
+def est_une_liste(titre: str, poste: bool = False) -> bool:
+    """Un palmarès ou un sommaire (« 25 scholarships for Africans »), et non une annonce. Pour un poste, le nombre seul ne suffit pas :
+    seul un pluriel énumère, « 10 programmes » oui, « 3 programme officers » non."""
+    t = plie(titre)
+    m = _LISTE.search(t)
+    return bool(m) and not (poste and m.start() == 0 and t[0].isdigit() and not enumere(t))
+
 
 # Une bourse de commune ou de fondation sud-africaine, un programme réservé aux femmes, une spécialité que nos métiers ne connaissent pas : on ne les
 # propose pas à qui ne les a pas demandés. Ils restent trouvables par leur sujet.

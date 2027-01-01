@@ -332,7 +332,7 @@ class OppStore:
         con, n = sqlite3.connect(self._path, timeout=10), 0
         try:
             for table in ("sources_offres", "offres"):
-                for oid, titre, url, fin in con.execute(f"SELECT id,titre,url,deadline_iso FROM {table} WHERE titre LIKE '%Voir plus%' OR url LIKE '%emploisbenin.bj%'").fetchall():
+                for oid, titre, url, fin in con.execute(f"SELECT id,titre,url,deadline_iso FROM {table}").fetchall():
                     propre, lue, _ = lire(titre, url)
                     if propre and (propre != titre or (lue and not fin)):
                         con.execute(f"UPDATE {table} SET titre=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?", (propre, lue, oid))
