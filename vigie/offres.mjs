@@ -104,8 +104,11 @@ ${pied}
 </html>`;
 }
 
-/** Où et jusqu'à quand. Une annonce qu'on ne reprend pas dit où la lire, et ne nomme pas l'employeur. */
-export const enBref = (o) => [o.direct ? `À lire sur ${o.source}` : o.organisme, o.lieu, o.fin_dite && `Jusqu'au ${o.fin_dite}`].filter(Boolean).join(" · ") || "Offre ouverte sur NexMove";
+/** L'employeur tel que l'API le donne : d'une annonce qu'on ne reprend pas, elle ne dit que ce que son titre disait. Sans `chez`, l'API est d'avant la v5.16. */
+const chez = (o) => o.chez ?? (o.direct ? "" : o.organisme);
+
+/** Chez qui, où et jusqu'à quand. Une annonce qu'on ne reprend pas dit où la lire. */
+export const enBref = (o) => [chez(o), o.direct && `À lire sur ${o.source}`, o.lieu, o.fin_dite && `Jusqu'au ${o.fin_dite}`].filter(Boolean).join(" · ") || "Offre ouverte sur NexMove";
 
 export const rendre = (html, statut = 200, entetes = {}) =>
   new Response(html, { status: statut, headers: { ...ENTETES, "Cache-Control": `public, max-age=${GARDER_S}`, ...entetes } });
@@ -136,7 +139,7 @@ const web = (u) => (/^https?:\/\//.test(u ?? "") ? u : "");
 /** `direct` : la source ne permet pas la reprise, ou personne n'a lu ses conditions. Un titre, et le lien va chez elle. */
 const carte = (o) => `<li><a class="offre" href="${o.direct && web(o.url) ? `${e(o.url)}" rel="noopener` : `/o/${e(o.id)}`}">
   <strong>${e(o.titre)}</strong>
-  ${o.organisme && !o.direct ? `<span class="chez">${e(o.organisme)}</span>` : ""}
+  ${chez(o) ? `<span class="chez">${e(chez(o))}</span>` : ""}
   <span class="faits">${faits(o)}</span>
 </a></li>`;
 
@@ -224,7 +227,7 @@ function pageOffre(brute) {
     description: enBref(o),
     corps: `<nav class="crumb"><a href="/">Accueil</a> › <a href="/offres">Offres</a></nav>
 <h1 class="titre-offre">${e(o.titre)}</h1>
-${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
+${chez(o) ? `<p class="lead">${e(chez(o))}</p>` : ""}
 <p class="faits grands">${faits(o, true)}</p>
 <p class="boutons">
   <a class="btn wa" href="/wa/${e(ref)}">${o.url ? "Préparer mon dossier sur WhatsApp" : "Répondre sur WhatsApp"}</a>
@@ -234,6 +237,7 @@ ${o.organisme ? `<p class="lead">${e(o.organisme)}</p>` : ""}
 ${o.details?.length ? `<dl class="details">${o.details.map((d) => `<dt>${e(d.nom)}</dt><dd>${d.lignes?.length ? `<ul>${d.lignes.map((l) => `<li>${e(l)}</li>`).join("")}</ul>` : e(d.texte)}</dd>`).join("")}</dl>` : ""}
 <p class="note">${o.url ? `NexMove vérifie avec toi que tu remplis les conditions, puis prépare ton CV et ta lettre pour cette annonce. Tu envoies ta candidature à l'organisme. Annonce relevée automatiquement sur ${e(o.source)}\u00a0: c'est l'originale qui fait foi.`
     : `Annonce ${o.affiche ? "relevée sur l'affiche du recruteur" : "déposée par un recruteur"} et relue par NexMove. Son contact t'est donné par le bot.`} Aucun employeur sérieux ne demande d'argent pour un recrutement.</p>
+${o.ailleurs?.length ? `<div class="related"><h2>Le même poste dans d'autres villes</h2>${o.ailleurs.map((v) => `<a href="/o/${e(v.id)}"><span>◆</span>${e(v.nom)}</a>`).join("")}</div>` : ""}
 ${o.voisins?.length ? `<div class="related"><h2>D'autres offres ouvertes</h2>${o.voisins.map((v) => `<a href="${e(adresse(v.chemin))}"><span>◆</span>${e(v.nom)}</a>`).join("")}</div>` : ""}`,
   });
 }

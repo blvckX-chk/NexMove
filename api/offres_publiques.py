@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 import annonces
 import fiches
 import genres
+import intitules
 import pertinence
 import sources_officielles as so
 import suivi
@@ -308,14 +309,17 @@ def _une(o: dict) -> dict:
     """Ce que le site a le droit de savoir d'une annonce, et rien d'autre."""
     orga = re.sub(r"\s*\(via [^)]*\)$", "", str(o.get("organisme") or "")).strip()
     titre, pays = titre_propre(o["titre"], orga), o.get("pays") or ""
+    villes = _villes(pays, titre, str(o.get("lieu") or o.get("resume") or ""))
+    lu = intitules.lire(titre, orga, o["type"] in _POSTES, [so.plie(VILLES[v][1]) for v in villes])
     pour = [i for i in str(o.get("eligibles") or "").split(",") if i]
     direct, rayon = bool(o["url"]) and not reprise_permise(o), genres.rayon(titre, o["type"], _site(o["url"]))
     return {
         "direct": direct, "bref": "" if direct else _bref(o, titre), "niveau": _niveau_colle(o["titre"]),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "rayon": rayon, "genre": _GENRES[rayon],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
-        "pour": pour, "nationaux": bool(o.get("_nationaux")), "source": _site(o["url"]), "url": o["url"], "villes": _villes(pays, titre, str(o.get("lieu") or o.get("resume") or "")), "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
+        "pour": pour, "nationaux": bool(o.get("_nationaux")), "source": _site(o["url"]), "url": o["url"], "villes": villes, "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
         "familles": sorted({_FAMILLE_DE[m] for m in pertinence.metiers_du_titre(titre)}) if rayon != "subvention" else [],
+        "poste": lu.poste, "employeur": lu.employeur, "endroit": lu.ville, "maison": intitules.maison(lu.employeur, pays), "ligne": str(o["id"])[:12],
     }
 
 
@@ -378,7 +382,50 @@ def choisir(pool: list, jour: date) -> list:
             vus.add(cle)
             out.append(une)
     _JUGEES = jugees                                    # celles qui ont quitté la base ne restent pas en mémoire
-    return sorted(out, key=lambda x: x["vue"], reverse=True)
+    return sorted(_sans_copies(out), key=lambda x: x["vue"], reverse=True)
+
+
+def _meme_programme(a: dict, b: dict) -> bool:
+    """Deux annonces qui portent le même nom de programme : la même ? Un niveau, un pays, une année ou une date limite qui diffère, et ce sont deux appels.
+    Un site qui publie deux titres publie deux appels : « Bourse d'excellence IMT Atlantique » en a un par master."""
+    if a["source"] == b["source"] or a["niveaux"] != b["niveaux"] or any(a[k] and b[k] and not a[k] & b[k] for k in ("pays", "annees")) or (a["fin"] and b["fin"] and a["fin"] != b["fin"]):
+        return False
+    petit = min(a["reste"], b["reste"], key=len)
+    return len(a["nom"]) > 1 or not petit or 2 * len(a["reste"] & b["reste"]) >= len(petit)       # « Google » seul ne désigne rien : la suite du titre tranche
+
+
+def _sans_copies(offres: list) -> list:
+    """Le même poste relevé chez l'employeur et sur trois sites qui le relaient : une offre, et la date limite que l'un des trois donne.
+
+    Le 2 janvier 2027, Orabank prenait cinq lignes de la page du Bénin pour deux postes."""
+    gardees, chez = [], {}
+
+    def rang(o):
+        """Celle qui nomme le poste, celle qu'on a le droit de reprendre, puis celle que l'employeur publie sur son propre site."""
+        return not o["poste"], o["direct"], o["maison"].replace(" ", "")[:8] not in o["source"].replace("-", "")
+    for o in sorted(offres, key=rang):
+        emploi = o["type"] in _POSTES
+        nom, reste = ("", "") if emploi else intitules.nom_du_programme(o["titre"])
+        trait = {"mots": intitules.mots(o["poste"]), "fin": o["fin"], "villes": o["villes"], "source": o["source"], "langue": pertinence.langue_du_titre(o["poste"] or o["titre"])} if emploi else {
+            "nom": nom, "reste": reste, "fin": o["fin"], "source": o["source"], "niveaux": set(fiches.niveaux(o["titre"])), "pays": set(so.pays_dans(o["titre"], phrase=False)), "annees": set(re.findall(r"\b20\d\d\b", o["titre"]))}
+        cle = (o["maison"], o["pays"], o["genre"]) if emploi else nom
+        if not cle or emploi and not o["maison"]:
+            gardees.append(o)
+            continue
+        memes = chez.setdefault(cle, [])
+        if deja := next((x for x in memes if (intitules.meme_annonce if emploi else _meme_programme)(x[0], trait)), None):
+            lu, garde = deja
+            if o["fin"] and not garde["fin"]:
+                lu["fin"] = garde["fin"] = o["fin"]
+            if o["poste"] and emploi and lu["langue"] == trait["langue"] and intitules.aplati(garde["titre"]) and not intitules.aplati(o["titre"]):
+                garde.update({k: o[k] for k in ("titre", "poste", "familles")})
+            continue
+        memes.append((trait, une := dict(o)))           # une copie : la date reçue d'une jumelle ne s'écrit pas dans ce qui est gardé d'un jour à l'autre
+        gardees.append(une)
+    for o in gardees:
+        if o["type"] in _POSTES and o["maison"] and o["poste"] and o["pays"] and not o["direct"]:       # une annonce qu'on ne reprend pas n'a pas de page où dire le reste
+            o["ligne"] = "|".join((o["maison"], o["pays"], o["genre"], o["fin"], *sorted(intitules.mots(o["poste"]))))
+    return gardees
 
 
 # ── Une page ─────────────────────────────────────────────────────────────────────────────────
@@ -466,7 +513,7 @@ def _filtres(offres: list, lu: dict, ici: str = CHEZ) -> dict:
         reste = {k: v for k, v in lu.items() if k != cle and (cle, k) != ("pays", "ville")}
         if _filtres_poses({**reste, cle: ""}) > 2:                        # trois filtres à la fois : la page serait vide ou presque, et il y en aurait des milliers
             return []
-        n = Counter(v for o in offres if _repond(o, reste) for v in valeurs(o))
+        n = Counter(v for v, _ in dict.fromkeys((v, o["ligne"]) for o in offres if _repond(o, reste) for v in valeurs(o)))
         place = {"pays": lambda v: _proximite(v, ici), "rubrique": list(RUBRIQUES).index}.get(cle, lambda v: 0)
         return [{"chemin": ecrire_chemin({**reste, cle: v}), "nom": _nom(cle, v), "n": k, "ici": lu.get(cle) == v}
                 for v, k in sorted(n.items(), key=lambda x: (place(x[0]), -x[1]))]
@@ -502,30 +549,60 @@ def _reserve(o: dict) -> str:
     return "" if not noms or len(noms) > 3 or not all(noms) else "Nationalité demandée : " + ", ".join(noms)
 
 
+def _titre_montre(o: dict) -> str:
+    """Le métier d'abord : l'employeur et le lieu ont leur ligne. Sans pays connu, le lieu reste dans le titre : il n'est écrit nulle part ailleurs."""
+    return o["poste"] if o["type"] in _POSTES and o["poste"] and o["pays"] else o["titre"]
+
+
+def _chez(o: dict) -> str:
+    """L'employeur, sous le titre. D'une annonce qu'on ne reprend pas, on ne dit que ce que son titre dit. Un titre resté entier le nomme déjà."""
+    qui = o["employeur"]
+    dans_le_titre = bool(qui) and so.plie(qui) in so.plie(o["titre"])
+    return "" if o["direct"] and not dans_le_titre or dans_le_titre and _titre_montre(o) == o["titre"] else qui
+
+
+def _lieu(o: dict) -> str:
+    """« Kétou, Bénin » ; « Kétou, Kilibo, Kouandé et 2 autres villes, Bénin » quand le même poste est ouvert à plusieurs endroits."""
+    villes = list(dict.fromkeys(VILLES[v][1] for x in (o, *o.get("aussi", ())) for v in x["villes"]))
+    if not villes and o["endroit"] and o["lieu"]:
+        villes = [o["endroit"] if o["endroit"] != o["endroit"].lower() else o["endroit"].title()]
+    if len(villes) != 1 and not o.get("aussi"):              # une seule annonce qui nomme deux villes ou plus : elle les dit elle-même
+        return o["lieu"]
+    dites = villes if len(villes) < 5 else [*villes[:3], f"{len(villes) - 3} autres villes"]
+    return ", ".join(x for x in (" et ".join(x for x in (", ".join(dites[:-1]), dites[-1]) if x) if dites else "", o["lieu"]) if x)
+
+
 def _a_montrer(o: dict, jour: date) -> dict:
     fin = date.fromisoformat(o["fin"]) if o["fin"] else None
-    lieu = f"{VILLES[o['villes'][0]][1]}, {o['lieu']}" if len(o["villes"]) == 1 else o["lieu"]
-    return {**{k: o[k] for k in _MONTRE}, "lieu": lieu, "fin_dite": _date_ecrite(fin) if fin else "", "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o), "guichet": o["guichet"],
-            **({"url": o["url"]} if o["direct"] else {})}
-
-
-_AVANT_RECRUTE = re.compile(r"^(?:[^:]{3,30} : )?(.{3,60}?) (?:recrute|recherche|is hiring)\b", re.I)
+    return {**{k: o[k] for k in _MONTRE}, "titre": _titre_montre(o), "chez": _chez(o), "lieu": _lieu(o), "fin_dite": _date_ecrite(fin) if fin else "",
+            "bientot": bool(fin and (fin - jour).days <= 7), "reserve": _reserve(o), "guichet": o["guichet"], **({"url": o["url"]} if o["direct"] else {})}
 
 
 def _chacun_son_tour(offres: list) -> list:
     """La première annonce de chaque employeur, puis la deuxième de chacun, et ainsi de suite. L'ordre reçu départage.
 
-    Un groupe hôtelier prenait cinq des six offres du Bénin sur l'accueil (29/12/2026). Employeur inconnu : l'annonce garde sa place."""
+    Un groupe hôtelier prenait cinq des six offres du Bénin sur l'accueil (29/12/2026). Employeur inconnu : l'annonce garde sa place.
+    « X recrute », sans dire pour quel poste, attend le deuxième tour : on ne sait pas s'il faut cliquer."""
     vues, rangs = {}, {}
     for o in offres:
-        m = _AVANT_RECRUTE.match(o["titre"])
-        qui = so.plie(m[1] if m else o["organisme"])
-        rangs[o["id"]] = vues[qui] = vues.get(qui, -1) + 1 if qui else 0
+        qui = o["maison"]
+        vues[qui] = vues.get(qui, -1) + 1 if qui else 0
+        rangs[o["id"]] = vues[qui] + (o["type"] in _POSTES and not o["poste"])
     return sorted(offres, key=lambda o: rangs[o["id"]])
 
 
+def une_ligne(offres: list) -> list:
+    """Le même poste ouvert dans plusieurs villes : une ligne, à la place de la première. Les autres la suivent dans `aussi`.
+
+    Après les filtres, jamais avant : la page de Kilibo montre l'annonce de Kilibo."""
+    lignes = {}
+    for o in offres:
+        lignes.setdefault(o["ligne"], []).append(o)
+    return [x[0] if len(x) == 1 else {**x[0], "aussi": x[1:]} for x in lignes.values()]
+
+
 def _retenues(offres: list, lu: dict, ici: str) -> list:
-    trouvees = _chacun_son_tour([o for o in offres if _repond(o, lu)])
+    trouvees = _chacun_son_tour(une_ligne([o for o in offres if _repond(o, lu)]))
     return trouvees if lu.get("pays") else sorted(trouvees, key=lambda o: _rang(o, ici))      # tri stable : le plus récent reste devant, à rang égal
 
 
@@ -572,7 +649,8 @@ def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -
     lu = {"pays": _CHEMIN_DU_PAYS.get(o["pays"], AILLEURS)} if o["type"] in _POSTES else {
         "rubrique": _rubriques(o)[0]}
     voisins = [lu] + ([{**lu, "ville": v} for v in o["villes"][:2]] if o["type"] in _POSTES else []) + [{**lu, "famille": f} for f in o["familles"][:2]]
-    return {**_a_montrer(o, jour), "url": o["url"], "agenda": suivi.agenda(o["titre"], o["fin"], f"{SITE}/o/{o['id']}", jour), "affiche": bool(o.get("affiche")), "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
+    freres = [x for x in offres if x["ligne"] == o["ligne"] and x is not o and x["villes"]]
+    return {**_a_montrer(o, jour), "url": o["url"], "ailleurs": [{"id": x["id"], "nom": VILLES[x["villes"][0]][1]} for x in freres[:12]], "agenda": suivi.agenda(o["titre"], o["fin"], f"{SITE}/o/{o['id']}", jour), "affiche": bool(o.get("affiche")), "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
             "voisins": [{"chemin": ecrire_chemin(v), "nom": _titre(v)} for v in voisins]}
 
 
@@ -585,8 +663,8 @@ def vignette(offres: list, quoi: str) -> dict | None:
     if not o:
         return None
     fin = f"Jusqu'au {_date_ecrite(date.fromisoformat(o['fin']))}" if o["fin"] else ""
-    chez = f"À lire sur {o['source']}" if o["direct"] else _court(o["organisme"], 60)
-    return {"titre": o["titre"], "sous": " · ".join(x for x in (chez, o["lieu"], fin) if x), "puce": o["genre"]}
+    chez = (_court(_chez(o), 60), f"À lire sur {o['source']}" if o["direct"] else "")
+    return {"titre": _titre_montre(o), "sous": " · ".join(x for x in (*chez, _lieu(o), fin) if x), "puce": o["genre"]}
 
 
 def plan(offres: list) -> list:
@@ -598,7 +676,7 @@ def plan(offres: list) -> list:
         if o["sans_diplome"]:
             yield from ("sans-diplome", f"{p}/sans-diplome")
         yield from ("", p, r, f"{p}/{r}", *fam, *(f"{p}/{f}" for f in fam), *(f"{r}/{f}" for f in fam))
-    n = Counter(a for o in offres for a in set(adresses(o)))
+    n = Counter(a for a, _ in dict.fromkeys((a, o["ligne"]) for o in offres for a in adresses(o)))
     return sorted(a for a, k in n.items() if k >= MAIGRE)
 
 

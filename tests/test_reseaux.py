@@ -284,3 +284,21 @@ def test_une_annonce_close_dont_la_date_etait_restee_dans_le_titre_nest_plus_ser
     assert s.relire_cartes(collecte.lire_la_carte) == 3 and s.relire_cartes(collecte.lire_la_carte) == 0
     lus = dict(sqlite3.connect(tmp_path / "x.db").execute("SELECT titre,deadline_iso FROM sources_offres").fetchall())
     assert lus == {"Le PAM recrute un Chargé de programme": "2020-12-24", "Une université recrute des doctorants": "2099-01-25", "PSIE recrute 28 postes": ""}
+
+
+def test_une_fin_rangee_avec_un_an_de_trop_revient_a_la_bonne_annee(tmp_path):
+    """Onze offres du Sénégal closes fin décembre 2026 s'affichaient ouvertes jusqu'en décembre 2027 (02/01/2027)."""
+    import sqlite3
+
+    import db
+    s, chemin = db.OppStore(str(tmp_path / "x.db")), tmp_path / "x.db"
+    rangees = {"https://senjob.com/sn/jobseekers/essai_1.html": ("2027-12-30", "2026-12-30"), "https://www.senjob.com/sn/essai_2.html": ("2027-01-14", "2027-01-14"),
+               "https://senjob.com/sn/essai_3.html": ("", ""), "https://reliefweb.int/job/1/essai": ("2027-12-31", "2027-12-31")}
+    for n, url in enumerate(rangees):
+        s.add_source({"titre": f"Comptable {n}", "url": url, "type": "emploi"})
+    con = sqlite3.connect(chemin)
+    for url, (fin, _) in rangees.items():
+        con.execute("UPDATE sources_offres SET deadline_iso=?, created_at='2026-12-20T05:10:00+00:00' WHERE url=?", (fin, url))
+    con.commit()
+    assert s.rattraper_les_fins() == 1 and s.rattraper_les_fins() == 0
+    assert dict(con.execute("SELECT url,deadline_iso FROM sources_offres").fetchall()) == {url: vraie for url, (_, vraie) in rangees.items()}

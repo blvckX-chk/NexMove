@@ -75,75 +75,9 @@ def theme_demande(texte: str) -> str:
     return next((nom for nom, motif in _DEMANDES if re.search(motif, t)), "pres")
 
 
-# ── 1. Le titre d'une annonce, en poste et en employeur ─────────────────────────────────────
-
-# « recherche » n'annonce un recrutement que devant un article ou un nombre : « Assistant de recherche » est un métier.
-_RECRUTE = re.compile(r"^(?P<qui>.{2,90}?)\s+(?:recrute(?:nt)?|recherche(?:nt)?(?=\s+(?:une?|des|\d|\())|(?:is|are) hiring|ouvre un recrutement)\b\s*:?\s*(?P<quoi>.*)$", re.I)
-_ENTETE = re.compile(r"^(?:offres? (?:de recrutement|d['’]emploi|de stage)|avis de (?:recrutement|vacance de poste)|recrutement(?: urgent)?|urgent)\s*(?::|[-–—]\s)\s*|^recrutement(?: urgent)? (?:de |d['’])", re.I)
-_ARTICLE = re.compile(r"^(?:pour\s+)?(?:(?:une?\s?\(e\)|une?[.·]e|une?|des|les?|la)\s+|l['’])?(?:\(0?1\)\s*)?", re.I)
-_NOMBRE_ECRIT = re.compile(r"^(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|[a-z-]{4,12})\s+\((\d{1,2})\)\s*", re.I)
-# Ce qui compte des postes sans en nommer un seul : on ne saurait pas s'il faut cliquer. Ces mots ôtés, il ne reste rien.
-_SANS_METIER = re.compile(r"\([^)]*\)?|\b(?:\d+|plusieurs|divers\w*|nombreux|postes?|personnes?|profils?|types?|agents?|collaborateurs?|responsables?|candidats?|talents?|positions?|vacan\w+|stagiaires?|recherchee?s?|"
-                          r"ouverts?|pourvoir|professionnels?|domaines?|recrutements?|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|de|du|des|d|la|le|les|l|a|au|aux|en|dans|pour|et|ses|son|sa|espace|umoa|uemoa|guinee|jobs?|vacanc\w+|jeunes|filles|femmes|suivants?|conakry|"
-                          r"togo|benin|base[es]*)\b|[^a-z]")
-_POSTES_ENTRE_PARENTHESES = re.compile(r"^\d+\s+postes?\s*\((?P<postes>[^)]{8,})(?:\)|$)", re.I)
-_LE = re.compile(r"^(?:(?:le|la|les)\s+|l['’])", re.I)           # « Une pharmacie » garde son article : l'employeur ne se nomme pas, et cela se voit
-_DESSINS = re.compile("[\U0001F1E6-\U0001F1FF\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]+")            # « Operations Expert 🇨🇮 »
-_REFERENCE = re.compile(r"\s*[-–]\s*\d{4,}\s?-\s?\w+\b")
-_RESTE_DE_LIEU = re.compile(r"\b(?:republi(?:c|que)|base[e]?|du|de|la|le|en|au|a|et|region|ville|centre|nord|sud)\b|[^a-z]")
-_FIN_DE_LIEU = re.compile(r"(?:\s*[–—|,]\s*|\s+-\s*|\s*-\s+|\s*\()(?P<lieu>[^–—|,()]{2,40})\)?\s*$")
-_A_LIEU = re.compile(r"\s+(?:bas[ée]e?s?(?:\(e\))?\s+)?(?:à|au|en|in)\s+(?P<lieu>[A-ZÉ][\w'’ -]{2,40})$")
-_LIEU_NU = re.compile(r"(?<!\b(?:du|de|au|en|la|le|of|in|to))(?<!\b(?:des|aux|for|the))\s+(?P<lieu>[\w'’-]{3,})$", re.I)       # « officer 10 months cotonou benin »
-_EN_FRANCAIS = {"WFP": "PAM", "UNDP": "PNUD", "UNHCR": "HCR", "WHO": "OMS", "IOM": "OIM", "ILO": "OIT", "FNUAP (ONU)": "FNUAP"}
-
-
-def _que_le_lieu(t: str, villes: list) -> bool:
-    plie = so.plie(t)
-    return plie in villes or bool(so.pays_dans(t, phrase=False)) and not _RESTE_DE_LIEU.sub("", so._RE_LIEUX.sub(" ", plie))
-
-
-def _sans_lieu(t: str, villes: list) -> str:
-    """« Area Business Manager, Ketou » → « Area Business Manager » : le lieu a sa ligne. `villes` : celles de l'offre, sans accents."""
-    for _ in range(4):
-        m = next((m for motif in (_FIN_DE_LIEU, _A_LIEU, _LIEU_NU) if (m := motif.search(t)) and m.start() >= 4 and _que_le_lieu(m["lieu"], villes)), None)
-        if not m:
-            return t
-        t = t[:m.start()].rstrip(" ,;:-–—(")
-    return t
-
-
-def _vague(quoi: str) -> bool:
-    plie = so.plie(quoi)
-    return plie.startswith("recrutement") or not _SANS_METIER.sub("", so._RE_LIEUX.sub(" ", plie))
-
-
 def poste(o: dict) -> tuple:
-    """(intitulé du poste, employeur). L'intitulé est vide quand le titre n'en nomme aucun : « Orabank Bénin recrute »."""
-    quoi, qui = _DESSINS.sub("", str(o["titre"])).strip(), str(o.get("organisme") or "").strip()
-    emploi = o["type"] in op._POSTES
-    if emploi:
-        if (m := re.match(r"([^:]{3,30}) : (?=\S)", quoi)) and _que_le_lieu(m[1], []):
-            quoi = quoi[m.end():]                              # « Congo : la société X recrute une caissière »
-        if so.plie(qui) in ("", "myjobmag") and (m := re.match(r"(.{4,}?)\s+at\s+(?:the\s+)?([A-Z].+)$", quoi)) and not _RECRUTE.match(quoi):
-            quoi, qui = m[1], m[2]                             # « Accountant at Hydropet Oil Services Limited »
-        if m := _RECRUTE.match(quoi):
-            quoi, qui = m["quoi"].strip(), qui or _LE.sub("", m["qui"].strip())
-            debut = " ".join(re.sub(r"^Groupe\s+|\s*\(.*", "", qui).split()[:2])
-            if ailleurs := debut and re.search(r"[\s,–-]+(?:Groupe\s+)?" + re.escape(debut) + r"(?!\w)", quoi[6:], re.I):
-                quoi = quoi[:6 + ailleurs.start()]           # « recrute 320 jeunes filles RIFONGA-Bénin… » : la suite recommence l'annonce
-        quoi = _ENTETE.sub("", re.sub(r"\s+(?:Location|Lieu)\s*:.*$", "", quoi))
-        quoi = _ARTICLE.sub("", _NOMBRE_ECRIT.sub(r"\1 ", quoi), count=1).strip()
-        if m := _POSTES_ENTRE_PARENTHESES.match(quoi):
-            quoi = m["postes"]
-        quoi = re.sub(r"(?<=\w) \((e|ne|rice|trice|se)\)", r"(\1)", _REFERENCE.sub("", quoi))
-        quoi = re.sub(r"^(?:pour )?(?:les )?postes suivants\s*:\s*", "", quoi, flags=re.I)
-        quoi = re.sub(r"(,| et| ou) (?:des|une?) (?=\w)", r"\1 ", quoi)          # « des serveurs et des barmans » → « Serveurs et barmans »
-    villes, entier = [so.plie(op.VILLES[v][1]) for v in o["villes"]], quoi.rstrip("…")
-    court = _sans_lieu(entier, villes)
-    quoi = re.sub(r"^0(\d)\b", r"\1", court if court != entier else quoi).strip(" .:;,-–—")
-    if emploi and _vague(quoi):
-        return "", qui
-    return quoi[:1].upper() + quoi[1:], _EN_FRANCAIS.get(qui, qui[:1].upper() + qui[1:])
+    """(intitulé du poste, employeur), lus une fois pour toutes par `intitules.lire`."""
+    return o["poste"], o["employeur"]
 
 
 # ── 2. Ce qu'il faut savoir avant de cliquer ────────────────────────────────────────────────
@@ -385,7 +319,7 @@ def _meme_annonce(o: dict, x: dict) -> bool:
     """La même annonce vue ailleurs, ou le même employeur qui redit le même poste avec d'autres mots. `x` peut venir de la mémoire."""
     if reseaux._pareilles(o, x):
         return True
-    (a, qui), (b, chez) = poste(o), x["poste"] if "poste" in x else poste(x)
+    (a, qui), (b, chez) = poste(o), poste(x)
     if not qui or so.plie(qui) != so.plie(chez) or o["pays"] != x["pays"]:
         return False
     a, b = ({m for m in re.findall(r"[a-z]{3,}", so.plie(t)) if m not in ("pour", "des", "les", "the", "for", "and")} for t in (a, b))
@@ -428,7 +362,7 @@ def choisir(offres: list, theme: str, jour: date, deja: dict | None = None, comb
     """Les annonces qu'il vaut la peine de lire. `deja` : ce qui est parti (voir `noter`), pour ne remontrer ni une offre ni sa copie ailleurs.
     `aussi` : ce que la rubrique du matin montre déjà aujourd'hui."""
     deja = deja or {}
-    passees = [*({"titre": t, "fin": f, "pays": p, "poste": (quoi, qui)} for t, f, p, quoi, qui, *_ in deja.values()), *aussi]
+    passees = [*({"titre": t, "fin": f, "pays": p, "poste": quoi, "employeur": qui} for t, f, p, quoi, qui, *_ in deja.values()), *aussi]
     libres = [o for o in offres if o["id"] not in deja and o["id"] not in reseaux.OFFRES_DU_KIT and o not in aussi and _du_theme(o, theme) and _ouverte(o, jour) and poste(o)[0]]
     libres.sort(key=lambda o: o["vue"], reverse=True)
     libres.sort(key=lambda o: -_points(o, jour))

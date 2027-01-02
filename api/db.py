@@ -343,6 +343,22 @@ class OppStore:
         finally:
             con.close()
 
+    def rattraper_les_fins(self) -> int:
+        """Ramène à la bonne année les annonces de senjob.com rangées avec un an de trop, et rend leur nombre.
+
+        Ce site écrit ses deux dates côte à côte, « 30 Déc. 2027-01-14 », et nous lisions « 30 décembre 2027 » (voir `dates._ANNEE`, corrigé en v5.9).
+        `add_source` ne reprend la date que d'une annonce encore publiée : onze offres closes fin décembre restaient affichées ouvertes pour un an
+        (02/01/2027). Une annonce de ce site ne court jamais dix mois. À retirer en 2028 : plus aucune date de ce genre n'entre."""
+        con, n = sqlite3.connect(self._path, timeout=10), 0
+        try:
+            for table in ("sources_offres", "offres"):
+                n += con.execute(f"""UPDATE {table} SET deadline_iso=date(deadline_iso,'-1 year') WHERE deadline_iso!='' AND (url LIKE '%://senjob.com/%' OR url LIKE '%.senjob.com/%')
+                                     AND julianday(deadline_iso)-julianday(substr(created_at,1,10))>300""").rowcount or 0
+            con.commit()
+            return n
+        finally:
+            con.close()
+
     def relire_les_types(self, lire) -> int:
         """« Stagiaire en développement local », rangé en emploi avant la v5.0 : la rubrique Stages du Togo restait vide avec l'offre en base (31/12/2026).
 

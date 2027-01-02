@@ -34,4 +34,6 @@ h1{font-size:clamp(2.1rem,5vw,3rem);margin:.2rem 0 .6rem}
 .aussi a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
 /* Sur téléphone, les rubriques tiennent sur deux rangées qui défilent de côté, la choisie en tête : sur une seule, « Concours » était trois écrans plus
    loin. La première offre doit toujours se voir sans faire défiler la page. */
-@media (max-width:560px){.choix.rang .ici{order:-1}.choix.rang{display:grid;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:max-content;overflow-x:auto;margin:0 -16px;padding:3px 16px;scrollbar-width:none}}
+@media (max-width:560px){.choix.rang .ici{order:-1}.choix.rang{display:grid;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:max-content;overflow-x:auto;margin:0 -16px;padding:3px 16px;scrollbar-width:none}
+/* Deux ou trois rubriques (« Emplois », « Sans diplôme » au Bénin) tiennent côte à côte : empilées, elles poussaient la première offre d'une ligne. */
+.choix.rang:not(:has(>:nth-child(4))){grid-template-rows:auto}}

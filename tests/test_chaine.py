@@ -95,8 +95,7 @@ def test_lintitule_du_poste_et_lemployeur(titre, quoi, qui):
                                    "Recrutement pour le complexe avicole intégré d’Avétonou. 12 postes ouverts", "Une société spécialisée dans le BTP recrute en Guinée-Conakry"])
 def test_un_titre_sans_metier_ne_part_pas_sur_la_chaine(titre):
     """On ne saurait pas s'il faut cliquer. L'annonce reste sur le site."""
-    o = {"id": "1", "titre": titre, "type": "emploi", "organisme": "", "villes": []}
-    assert chaine.poste(o)[0] == ""
+    assert chaine.poste(op._une(_o(1, titre)))[0] == ""
 
 
 @pytest.mark.parametrize("titre, marche", [

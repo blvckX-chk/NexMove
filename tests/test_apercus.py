@@ -20,7 +20,8 @@ import story
 
 PAGES = [p for p in sorted((RACINE / "web").glob("*.html")) if p.stem not in ("admin", "404") and not p.stem.startswith("google")]
 OFFRE = {"id": "a1b2c3d4e5f6", "titre": "Comptable", "organisme": "Structure Essai", "type": "emploi", "genre": "Emploi", "pays": "bj", "lieu": "Bénin", "fin": "2027-01-15",
-         "source": "essai.org", "url": "https://essai.org/1", "direct": False, "pour": [], "familles": ["finance"], "vue": "2026-12-27T00:00:00", "paru": "", "bref": ""}
+         "source": "essai.org", "url": "https://essai.org/1", "direct": False, "pour": [], "familles": ["finance"], "vue": "2026-12-27T00:00:00", "paru": "", "bref": "",
+         "villes": [], "poste": "Comptable", "employeur": "Structure Essai", "endroit": "", "maison": "structure essai", "ligne": "a1b2c3d4e5f6"}
 
 
 def test_le_code_du_site():
@@ -59,6 +60,8 @@ def test_limage_tient_dans_whatsapp(titre, sous, puce):
 def test_la_vignette_ne_nomme_pas_lemployeur_dune_annonce_publiee_ailleurs():
     assert op.vignette([OFFRE], "o/a1b2c3d4e5f6") == {"titre": "Comptable", "sous": "Structure Essai · Bénin · Jusqu'au 15 janvier 2027", "puce": "Emploi"}
     assert op.vignette([{**OFFRE, "direct": True}], "o/a1b2c3d4e5f6")["sous"] == "À lire sur essai.org · Bénin · Jusqu'au 15 janvier 2027"
+    assert op.vignette([{**OFFRE, "titre": "Structure Essai recrute un comptable", "direct": True}], "o/a1b2c3d4e5f6") == {
+        "titre": "Comptable", "sous": "Structure Essai · À lire sur essai.org · Bénin · Jusqu'au 15 janvier 2027", "puce": "Emploi"}, "son titre le nomme : nous aussi"
     assert op.vignette([OFFRE], "offres/benin/finance")["titre"] == "Offres en comptabilité et finance au Bénin"
     assert op.vignette([], "offres")["titre"].startswith("Offres d'emploi")
     for faux in ("", "o", "o/", "o/zz", "offres/atlantide", "x/benin", "../env"):

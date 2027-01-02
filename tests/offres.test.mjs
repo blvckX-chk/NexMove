@@ -102,6 +102,21 @@ test("un site qui ne permet pas la reprise n'a qu'un titre et un lien chez lui",
   assert.equal((await lire("/o/a1b2c3d4e5f6", api({ ...directe, url: "javascript:alert(1)" }))).status, 200);
 });
 
+test("la ligne dit qui recrute, d'où que vienne l'annonce, et ne l'invente pas", async () => {
+  const lignes = [{ ...offre, chez: "Maison Exemple", organisme: "Autre Nom" }, { ...offre, id: "b1b2c3d4e5f6", chez: "", organisme: "Cabinet Muet", direct: true, url: "https://essai.org/2" }];
+  const t = await (await lire("/offres/benin", api(liste({ offres: lignes })))).text();
+  assert.match(t, /Maison Exemple/); assert.doesNotMatch(t, /Autre Nom|Cabinet Muet/);
+  const avant = await (await lire("/offres/benin", api(liste({ offres: [offre, { ...offre, direct: true, organisme: "Cabinet Muet", url: "https://essai.org/2" }] })))).text();
+  assert.match(avant, /Structure Essai/); assert.doesNotMatch(avant, /Cabinet Muet/);      // le site est en ligne dès la fusion, l'API plus tard
+});
+
+test("une offre ouverte dans plusieurs villes mène à chacune", async () => {
+  const fiche = (plus) => api({ ...offre, direct: false, url: "https://essai.org/1", details: [], conseils: [], pages: [], ...plus });
+  const t = await (await lire("/o/a1b2c3d4e5f6", fiche({ ailleurs: [{ id: "b1b2c3d4e5f6", nom: "Parakou" }, { id: "c1b2c3d4e5f6", nom: MECHANT }] }))).text();
+  assert.match(t, /Le même poste dans d'autres villes/); assert.match(t, /<a href="\/o\/b1b2c3d4e5f6">.*Parakou/); assert.doesNotMatch(t, /<script>alert/);
+  assert.doesNotMatch(await (await lire("/o/a1b2c3d4e5f6", fiche({}))).text(), /autres villes/);
+});
+
 test("les lignes d'une rubrique font une liste", async () => {
   const t = await (await lire("/o/a1b2c3d4e5f6", api({ ...offre, url: "https://essai.org/1", details: [{ nom: "Missions", lignes: ["Tenir la caisse", MECHANT] }] }))).text();
   assert.match(t, /<dt>Missions<\/dt><dd><ul><li>Tenir la caisse<\/li>/);

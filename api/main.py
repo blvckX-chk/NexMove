@@ -83,7 +83,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.15"
+VERSION = "5.16"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -5918,7 +5918,7 @@ def _lignes_doffres(offres: list, canal: str) -> list:
     """Les offres du site, telles qu'une conversation les montre : numéro, titre, lieu, date limite, lien."""
     lignes = []
     for n, o in enumerate(offres, 1):
-        sous = " · ".join(x for x in ("" if o["direct"] else _md_clean(o["organisme"]), o["lieu"], f"jusqu'au {o['fin_dite']}" if o["fin_dite"] else "") if x)
+        sous = " · ".join(x for x in (_md_clean(o["chez"]), o["lieu"], f"jusqu'au {o['fin_dite']}" if o["fin_dite"] else "") if x)
         lien = _offer_link(_short(o["url"]) if o["direct"] else o["url"], canal, f"Lire sur {o['source']}" if o["direct"] else "Voir l'offre")
         lignes.append("\n".join(x for x in (f"{n}. *{_md_clean(o['titre'])}*", sous, o["guichet"] and f"⚠️ {o['guichet']}", lien) if x))
     return lignes
@@ -5926,7 +5926,7 @@ def _lignes_doffres(offres: list, canal: str) -> list:
 
 def _a_retenir(offres: list) -> list:
     """Les mêmes, pour que « la 2 » ou un 👎 les retrouve."""
-    return [{**o, "organisation": "" if o["direct"] else o["organisme"], "deadline_iso": o["fin"]} for o in offres]
+    return [{**o, "organisation": o["chez"], "deadline_iso": o["fin"]} for o in offres]
 
 
 async def _ai_offres_locales(session: dict, t: str, low: str, now: str, valeur):
@@ -7968,12 +7968,12 @@ async def _depuis_une_offre(session: dict, t: str, ident: str, revient: bool, no
             demande, a_fournir = lignes.get(extraits.NOMS["profil"], []), lignes.get(extraits.NOMS["dossier"], [])
             criteres = [*demande, *a_fournir]
             annonce = "\n".join(x for x in (
-                f"📌 *{_md_clean(o['titre'])}*", _md_clean(" · ".join(x for x in (o["organisme"], o["lieu"]) if x)),
+                f"📌 *{_md_clean(vue['titre'])}*", _md_clean(" · ".join(x for x in (vue["chez"], vue["lieu"]) if x)),
                 f"⏳ Jusqu'au {vue['fin_dite']}" if vue["fin_dite"] else "", f"🛂 {vue['reserve']}" if vue["reserve"] else "",
                 f"⚠️ {vue['guichet']}" if vue["guichet"] else "",
                 *(f"\n*{titre}*\n" + "\n".join(f"• {_md_clean(x[:160])}" for x in ce[:3]) + "\n" for titre, ce in (("Profil demandé", demande), ("Pour candidater", a_fournir)) if ce),
                 _offer_link(o["url"], session.get("channel", "telegram"), "Lire l'annonce")) if x)
-        session["offer_ctx"] = {"titre": o["titre"], "organisation": o["organisme"], "criteres": criteres}     # `/postuler` et `/chances` s'en servent
+        session["offer_ctx"] = {"titre": o["titre"], "organisation": o["employeur"], "criteres": criteres}     # `/postuler` et `/chances` s'en servent
         _mettre_en_vue(session, _md_clean(o["titre"]), o["fin"], f"{offres_publiques.SITE}/o/{ident}")
         if not revient:
             _accueil_bienvenue(session)           # la question posée est la même : la réponse doit être lue comme telle
@@ -12614,7 +12614,7 @@ async def _proposer_affiche(session: dict, lu: str, seconde: Optional[str]) -> l
         return []
     a_voir, cartes = affiches.douteux(affiches.contacts(lu), seconde), []
     regarde = ["🔎 *Regarde l'affiche* : je ne suis pas sûr d'avoir bien lu " + ", ".join(f"`{x}`" for x in a_voir) + "."] if a_voir else []
-    en_ligne = [{"titre": o["titre"], "entreprise": o["organisme"], "page": o["id"]} for o in await _offres_publiques() if o["id"][0] != "r"]
+    en_ligne = [{"titre": o["titre"], "entreprise": o["employeur"], "page": o["id"]} for o in await _offres_publiques() if o["id"][0] != "r"]
     avant = [_alertes_annonce(a, 0, lu, en_ligne) for a in lues]          # deux postes d'une même affiche ne sont pas des doublons l'un de l'autre
     for n, (a, alertes) in enumerate(zip(lues, avant, strict=True), 1):
         oid = recruiter_offer_store.add({"channel": "affiche", "name": "affiche transférée"}, {**a, "en_ligne": True})
@@ -15692,6 +15692,7 @@ async def collect(_auth: bool = Depends(verify_api_key)):
         purge = await asyncio.to_thread(opp_store.purge_perimees)
         purge["cartes"] = await asyncio.to_thread(opp_store.relire_cartes, collecte.lire_la_carte)
         purge["types"] = await asyncio.to_thread(opp_store.relire_les_types, collecte.type_dit)
+        purge["fins"] = await asyncio.to_thread(opp_store.rattraper_les_fins)
         if any(purge.values()):
             logger.info(f"[collect] nettoyage : {purge}")
     except Exception as e:

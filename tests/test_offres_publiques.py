@@ -569,7 +569,7 @@ def test_chaque_pays_trouve_ses_offres_en_tete():
                        enumerate((("Dakar", "sn"), ("Lomé", "tg"), ("Cotonou", "bj"), ("Bamako", "ml"), ("Nairobi", "ke")))], JOUR)
     for iso, premier, ici in (("bj", "Bénin", "au Bénin"), ("sn", "Sénégal", "au Sénégal"), ("tg", "Togo", "au Togo")):
         p = op.page(pool, "", 1, JOUR, iso)
-        assert p["offres"][0]["lieu"].endswith(premier) and p["dabord"] == ici and p["offres"][-1]["lieu"] == "Kenya"
+        assert p["offres"][0]["lieu"].endswith(premier) and p["dabord"] == ici and p["offres"][-1]["lieu"] == "Nairobi, Kenya"
         assert p["filtres"]["pays"][0]["nom"] == premier
     assert op.page(pool, "", 1, JOUR, "ga")["dabord"] == "", "rien au Gabon : on ne l'annonce pas"
     assert op.page(pool, "benin", 1, JOUR, "sn")["dabord"] == "", "la page d'un pays ne parle pas d'un autre"
@@ -592,14 +592,15 @@ def test_un_employeur_ne_prend_pas_toute_la_page():
     autres = [_o(10, "Maison Alizé recrute : Vendeur – Cotonou", organisme=""), _o(11, "Infirmier de santé publique", organisme="Clinique Baobab"),
               _o(12, "Togo : Atelier Cauris recrute un soudeur", organisme="", pays="tg")]
     for chemin in ("", "benin"):
-        titres = [o["titre"] for o in op.page(op.choisir(masse + autres, JOUR), chemin, 1, JOUR)["offres"]]
-        assert sum("groupe Essai" in t for t in titres[:3]) == 1 and len(titres) == (8 if not chemin else 7), titres
-    assert "soudeur" in op.page(op.choisir(masse + autres, JOUR), "", 1, JOUR)["offres"][-1]["titre"], "le pays passe avant le tour de rôle"
+        chez = [o["chez"] for o in op.page(op.choisir(masse + autres, JOUR), chemin, 1, JOUR)["offres"]]
+        assert chez[:3].count("Groupe Essai") == 1 and len(chez) == (8 if not chemin else 7), chez
+    assert "Soudeur" in op.page(op.choisir(masse + autres, JOUR), "", 1, JOUR)["offres"][-1]["titre"], "le pays passe avant le tour de rôle"
 
 
 def test_deux_annonces_sans_employeur_connu_gardent_leur_place():
     """Ne pas savoir qui recrute ne fait pas de ces annonces un même employeur."""
     lot = [_o(1, "Soudeur à Cotonou", organisme=""), _o(2, "Menuisier à Cotonou", organisme=""), _o(3, "Maison Alizé recrute : Vendeur", organisme="")]
+    lot = [op._une(o) for o in lot]
     assert [o["id"] for o in op._chacun_son_tour(lot)] == [o["id"] for o in lot]
 
 

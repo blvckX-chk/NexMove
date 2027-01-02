@@ -2,6 +2,30 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.16 — Une offre, une ligne
+
+Mesuré le 02/01/2027 sur 7 694 offres ouvertes. La page du Bénin montrait 86 annonces. Le même poste de contrôleur de gestion y figurait trois fois, un poste ouvert dans quatre
+villes y prenait quatre lignes, et le métier se lisait après « La société X recrute un (01) ».
+
+**Le poste d'abord, puis qui recrute, puis où.** `api/intitules.py` lit un titre : le poste, l'employeur, la ville. La chaîne WhatsApp savait déjà le faire, le site non ; la lecture
+sort donc de `chaine.py` et sert aux deux. Le titre d'origine reste entier pour la recherche, le tri et le rappel de date. Une annonce qui ne nomme aucun métier garde son titre et
+passe après les autres. D'une annonce que nous ne reprenons pas, la ligne dit seulement ce que son titre dit (`chez`).
+
+**La même offre relayée par plusieurs sites ne prend qu'une ligne** : 112 copies d'emplois et 154 copies de bourses relues une à une, aucune offre différente perdue. La ligne gardée
+mène chez l'employeur quand nous l'avons, et reçoit la date limite que seul un relais connaissait. La règle préfère laisser un doublon que cacher une offre : deux dates limites, deux villes,
+deux grades, deux niveaux ou deux pays, et chacune garde sa ligne. Un site qui publie deux titres de poste publie deux offres. Une quarantaine de ces copies ne nomment aucun métier
+(« Vacant Jobs at X », « Latest Jobs at X ») : la plus récente reste.
+
+**Un poste ouvert dans plusieurs villes tient sur une ligne**, qui les nomme. Sa fiche mène aux autres villes, et la page d'une ville montre l'annonce de cette ville. Les compteurs des filtres
+comptent des lignes, comme la liste. Le Bénin passe de 86 à 74 lignes ; une page se calcule en 12 à 14 ms.
+
+**Corrigé au passage.** Onze offres de senjob.com closes fin décembre 2026 s'affichaient ouvertes jusqu'en décembre 2027 : la v5.9 lisait mieux la date, mais une annonce que le site ne publie
+plus gardait l'ancienne. `rattraper_les_fins` les ramène à la bonne année à chaque collecte. « UN Women » devenait « Women » sur la chaîne (« UN » pris pour un article). Le secteur collé
+devant l'employeur par emploisbenin.bj s'enlève quel que soit le secteur. Sur téléphone, deux rubriques tiennent côte à côte.
+
+**Ce qui reste.** Deux relais qui racontent la même offre en deux langues sans date commune gardent deux lignes. Une centaine d'annonces de devnetjobs.org et de yaemploi-ici.com gardent l'employeur
+collé au poste. Le nettoyage des titres et des dates se fait à la collecte de 5 h 10 : il se voit le lendemain de la mise à jour du serveur.
+
 ## v5.15 — Bourses, concours, subventions : chacun sa page
 
 Quatrième proposition acceptée le 01/01/2027. La page « Bourses » annonçait 1 913 offres. Une fois les titres lus : 302 bourses, 501 programmes (échanges, écoles d'été, conférences),

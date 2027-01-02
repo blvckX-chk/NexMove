@@ -46,7 +46,7 @@ def _titres(d):
 # ── Ce qu'on trouve ───────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("texte, premier", [
-    ("comptable", "Comptable"), ("je cherche un emploi de comptable au Togo svp", "Comptable"), ("comptable parakou", "Comptable unique à Parakou"), ("chauffeur cotonou", "Chauffeur de direction à Cotonou"),
+    ("comptable", "Comptable"), ("je cherche un emploi de comptable au Togo svp", "Comptable"), ("comptable parakou", "Comptable unique"), ("chauffeur cotonou", "Chauffeur de direction"),
     ("bourse master canada", "Bourses de master en agronomie au Canada"), ("stage informatique", "Stagiaire en informatique"), ("développeur à distance", "Développeur web, télétravail"),
     ("COMPTABLE   TOGO", "Comptable")])
 def test_ce_quon_tape_trouve_ce_quon_veut(texte, premier):

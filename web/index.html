@@ -540,7 +540,9 @@
     if(o.lieu) faits.append(mettre('span', o.lieu));
     if(o.fin_dite) faits.append(mettre('span', "Jusqu'au " + o.fin_dite, o.bientot ? 'bientot' : ''));
     if(dehors){ var ou = mettre('span', o.source + ' ↗'); ou.prepend(mettre('span', 'Lire sur ', 'cache')); faits.append(ou); }
-    a.append(mettre('strong', o.titre), faits);
+    a.append(mettre('strong', o.titre));
+    if(o.chez) a.append(mettre('span', o.chez, 'chez'));
+    a.append(faits);
     li.append(a);
     return li;
   }

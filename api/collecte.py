@@ -760,8 +760,7 @@ _ETIQUETTES_DE_CARTE = re.compile(r"^(?:(?:EXCLUSIF|International|Multiple|Non P
 
 
 # Emplois Bénin met le secteur devant l'employeur : « Santé CHUD-O recrute 14 agents ». Il aide à trouver l'annonce, pas à lire son titre.
-_SECTEUR_DE_CARTE = re.compile(r"^(Autres Arts / Culture / Média|ONG / Humanitaire|[ÉE]ducation / Formation|[ÉE]nergie / Mines|Agriculture / Agroalimentaire|"
-                               r"Banque / Assurance|Finance / Comptabilité|Gestion de projet|Entrepreneuriat|Informatique|[ée]lectromécanique|Santé)\s+(?=\S.*\brecrut)", re.I)
+_SECTEUR_DE_CARTE = re.compile(r"^(Autres Arts / Culture / Média|[\w-]+(?: / [\w-]+)+|Gestion de projet|Entrepreneuriat|Informatique|[ée]lectromécanique|Santé)\s+(?=\S.*\brecrut)", re.I)
 
 
 # emploitogo.info colle la clôture au titre : « Orabank Bénin recrute-08/01/2027 (02 postes) ». Le 1er janvier 2027, quatre annonces closes s'affichaient

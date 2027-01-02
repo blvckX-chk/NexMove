@@ -152,8 +152,8 @@ def _ou(d: Demande) -> str:
 def _trier(notees: list, ici: str) -> list:
     """Le plus proche du sujet, puis le plus près du visiteur, puis ce qu'il lira sans traduire ; à égalité chaque employeur son tour,
     du plus récent au plus ancien."""
-    rang = {id(o): (ordre, op._rang(o, ici), -n, pertinence.langue_du_titre(o["titre"]) == "en") for (n, ordre), o in notees}
-    return sorted(op._chacun_son_tour([o for _, o in notees]), key=lambda o: rang[id(o)])
+    rang = {o["id"]: (ordre, op._rang(o, ici), -n, pertinence.langue_du_titre(o["titre"]) == "en") for (n, ordre), o in notees}
+    return op.une_ligne(sorted(op._chacun_son_tour([o for _, o in notees]), key=lambda o: rang[o["id"]]))
 
 
 def _chercher(offres: list, d: Demande, ici: str) -> tuple:
