@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import sources_officielles as so
+from texte import nom_cite
 
 # ══ 1. LES EMPLOYEURS ══════════════════════════════════════════════════════════════════════
 API = {
@@ -295,7 +296,9 @@ def nettoie_lien(url: str) -> str:
 
 
 _TYPES = [      # le plus précis d'abord : « stage rémunéré dans une ONG » est un stage
-    ("bourse", r"\bbourses?\b|scholarship"), ("fellowship", r"fellowship"),
+    ("bourse", r"\bbourses?\b|scholarship"),
+    # « 50 places pour participer au sommet de Kigali » se rangeait en emploi. « Organiser des conférences » reste un poste.
+    ("fellowship", r"fellowship|youth delegates?\b|\bparticip\w+ (?:au|[àa] la|[àa] l['’]|aux|to|in) (?:the )?[^.,;]{0,60}\b(?:summit|sommet|forum|conf[ée]rence|camp)\b"),
     ("alternance", r"\balternan(?:ce|te?s?)\b|\bcontrat d['’]apprentissage\b"),
     ("stage", r"\bstag(?:e|es|iaires?)\b|internship|\bintern\b"),
     ("benevolat", r"b[ée]n[ée]vol|volunteer|volontari"),
@@ -321,8 +324,21 @@ _CRI = re.compile(r"^(?:nous recrutons|on recrute|we are hiring|we'?re hiring|no
                   r"offre d.emploi|opportunit[ée]s?|recrutement|avis de recrutement|job alert)\W*$", re.I)
 
 
+# « Vous agissez dans votre quartier ? Kigali peut vous inviter » attire l'œil et ne dit pas de quoi il s'agit : le nom est plus bas.
+_ACCROCHE = re.compile(r"\?|^(?:vous|tu|et si|imagine[sz]?|envie|besoin|pr[êe]te?s?|r[êe]ve[sz]?|are you|do you|want|ready|dream\w*|looking for)\b", re.I)
+def titre_de_page(titre: str) -> str:
+    """« Africa's 50 Changemakers 2027 | Global NGO Summit » : le nom du site suit une barre ou un tiret, et n'est pas le titre."""
+    parts = re.split(r"\s+[|·»]\s+|\s+[–—-]\s+(?=[^–—|-]{3,45}$)", str(titre or "").strip())
+    return (parts[0] if len(parts[0]) >= 12 else " ".join(parts))[:160].strip()
+
+
 def titre_dun_post(lignes: list) -> str:
-    return next((x for x in lignes if not _CRI.match(x)), lignes[0])[:160]
+    dites = [x for x in lignes if not _CRI.match(x)] or lignes
+    if _ACCROCHE.search(dites[0]) and len(dites) > 1:
+        if nom := nom_cite("\n".join(dites[:6])):
+            return nom[:160]
+        dites = [x for x in dites if not _ACCROCHE.search(x)] or dites
+    return dites[0][:160]
 
 
 def lire_annonce_collee(texte: str) -> dict:
@@ -344,5 +360,5 @@ def lire_annonce_collee(texte: str) -> dict:
     typ = next((t for t, motif in _TYPES if re.search(motif, titre, re.I)), "") or \
         next((t for t, motif in _TYPES if re.search(motif, plein[:400], re.I)), "emploi")
     pays = (so.pays_dans(titre, phrase=False) or so.pays_dans(plein) or [""])[0]
-    reste = plein.replace(titre, "", 1).strip(" -.,;:")
+    reste = " ".join(x[len(titre):] if x.startswith(titre) else x for x in lignes).strip(" -.,;:")
     return {"titre": titre, "url": lien, "resume": reste[:300], "type": typ, "scope": "both", "date": "", "pays": pays}

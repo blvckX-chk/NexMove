@@ -62,7 +62,7 @@ from recherche import (_METIERS_ET_DOMAINES, _REMOTE_KW, _TIER_CONC, _TIER_QUERI
                        _ZONE_EURO, _ZONE_FCFA, _candidat, _fenetre,
                        _is_remote_profil, _is_travail, _langues_du_profil, _residence, _sujets_formation,
                        _vise_international)
-from texte import _BOX_GLYPHS, _coupe_lisible, _looks_truncated, _md_clean, _trim_to_sentence, apostrophes_droites
+from texte import _BOX_GLYPHS, _coupe_lisible, _looks_truncated, _md_clean, _trim_to_sentence, ecriture_simple
 
 logger = journal.installer()
 
@@ -83,7 +83,7 @@ FORGE_NEX_API_KEY = os.getenv("FORGE_NEX_API_KEY", "")
 # Webhook Telegram NATIF (sans n8n) : secret partagé (facultatif mais recommandé) vérifié à la réception.
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TAVILY_API_KEY  = os.getenv("TAVILY_API_KEY", "")
-VERSION = "5.16"
+VERSION = "5.17"
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "nexmove_verify")
 # App secret Meta (WhatsApp/Messenger) : si présent, on vérifie la signature X-Hub-Signature-256
 # des webhooks entrants (empêche l'injection de faux messages sur nos endpoints publics).
@@ -5549,7 +5549,9 @@ def _annonce_a_verifier(session: dict, t: str) -> Optional[str]:
     dit, porte = doute.demande(t), doute.est_une_annonce(t) or bool(_URL_RE.search(t))
     if (dit or _doute_attendu(session)) and porte or _doute_attendu(session) and doute.transmis(t):
         # Un programme nommé, et rien qui cloche : sa page officielle répond mieux que nous.
-        nomme = not _URL_RE.search(t) and conditions.demande(t) and not doute.lire(t, datetime.now(timezone.utc).date())["graves"]
+        # Le lien d'un réseau social ne s'ouvre pas : c'est le texte collé qui parle, et le nom du programme qui se cherche.
+        fermee, lu = emp.est_social(m[0]) if (m := _URL_RE.search(t)) else True, doute.lire(t, datetime.now(timezone.utc).date())
+        nomme = fermee and not lu["graves"] and (conditions.demande(t) or lu["etudes"] and conditions.annonce_sans_nom(t))
         return None if nomme else t
     if dit and not conditions.demande(t) and not ori.detecte_arnaque(t):
         return _derniere_annonce(session, 10 if dit == "cette" else 4) or ("?" if dit == "cette" else None)
@@ -6018,6 +6020,9 @@ def _sonde_routage(session: dict, t: str, low: str):
 
     def _lien():
         m = _URL_RE.search(t)
+        # Toute l'annonce est collée, avec un lien LinkedIn : on lit ce qui est là. « Colle-moi le texte » lui répondait à côté (02/01/2027).
+        if m and emp.est_social(m.group(0)) and len(_URL_RE.sub("", t).strip()) >= 200 and (conditions.annonce_sans_nom(t) or doute.est_une_annonce(t)):
+            return ""
         return m.group(0) if m and _should_audit_link(m.group(0)) else ""
 
     calculs = {
@@ -7010,7 +7015,7 @@ async def _texte_de_la_page(url: str) -> str:
     if (connu := cache.get(cle)) is not None:
         return connu
     page = await fetch_url_text(url)
-    texte = page.get("corps") or page.get("text") or ""
+    texte = page.get("lignes") or page.get("corps") or page.get("text") or ""
     texte = garde.desamorcer(texte) if page.get("ok") and conditions.lisible(texte) else ""
     cache.set(cle, texte, 21600 if texte else 900)
     return texte
@@ -9765,6 +9770,13 @@ async def _cmd_ajouter_offre(session: dict, t: str, low: str, now: str) -> Optio
     if raw and len(champs) < 3:
         # Un post copié tel quel (LinkedIn, groupe WhatsApp…). On lit, on n'invente pas.
         lue = emp.lire_annonce_collee(raw)
+        if lue.get("manque") == "texte" and ciblee.lecture_permise(lue.get("url", "")):
+            # Le lien officiel, seul : la page dit tout ce qu'il faut. Un réseau social, lui, ne s'ouvre pas.
+            page = await fetch_url_text(lue["url"])
+            if page.get("ok") and conditions.lisible(page["lignes"]):
+                nom = emp.titre_de_page(page["title"])
+                raw = f"{nom}\n{fiches.article(nom, garde.desamorcer(page['lignes']))}\n{lue['url']}"
+                lue = {**emp.lire_annonce_collee(raw), **({"titre": nom} if len(nom) > 9 else {})}
         if lue.get("manque") == "lien" and affiches.contacts(raw):        # un numéro ou une adresse : on peut postuler, c'est une affiche en texte
             if cartes := await _proposer_affiche(session, raw, None):
                 for msg, boutons in cartes[:-1]:
@@ -9779,7 +9791,7 @@ async def _cmd_ajouter_offre(session: dict, t: str, low: str, now: str) -> Optio
             msg = ("📋 Je n'ai que le lien, et LinkedIn interdit aux robots de lire ses pages.\n"
                    "Copie le *texte* du post et renvoie-le avec le lien : `/offre <texte et lien>`."
                    if emp.est_linkedin(lue.get("url", "")) else
-                   "📋 Je n'ai que le lien. Renvoie `/offre` avec le *texte* de l'annonce et son lien.")
+                   "📋 Je n'ai pas pu lire cette page. Renvoie `/offre` avec le *texte* de l'annonce et son lien.")
         else:
             lue["deadline_iso"] = _echeance_du_corps(lue["titre"], raw)
             try:
@@ -9792,6 +9804,9 @@ async def _cmd_ajouter_offre(session: dict, t: str, low: str, now: str) -> Optio
                    "Un détail est faux ? Refais-la au format complet : "
                    "`/offre <type> | <titre> | <url> | <description> | <local|intl>`"
                    if added else "ℹ️ Cette offre (même URL) est déjà dans le pool.")
+            if added and emp.est_social(lue["url"]):
+                msg += ("\n\n⚠️ Ce lien passe par un réseau social : l'offre sert dans le bot, mais pas sur le site. "
+                        "Pour la publier partout, renvoie `/offre` suivi du *lien officiel*, seul : je lis la page.")
     elif raw and len(champs) >= 3:
         typ_in = champs[0].lower()
         # « financement » et « benevolat » ajoutés le 19/12/2026 avec la séparation du type
@@ -11607,7 +11622,7 @@ async def process_text_message(session: dict, text: str) -> tuple[str, dict]:
     jeton, ton = _DANS_UN_MESSAGE.set(text or " "), forme.VOUS.set(_suivre_la_forme(session, text))
     try:
         if text and not session.get("bug_mode") and not rt.Etat.depuis_session(session, text, False).guide_exclusif:
-            _noter_confidences(session, apostrophes_droites(text))
+            _noter_confidences(session, ecriture_simple(text))
     except Exception as e:
         logger.warning(f"[confidences] {type(e).__name__}")
     try:
@@ -11628,7 +11643,7 @@ def _suivre_la_forme(session: dict, dit: str) -> bool:
 async def _repondre(session: dict, text: str) -> tuple[str, dict]:
     # Beaucoup de téléphones tapent l'apostrophe courbe. « Je n’ai pas de cv » n'était pas compris : 21 des 89 phrases à
     # apostrophe des jeux de test changeaient de lecture avec elle (26/12/2026). Une fois ici, et nulle part ailleurs.
-    t = apostrophes_droites(text).strip()
+    t = ecriture_simple(text).strip()
     # Arrivée par un lien /wa/<code> : une phrase normale dit d'où elle vient (arrivees.py). Laissée telle quelle, elle vaut /start <code> ;
     # si la personne a ajouté sa question, on garde la source et on répond à la question.
     _venue, _reste = arrivees.lire(t, {lettre: nom for lettre, (nom, _) in ori.RIASEC.items()})
@@ -13976,9 +13991,11 @@ class _HTMLText(HTMLParser):
             self._skip += 1
         elif tag == "title":
             self._in_title = True
-        elif tag in ("br", "p", "li", "div", "h1", "h2", "h3", "tr"):
-            self._buf.append("\n")
+        elif tag in _BALISES_DE_BLOC:
+            self._buf.append("\n• " if tag == "li" else "\n")
     def handle_endtag(self, tag):
+        if tag in _BALISES_DE_BLOC:
+            self._buf.append("\n")
         if tag in ("script", "style", "noscript", "svg", "template", "iframe"):
             self._skip = max(0, self._skip - 1)
         elif tag == "title":
@@ -13991,8 +14008,13 @@ class _HTMLText(HTMLParser):
             if s:
                 self._buf.append(s)
     def text(self):
-        return " ".join(" ".join(self._buf).split())
+        return collecte._a_plat(self.lignes())
+    def lignes(self):
+        """Une ligne par paragraphe, « • » devant chaque élément de liste : ce que `conditions` lit, rubrique par rubrique."""
+        lignes = (" ".join(x.split()) for x in " ".join(self._buf).split("\n"))
+        return re.sub(r"(?m)^•\n(?!•)", "• ", "\n".join(x for x in lignes if x))
 
+_BALISES_DE_BLOC = frozenset("br p li div h1 h2 h3 h4 h5 h6 tr ul ol dt dd section article blockquote".split())
 _FETCH_MAX_BYTES = 2_000_000       # plafond de téléchargement (anti-DoS mémoire)
 
 async def fetch_url_text(url: str, avec_html: bool = False) -> dict:
@@ -14017,7 +14039,7 @@ async def fetch_url_text(url: str, avec_html: bool = False) -> dict:
         p = _HTMLText(); p.feed(html)
         texte = p.text()
         return {"ok": True, "url": lue.url, "title": " ".join(p.title.split())[:200],
-                "text": texte[:6000], "corps": texte[:20000], "date": _date_de_la_page(html), **({"html": html} if avec_html else {})}
+                "text": texte[:6000], "corps": texte[:20000], "lignes": p.lignes()[:20000], "date": _date_de_la_page(html), **({"html": html} if avec_html else {})}
     except Exception as e:
         logger.warning(f"[lien] parse {_domain(lue.url)}: {type(e).__name__}")
         return {"ok": False, "reason": "illisible"}
@@ -14480,7 +14502,7 @@ async def lire_les_programmes(limite: int = 60, budget: float = 120) -> int:
             page = await fetch_url_text(url)
             if page.get("reason") == "injoignable":     # une panne se retente demain ; un refus, jamais
                 return False
-            texte = garde.desamorcer(page.get("corps") or "") if page.get("ok") else ""
+            texte = garde.desamorcer(page.get("lignes") or page.get("corps") or "") if page.get("ok") else ""
             fiche = await asyncio.to_thread(fiches.faire, titre, fiches.article(titre, texte) if conditions.lisible(texte) else "", datetime.now(timezone.utc).date())
             await asyncio.to_thread(opp_store.ranger_fiche, oid, fiche)
             return bool(fiche)

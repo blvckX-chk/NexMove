@@ -18,6 +18,7 @@ from urllib.parse import quote, urlparse
 import annonces
 import dates
 import employeurs
+from texte import sans_ses_mots
 
 
 def _plat(texte: str) -> str:
@@ -34,7 +35,7 @@ _PARLE_DE_SOI = re.compile(r"\b(?:je\s|j'|me\s+(?:demande|dit|propose)|m'(?:a|on
 
 def est_une_annonce(texte: str) -> bool:
     """Une annonce transmise, et non une phrase de conversation : assez longue, avec un poste ou une bourse, et de quoi y répondre."""
-    p = _plat(texte)
+    p = _plat(sans_ses_mots(texte, lambda x: _PARLE_DE_SOI.search(_plat(x))))
     if len(p) < 90 or _PARLE_DE_SOI.search(p):
         return False
     sortes = {m.group(0) for r in (_EMPLOI, _ETUDES, _DEPOT) for m in r.finditer(p)}

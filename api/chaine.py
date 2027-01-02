@@ -243,7 +243,8 @@ def exigences(o: dict, rubriques: list | None = None) -> list:
     if o["type"] not in op._POSTES:
         titre = so.plie(o["titre"])
         niveau = f["niveau"] or next((nom for nom, motif in _DEGRES if re.search(motif, titre)), "")
-        sus = (_pour_qui(o), f"Niveau : {_BAC_PLUS.get(niveau, niveau)}" if niveau else "", f"Âge : {f['age'][0]} à {f['age'][1]} ans" if f.get("age") else "")
+        age = f"{f['age'][0]} à {f['age'][1]} ans" if f.get("age") else next((x["texte"] for x in o.get("a_savoir") or [] if x["nom"] == "Âge"), "")
+        sus = (_pour_qui(o), f"Niveau : {_BAC_PLUS.get(niveau, niveau)}" if niveau else "", f"Âge : {age}" if age else "")
         return [x for x in (*sus, *(x for _, x in _mots_de_lannonce(rubriques))) if x][:4]
     dits = _mots_de_lannonce(rubriques)
     couverts = set().union(*(sujets for sujets, _ in dits))
@@ -474,6 +475,7 @@ def message(o: dict, jour: date, rubriques: list | None = None) -> str:
     cadre = " · ".join(x for x in (f.get("contrat", ""), "financement complet annoncé" if f.get("finance") else "", "annonce en anglais" if _langue(o, rubriques) == "en" else "") if x)
     tete = (f"{_SIGNES.get(o['genre'], '💼')} *{op._court(_DEJA_DIT.sub('', quoi), 110)}*", f"📍 {lieu}" if lieu else "", f"🏢 {op._court(qui, 60)}" if qui else "", f"📄 {cadre[:1].upper()}{cadre[1:]}" if cadre else "")
     requis = ("*Ce qui est requis*" if o["type"] in op._POSTES else "*Pour qui*", *(f"• {x}" for x in demande)) if demande else ("Les conditions sont dans l'annonce.",)
-    suite = (f"🔒 {r}" if (r := reserve(o, rubriques)) else "", f"⏳ Jusqu'au {_fin_ecrite(fin, jour)}" if fin else "", f"👉 Voir l'offre{' sur ' + o['source'] if o['direct'] else ' et postuler'} : {op.SITE}/o/{o['id']}")
+    paie = [f"{x['nom']} : {x['texte']}" for x in o.get("a_savoir") or [] if x["nom"] != "Âge"]
+    suite = (*(f"💰 {x}" for x in paie), f"🔒 {r}" if (r := reserve(o, rubriques)) else "", f"⏳ Jusqu'au {_fin_ecrite(fin, jour)}" if fin else "", f"👉 Voir l'offre{' sur ' + o['source'] if o['direct'] else ' et postuler'} : {op.SITE}/o/{o['id']}")
     pied = (f"Il y en a d'autres, au Bénin et ailleurs : {op.SITE}/offres", f"Un coup de main pour ton CV ou ta lettre : {op.SITE}/wa/src_chaine_wa")
     return "\n\n".join("\n".join(x for x in bloc if x) for bloc in (tete, requis, suite, pied))

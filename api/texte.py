@@ -4,6 +4,7 @@ Rien ici ne connaît une personne ni un canal : une chaîne entre, une chaîne s
 """
 import html
 import re
+import unicodedata
 
 # « Engineer â\x80\x93 Telecoms » : un tiret écrit en UTF-8 et relu en latin-1 par le site qui publie.
 # Seulement les formes qu'aucune langue n'écrit : « QUALITÉ » » en majuscules, É suivi d'une espace insécable, ressemble à un octet de tête et sa suite.
@@ -169,3 +170,35 @@ def _sanitize_doc_text(s: str) -> str:
 def apostrophes_droites(texte) -> str:
     """« n’ai » → « n'ai » : les règles de lecture ne connaissent que l'apostrophe du clavier d'ordinateur."""
     return re.sub("[\u2018\u2019\u02bc\u00b4]", "'", str(texte or ""))
+
+
+_LETTRES_DECOREES = re.compile("[\U0001d400-\U0001d7ff\uff01-\uff5e\u210a-\u2113\u211b-\u211d\u2124\u2128\u212c-\u2134]")
+
+
+def ecriture_simple(texte) -> str:
+    """Le texte comme au clavier. LinkedIn et WhatsApp n'ont pas de gras pour tous : on y colle des lettres de mathématiques, « 𝟯𝟬 𝗺𝗮𝗶 𝟮𝟬𝟮𝟳 », que l'œil lit et
+    que nos règles ne voyaient pas. La date limite d'une publication entière se perdait ainsi (02/01/2027)."""
+    t = apostrophes_droites(texte)
+    if not _LETTRES_DECOREES.search(t):
+        return t
+    return unicodedata.normalize("NFC", _LETTRES_DECOREES.sub(lambda m: unicodedata.normalize("NFKC", m[0]), t))
+
+
+_MOT_DE_NOM = r"(?:[A-ZÀ-Ý0-9][\w'’&-]*)"
+_NOMME = re.compile(rf"\b(?:[Pp]rogrammes?|[Pp]rogram|[Bb]ourses?|[Cc]oncours|[Pp]rix|[Ff]ellowships?|[Ss]ommet|[Ff]orum|[Aa]ppel)[ \t]+[«\"]?[ \t]*(?=[^\n]{{0,40}}[A-ZÀ-Ý][a-zà-ÿ])({_MOT_DE_NOM}(?:[ \t]+(?:(?:de|du|des|of|for|the|and|et|in)[ \t]+)?{_MOT_DE_NOM}){{1,8}})")
+
+
+def nom_cite(texte) -> str:
+    """« Le programme Africa's 50 Changemakers 2027 offre… » : le nom que l'annonce se donne, "" si elle n'en dit pas."""
+    return m[1][:160] if (m := _NOMME.search(str(texte or ""))) else ""
+
+
+def sans_ses_mots(texte, parle_de_soi) -> str:
+    """Une longue annonce collée, sans ce que la personne a écrit autour : « c'est vrai ? j'ai 24 ans » ouvre ou ferme le message, jamais son milieu.
+    Un message court, ou qui parle de soi partout, revient tel quel."""
+    lignes = [x for x in str(texte or "").split("\n") if x.strip()]
+    if len(lignes) < 6 or sum(map(len, lignes)) < 400:
+        return str(texte or "")
+    while len(lignes) > 4 and parle_de_soi(lignes[-1]):
+        lignes.pop()
+    return "\n".join(lignes[1:] if parle_de_soi(lignes[0]) else lignes)

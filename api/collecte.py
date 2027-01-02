@@ -81,6 +81,22 @@ def _texte_de_flux(brut) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+_BLOC = re.compile(r"</?(?:p|div|h[1-6]|ul|ol|tr|table|section|article|dt|dd|blockquote)\b[^>]*>|<br\b[^>]*>|</(?:li|td|th)>", re.I)
+
+
+def _lignes_de_flux(brut) -> str:
+    """Le même texte, une ligne par paragraphe et « • » devant chaque élément de liste. « Pris en charge » et « à votre charge » sont deux listes : une fois
+    la page aplatie, rien ne disait plus où finissait la première (02/01/2027)."""
+    t = re.sub(r"\s+", " ", re.sub(r"<(script|style|noscript)\b.*?</\1>", " ", str(brut or ""), flags=re.S | re.I))
+    t = _BLOC.sub("\n", re.sub(r"<li\b[^>]*>", "\n• ", t, flags=re.I))
+    t = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", t))
+    return re.sub(r"(?m)^•\s*\n(?!•)", "• ", "\n".join(x for ligne in t.split("\n") if (x := re.sub(r"\s+", " ", ligne).strip())))
+
+
+def _a_plat(lignes: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"(?m)^•\s", " ", str(lignes or ""))).strip()
+
+
 def _rss_regex(text: str) -> list:
     """Extraction tolérante RSS **et Atom** (flux mal formés : & nus, CDATA). [] si rien.
 
@@ -269,13 +285,14 @@ async def _page(url: str, delai: float) -> httpx.Response:
 
 
 def _faits_de_larticle(titre: str, resume: str, corps: str, ecrit_le: date | None = None) -> dict:
-    """Ce qu'un article entier dit de l'offre : sa date limite, ses conditions, les nationalités admises. Un champ absent n'a pas été lu."""
-    faits = {}
-    if not _echeance_de_loffre(titre, resume) and (fin := _echeance_du_corps(titre, corps, ecrit_le)):
+    """Ce qu'un article entier dit de l'offre : sa date limite, ses conditions, les nationalités admises. Un champ absent n'a pas été lu.
+    `corps` garde ses lignes : les conditions se lisent liste par liste, le reste à plat."""
+    faits, plat = {}, _a_plat(corps)
+    if not _echeance_de_loffre(titre, resume) and (fin := _echeance_du_corps(titre, plat, ecrit_le)):
         faits["deadline_iso"] = fin
     if corps:
         faits["conditions"] = fiches.faire(titre, corps, datetime.now(timezone.utc).date())
-    if exiges := so.pays_exiges(corps, corps=True)[0]:
+    if exiges := so.pays_exiges(plat, corps=True)[0]:
         faits["eligibles"] = ",".join(sorted(exiges))
     return faits
 
@@ -304,14 +321,14 @@ async def fetch_rss(url: str) -> list:
                     continue
                 _titres_vus.add(_cle)
                 # Atom appelle le résumé `summary` (ou `content`) et la date `updated`.
-                entier = _texte_de_flux(_champ_de_flux(it, "description", "summary", "content"))[:20000]
-                desc = entier[:300]
+                entier = _lignes_de_flux(_champ_de_flux(it, "description", "summary", "content"))[:20000]
+                desc = _a_plat(entier)[:300]
                 pub = _champ_de_flux(it, "pubDate", "updated", "published")
                 if titre and link:
                     # L'article entier est souvent dans le flux : ni la date ni la nationalité
                     # exigée ne coûtent une requête de plus.
                     # Talentsoft, lui, le met dans la description : la date limite d'AGL y est à la dernière ligne.
-                    corps = _texte_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000] \
+                    corps = _lignes_de_flux(next((e.text or "" for e in it if str(e.tag).endswith("}encoded")), ""))[:20000] \
                         or (entier if len(entier) > 600 else "")
                     items.append({"titre": titre, "url": link, "resume": desc, "date": pub, **_faits_de_larticle(titre, desc, corps)})
                     if len(items) >= 30:       # au-delà, la coupe finale jetait le travail
@@ -434,12 +451,13 @@ def lire_articles(articles: list, jour: date) -> list:
         genre = next((g for g, motif in _RAYONS if any(re.fullmatch(motif, r) for r in rubriques)), "")
         if len(titre) < 6 or not url.startswith("http") or not paru or _PAS_DES_OFFRES & set(rubriques) or fiches.est_une_liste(titre, genre == "emploi"):
             continue
-        corps = _texte_de_flux((a.get("content") or {}).get("rendered") or "")[:20000]
-        faits = _faits_de_larticle(titre, corps[:300], corps, date.fromisoformat(paru))
-        fin = faits.get("deadline_iso") or _echeance_de_loffre(titre, corps[:300])
+        corps = _lignes_de_flux((a.get("content") or {}).get("rendered") or "")[:20000]
+        resume = _a_plat(corps)[:300]
+        faits = _faits_de_larticle(titre, resume, corps, date.fromisoformat(paru))
+        fin = faits.get("deadline_iso") or _echeance_de_loffre(titre, resume)
         if fin < jour.isoformat() if fin else paru < (jour - timedelta(days=_JOURS_DU_RELAIS)).isoformat():
             continue
-        out.append({"titre": titre, "url": url, "resume": corps[:300], "date": paru, **faits, "deadline_iso": fin,
+        out.append({"titre": titre, "url": url, "resume": resume, "date": paru, **faits, "deadline_iso": fin,
                     **({"type": genre} if genre else {}), **({} if fin else {"vu_le": paru})})
     return out
 
@@ -477,12 +495,13 @@ async def relire_les_pages(offres: list, corps: str) -> list:
         if r.status_code != 200 or not paru:
             continue
         paru_le = paru[1] or paru[2]
-        texte = _texte_de_flux(m[1]) if (m := re.search(corps, r.text, re.S)) else ""
+        lignes = _lignes_de_flux(m[1]) if (m := re.search(corps, r.text, re.S)) else ""
+        texte = _a_plat(lignes)
         fin = _echeance_de_loffre(o["titre"], "") or _echeance_du_corps(o["titre"], texte, date.fromisoformat(paru_le))
         if fin < jour.isoformat() if fin else paru_le < (jour - timedelta(days=_JOURS_DU_RELAIS)).isoformat():
             continue
         exiges = so.pays_exiges(texte, corps=True)[0]
-        out.append({**o, "date": paru_le, "deadline_iso": fin, "conditions": fiches.faire(o["titre"], texte, jour),
+        out.append({**o, "date": paru_le, "deadline_iso": fin, "conditions": fiches.faire(o["titre"], lignes, jour),
                     **({} if fin else {"vu_le": paru_le}), **({"eligibles": ",".join(sorted(exiges))} if exiges else {})})
     return out
 
@@ -531,10 +550,10 @@ async def fetch_odoo(plan: str, limite: int = 8) -> list:
             titre = re.search(r"<h1[^>]*>(.*?)</h1>|<title>(.*?)(?:\||</title>)", page.text, re.S)
             if page.status_code != 200 or not fin or not titre or int(fin[1]) < jour.timestamp():
                 continue
-            corps = _texte_de_flux(re.sub(r"^.*?itemprop=\"description\"[^>]*>", "", page.text, count=1, flags=re.S))[:6000]
+            corps = _lignes_de_flux(re.sub(r"^.*?itemprop=\"description\"[^>]*>", "", page.text, count=1, flags=re.S))[:6000]
             lieu = ", ".join(_texte_de_flux(x) for x in re.findall(r'itemprop="address(?:Locality|Country)">([^<]+)<', page.text)[:2])
             nom = _texte_de_flux(titre[1] or titre[2]).replace("_", " ")
-            out.append({"titre": nom[:180], "url": numeros[n], "resume": f"{lieu}. {corps}"[:300], "date": "",
+            out.append({"titre": nom[:180], "url": numeros[n], "resume": f"{lieu}. {_a_plat(corps)}"[:300], "date": "",
                         "deadline_iso": datetime.fromtimestamp(int(fin[1]), timezone.utc).date().isoformat(),
                         "pays": (so.pays_dans(lieu, phrase=False) or [""])[0],
                         "conditions": fiches.faire(nom, corps, jour.date())})

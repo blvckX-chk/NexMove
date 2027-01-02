@@ -314,7 +314,7 @@ def _une(o: dict) -> dict:
     pour = [i for i in str(o.get("eligibles") or "").split(",") if i]
     direct, rayon = bool(o["url"]) and not reprise_permise(o), genres.rayon(titre, o["type"], _site(o["url"]))
     return {
-        "direct": direct, "bref": "" if direct else _bref(o, titre), "niveau": _niveau_colle(o["titre"]),
+        "a_savoir": [] if direct else fiches.a_savoir(fiches.lire(o.get("conditions"))), "direct": direct, "bref": "" if direct else _bref(o, titre), "niveau": _niveau_colle(o["titre"]),
         "id": str(o["id"])[:12], "titre": titre, "organisme": orga, "type": o["type"], "rayon": rayon, "genre": _GENRES[rayon],
         "pays": pays, "lieu": so.nom_pays(pays), "fin": o.get("deadline_iso") or "", "vue": str(o.get("created_at") or "")[:19], "paru": _paru(o.get("date")),
         "pour": pour, "nationaux": bool(o.get("_nationaux")), "source": _site(o["url"]), "url": o["url"], "villes": villes, "sans_diplome": sans_diplome(o), "guichet": o.get("_guichet") or "",
@@ -650,7 +650,7 @@ def fiche(offres: list, ident: str, jour: date, rubriques: list | None = None) -
         "rubrique": _rubriques(o)[0]}
     voisins = [lu] + ([{**lu, "ville": v} for v in o["villes"][:2]] if o["type"] in _POSTES else []) + [{**lu, "famille": f} for f in o["familles"][:2]]
     freres = [x for x in offres if x["ligne"] == o["ligne"] and x is not o and x["villes"]]
-    return {**_a_montrer(o, jour), "url": o["url"], "ailleurs": [{"id": x["id"], "nom": VILLES[x["villes"][0]][1]} for x in freres[:12]], "agenda": suivi.agenda(o["titre"], o["fin"], f"{SITE}/o/{o['id']}", jour), "affiche": bool(o.get("affiche")), "details": o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else []),
+    return {**_a_montrer(o, jour), "url": o["url"], "ailleurs": [{"id": x["id"], "nom": VILLES[x["villes"][0]][1]} for x in freres[:12]], "agenda": suivi.agenda(o["titre"], o["fin"], f"{SITE}/o/{o['id']}", jour), "affiche": bool(o.get("affiche")), "details": [*(o.get("details") or rubriques or ([{"nom": "En bref", "texte": o["bref"]}] if o["bref"] else [])), *({**x, "texte": x["texte"][:1].upper() + x["texte"][1:]} for x in o["a_savoir"])],
             "voisins": [{"chemin": ecrire_chemin(v), "nom": _titre(v)} for v in voisins]}
 
 

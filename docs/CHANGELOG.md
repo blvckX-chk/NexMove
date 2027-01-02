@@ -2,6 +2,31 @@
 
 Récapitulatif lisible de tout ce qui a été fait (le détail exact est dans l'historique Git).
 
+## v5.17 — Lire une annonce comme elle est écrite
+
+Partie d'une capture envoyée par le Propriétaire le 02/01/2027 : une publication LinkedIn sur un programme ouvert aux jeunes Africains. Nous n'avions pas ce programme. Passée dans le bot,
+elle montrait surtout que nous lisions mal ce genre de texte.
+
+**Ce qui n'est pas payé ne se lit plus « pris en charge ».** « Visa fees are not covered » donnait « visa : pris en charge », et « l'hébergement n'est pas pris en charge » aussi. Une négation
+passe maintenant avant tout le reste, et se cherche dans la proposition, pas dans la phrase. Le titre d'une liste (« Ce qui est pris en charge », « Not covered ») vaut pour ses lignes : la
+collecte garde les listes au lieu de tout mettre à plat. Ce que l'annonce dit ne pas savoir reste sans réponse. Mesuré sur 120 articles récents de nos sources : 80 constats avant, 55 après ;
+ceux qui ont disparu étaient faux une fois relus (« food science », « board members », une question de foire aux questions).
+
+**Une publication collée avec son lien LinkedIn se lit.** Le bot répondait « copie le texte de l'annonce et colle-le ici » à qui venait de le faire. Les faux caractères gras des réseaux
+redeviennent du texte, sans quoi la date limite et l'âge restaient invisibles. Le nom du programme remplace la phrase d'accroche, et les mots de la personne autour de l'annonce ne comptent pas
+comme l'annonce. Même réponse sur WhatsApp, Telegram et Messenger.
+
+**L'heure de clôture, chez la personne.** « 23:59 East Africa Time » se dit « 21 h 59 au Bénin ». Une heure sans fuseau, ou qui ne touche pas la date limite, ne s'écrit pas.
+
+**Sur la page d'une offre et sur la chaîne** : l'âge demandé, ce que l'annonce dit payer, ce qui reste à charge. Seulement pour les sites dont nous pouvons reprendre les annonces.
+
+**`/offre` suivi du lien officiel, seul** : le bot ouvre la page, lit le titre, le pays, la date limite et les conditions. Avec un lien de réseau social, il ajoute l'offre et demande le lien
+officiel, parce que le site ne renvoie pas vers un réseau.
+
+**Ce qui reste.** Les fiches déjà en base ont été lues à l'ancienne manière : ce qu'elles disent de l'argent ne se montre plus, et leurs pages se relisent peu à peu, soixante par nuit au plus. Un
+article de conseils (« preuve de ressources pour le Canada ») peut encore passer pour une offre qui paie le voyage. « Selon l'annonce » est écrit en toutes lettres : un site relais affirme
+parfois plus que l'organisme.
+
 ## v5.16 — Une offre, une ligne
 
 Mesuré le 02/01/2027 sur 7 694 offres ouvertes. La page du Bénin montrait 86 annonces. Le même poste de contrôleur de gestion y figurait trois fois, un poste ouvert dans quatre

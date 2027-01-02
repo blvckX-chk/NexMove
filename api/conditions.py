@@ -8,15 +8,17 @@ Module pur : du texte entre, un constat sort. Aucun réseau, aucun modèle d'IA,
 """
 import re
 import unicodedata
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pertinence
 import sources_officielles as so
 from dates import _date_fr_courte
+from texte import nom_cite, sans_ses_mots
 
 
 def _plie(t: str) -> str:
-    t = unicodedata.normalize("NFD", str(t or "").replace("’", "'").replace("‘", "'")).encode("ascii", "ignore").decode()
+    t = re.sub("[\u2010-\u2015]", "-", str(t or ""))                     # « 18–35 ans » : le tiret se perdait, et se lisait « 1835 »
+    t = unicodedata.normalize("NFD", t.replace("’", "'").replace("‘", "'")).encode("ascii", "ignore").decode()
     return re.sub(r"[ \t]+", " ", t).lower().strip()
 
 
@@ -111,7 +113,8 @@ def demande(texte: str) -> list:
             return [(titre[:80], [])]
     if (m := re.search(r"\b[Bb]ourses?\b[^.?!]{0,80}?\b(Universit[ée](?:\s+(?:de|d'|du|des|la|le)?\s*[A-ZÉ][\wéèêëàâîïôûç-]+){1,4})", brut)):
         return [(f"Bourse {m[1]}", [])]
-    nom = _nom_propre(brut)
+    # Une annonce entière cite aussi l'organisateur, la ville, le sommet : le nom qu'elle se donne passe devant.
+    nom = (nom_cite(brut) if len(p) > 200 else "") or _nom_propre(brut)
     return [(nom, [])] if nom else []
 
 
@@ -154,12 +157,13 @@ _HESITE = re.compile(rf"\b\d{{1,2}}(?:er)?(?:\s+(?:{_NOM_MOIS}))?\s+ou\s+(?:bien
 def annonce_sans_nom(texte: str, seuil: int = 2) -> list:
     """Une annonce collée sans question ni nom de programme : on la lit quand même, si elle pose au moins deux conditions.
     Une seule suffit pour une photo : on sait déjà que c'en est une."""
+    texte = sans_ses_mots(texte, lambda x: _PARLE_DE_SOI.search(_plie(x)))
     p = _plie(texte)
     if len(p) < 200 or len(p) > 6000 or p.startswith("/") or _PARLE_DE_SOI.search(p) or _HESITE.search(p):
         return []
     c = lire(texte, date.min)
     dit = [c.get("test"), c["maxis"] or c.get("mini"), c["dates"], c["argent"] or c["allocations"] or c.get("gratuit"), c.get("recent") or c.get("temps_plein")]
-    return [(_nom_propre(str(texte)) or "Cette annonce", [])] if sum(map(bool, dit)) >= seuil else []
+    return [(nom_cite(texte) or _nom_propre(str(texte)) or "Cette annonce", [])] if sum(map(bool, dit)) >= seuil else []
 
 
 def connu(nom: str) -> tuple:
@@ -184,23 +188,37 @@ _FR_SUFFIT = re.compile(r"\b(?:knowledge|proficien\w+|command|fluen\w+|written|s
 
 _ENTRE = r"(\d{2})\s*(?:-|to|and|a|et|/)\s*(\d{2})"
 _AGES = [
-    (re.compile(rf"\b(?:between|aged?|entre|de|be|ages?)\s+(?:the\s+ages?\s+of\s+)?{_ENTRE}\s*(?:years?|yrs?|ans)?\b(?=[^.]{{0,25}}\b(?:years?|yrs?|ans|old|age)\b)|\b{_ENTRE}\s+(?:years?\s+(?:old|of\s+age)|ans)\b"), "entre"),
+    (re.compile(rf"\b(?:between|aged?|entre|de|be|ages?)\s+(?:the\s+ages?\s+of\s+)?{_ENTRE}\s*(?:years?|yrs?|ans)?\b(?=[^.]{{0,25}}\b(?:years?|yrs?|ans|old|age)\b)|\b{_ENTRE}\s+(?:years?\s+(?:old|of\s+age)|ans)\b|"
+                rf"\b(?:aged|ages|agee?s?\s+de)\s+(?:between\s+|from\s+|entre\s+)?{_ENTRE}\b"), "entre"),
     (re.compile(r"\b(?:under|below|(?:cannot|can\s*not|must\s+not)\s+be\s+older\s+than|younger\s+than|moins\s+de|not\s+(?:be\s+)?older\s+than|maximum\s+age(?:\s+is|\s*:)?|age\s+limit(?:\s+is|\s*:)?|no\s+older\s+than|limite\s+d'age(?:\s+de|\s*:)?)\s+(\d{2})\b(?=\s+(?:as\s+of|on|by|au)\b|[^.]{0,20}(?:years?|ans|old|age)|\s*[.,;)]|$)"), "max"),
     (re.compile(r"\b(?:at\s+least|over|minimum\s+age(?:\s+is|\s*:)?|au\s+moins|plus\s+de|minimum)\s+(\d{2})\s+(?:years?|ans)\b(?!\s+(?:of\s+)?(?:(?:professional|work|relevant)\s+)?experience|\s+d'experience)"), "min"),
 ]
 
+# « 38 % des jeunes de 18 à 24 ans » est un chiffre ; « une catégorie pour les 18-30 ans » laisse l'autre ouverte à tous.
+_PAS_UNE_LIMITE = re.compile(r"\bper\s?cent\b|\d\s?%|\bpour\s?cent\b|\bcategor(?:y|ies?)\b")
+
 _ARGENT = [
-    ("billet", re.compile(r"\b(?:airfare|air\s+tickets?|flights?|travel(?:ling)?(?:\s+(?:expenses?|costs?|allowance|grant))?|transport(?:ation)?\s+to|billets?(?:\s+d'avion)?|frais\s+de\s+voyage)\b")),
+    ("billet", re.compile(r"\b(?:airfare|air\s+tickets?|flights?|(?:air|return|round[\s-]trip|international|economy)\s+(?:travel|transport)|travel(?:ling)?(?!\s+(?:insurance|documents?|bans?|advice|restrictions?|history|agen\w+|opportunit\w+|experiences?|the\s+world|abroad))(?:\s+(?:expenses?|costs?|allowance|grant))?|transport(?:ation)?\s+to(?!\s+(?:and\s+from\s+)?(?:the\s+|your\s+)?(?:school|campus|class\w*|universit\w+|work)\b)|billets?(?:\s+d'avion)?|frais\s+de\s+voyage)\b")),
     ("logement", re.compile(r"\b(?:housing|accommodation|lodging|room\s+and\s+board|logement|hebergement)\b")),
-    ("repas", re.compile(r"\b(?:meals?|food|board|repas|restauration)\b")),
+    # « Food » est le plus souvent un métier : « food science », « fresh food for communities ».
+    ("repas", re.compile(r"\b(?:meals?|free\s+food|food\s+(?:costs?|expenses?|allowance|stipend)|food,?\s+(?:(?:and|or|&)\s+)?(?:accommodation|lodging|housing|transport|drinks?)|(?:accommodation|lodging|housing|workspace|transport),?\s+(?:(?:and|or|&)\s+)?food(?=\s*(?:[,.;)]|and\b|$))|(?:full|half|and)[\s-]+board(?!\s+member)|repas|restauration)\b")),
     ("allocation", re.compile(r"\b(?:stipend|monthly\s+allowance|living\s+allowance|allocation|indemnite|salaire|remuneration|bourse\s+(?:fixe|mensuelle|annuelle|d'un\s+montant|de(?=\s+\d)))\b")),
     ("visa", re.compile(r"\bvisas?\b")),
 ]
 _REMBOURSE = re.compile(r"\breimburs\w+|\brembours\w+")
 _NON_PAYE = re.compile(r"\bunpaid\b|\bnot\s+remunerate\w*|\bno\s+(?:compensation|remuneration|salary|stipend)\b|\bnon\s+remunere\w*|\bnot\s+paid\b")
-_A_TA_CHARGE = re.compile(r"\b(?:not\s+(?:be\s+)?(?:covered?|included?|provided?|funded|reimbursed)|does\s+not\s+(?:cover|include|provide|pay)|neither|responsib\w+\s+(?:for|of)|at\s+(?:their|your)\s+own|own\s+expense|"
-                         r"arrange\s+and\s+(?:finance|pay)|borne\s+by\s+(?:the\s+)?(?:interns?|participants?|candidates?)|a\s+(?:la|ta|votre)\s+charge|non\s+(?:compris|inclus|pris))\b")
-_PAYE = re.compile(r"\b(?:cover(?:s|ed|ing)?|includ\w+|provid\w+|fully\s+funded|free|pris\s+en\s+charge|prend\s+en\s+charge|offerts?|compris|inclus|paid\s+by|receive)\b")
+# Dit en toutes lettres que ce n'est pas payé. Passe avant tout le reste : jusqu'au 02/01/2027, « visa fees are not covered » se lisait « visa : pris en
+# charge », et « l'hébergement n'est pas pris en charge » aussi.
+_PAS_PAYE = re.compile(r"\b(?:not|never|nor|n't|cannot)\s+(?:\w+\s+){0,2}?(?:cover(?:ed|s)?|includ(?:ed?|es|ing)|provid(?:ed?|es)|fund(?:ed|s)?|reimburs(?:ed?|es)|paid\s+for)\b|\bneither\b[^.]{0,80}\b(?:cover|includ|provid|paid)\w*|"
+                       r"\bexclud(?:ed|es|ing)\b|\b(?:except|sauf)\b|\ba\s+l'exception\b|\b(?:pas|non|jamais|ni)\s+(?:\w+\s+)?(?:pris(?:es?)?\s+en\s+charge|couvert(?:e?s?)|inclus(?:es?)?|compris(?:es?)?|finance(?:e?s?)|rembourse(?:e?s?)|fourni(?:e?s?)|prevu(?:e?s?))\b|"
+                       r"\bne\s+(?:couvre|comprend|prend|rembourse|finance)(?:nt)?\s+(?:pas|ni)\b|\bhors\s+(?:billets?|transport|visa|hebergement|repas)\b")
+_A_TA_CHARGE = re.compile(r"\b(?:arrang|pay|cover|fund|financ|bear|buy|book)\w*\s+(?:for\s+)?(?:all\s+(?:of\s+)?)?(?:their|your)\s+own\b|\b(?:ses|leurs?|vos|tes|votre|ton)\s+propres?\s+(?:frais|billets?|moyens)\b|\bresponsib\w+\s+(?:for|of)\b|\bat\s+(?:their|your)\s+own\b|\bown\s+expense\b|\barrange\s+and\s+(?:finance|pay)\b|\b(?:borne|covered|paid|met|funded|arranged)\s+by\s+(?:the\s+)?(?:interns?|participants?|candidates?|applicants?|students?|fellows?|delegates?|themselves|yourself)\b|"
+                          r"\b(?:must|should|have\s+to|need\s+to)\s+(?:\w+\s+)?(?:plan|budget|pay)\s+for\b|"
+                          r"\ba\s+(?:la|ta|votre|leur|vos)\s+(?:propres?\s+)?(?:charge|frais)\b(?!\s+(?:de\s+l'|du\s+|des\s+)?(?:organis|fondation|programme|universit))")
+_PAYE_PAR_EUX = re.compile(r"\ba\s+la\s+charge\s+(?:de\s+l'|de\s+la\s+|du\s+|des\s+)?(?:organis|fondation|programme|universit)")
+_PAYE = re.compile(r"\b(?:cover(?:s|ed|ing)?|includ(?:ed?|es)|provid\w+|fully\s+(?:funded|paid)|free|pris(?:es?)?\s+en\s+charge|prend\s+en\s+charge|couvre(?:nt)?|couvert(?:e?s?)|offert(?:e?s?)|compris(?:es?)?|inclus(?:es?)?|paid\s+(?:by|for)|receive)\b")
+# « Passer douze mois aux États-Unis, including travel » ne paie rien ; « the bursary covers fees, including travel », si.
+_FINANCE = re.compile(r"\b(?:cover|fund|provid|receiv|offer|award|benefit|package|paid|pays|couvr|finance)\w*")
 _CONTRIBUE = re.compile(r"\b(?:contribut\w+|toward|partially|partiel\w*|soutien\s+financier|aide\s+financiere|financial\s+support)\b")
 _SOMME = re.compile(r"(?:(?:US\s*\$|USD|\$|€|EUR|£|GBP|CHF)\s*\d[\d\s,.]*\d(?:\s*k\b)?|\d[\d\s,.]*\d\s*(?:US\s*\$|USD|€|euros?|EUR|£|GBP|CHF|Swiss\s+francs|francs\s+suisses|F?\s?CFA|XOF|dollars?))", re.I)
 _PLAFOND = re.compile(r"\b(?:up\s+to|maximum(?:\s+of)?|jusqu'a|dans\s+la\s+limite\s+de)\b")
@@ -234,36 +252,134 @@ def _somme(phrase: str) -> str:
     return f"{int(nombre):,}".replace(",", " ") + f" {devise}" if nombre.isdigit() else s
 
 
+# « 23:59 East Africa Time » : à Cotonou, il est 21 h 59. Qui lit « 30 mai » et attend le soir arrive trop tard.
+_FUSEAUX = (("EAT|(?:East|Eastern) Africa[n]? Time|d['’]Afrique de l['’]Est|de (?:Nairobi|Kigali|Kampala|Dar es Salaam|Addis.Abeba)", 3, "heure d'Afrique de l'Est"),
+            ("WAT|West Africa[n]? Time|d['’]Afrique de l['’]Ouest|(?:de|du) (?:Cotonou|Lagos|Niamey|Douala|Yaound[ée]|Libreville|Porto-Novo|B[ée]nin)", 1, "heure de Cotonou"),
+            ("SAST|CAT|South Africa[n]? (?:Standard )?Time|Central Africa[n]? Time|de (?:Pretoria|Johannesburg|Harare|Lusaka)", 2, "heure d'Afrique australe"),
+            ("GMT|UTC|Greenwich|(?:temps )?universel|de (?:Dakar|Abidjan|Lom[ée]|Bamako|Ouagadougou|Accra|Conakry)", 0, "heure GMT"),
+            ("AoE|Anywhere on Earth", -12, "partout sur Terre"))
+_HEURE = re.compile(r"(?<![\d:])([01]?\d|2[0-3])(?:\s?[:hH.]\s?([0-5]\d))?\s?([AaPp]\.?[Mm]\b\.?)?[\s,(]{0,3}(?:heure\s+)?(?:" + "|".join(f"(?P<f{i}>{motif})" for i, (motif, _, _) in enumerate(_FUSEAUX)) + r")(?![A-Za-zà-ÿ])")
+# Pays qui ne changent pas d'heure. L'Europe, le Maroc et l'Égypte changent : on donne alors l'heure de la page, sans la convertir.
+_DECALAGE = {**dict.fromkeys("sn ci tg ml bf gm gn gh mr sl lr gw".split(), 0), **dict.fromkeys("bj ne ng cm ga td cf cg gq tn dz ao".split(), 1),
+             **dict.fromkeys("rw bi za zm zw mw mz bw na".split(), 2), **dict.fromkeys("ke tz ug et so dj mg km".split(), 3)}
+
+
+def heure_de_cloture(texte: str, fin: date) -> tuple:
+    """(heure, minutes, décalage, nom du fuseau), ou () quand la page n'en dit pas une, ou en dit plusieurs. L'heure doit toucher la date limite :
+    un webinaire a la sienne."""
+    vues, texte = set(), str(texte or "")
+    for m in _HEURE.finditer(texte):
+        avant, apres = _dates(_plie(texte[max(0, m.start() - 45):m.start()])), _dates(_plie(texte[m.end():m.end() + 30]))
+        if not m[2] and not m[3] or fin not in (*(d for *_, d in avant[-1:]), *(d for i, _, d in apres[:1] if i <= 6)):
+            continue
+        h = int(m[1]) % 12 + (12 if m[3][0] in "pP" else 0) if m[3] else int(m[1])
+        i = next(i for i in range(len(_FUSEAUX)) if m[f"f{i}"])
+        vues.add((h, int(m[2] or 0), *_FUSEAUX[i][1:]))
+    instants = {(h - d) * 60 + mn for h, mn, d, _ in vues}
+    return min(vues) if len(instants) == 1 else ()
+
+
+def _heure_dite(h: int, mn: int) -> str:
+    return f"{h} h {mn:02d}" if mn else f"{h} h"
+
+
+def _chez_elle(fin: date, heure: tuple, pays: str) -> str:
+    h, mn, decalage, fuseau = heure
+    dit = f"Ça ferme à {_heure_dite(h, mn)}, {fuseau}"
+    if pays not in _DECALAGE or _DECALAGE[pays] == decalage:
+        return dit + "."
+    ici = datetime(fin.year, fin.month, fin.day, h, mn) + timedelta(hours=_DECALAGE[pays] - decalage)
+    jour = "" if ici.date() == fin else f"le {_date_fr_courte(ici.date().isoformat())} à "
+    return f"{dit} : {jour}{_heure_dite(ici.hour, ici.minute)} {so.dans_pays(pays)}."
+
+
 _LIMITE = re.compile(r"\b(?:deadline|apply\s+by|apply\s+before|due\s+by|closing\s+date|closes?\s+on|applications?\s+close|date\s+limite|date\s+de\s+cloture|cloture|submission\s+date|(?:available|open|valid)\s+(?:until|till)|jusqu'au)\b(?!\s+(?:to\s+accept|pour\s+accepter))|\bsubmission\s+deadline\b")
 _LISTE = re.compile(r"\b(?:country\s+list|list\s+of\s+(?:eligible\s+)?countries|eligible\s+countries|sending\s+partners?|pays\s+eligibles|liste\s+des\s+pays)\b")
 
 
-def _etat_du_poste(poste: str, p: str, m) -> tuple:
-    """Ce que le voisinage du mot dit de lui. La phrase entière trompait : « neither completed the coursework » mettait le logement à charge."""
-    autour = p[max(0, m.start() - 110):m.end() + 110]
+# « L'annonce ne précise pas si le logement est fourni » : ni payé, ni à ta charge.
+_TAIT = re.compile(r"\b(?:not|n't|without|pas)\b[^.]{0,30}\b(?:specif\w+|mention\w*|stat(?:e|ed|ing)|indicat\w+|confirm\w*|clear|information|details|figures|precis\w+|indiqu\w+)\b|\bwhether\b|\bask\w*\s+(?:about|if)\b|\bquestions?\s+(?:about|concerning|regarding)\b|^(?:unlike|contrairement)\b")
+_SANS_PARRAIN = re.compile(r"\b(?:not|cannot|can't|without|no|unable\s+to|sans|aucune?)\b[^.]{0,40}\bsponsor\w*")
+
+# Une page range ce qu'elle paie en listes : un titre, puis des lignes qui ne répètent pas « pris en charge ». Le titre vaut pour ses lignes.
+_RUBRIQUE_A_CHARGE = re.compile(r"\bnot\s+(?:be\s+)?(?:covered?|included?|provided?|funded)\b|\bexclu(?:ded|sions?|s)\b|\b(?:non|pas)\s+(?:couvert|pris|compris|inclus)\w*|\ba\s+(?:ta|votre|vos|leur|la)\s+charge\b|"
+                                r"\bown\s+expense\b|\byou\s+(?:must\s+|will\s+|need\s+to\s+)?pay\b|\breste\w*\s+a\s+charge\b|\bresponsib\w+\s+(?:for|of)\s*:?$")
+_RUBRIQUE_PAYEE = re.compile(r"\bwhat\b[^.]{0,50}\b(?:cover(?:s|ed)?|includ\w+|you(?:\s+will|'ll)?\s+(?:get|receive)|offers?)\b|\b(?:costs?|expenses?)\s+covered\b|\bbenefits?\b|\bperks\b|\bfinancial\s+(?:support|package|coverage|assistance)\b|"
+                             r"\b(?:scholarships?|fellowships?|bursar(?:y|ies)|grants?|awards?|program(?:me)?s?|funding|sponsorship|fully[\s-]funded|place|internship|residency|prize|package|it|we)\b[^.]{0,40}\b(?:cover(?:s|ed|age)?|includes?|provides?|offers?|value)\b|"
+                             r"\bpris(?:es?)?\s+en\s+charge\b|\bavantages?\b|\bce\s+que\s+(?:couvre|comprend|offre|finance)\b|\b(?:bourse|programme|prix|stage|formation)\b[^.]{0,30}\b(?:couvre|comprend|prend\s+en\s+charge|offre|finance)\b")
+_INTRODUIT = re.compile(r"^(?:these|this|they|that|which|includ\w+|ils?|elles?|cela|ceux-ci|celles-ci)\b")
+_PUCE = re.compile(r"^\s*([^\w\s«\"“(\['’#*$€£]{1,3}|[*](?=\s)|o(?=\s))\s*(?=\S)")
+_COUPE = re.compile(r"[;.]\s|,?\s(?:but|however|while|whereas|although|mais|cependant|tandis\s+que|en\s+revanche|par\s+contre)\s|[,(]?\s?(?=\b(?:not\s+includ\w+|excluding|except|hors|sauf|a\s+l'exception)\b)")
+
+
+def _lignes(texte: str):
+    """(phrase, ce que la rubrique dit d'elle) : « paye », « charge », « tait » (elle ne précise pas) ou "". Un texte sans lignes n'a pas de rubrique."""
+    etat = marque = ""
+    for ligne in str(texte or "").split("\n"):
+        if not (p := _plie(ligne)):
+            continue
+        puce = (m[1] if (m := _PUCE.match(ligne)) else "")
+        nu, parle = p.strip(" *_:"), any(motif.search(p) for _, motif in _ARGENT)
+        du_titre = "tait" if _TAIT.search(nu) else "charge" if _RUBRIQUE_A_CHARGE.search(nu) else "paye" if _RUBRIQUE_PAYEE.search(nu) else ""
+        if len(p) <= 90 and not parle and not p.endswith((".", ";", ",")) and (not puce or puce != marque):
+            if not _INTRODUIT.match(nu):                # « These include: » ouvre la liste de la rubrique en cours
+                etat, marque = du_titre, ""
+            yield ligne.strip(), ""                     # « Ages 18-35 » est court comme un titre : il se lit quand même
+            continue
+        ici = etat if (puce and marque in ("", puce)) or (not puce and not marque and len(p) <= 160) else ""
+        if puce and etat and not marque:
+            marque = puce
+        # « Benefits: flight, accommodation » : le titre et sa liste sur une seule ligne.
+        if (m := re.match(r"([^:]{3,70}?)\s*:\s*\S", p)) and not any(motif.search(m[1]) for _, motif in _ARGENT):
+            ici = "tait" if _TAIT.search(m[1]) else "charge" if _RUBRIQUE_A_CHARGE.search(m[1]) else "paye" if _RUBRIQUE_PAYEE.search(m[1]) else ici
+        for ph in _phrases(ligne):
+            yield ph, ici
+
+
+def _ce_quon_en_dit(extrait: str) -> str:
+    for etat, motif in (("charge", _PAS_PAYE), ("paye", _PAYE_PAR_EUX), ("rembourse", _REMBOURSE), ("charge", _A_TA_CHARGE), ("contribue", _CONTRIBUE), ("paye", _PAYE)):
+        if motif.search(extrait):
+            return etat
+    return ""
+
+
+def _etat_du_poste(poste: str, p: str, m, rubrique: str = "") -> tuple:
+    """Ce que le voisinage du mot dit de lui. La phrase entière trompait : « neither completed the coursework » mettait le logement à charge.
+    La proposition d'abord : « nous payons le vol, mais le visa est à votre charge » dit deux choses."""
+    debut = max([x.end() for x in _COUPE.finditer(p, 0, m.start())] + [0, m.start() - 110])
+    fin = min([x.start() for x in _COUPE.finditer(p, m.end())] + [len(p), m.end() + 110])
+    ici, autour = p[debut:fin], p[max(0, m.start() - 110):m.end() + 110]
+    if rubrique == "tait" or _TAIT.search(ici) or _TAIT.match(p):
+        return "", ""
+    if poste == "visa" and _SANS_PARRAIN.search(ici):
+        return "sans", ""
+    if rubrique == "charge":
+        return ("charge", "") if _ce_quon_en_dit(ici) != "rembourse" else ("rembourse", "")
     if poste == "visa":        # « Do you need a visa ? » parle du visa sans le payer
-        if re.search(r"\bvisas?\s+(?:fees?|costs?|expenses?)\b[^.]{0,40}\b(?:cover|includ|paid)|\b(?:cover|includ)\w*\b[^.]{0,40}\bvisas?\s+(?:fees?|costs?)", autour):
-            return "paye", ""
-        if _A_TA_CHARGE.search(autour):
+        if _PAS_PAYE.search(ici) or _A_TA_CHARGE.search(ici):
             return "charge", ""
-        return ("aide", "") if re.search(r"\b(?:assist\w*|help|support|documentation|aid(?:e|ons)|yes)\b", autour) else ("", "")
-    if _REMBOURSE.search(autour):
-        suite = p[max(0, m.start() - 60):m.end() + 160]
-        return "rembourse", _somme(suite) if _PLAFOND.search(suite) else ""
-    for etat, motif in (("charge", _A_TA_CHARGE), ("contribue", _CONTRIBUE), ("paye", _PAYE)):
-        if motif.search(autour):
-            return etat, ""
-    return "", ""
+        if re.search(r"\bvisas?\s+(?:fees?|costs?|expenses?)\b[^.]{0,40}\b(?:cover|includ|paid)|\b(?:cover|includ)\w*\b[^.]{0,40}\bvisas?\s+(?:fees?|costs?)|\bfrais\s+de\s+visas?\b[^.]{0,40}\b(?:pris|couvert|inclus|compris)|"
+                     r"\b(?:couvre|prend|comprend)\w*\b[^.]{0,60}\b(?:frais\s+de\s+)?visas?\b", ici):
+            return "paye", ""
+        if re.search(r"\b(?:assist\w*|help|support|sponsor\w*|documentation|invitation|letters?|aid(?:e|ons)|yes)\b", ici):
+            return "aide", ""
+        return ("paye", "") if rubrique and len(p) <= 90 else ("", "")
+    etat = _ce_quon_en_dit(ici) or rubrique or ("paye" if "including" in ici and _FINANCE.search(p) else "") or _ce_quon_en_dit(autour)
+    suite = p[max(0, m.start() - 60):m.end() + 160]
+    return etat, _somme(suite) if etat == "rembourse" and _PLAFOND.search(suite) else ""
 
 
 def lire(texte: str, jour: date) -> dict:
     """Ce qu'une page dit de ses conditions. Une clé absente veut dire « la page n'en parle pas », jamais « ce n'est pas exigé »."""
     out: dict = {"argent": {}, "dates": [], "maxis": [], "allocations": []}
-    for ph in _phrases(texte):
+    phrases = list(_lignes(texte))
+    for i, (ph, rubrique) in enumerate(phrases):
         p = _plie(ph.replace("€", " EUR ").replace("£", " GBP "))          # `_plie` ne garde que l'ASCII : ces deux signes s'y perdaient
         for motif, genre in _AGES:
             for m in motif.finditer(p):
                 n = [int(x) for x in m.groups() if x]
+                if _PAS_UNE_LIMITE.search(p):
+                    continue
                 if any(not 12 <= x <= 70 for x in n) or (len(n) == 2 and n[0] >= n[1]):
                     continue
                 if genre != "max":
@@ -296,12 +412,18 @@ def lire(texte: str, jour: date) -> dict:
             out["argent"]["allocation"] = ("non", "")
         if (m := _PARTS.search(ph)) and (somme := _somme((_SOMME.findall(ph[:m.end()]) or [""])[-1])):
             out["parts"] = (somme, next(x for x in m.groups() if x).replace(".", ","))
+        # « La bourse couvre-t-elle le logement ? » n'est pas une réponse. Celle qui suit l'est, quand elle commence par oui ou par non.
+        if p.endswith("?"):
+            suite = _plie(phrases[i + 1][0]) if i + 1 < len(phrases) else ""
+            rubrique = "charge" if re.match(r"(?:no|non)\b", suite) and _ce_quon_en_dit(p) == "paye" else rubrique
+            if rubrique != "charge" and not re.match(r"(?:yes|oui)\b", suite):
+                continue
         for poste, motif in _ARGENT:
             for m in motif.finditer(p):
                 if poste == "allocation":
                     if (s := _somme(p[m.start():m.end() + 160])) and re.sub(r"\D", "", s) not in [re.sub(r"\D", "", x) for x in out["allocations"]]:
                         out["allocations"].append(s)
-                elif out["argent"].get(poste, ("contribue",))[0] in ("contribue", "aide") and (etat := _etat_du_poste(poste, p, m))[0]:
+                elif out["argent"].get(poste, ("contribue",))[0] in ("contribue", "aide") and (etat := _etat_du_poste(poste, p, m, rubrique))[0]:
                     out["argent"][poste] = etat
     p = _plie(texte)
     toutes = _dates(p)
@@ -316,6 +438,8 @@ def lire(texte: str, jour: date) -> dict:
     if out["dates"] and not out.get("au_fil") and (derniere := max(out["dates"])) < jour:
         out["close"] = derniere
     out["dates"] = sorted(d for d in out["dates"] if d >= jour)
+    if out["dates"] and (heure := heure_de_cloture(texte, out["dates"][0])):
+        out["heure"] = heure
     if _LISTE.search(p) and len(cites := so.pays_cites(texte)) >= 10:
         out["pays"] = cites
     return out
@@ -423,7 +547,8 @@ def juger(c: dict, dits: str, jour: date, pays: str = "") -> tuple:
 
 
 # ── 5. Ce qui est vraiment payé ───────────────────────────────────────────────────────────────────
-_ETAT = {"paye": "pris en charge", "charge": "à ta charge", "contribue": "une participation, pas la totalité", "aide": "de l'aide pour les démarches"}
+_ETAT = {"paye": "pris en charge", "charge": "à ta charge", "contribue": "une participation, pas la totalité", "aide": "de l'aide pour les démarches",
+         "sans": "l'organisme ne t'aide pas à l'obtenir. Il faut souvent avoir déjà le droit de travailler dans ce pays"}
 
 
 def argent(c: dict, promis: str = "", colle: bool = False) -> list:
@@ -456,12 +581,14 @@ def argent(c: dict, promis: str = "", colle: bool = False) -> list:
     return lignes
 
 
-def echeance(c: dict, dites: list, jour: date) -> list:
+def echeance(c: dict, dites: list, jour: date, pays: str = "") -> list:
     """La date de la page, et ce que vaut celle que la personne a lue ailleurs."""
     vraies, out = c.get("dates") or [], []
     if vraies:
         out.append("Date limite sur la page : *" + "* ou *".join(_date_fr_courte(d.isoformat()) for d in vraies[:2]) + "*"
                    + (", selon ton cas." if len(vraies) > 1 else "."))
+        if c.get("heure") and len(vraies) == 1:
+            out.append(_chez_elle(vraies[0], c["heure"], pays))
         if (juste := set(dites) & set(vraies)) and len(dites) > 1:
             out.append(f"C'est donc bien le {_date_fr_courte(min(juste).isoformat())}, pas l'autre date.")
         elif dites and not juste:
@@ -579,7 +706,7 @@ def fiche(v: dict, question: str, dits: str, jour: date, pays: str = "", lien: s
         etats = {e for e, _ in v["lu"]["argent"].values()}
         if _TOUT_PAYE.search(_plie(question)) and etats & {"rembourse", "contribue", "charge", "non"}:
             msg += "\n« Entièrement financé » est donc exagéré : prévois de l'argent avant de partir."
-    msg += "\n\n📅 " + (ailleurs(v["ailleurs"], dites, jour) if v.get("ailleurs") and not v["lu"]["dates"] else " ".join(echeance(v["lu"], dites, jour)))
+    msg += "\n\n📅 " + (ailleurs(v["ailleurs"], dites, jour) if v.get("ailleurs") and not v["lu"]["dates"] else " ".join(echeance(v["lu"], dites, jour, pays)))
     if v.get("colle"):
         for page, texte in _DU_TEXTE:
             msg = msg.replace(page, texte)

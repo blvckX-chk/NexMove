@@ -423,7 +423,7 @@ class OppStore:
         `garde` passe AVANT la coupe. Jusqu'à la v4.99.5, on prenait 12 000 lignes sans ordre, donc les plus vieilles : passé ce
         nombre, aucune annonce neuve n'atteignait la page publique (production, 29/12/2026 : rien après le 27 novembre)."""
         auj = datetime.now(timezone.utc).date()
-        colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles", "origine")
+        colonnes = ("id", "titre", "url", "resume", "date", "type", "scope", "deadline_iso", "created_at", "officiel", "national", "pays", "organisme", "eligibles", "origine", "conditions")
         con = sqlite3.connect(self._path, timeout=10)
         try:
             lignes = (dict(zip(colonnes, r, strict=True)) for r in con.execute(
@@ -447,11 +447,14 @@ class OppStore:
 
     # Les pages à ouvrir : les programmes dont l'article n'est pas dans le flux. Un cours en ligne n'a ni âge ni date à lire.
     def a_lire(self, limite: int = 60, par_site: int = 8) -> list:
-        """[(id, titre, url)] des programmes récents, sans fiche, jamais ouverts. `par_site` : on ne charge pas un petit site."""
-        con = sqlite3.connect(self._path, timeout=10)
+        """[(id, titre, url)] des programmes récents, sans fiche, jamais ouverts ; puis ceux dont la fiche date d'une lecture ancienne, une fois par
+        semaine au plus. `par_site` : on ne charge pas un petit site."""
+        ici, con = datetime.now(timezone.utc), sqlite3.connect(self._path, timeout=10)
         lignes = con.execute("SELECT id,titre,url FROM sources_offres WHERE type IN ('bourse','fellowship','formation','financement','benevolat') AND officiel=0 "
-                             "AND COALESCE(conditions,'')='' AND COALESCE(lue_le,'')='' AND url NOT LIKE '%fun-mooc%' AND created_at>=? ORDER BY created_at DESC",
-                             ((datetime.now(timezone.utc) - timedelta(days=self._JOURS_SANS_DATE)).isoformat(),)).fetchall()
+                             "AND (COALESCE(conditions,'')='' AND COALESCE(lue_le,'')='' OR COALESCE(conditions,'')<>'' AND conditions NOT LIKE ? AND COALESCE(lue_le,'')<?) "
+                             "AND url NOT LIKE '%fun-mooc%' AND created_at>=? ORDER BY COALESCE(conditions,'')='' DESC, created_at DESC",
+                             (f'%"v":{fiches.LECTURE}%', (ici - timedelta(days=7)).date().isoformat(),
+                              (ici - timedelta(days=self._JOURS_SANS_DATE)).isoformat())).fetchall()
         con.close()
         par, out = {}, []
         for oid, titre, url in lignes:
@@ -465,7 +468,7 @@ class OppStore:
         """La fiche d'une page ouverte, ou seulement le jour où on l'a ouverte : une page muette ne se relit pas chaque nuit."""
         fin = fiches.lire(conditions).get("fin") or ""
         con = sqlite3.connect(self._path, timeout=10)
-        con.execute("UPDATE sources_offres SET conditions=?, lue_le=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?",
+        con.execute("UPDATE sources_offres SET conditions=COALESCE(NULLIF(?,''),conditions), lue_le=?, deadline_iso=COALESCE(NULLIF(deadline_iso,''),?) WHERE id=?",
                     (conditions, datetime.now(timezone.utc).date().isoformat(), fin, oid))
         con.commit(); con.close()
 

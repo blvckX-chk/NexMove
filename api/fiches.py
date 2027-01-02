@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from datetime import date
 from functools import lru_cache
 
 import conditions
 import pertinence
+from dates import _date_fr_courte
 from sources_officielles import plie
 from texte import enumere
 
@@ -31,6 +33,11 @@ _NIVEAUX = (("postdoctorat", r"post-?\s?doc\w*"), ("doctorat", r"(?<!post)(?<!po
             ("master", r"\bmasters?(?:'s|s)?\b|\bmsc\b|\bmba\b|\bllm\b|\b(?:post)?graduate\b(?!\s+(?:institute|school))"),
             ("licence", r"\bundergraduate\b|\bbachelor(?:'s|s)?\b|\blicence\b"), ("doctorat", r"\bpostgraduate\b|\bgraduate\s+(?:research|fellowship|scholarship)"))
 _LISTE = re.compile(r"^(?:top\s+)?\d+\+?\s|\btop\s+\d+|\bupdated\s+list\b|\blist\s+of\b|:\s*open\s+(?:bursaries|scholarships)|^new\s+scholarships\s+in\b|\bupcoming\b.*\bdeadlines\b")
+
+
+# La deuxième lecture distingue ce qui est payé de ce qui ne l'est pas. Ce que la première disait de l'argent ne se montre plus : elle a lu « visa : pris en
+# charge » dans « visa fees are not covered » (02/01/2027). L'âge et les dates, eux, restent bons. `a_lire` rouvre ces pages peu à peu.
+LECTURE = 2
 
 
 def est_une_liste(titre: str, poste: bool = False) -> bool:
@@ -81,8 +88,8 @@ def faire(titre: str, corps: str, jour: date) -> str:
     "" quand l'article est trop court ou parle de plusieurs programmes à la fois."""
     if len(corps or "") < 600 or _LISTE.search(plie(titre)):
         return ""
-    c, p = conditions.lire(corps, jour), plie(corps)
-    f = {k: c[k] for k in _GARDE if c.get(k)}
+    c, p = conditions.lire(corps, jour), plie(corps.replace("• ", " "))
+    f = {"v": LECTURE, **{k: c[k] for k in _GARDE if c.get(k)}}
     if c.get("age_au"):
         f["age_au"] = c["age_au"].isoformat()
     if c["argent"]:
@@ -102,12 +109,31 @@ def lire(brut) -> dict:
         f = json.loads(brut or "{}")
     except (TypeError, ValueError):
         return {}
-    if not isinstance(f, dict) or not f:
+    if not isinstance(f, dict) or not (f.keys() - {"v"}):
         return {}
+    if f.pop("v", 1) != LECTURE:
+        f.pop("argent", None)
     f["age_au"] = date.fromisoformat(f["age_au"]) if f.get("age_au") else None
     f["test"] = tuple(f["test"]) if f.get("test") else None
     f["argent"] = {k: tuple(v) for k, v in (f.get("argent") or {}).items()}
     return {"maxis": [], "allocations": [], "dates": [], **f}
+
+
+_POSTES_DE_FRAIS = {"billet": "voyage", "logement": "logement", "repas": "repas", "visa": "visa"}
+
+
+def a_savoir(f: dict) -> list:
+    """Ce que la fiche dit en clair, pour la page de l'offre et pour la chaîne : [{nom, texte}]. Un poste dont la page ne parle pas n'y est pas.
+    « Selon l'annonce » : un site relais écrit parfois « entièrement financé » d'un programme qui verse seulement une indemnité."""
+    par = defaultdict(list)
+    for poste, (etat, _) in (f.get("argent") or {}).items():
+        if poste in _POSTES_DE_FRAIS:
+            par[etat].append(_POSTES_DE_FRAIS[poste])
+    mini, maxis = f.get("mini") or 0, f.get("maxis") or []
+    au = f" au {_date_fr_courte(f['age_au'].isoformat())}" if f.get("age_au") else ""
+    age = f"{mini} à {max(maxis)} ans{au}" if mini and maxis else f"{max(maxis)} ans au plus{au}" if maxis else ""
+    return [{"nom": nom, "texte": texte} for nom, texte in (("Âge", age if len(set(maxis)) < 2 else ""), *((nom, ", ".join(par[etat])) for nom, etat in (
+        ("Pris en charge selon l'annonce", "paye"), ("Remboursé après coup selon l'annonce", "rembourse"), ("À ta charge", "charge")))) if texte]
 
 
 def completer(offre: dict) -> None:
